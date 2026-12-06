@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests and bounded host wait, OS process snapshot diagnostics, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: 2e9896f [CI run 47671032330](https://github.com/TurkuazSoft/Nova10/actions/runs/47671032330): Windows/Linux verification and license inventory passed; RustSec advisory DB parse failed (unsupported CVSS 4.0). Audit-only toolchain/parser update pending verification; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline 05ebcb3 [CI run 47674650703](https://github.com/TurkuazSoft/Nova10/actions/runs/47674650703): Windows/Linux verification, license inventory and RustSec audit passed; key lifecycle test and expanded lockfile not yet verified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -94,3 +94,7 @@ The existing Foundation CI now has a separate Ubuntu dependency-review job: Carg
 ## Audit compatibility gate
 
 The initial audit failed before scanning the lockfile, not on an identified project vulnerability. CI now installs pinned Rust 1.100.0 and cargo-audit 0.23.0 only in dependency-review. Application builds and tests retain Rust 1.85.1. Audit uses the existing lockfile, a refreshed advisory database and warning denial. No advisory exceptions or application dependency changes. New CI pending. Secure key adoption remains blocked until the audit completes and findings are reviewed.
+
+## Key lifecycle qualification (test only)
+
+The audit correction passed at 05ebcb3 (CI 47674650703): 1617 advisories loaded and 20 lockfile package entries scanned, with no denied findings. All 16 external dependencies declared licenses. One yanked pin-project-lite warning came from the audit tool installation, not the project lockfile; the tool supply chain needs separate review. The new key_lifecycle integration test uses zeroize 1.9.2 (exact dev-dependency, alloc only; verified crates.io index checksum, MSRV 1.85, not yanked). It fills a zeroizing heap buffer via OS entropy, rejects partial entropy failure and all-zero keys, consumes the key before a proof attempt, and checks revoke, invalid proof and expiry paths. The prior candidate 1.8.2 was superseded by a compatible later version with opaque Debug and upstream fixes. The updated lockfile requires Cargo --locked validation and fresh audit. No production key API, secret distribution, memory-locking, reliable all-copy erasure or peer authentication is added. New CI pending.

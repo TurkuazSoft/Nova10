@@ -18,6 +18,7 @@ nova10-core = { path = "../nova10-core" }
 getrandom = "=0.3.4"
 hmac = "=0.12.1"
 sha2 = "=0.10.9"
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

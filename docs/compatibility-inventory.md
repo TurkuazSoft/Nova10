@@ -38,3 +38,5 @@ Owned pipe tests passed at e09ab23 (CI 47663097623). Linux process-instance diag
 Linux diagnostic identity and Windows unsupported rejection passed at 6d42e1a (CI 47664584402). Windows handle bridge adds a real handle duplication and ownership test; creation-time query and peer identity remain unqualified. New CI pending.
 
 Windows handle ownership passed at 7cdf54e (CI 47664810948). Linux pipe instance continuity adds adoption-time and per-frame diagnostic checks, mismatched-instance cleanup and exited-child rejection. CI pending; Windows creation-time query and peer attestation remain unqualified.
+
+RustSec and license inventory passed at 05ebcb3 (CI 47674650703) for the prior locked graph. Key lifecycle candidate adds OS entropy, single-attempt key ownership and zeroizing heap storage tests with an expanded dev-only lockfile; new CI pending. No peer attestation or production key security qualification.
