@@ -70,3 +70,7 @@ OwnedChild exposes a lifetime-bound BorrowedHandle on Windows using the standard
 ## Linux owned-pipe instance recheck
 
 The existing PipeObserver adoption path captures a Linux process snapshot before starting its reader, and rechecks the same owned process before accepting each complete frame. Failure closes observation and reports typed identity/cleanup errors. Exited or mismatched instances cannot proceed through this path. Existing Windows observation remains non-authoritative; Windows capture still fails closed. This diagnostic recheck does not bind the actual sender to the process, close TOCTOU races, authenticate HELLO, or authorize any task. No alternative CLI, launch or dispatch path is introduced. New CI pending.
+
+## Authenticated HELLO transcript draft
+
+The IPC crate now encodes a canonical proof input with a versioned domain, protocol version, prover role and three fixed-width 32-byte public fields (session, challenge, channel-binding digest). The encoder checks zero and duplicated fields and does not print field contents in Debug. These are structural checks, not randomness or replay verification. The existing observation-only HELLO wire protocol is unchanged. Cryptographic proof generation, verification, CSPRNG, key lifecycle, OS peer binding and session admission are deliberately absent. New tests are pending CI; the previous Linux pipe recheck rustfmt correction is also pending verification.
