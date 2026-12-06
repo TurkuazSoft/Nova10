@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests and bounded host wait, OS process snapshot diagnostics, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline 530c04c [CI run 47667862836](https://github.com/TurkuazSoft/Nova10/actions/runs/47667862836) passed on Windows/Linux including transcript tests; challenge registry unverified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline d60cdac [CI run 47668131805](https://github.com/TurkuazSoft/Nova10/actions/runs/47668131805) passed on Windows/Linux including challenge registry; crypto candidate probe unverified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -69,7 +69,7 @@ OwnedChild exposes a lifetime-bound BorrowedHandle on Windows using the standard
 
 ## Linux owned-pipe instance recheck
 
-The existing PipeObserver adoption path captures a Linux process snapshot before starting its reader, and rechecks the same owned process before accepting each complete frame. Failure closes observation and reports typed identity/cleanup errors. Exited or mismatched instances cannot proceed through this path. Existing Windows observation remains non-authoritative; Windows capture still fails closed. This diagnostic recheck does not bind the actual sender to the process, close TOCTOU races, authenticate HELLO, or authorize any task. No alternative CLI, launch or dispatch path is introduced. New CI pending.
+The existing PipeObserver adoption path captures a Linux process snapshot before starting its reader, and rechecks the same owned process before accepting each complete frame. Failure closes observation and reports typed identity/cleanup errors. Exited or mismatched instances cannot proceed through this path. Existing Windows observation remains non-authoritative; Windows capture still fails closed. This diagnostic recheck does not bind the actual sender to the process, close TOCTOU races, authenticate HELLO, or authorize any task. No alternative CLI, launch or dispatch path is introduced. Linux recheck passed at 8157c7a (CI 47667761482).
 
 ## Authenticated HELLO transcript draft
 
@@ -77,4 +77,8 @@ The IPC crate now encodes a canonical proof input with a versioned domain, proto
 
 ## Single-use challenge policy
 
-The in-memory host-owned ChallengeRegistry reserves both session and challenge identifiers across issued attempts in one registry, consumes a challenge before any proof verdict, rejects expired, cancelled and consumed entries, and permanently closes on clock regression. Positive lifetime is capped at 60 seconds; history is capped at 1024 issued pairs without eviction. Exhaustion rejects new issuance, not existing attempts. These are draft policy bounds, not production tuning. Tests use synthetic bytes and injected monotonic times; no authentication, CSPRNG, actual MAC verification, persistent replay protection or admission is enabled. CI pending.
+The in-memory host-owned ChallengeRegistry reserves both session and challenge identifiers across issued attempts in one registry, consumes a challenge before any proof verdict, rejects expired, cancelled and consumed entries, and permanently closes on clock regression. Positive lifetime is capped at 60 seconds; history is capped at 1024 issued pairs without eviction. Exhaustion rejects new issuance, not existing attempts. These are draft policy bounds, not production tuning. Tests use synthetic bytes and injected monotonic times; no authentication, CSPRNG, actual MAC verification, persistent replay protection or admission is enabled. Passed at d60cdac (CI 47668131805).
+
+## Isolated crypto dependency qualification
+
+The existing Foundation CI runs a temporary non-publishable candidate fixture outside the checkout with Cargo 1.85.1, exact direct versions and MSRV fallback resolution. Cargo generates a candidate lockfile, prints it and the dependency tree, then runs format, Clippy and locked tests for RFC 4231 case 1, altered key/message/tag rejection and OS entropy availability. The real workspace and its committed lockfile remain untouched. Candidate resolution is intentionally not a reproducible production gate; after collecting evidence, pin the generated dependency graph and review RustSec, licenses and key lifecycle before integrating. Entropy smoke is not a statistical randomness proof. The probe does not implement production authentication, distribute real keys or grant capabilities. No new workflow or release is created. New CI pending.
