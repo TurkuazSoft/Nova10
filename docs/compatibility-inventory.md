@@ -58,3 +58,5 @@ Fresh OS entropy bootstrap and cross-launch replay tests added to the existing e
 Both platform verification jobs passed at dc75a35 (CI 47691058020). Experimental versioned proof frame and terminal wire rejection tests added; new CI pending. This does not qualify production transport.
 
 Versioned proof frame tests passed both platform jobs at f31cfab (CI 47691327624). Bounded proof wait adds terminal EOF, truncation, silence and receiver-disconnection test coverage; new CI pending. OS I/O cancellation, peer identity and production bootstrap remain unqualified.
+
+Bounded proof wait platform tests passed at 2618883 (CI 47691552722). New opt-in original-child pipe exchange and explicit cleanup outcomes are unverified; no production admission or OS peer attestation.

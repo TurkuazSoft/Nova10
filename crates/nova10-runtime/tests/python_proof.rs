@@ -24,7 +24,7 @@ use std::{
     env,
     io::Write,
     path::PathBuf,
-    process::{ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
@@ -46,28 +46,32 @@ struct LiveFixture {
     reader: thread::JoinHandle<()>,
 }
 
+fn spawn_child(mode: &str) -> Child {
+    let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
+    assert!(python.is_absolute() && python.is_file());
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("proof_worker.py");
+    let mut command = Command::new(python);
+    command
+        .args(["-I", "-S", "-u"])
+        .arg(script)
+        .arg(mode)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    command.spawn().unwrap()
+}
+
 impl LiveFixture {
     fn spawn(mode: &str) -> Self {
-        let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
-        assert!(python.is_absolute() && python.is_file());
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("fixtures")
-            .join("proof_worker.py");
-        let mut command = Command::new(python);
-        command
-            .args(["-I", "-S", "-u"])
-            .arg(script)
-            .arg(mode)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        if let Some(root) = env::var_os("SystemRoot") {
-            command.env("SystemRoot", root);
-        }
-        let mut child = command.spawn().unwrap();
+        let mut child = spawn_child(mode);
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
         let owned = OwnedChild::adopt(child);
@@ -549,4 +553,88 @@ fn proof_wait_rejects_disconnected_reader() {
         Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
     );
     fixture.finish();
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn owned_pipe_proof_uses_original_child_and_reports_cleanup() {
+    use nova10_runtime::pipe_observer::ReaderStop;
+
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, (mode, expected, lifetime)) in [
+        ("wire-valid", None, WAIT),
+        ("wire-session", Some(AttemptCause::SessionMismatch), WAIT),
+        (
+            "wire-silent",
+            Some(AttemptCause::ProofTimeout),
+            Duration::from_secs(1),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut owned = OwnedChild::adopt(spawn_child(mode));
+        let session = [90 + index as u8 * 2; 32];
+        let challenge = [91 + index as u8 * 2; 32];
+        let mut key = Zeroizing::new(vec![0; 32]);
+        getrandom::fill(&mut key).unwrap();
+        let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut owned,
+            session,
+            challenge,
+            launch_key,
+            lifetime,
+        )
+        .unwrap();
+        let outcome = attempt.exchange_owned(key);
+        assert!(outcome.child.is_ok());
+        assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+        assert!(owned.poll_exit().unwrap().is_some());
+        if let Some(cause) = expected {
+            let failure = outcome.verdict.unwrap_err();
+            assert_eq!(failure.cause, cause);
+            assert_eq!(failure.cleanup_error, None);
+            assert_eq!(failure.revocation_error, None);
+        } else {
+            assert_eq!(outcome.verdict, Ok(()));
+        }
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &[0; 32]),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn owned_pipe_rejects_previously_detached_endpoint() {
+    let mut child = spawn_child("wire-valid");
+    let detached = child.stdout.take().unwrap();
+    let mut owned = OwnedChild::adopt(child);
+    let mut registry = ProofRegistry::new(Instant::now());
+    let session = [100; 32];
+    let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+    let attempt = ProcessProofAttempt::begin(
+        &mut registry,
+        &mut owned,
+        session,
+        [101; 32],
+        key,
+        WAIT,
+    )
+    .unwrap();
+    let outcome = attempt.exchange_owned(Zeroizing::new(KEY.to_vec()));
+    assert_eq!(outcome.verdict.unwrap_err().cause, AttemptCause::MissingPipe);
+    assert!(outcome.child.is_ok());
+    assert_eq!(outcome.reader, None);
+    assert!(owned.poll_exit().unwrap().is_some());
+    assert_eq!(
+        registry.verify_once(Instant::now(), session, &[0; 32]),
+        Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+    );
+    drop(detached);
 }

@@ -54,6 +54,16 @@ impl OwnedChild {
         &self.child
     }
 
+    /// Take both original pipe endpoints once; no externally supplied stream.
+    #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+    pub(crate) fn take_proof_pipes(
+        &mut self,
+    ) -> Option<(std::process::ChildStdin, std::process::ChildStdout)> {
+        let input = self.child.stdin.take()?;
+        let output = self.child.stdout.take()?;
+        Some((input, output))
+    }
+
     pub fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.exit.is_none() {
             self.exit = self.child.try_wait()?;

@@ -194,24 +194,31 @@ impl PipeObserver {
         if let Some(outcome) = self.reader_outcome {
             return outcome;
         }
-        let Some(reader) = self.reader.as_ref() else {
-            return ReaderStop::StillRunning;
-        };
-        let start = Instant::now();
-        while !reader.is_finished() {
-            let remaining = READER_STOP_BUDGET.saturating_sub(start.elapsed());
-            if remaining.is_zero() {
-                // Retain the handle so callers may retry shutdown later.
-                return ReaderStop::StillRunning;
-            }
-            thread::sleep(TICK_INTERVAL.min(remaining));
+        let outcome = join_reader_with_budget(&mut self.reader);
+        if outcome != ReaderStop::StillRunning {
+            self.reader_outcome = Some(outcome);
         }
-        let outcome = if self.reader.take().expect("reader present").join().is_ok() {
-            ReaderStop::Joined
-        } else {
-            ReaderStop::Panicked
-        };
-        self.reader_outcome = Some(outcome);
         outcome
+    }
+}
+
+// Reuse the observation reader cleanup budget for the experimental proof pipe.
+// An unfinished handle stays with its caller; no OS cancellation is implied.
+pub(crate) fn join_reader_with_budget(reader: &mut Option<JoinHandle<()>>) -> ReaderStop {
+    let Some(handle) = reader.as_ref() else {
+        return ReaderStop::StillRunning;
+    };
+    let start = Instant::now();
+    while !handle.is_finished() {
+        let remaining = READER_STOP_BUDGET.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return ReaderStop::StillRunning;
+        }
+        thread::sleep(TICK_INTERVAL.min(remaining));
+    }
+    if reader.take().expect("reader present").join().is_ok() {
+        ReaderStop::Joined
+    } else {
+        ReaderStop::Panicked
     }
 }
