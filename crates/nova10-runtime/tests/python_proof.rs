@@ -82,12 +82,7 @@ impl LiveFixture {
         }
     }
 
-    fn exchange(
-        &mut self,
-        session: [u8; 32],
-        challenge: [u8; 32],
-        binding: [u8; 32],
-    ) -> Vec<u8> {
+    fn exchange(&mut self, session: [u8; 32], challenge: [u8; 32], binding: [u8; 32]) -> Vec<u8> {
         let packet = Zeroizing::new([KEY, session, challenge, binding].concat());
         self.input.write_all(&packet).unwrap();
         drop(packet);
