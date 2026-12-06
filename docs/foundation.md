@@ -10,11 +10,11 @@ Bagimli Oldugu Katman: Documentation
 
 - GOAL: Native AI runtime foundation and architecture draft.
 - CANONICAL_ENTRYPOINT: nova10 CLI.
-- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, bounded stream framing adapter, composed observation-only child lifecycle, synthetic Rust/Python wire conformance, read-only CLI, tests and design contract.
+- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, bounded stream framing adapter, composed observation-only child lifecycle with transport failure cleanup, synthetic Rust/Python wire conformance, read-only CLI, tests and design contract.
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline 7664772 [CI run 47660981678](https://github.com/TurkuazSoft/Nova10/actions/runs/47660981678) passed on Windows/Linux; new Python tests not yet verified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline 1eaaf28 [CI run 47662138551](https://github.com/TurkuazSoft/Nova10/actions/runs/47662138551) passed on Windows/Linux including required Python tests; new cleanup hardening not yet verified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -37,7 +37,7 @@ Nova9 fixture. Legacy qualification remains pending.
 
 ## Direct child lifecycle
 
-`cargo test --locked -p nova10-runtime --test owned_child` starts only the test executable itself with a fixed test selector, cleared environment and private stdin. It checks natural exit, repeated reap, and termination of an owned direct child. No production launch API, peer authentication, descendant containment, or process sandbox is supplied. Explicit cleanup errors must be checked; drop is best effort and may block during OS wait. Platform tests passed at baseline 218caea (CI 47654125349).
+`cargo test --locked -p nova10-runtime --test owned_child` starts only the test executable itself with a fixed test selector, cleared environment and private stdin. It checks natural exit, repeated reap, and termination of an owned direct child. No production launch API, peer authentication, descendant containment, or process sandbox is supplied. Explicit cleanup errors must be checked; drop is best effort. After successful kill the adapter polls for up to five seconds, but OS calls themselves are not deadline-guaranteed. Platform tests passed at baseline 218caea (CI 47654125349).
 
 ## Stream framing
 
@@ -49,4 +49,8 @@ Nova9 fixture. Legacy qualification remains pending.
 
 ## Cross-language wire conformance
 
-A fixed test-only Python script uses isolated interpreter flags (`-I -S -u`), a cleared environment (Windows SystemRoot retained where available), and private stdin/stdout pipes. Rust receives HELLO, sends a fixed heartbeat probe, and validates the response. Negative fixtures cover forbidden requests, duplicate IDs and version mismatch, with direct-child cleanup. No dynamic code, model or production worker is exposed. The tests are explicitly ignored by the default Rust-only run and mandatory in a separate Windows/Linux CI step. A missing interpreter fails that step. For local testing, set NOVA10_TEST_PYTHON to a trusted absolute Python 3.10+ executable and run `cargo test --locked -p nova10-runtime --test python_worker -- --ignored`. Hosted interpreter version is logged; it is not yet pinned. No authentication or legacy parity is implied.
+A fixed test-only Python script uses isolated interpreter flags (`-I -S -u`), a cleared environment (Windows SystemRoot retained where available), and private stdin/stdout pipes. Rust receives HELLO, sends a fixed heartbeat probe, and validates the response. Negative fixtures cover forbidden requests, duplicate IDs and version mismatch, with direct-child cleanup. No dynamic code, model or production worker is exposed. The tests are explicitly ignored by the default Rust-only run and mandatory in a separate Windows/Linux CI step. A missing interpreter fails that step. For local testing, set NOVA10_TEST_PYTHON to a trusted absolute Python 3.10+ executable and run `cargo test --locked -p nova10-runtime --test python_worker -- --ignored`. Hosted interpreter version is logged; it is not yet pinned. Windows/Linux conformance passed at baseline 1eaaf28 (CI 47662138551). No authentication or legacy parity is implied.
+
+## Failure and cleanup hardening
+
+ObservedChild.receive accepts the host's frame read result. EOF and stream failure are terminal and initiate direct-child cleanup. If cleanup also fails, CleanupAfterFailure preserves the original typed cause and the cleanup error kind; explicit cancellation retains its existing error contract. The cleanup poll after kill is bounded to five seconds (host scheduling and OS calls can still exceed that budget). Tests inject transport errors/EOF into a real owned child and inject a cleanup error into the outcome mapping. They do not claim real OS cleanup failure, actual peer attestation, automatic read deadlines, or descendant containment. New CI result pending.

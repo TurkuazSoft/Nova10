@@ -8,7 +8,12 @@
 use std::{
     io,
     process::{Child, ExitStatus},
+    thread,
+    time::{Duration, Instant},
 };
+
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Owns a direct child supplied by a trusted host, never a peer-claimed PID.
 ///
@@ -40,7 +45,7 @@ impl OwnedChild {
     // @dev-id NOVA10-RUNTIME-003
     // @purpose Yalniz sahip olunan dogrudan child surecini kapatir ve reap eder.
     // @reason Disaridan verilen PID ile yanlis surec sonlandirilmamalidir.
-    // @contract Idempotent after reap; OS errors propagate; no descendant guarantee.
+    // @contract Idempotent after reap; bounded poll after kill; OS calls may block.
     pub fn terminate_and_reap(&mut self) -> io::Result<ExitStatus> {
         if let Some(status) = self.poll_exit()? {
             return Ok(status);
@@ -52,16 +57,24 @@ impl OwnedChild {
             }
             return Err(error);
         }
-        let status = self.child.wait()?;
-        self.exit = Some(status);
-        Ok(status)
+        let started = Instant::now();
+        loop {
+            if let Some(status) = self.poll_exit()? {
+                return Ok(status);
+            }
+            let remaining = CLEANUP_TIMEOUT.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            thread::sleep(CLEANUP_POLL_INTERVAL.min(remaining));
+        }
     }
 }
 
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         // Best effort only: callers must explicitly check cleanup results.
-        // Do not wait on a live child if termination itself failed.
+        // Do not poll a live child if termination itself failed.
         let _ = self.terminate_and_reap();
     }
 }

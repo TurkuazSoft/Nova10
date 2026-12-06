@@ -9,7 +9,7 @@ use nova10_core::RequestId;
 use nova10_ipc::{
     envelope::{Envelope, MessageKind},
     session::{Observation, SessionError},
-    stream::{FrameReader, FrameWriter},
+    stream::{FrameReader, FrameWriter, StreamError},
 };
 use nova10_runtime::{
     child::OwnedChild,
@@ -154,6 +154,49 @@ fn hello_timeout_reaps_real_child() {
     assert_eq!(
         fixture.worker.phase(),
         Phase::Closed(CloseReason::HelloTimeout)
+    );
+    assert!(!fixture.worker.cancel().unwrap().success());
+    fixture.reader.join().unwrap();
+}
+
+#[test]
+fn transport_failure_closes_real_child() {
+    let mut fixture = spawn("normal", Instant::now());
+    let hello = fixture.frames.recv_timeout(WAIT).unwrap();
+    assert_eq!(
+        fixture.worker.receive(Instant::now(), Ok(Some(hello))),
+        Ok(Observation::HelloObserved)
+    );
+    assert_eq!(
+        fixture
+            .worker
+            .receive(Instant::now(), Err(StreamError::Truncated)),
+        Err(WorkerError::Transport(StreamError::Truncated))
+    );
+    assert_eq!(
+        fixture.worker.phase(),
+        Phase::Closed(CloseReason::Cancelled)
+    );
+    assert!(!fixture.worker.cancel().unwrap().success());
+    fixture.reader.join().unwrap();
+}
+
+#[test]
+fn transport_eof_closes_real_child() {
+    let mut fixture = spawn("normal", Instant::now());
+    assert_eq!(
+        fixture.worker.receive(Instant::now(), Ok(None)),
+        Err(WorkerError::TransportEof)
+    );
+    assert_eq!(
+        fixture.worker.phase(),
+        Phase::Closed(CloseReason::Cancelled)
+    );
+    assert_eq!(
+        fixture.worker.receive(Instant::now(), Ok(None)),
+        Err(WorkerError::Policy(SupervisorError::Closed(
+            CloseReason::Cancelled
+        )))
     );
     assert!(!fixture.worker.cancel().unwrap().success());
     fixture.reader.join().unwrap();

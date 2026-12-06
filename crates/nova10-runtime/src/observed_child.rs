@@ -9,7 +9,7 @@ use crate::{
     child::OwnedChild,
     supervisor::{ObservationSupervisor, Phase, SupervisorError},
 };
-use nova10_ipc::session::Observation;
+use nova10_ipc::{session::Observation, stream::StreamError};
 use std::{io, process::ExitStatus, time::Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,45 @@ pub enum WorkerError {
     Policy(SupervisorError),
     ChildExited(ExitStatus),
     ProcessIo(io::ErrorKind),
+    Transport(StreamError),
+    TransportEof,
     CleanupFailed(io::ErrorKind),
+    CleanupAfterFailure {
+        cause: StopCause,
+        cleanup: io::ErrorKind,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    Policy(SupervisorError),
+    ProcessIo(io::ErrorKind),
+    Transport(StreamError),
+    TransportEof,
+}
+
+impl StopCause {
+    fn into_worker_error(self) -> WorkerError {
+        match self {
+            Self::Policy(error) => WorkerError::Policy(error),
+            Self::ProcessIo(kind) => WorkerError::ProcessIo(kind),
+            Self::Transport(error) => WorkerError::Transport(error),
+            Self::TransportEof => WorkerError::TransportEof,
+        }
+    }
+}
+
+// @dev-id NOVA10-RUNTIME-005
+// @purpose Ilk hata ile cleanup sonucunu birlikte saklar.
+// @reason Cleanup hatasi asil guvenlik olayini gizlememeli.
+fn stop_outcome(cause: StopCause, cleanup: io::Result<ExitStatus>) -> WorkerError {
+    match cleanup {
+        Ok(_) => cause.into_worker_error(),
+        Err(error) => WorkerError::CleanupAfterFailure {
+            cause,
+            cleanup: error.kind(),
+        },
+    }
 }
 
 /// Host-driven composition. Input frames and time must come from the host.
@@ -37,12 +75,9 @@ impl ObservedChild {
         self.supervisor.phase()
     }
 
-    fn stop(&mut self, error: WorkerError) -> WorkerError {
+    fn stop(&mut self, cause: StopCause) -> WorkerError {
         self.supervisor.cancel();
-        match self.child.terminate_and_reap() {
-            Ok(_) => error,
-            Err(error) => WorkerError::CleanupFailed(error.kind()),
-        }
+        stop_outcome(cause, self.child.terminate_and_reap())
     }
 
     fn check_child(&mut self) -> Result<(), WorkerError> {
@@ -55,7 +90,7 @@ impl ObservedChild {
                 self.supervisor.cancel();
                 Err(WorkerError::ChildExited(status))
             }
-            Err(error) => Err(self.stop(WorkerError::ProcessIo(error.kind()))),
+            Err(error) => Err(self.stop(StopCause::ProcessIo(error.kind()))),
         }
     }
 
@@ -67,7 +102,26 @@ impl ObservedChild {
         self.check_child()?;
         match self.supervisor.observe(now, frame) {
             Ok(observation) => Ok(observation),
-            Err(error) => Err(self.stop(WorkerError::Policy(error))),
+            Err(error) => Err(self.stop(StopCause::Policy(error))),
+        }
+    }
+
+    // @dev-id NOVA10-RUNTIME-006
+    // @purpose Transport EOF veya hata durumunda child gozlemini kapatir.
+    // @reason Bozuk veya kopmus kanal uzerinden oturum acik kalmamali.
+    // @contract Host supplies read result; this does not bound the read itself.
+    pub fn receive(
+        &mut self,
+        now: Instant,
+        result: Result<Option<Vec<u8>>, StreamError>,
+    ) -> Result<Observation, WorkerError> {
+        if let Phase::Closed(reason) = self.supervisor.phase() {
+            return Err(WorkerError::Policy(SupervisorError::Closed(reason)));
+        }
+        match result {
+            Ok(Some(frame)) => self.observe(now, &frame),
+            Ok(None) => Err(self.stop(StopCause::TransportEof)),
+            Err(error) => Err(self.stop(StopCause::Transport(error))),
         }
     }
 
@@ -75,7 +129,7 @@ impl ObservedChild {
         self.check_child()?;
         match self.supervisor.tick(now) {
             Ok(()) => Ok(()),
-            Err(error) => Err(self.stop(WorkerError::Policy(error))),
+            Err(error) => Err(self.stop(StopCause::Policy(error))),
         }
     }
 
@@ -84,5 +138,24 @@ impl ObservedChild {
         self.child
             .terminate_and_reap()
             .map_err(|error| WorkerError::CleanupFailed(error.kind()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::supervisor::CloseReason;
+
+    #[test]
+    fn cleanup_error_preserves_original_failure() {
+        let cause = StopCause::Policy(SupervisorError::Closed(CloseReason::HelloTimeout));
+        let error = stop_outcome(cause, Err(io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(
+            error,
+            WorkerError::CleanupAfterFailure {
+                cause,
+                cleanup: io::ErrorKind::PermissionDenied,
+            }
+        );
     }
 }
