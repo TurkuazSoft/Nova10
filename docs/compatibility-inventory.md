@@ -30,3 +30,5 @@ non-sensitive conclusions. Mark an unrun or inequivalent case explicitly.
 Cross-language synthetic coverage added in [Python worker tests](../crates/nova10-runtime/tests/python_worker.rs) and [fixture](../crates/nova10-runtime/tests/fixtures/observation_worker.py): exact host probe, HELLO/heartbeat and rejection of request, replay and incompatible version. New Windows/Linux CI evidence pending; no Nova9 equivalence or production identity claim.
 
 Windows/Linux Rust/Python wire conformance passed at [`1eaaf28`](https://github.com/TurkuazSoft/Nova10/commit/1eaaf289351424b04b7b5c6a758ac668e15ddfea) ([CI 47662138551](https://github.com/TurkuazSoft/Nova10/actions/runs/47662138551)). Cleanup hardening adds injected transport failure and dual-cause tests; verification pending. No identity or legacy parity result is implied.
+
+Cleanup hardening passed on Windows/Linux at 7f57e53 (CI 47662497493). Owned output pipe adds real silent and partial-frame timeout tests and explicit reader cleanup reporting; new CI pending. This does not qualify process identity or containment.

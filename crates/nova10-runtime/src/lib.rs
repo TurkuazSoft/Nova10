@@ -9,4 +9,5 @@
 
 pub mod child;
 pub mod observed_child;
+pub mod pipe_observer;
 pub mod supervisor;
