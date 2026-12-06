@@ -8,4 +8,5 @@
 //! Host-owned child lifecycle and observation policy; no worker launch or dispatch API.
 
 pub mod child;
+pub mod observed_child;
 pub mod supervisor;

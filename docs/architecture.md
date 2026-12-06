@@ -30,7 +30,7 @@ Full rewrite rejected due to compatibility risk. All-Python runtime retained as 
 
 ## Supervisor observation policy (draft)
 
-The runtime owns a single observation instance. A trusted host supplies monotonic Instant values; workers cannot supply time. HELLO and heartbeat timeouts are positive durations provided by the host. At or after the deadline the observation closes permanently. Rejected frames never renew the deadline. Cancellation, clock regression and message budget exhaustion close the observation; no process termination is implied. There is no automatic scheduler, transport integration, authentication or execution capability in the observation policy. A separate owned-child adapter holds a standard library Child object from a trusted host; it is not wired to observation or dispatch.
+The runtime owns a single observation instance. A trusted host supplies monotonic Instant values; workers cannot supply time. HELLO and heartbeat timeouts are positive durations provided by the host. At or after the deadline the observation closes permanently. Rejected frames never renew the deadline. Cancellation, clock regression and message budget exhaustion close the observation; no process termination is implied. There is no automatic scheduler, transport integration, authentication or execution capability in the observation policy. A separate owned-child adapter holds a standard library Child object from a trusted host; it is composed with observation by ObservedChild, but is not wired to dispatch.
 
 Future OS identity qualification: Windows process handles and creation identity, Linux pidfd where available or a separately qualified fail-closed adapter. A numeric PID or peer-claimed identity is insufficient. Bind authenticated local channel to a host-owned child identity; reject stale or mismatched sessions before any capability admission. Actual platform tests must cover exit/reap, PID reuse, forged peers, timeout and cleanup.
 
@@ -41,3 +41,7 @@ OwnedChild tracks only a host-supplied direct child, caches its exit status, and
 ## Stream framing adapter (draft)
 
 FrameReader reads exactly one validated frame at a time, checking the announced body length before allocation. Clean EOF is accepted only at a frame boundary; malformed/truncated data and I/O errors are terminal for the adapter. FrameWriter validates before writing and closes on any write or flush failure. No resynchronization is attempted. Logical adapter closure does not guarantee underlying OS resource closure until the owner drops it. The host must supply bounded I/O and independently enforce identity, authentication and capabilities. The loopback socket is test-only, not a production endpoint.
+
+## Composed observation lifecycle (draft)
+
+ObservedChild checks the owned direct child before each host-driven tick or frame observation. Any rejected frame or policy timeout closes observation and attempts explicit terminate/reap. A cleanup failure is reported, not converted to success. Direct child exit is terminal; an exit can race with observation, which never grants authority. A test-only private pipe exercises the actual transport with a fixed Rust test executable. The production adapter must separately bind peer identity and authenticated channel, supply bounded I/O and enforce descendant containment before dispatch. No worker commands are exposed.
