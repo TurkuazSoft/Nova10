@@ -10,14 +10,14 @@ Bagimli Oldugu Katman: Documentation
 
 - GOAL: Native AI runtime foundation and architecture draft.
 - CANONICAL_ENTRYPOINT: nova10 CLI.
-- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, read-only CLI, tests and design contract.
+- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, read-only CLI, tests and design contract.
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
-- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, documentation, CI.
-- NON_GOALS: process launch, IPC transport, sandbox, model calls, migration, release.
-- BLOCKERS: baseline 424f169 CI run 47652914429 PASS on Windows/Linux; runtime changes not yet verified; architecture review pending; legacy compatibility fixtures not qualified.
+- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, documentation, CI.
+- NON_GOALS: production worker launch, IPC transport, sandbox, model calls, migration, release.
+- BLOCKERS: baseline 2f6998b CI run 47653601307 PASS on Windows/Linux; owned child adapter not yet verified; architecture review pending; legacy compatibility fixtures not qualified.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
-Next slice: OS process identity, authenticated handshake and actual process lifecycle; no execution until identity and capability enforcement exist.
+Next slice: OS peer identity, authenticated handshake and bounded transport; no execution until identity and capability enforcement exist.
 
 Benchmark plan: cold startup, idle RSS, worker spawn latency and IPC round-trip; report OS, hardware, commit, sample count and median/p95. Baseline NOT RUN.
 
@@ -33,3 +33,7 @@ rejected; a rejected observation does not reserve its request ID.
 The vectors verify bytes and same-observer ordering only, not transport,
 identity, cross-session protection, or compatibility with a private
 Nova9 fixture. Legacy qualification remains pending.
+
+## Direct child lifecycle
+
+`cargo test --locked -p nova10-runtime --test owned_child` starts only the test executable itself with a fixed test selector, cleared environment and private stdin. It checks natural exit, repeated reap, and termination of an owned direct child. No production launch API, peer authentication, descendant containment, or process sandbox is supplied. Explicit cleanup errors must be checked; drop is best effort and may block during OS wait. Actual platform result is pending for this commit.

@@ -22,7 +22,7 @@ Untrusted model output and worker messages are data. No arbitrary shell, no inhe
 
 ## Ownership and sequencing
 
-Current crates: nova10-core (types/errors), nova10-cli (read-only entrypoint), nova10-ipc (bounded in-memory framing, envelope and non-authoritative observation). nova10-runtime owns observation lifecycle and deadline policy. Future slices: process/IPC; sandbox/secrets; resource and package provenance; control plane; Python bridge; plugins; dual-run parity. UI and database choices remain provisional. Native plugin ABI must be versioned; out-of-process isolation preferred.
+Current crates: nova10-core (types/errors), nova10-cli (read-only entrypoint), nova10-ipc (bounded in-memory framing, envelope and non-authoritative observation). nova10-runtime owns observation lifecycle, deadline policy and host-owned direct child cleanup. Future slices: process/IPC; sandbox/secrets; resource and package provenance; control plane; Python bridge; plugins; dual-run parity. UI and database choices remain provisional. Native plugin ABI must be versioned; out-of-process isolation preferred.
 
 ## Alternatives
 
@@ -30,6 +30,10 @@ Full rewrite rejected due to compatibility risk. All-Python runtime retained as 
 
 ## Supervisor observation policy (draft)
 
-The runtime owns a single observation instance. A trusted host supplies monotonic Instant values; workers cannot supply time. HELLO and heartbeat timeouts are positive durations provided by the host. At or after the deadline the observation closes permanently. Rejected frames never renew the deadline. Cancellation, clock regression and message budget exhaustion close the observation; no process termination is implied. There is no automatic scheduler, process handle, transport, authentication or execution capability in this slice.
+The runtime owns a single observation instance. A trusted host supplies monotonic Instant values; workers cannot supply time. HELLO and heartbeat timeouts are positive durations provided by the host. At or after the deadline the observation closes permanently. Rejected frames never renew the deadline. Cancellation, clock regression and message budget exhaustion close the observation; no process termination is implied. There is no automatic scheduler, transport, authentication or execution capability in the observation policy. A separate owned-child adapter holds a standard library Child object from a trusted host; it is not wired to observation or dispatch.
 
 Future OS identity qualification: Windows process handles and creation identity, Linux pidfd where available or a separately qualified fail-closed adapter. A numeric PID or peer-claimed identity is insufficient. Bind authenticated local channel to a host-owned child identity; reject stale or mismatched sessions before any capability admission. Actual platform tests must cover exit/reap, PID reuse, forged peers, timeout and cleanup.
+
+## Direct child ownership (draft)
+
+OwnedChild tracks only a host-supplied direct child, caches its exit status, and uses the Child object for termination and reap rather than accepting an arbitrary PID. PID is diagnostic only. A natural exit racing with kill is handled by rechecking exit status; OS errors propagate. Drop is best effort, not a cleanup guarantee. This does not qualify peer identity, PID reuse under a separate OS adapter, descendant containment, or sandboxing. No production launch entrypoint is introduced. A subsequent integration must enforce authenticated transport and capability admission before any worker dispatch.

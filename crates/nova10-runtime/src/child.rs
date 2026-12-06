@@ -1,0 +1,67 @@
+// Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/child.rs
+// Amac: Host tarafindan sahip olunan child surecinin takibi
+// Modul - Rust
+// Version: 0.1.0
+// Aciklama: PID yerine Child nesnesi ile sonlandirma ve reap
+// Bagimli Oldugu Katman: Runtime | OS
+
+use std::{
+    io,
+    process::{Child, ExitStatus},
+};
+
+/// Owns a direct child supplied by a trusted host, never a peer-claimed PID.
+///
+/// This is not a process identity attestation or sandbox. Descendants are
+/// outside this contract. Explicit cleanup is required for reliable evidence.
+#[must_use]
+pub struct OwnedChild {
+    child: Child,
+    exit: Option<ExitStatus>,
+}
+
+impl OwnedChild {
+    pub fn adopt(child: Child) -> Self {
+        Self { child, exit: None }
+    }
+
+    /// Diagnostic PID only; never use it as authentication evidence.
+    pub fn diagnostic_pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.exit.is_none() {
+            self.exit = self.child.try_wait()?;
+        }
+        Ok(self.exit)
+    }
+
+    // @dev-id NOVA10-RUNTIME-003
+    // @purpose Yalniz sahip olunan dogrudan child surecini kapatir ve reap eder.
+    // @reason Disaridan verilen PID ile yanlis surec sonlandirilmamalidir.
+    // @contract Idempotent after reap; OS errors propagate; no descendant guarantee.
+    pub fn terminate_and_reap(&mut self) -> io::Result<ExitStatus> {
+        if let Some(status) = self.poll_exit()? {
+            return Ok(status);
+        }
+        if let Err(error) = self.child.kill() {
+            // Natural exit can race with termination.
+            if let Some(status) = self.poll_exit()? {
+                return Ok(status);
+            }
+            return Err(error);
+        }
+        let status = self.child.wait()?;
+        self.exit = Some(status);
+        Ok(status)
+    }
+}
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        // Best effort only: callers must explicitly check cleanup results.
+        // Do not wait on a live child if termination itself failed.
+        let _ = self.terminate_and_reap();
+    }
+}

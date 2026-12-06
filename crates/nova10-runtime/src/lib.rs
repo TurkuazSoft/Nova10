@@ -5,6 +5,7 @@
 // Aciklama: Yetkisiz worker gozlemi icin lifecycle politikasi
 // Bagimli Oldugu Katman: IPC
 
-//! Observation-only supervisor policy; no process or transport side effects.
+//! Host-owned child lifecycle and observation policy; no worker launch or dispatch API.
 
+pub mod child;
 pub mod supervisor;
