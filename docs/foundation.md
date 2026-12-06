@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- BLOCKERS: baseline 829588a CI run 47654421127 PASS on Windows/Linux; composed child integration not yet verified; architecture review pending; legacy compatibility fixtures not qualified.
+- BLOCKERS: baseline 314003e [CI run 47654729569](https://github.com/TurkuazSoft/Nova10/actions/runs/47654729569) PASS on Windows/Linux; architecture review and [legacy compatibility qualification](compatibility-inventory.md) pending.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
 Next slice: OS peer identity, authenticated handshake and production-grade bounded I/O; no execution until identity and capability enforcement exist.
@@ -44,4 +44,4 @@ Nova9 fixture. Legacy qualification remains pending.
 
 ## Child / IPC observation integration
 
-`cargo test --locked -p nova10-runtime --test worker_pipe` uses a fixed libtest subprocess and a private stderr pipe with a bounded test receiver. It exercises real HELLO/heartbeat frames, rejects REQUEST, and checks timeout/cancel cleanup. ObservedChild composes OwnedChild and ObservationSupervisor; host must drive observation and ticks. It terminates and reaps on policy failures, with explicit cleanup errors. No authentication, OS peer attestation, production worker launch, sandbox or execution authority is added. Test-only pipe ownership is not a general identity proof. CI for this slice is unverified.
+`cargo test --locked -p nova10-runtime --test worker_pipe` uses a fixed libtest subprocess and a private stderr pipe with a bounded test receiver. It exercises real HELLO/heartbeat frames, rejects REQUEST, and checks timeout/cancel cleanup. ObservedChild composes OwnedChild and ObservationSupervisor; host must drive observation and ticks. It terminates and reaps on policy failures, with explicit cleanup errors. No authentication, OS peer attestation, production worker launch, sandbox or execution authority is added. Test-only pipe ownership is not a general identity proof. Windows/Linux CI passed for this slice at baseline 314003e (CI 47654729569).

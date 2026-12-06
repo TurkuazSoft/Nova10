@@ -1,0 +1,28 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/compatibility-inventory.md
+Amac: Foundation uyumluluk kanitini ve eksiklerini izlemek
+Modul - Markdown
+Version: 0.1.0
+Aciklama: Public test delili ve eski davranislarla esdegerligin ayrimi
+Bagimli Oldugu Katman: Documentation
+-->
+# Foundation compatibility inventory
+
+Evidence baseline: [`314003e07da96ed36a012392c94e344544ff452b`](https://github.com/TurkuazSoft/Nova10/commit/314003e07da96ed36a012392c94e344544ff452b).
+[Windows and Ubuntu CI](https://github.com/TurkuazSoft/Nova10/actions/runs/47654729569)
+passed format, Clippy, workspace build and tests, and the `nova10 --version`
+smoke. This is Nova10 baseline evidence, not a Nova9 compatibility verdict.
+
+| Behavior | Nova10 evidence | Evidence still required for adoption |
+| --- | --- | --- |
+| CLI entry point | [CLI tests](../crates/nova10-cli/tests/cli.rs): version, help, unsupported arguments | Approve the expected user-visible options and exit codes; no drop-in equivalence assumed. |
+| Message format and bounds | [Wire vectors](../crates/nova10-ipc/tests/wire_conformance.rs), [stream tests](../crates/nova10-ipc/tests/stream_transport.rs): exact v1 bytes, length ceiling, truncation and loopback | Compare approved representative fixtures by message meaning; do not assume legacy wire interoperability. |
+| Observation ordering and expiry | [Lifecycle tests](../crates/nova10-runtime/tests/lifecycle.rs): heartbeat, deadline, rejection, cancellation and clock regression | Compare observable transitions and failure codes. Per-session replay checks do not prove cross-session protection. |
+| Direct child cleanup | [Owned-child tests](../crates/nova10-runtime/tests/owned_child.rs), [private-pipe tests](../crates/nova10-runtime/tests/worker_pipe.rs): exit, reap, cancellation/timeout and rejection | Verify production identity, bounded I/O and descendant containment separately. Fixed test fixtures are not a worker-launch acceptance test. |
+| Authority, recovery and isolation | Observation does not authorize execution; private-pipe fixture rejects REQUEST | Identity, capability enforcement, durable idempotency, crash recovery, sandbox isolation and secret redaction remain separate acceptance gates. |
+
+For each future comparison, record the agreed behavior, baseline revisions
+for both implementations, platform, fixture provenance, expected outcome
+and observed outcome. Use synthetic public fixtures where possible. Keep
+private inputs and raw outputs out of this repository; record only approved
+non-sensitive conclusions. Mark an unrun or inequivalent case explicitly.
