@@ -1,0 +1,11 @@
+# Dosya Yolu: REPO_ROOT/rust-toolchain.toml
+# Amac: Sabit Rust arac zinciri
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Sabit Rust arac zinciri
+# Bagimli Oldugu Katman: Tool
+
+[toolchain]
+channel = "1.85.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,19 @@
+# Dosya Yolu: REPO_ROOT/Cargo.lock
+# Amac: Bagimlilik kilidi
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Bagimlilik kilidi
+# Bagimli Oldugu Katman: Tool
+
+version = 4
+
+[[package]]
+name = "nova10-cli"
+version = "0.1.0"
+dependencies = [
+ "nova10-core",
+]
+
+[[package]]
+name = "nova10-core"
+version = "0.1.0"

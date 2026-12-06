@@ -1,13 +1,23 @@
 <!--
 Dosya Yolu: REPO_ROOT/README.md
-Amac: Proje baslangic durumunu tanimlar
+Amac: Proje girisi
 Modul - Markdown
 Version: 0.1.0
-Aciklama: Native AI runtime gelistirme taslagi
+Aciklama: Proje girisi
 Bagimli Oldugu Katman: Documentation
 -->
 # NOVA10
 
-Rust native runtime ve Python intelligence katmani hedefleyen deneysel AI platformu.
+Native AI runtime: Rust core, Python intelligence plane. Experimental, unreleased foundation draft.
 
-Durum: foundation taslagi; production release yok.
+From repository root with Rust 1.85.1:
+
+```sh
+cargo run --locked -p nova10-cli -- --version
+cargo run --locked -p nova10-cli -- --help
+cargo test --workspace --locked
+```
+
+CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
+
+[Architecture](docs/architecture.md) | [Foundation acceptance](docs/foundation.md)

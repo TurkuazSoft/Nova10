@@ -1,0 +1,18 @@
+# Dosya Yolu: REPO_ROOT/Cargo.toml
+# Amac: Workspace ve tek surum kaynagi
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Workspace ve tek surum kaynagi
+# Bagimli Oldugu Katman: Core
+
+[workspace]
+members = ["crates/nova10-core", "crates/nova10-cli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

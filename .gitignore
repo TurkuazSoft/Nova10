@@ -1,0 +1,15 @@
+# Dosya Yolu: REPO_ROOT/.gitignore
+# Amac: Yerel build ve secret dosyalarini dislar
+# Modul - Gitignore
+# Version: 0.1.0
+# Aciklama: Yerel build ve secret dosyalarini dislar
+# Bagimli Oldugu Katman: Tool
+
+/target/
+.env
+.env.*
+*.key
+*.pem
+*.log
+__pycache__/
+.venv/
