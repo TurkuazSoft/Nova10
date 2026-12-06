@@ -1,0 +1,21 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-runtime/Cargo.toml
+# Amac: Native runtime crate manifesti
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Worker gozlem yasam dongusu
+# Bagimli Oldugu Katman: Core | IPC
+
+[package]
+name = "nova10-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nova10-ipc = { path = "../nova10-ipc" }
+
+[dev-dependencies]
+nova10-core = { path = "../nova10-core" }
+
+[lints]
+workspace = true

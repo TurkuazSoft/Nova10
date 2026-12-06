@@ -6,7 +6,12 @@
 # Bagimli Oldugu Katman: Core
 
 [workspace]
-members = ["crates/nova10-core", "crates/nova10-cli", "crates/nova10-ipc"]
+members = [
+    "crates/nova10-core",
+    "crates/nova10-cli",
+    "crates/nova10-ipc",
+    "crates/nova10-runtime",
+]
 resolver = "2"
 
 [workspace.package]

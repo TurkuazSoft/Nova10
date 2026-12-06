@@ -24,3 +24,11 @@ version = "0.1.0"
 dependencies = [
  "nova10-core",
 ]
+
+[[package]]
+name = "nova10-runtime"
+version = "0.1.0"
+dependencies = [
+ "nova10-core",
+ "nova10-ipc",
+]

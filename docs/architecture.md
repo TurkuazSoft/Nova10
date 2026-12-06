@@ -14,7 +14,7 @@ Rust owns process identity, capability enforcement, IPC, sandbox, secret access 
 
 ## IPC v1 proposal (framing and envelope implemented; authentication pending)
 
-Length-prefixed bounded frames, maximum 65536 bytes, big-endian u32 length. Semantic envelope fields: protocol_version, request_id, message_kind, payload. Session identity must be bound to OS process identity and an authenticated handshake; a PID or payload field alone is not proof. Reject unsupported versions, duplicate request IDs within session, invalid UTF-8, invalid schema and oversized frames before dispatch. HELLO, heartbeat, request, result and error are proposed kinds. The in-memory codec validates nonempty UTF-8 bodies and exact frame length. Draft wire body: canonical decimal version, uppercase kind, request ID and opaque payload, separated by the first three LF bytes. HELLO and HEARTBEAT currently require empty payloads and confer no authority. Other payload schemas remain undefined. WorkerObservation accepts HELLO then heartbeats, rejects replay without eviction and caps accepted IDs at 1024 per observation instance. It cannot dispatch or establish identity. Transport, timeouts, OS identity, real authenticated HELLO and correlation of results remain unimplemented. Authentication may require a revised draft contract before lock. Never dispatch solely on successful frame decoding.
+Length-prefixed bounded frames, maximum 65536 bytes, big-endian u32 length. Semantic envelope fields: protocol_version, request_id, message_kind, payload. Session identity must be bound to OS process identity and an authenticated handshake; a PID or payload field alone is not proof. Reject unsupported versions, duplicate request IDs within session, invalid UTF-8, invalid schema and oversized frames before dispatch. HELLO, heartbeat, request, result and error are proposed kinds. The in-memory codec validates nonempty UTF-8 bodies and exact frame length. Draft wire body: canonical decimal version, uppercase kind, request ID and opaque payload, separated by the first three LF bytes. HELLO and HEARTBEAT currently require empty payloads and confer no authority. Other payload schemas remain undefined. WorkerObservation accepts HELLO then heartbeats, rejects replay without eviction and caps accepted IDs at 1024 per observation instance. It cannot dispatch or establish identity. Transport, OS identity, real authenticated HELLO and correlation of results remain unimplemented. The runtime observation policy supplies explicit host-driven deadline checks, not automatic timers. Authentication may require a revised draft contract before lock. Never dispatch solely on successful frame decoding.
 
 ## Threat boundaries
 
@@ -22,8 +22,14 @@ Untrusted model output and worker messages are data. No arbitrary shell, no inhe
 
 ## Ownership and sequencing
 
-Current crates: nova10-core (types/errors), nova10-cli (read-only entrypoint), nova10-ipc (bounded in-memory framing, envelope and non-authoritative observation). Future slices: process/IPC; sandbox/secrets; resource and package provenance; control plane; Python bridge; plugins; dual-run parity. UI and database choices remain provisional. Native plugin ABI must be versioned; out-of-process isolation preferred.
+Current crates: nova10-core (types/errors), nova10-cli (read-only entrypoint), nova10-ipc (bounded in-memory framing, envelope and non-authoritative observation). nova10-runtime owns observation lifecycle and deadline policy. Future slices: process/IPC; sandbox/secrets; resource and package provenance; control plane; Python bridge; plugins; dual-run parity. UI and database choices remain provisional. Native plugin ABI must be versioned; out-of-process isolation preferred.
 
 ## Alternatives
 
 Full rewrite rejected due to compatibility risk. All-Python runtime retained as behavioral reference, not default future enforcement architecture.
+
+## Supervisor observation policy (draft)
+
+The runtime owns a single observation instance. A trusted host supplies monotonic Instant values; workers cannot supply time. HELLO and heartbeat timeouts are positive durations provided by the host. At or after the deadline the observation closes permanently. Rejected frames never renew the deadline. Cancellation, clock regression and message budget exhaustion close the observation; no process termination is implied. There is no automatic scheduler, process handle, transport, authentication or execution capability in this slice.
+
+Future OS identity qualification: Windows process handles and creation identity, Linux pidfd where available or a separately qualified fail-closed adapter. A numeric PID or peer-claimed identity is insufficient. Bind authenticated local channel to a host-owned child identity; reject stale or mismatched sessions before any capability admission. Actual platform tests must cover exit/reap, PID reuse, forged peers, timeout and cleanup.
