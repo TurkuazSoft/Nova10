@@ -1,0 +1,18 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-ipc/Cargo.toml
+# Amac: IPC crate manifesti
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Bagimliliksiz frame codec
+# Bagimli Oldugu Katman: Core
+
+[package]
+name = "nova10-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+nova10-core = { path = "../nova10-core" }
+
+[lints]
+workspace = true

@@ -17,3 +17,10 @@ dependencies = [
 [[package]]
 name = "nova10-core"
 version = "0.1.0"
+
+[[package]]
+name = "nova10-ipc"
+version = "0.1.0"
+dependencies = [
+ "nova10-core",
+]

@@ -61,7 +61,10 @@ mod tests {
     #[test]
     fn rejects_invalid_ids() {
         for value in ["", "a b", "../a", "a\n", "é"] {
-            assert_eq!(RequestId::parse(value), Err(ContractError::InvalidRequestId));
+            assert_eq!(
+                RequestId::parse(value),
+                Err(ContractError::InvalidRequestId)
+            );
         }
     }
 
