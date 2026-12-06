@@ -22,7 +22,7 @@ def main():
     if mode not in ("valid", "wrong-role", "wrong-context", "bad-tag", "short"):
         return 2
     packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
-    if len(packet) != BOOTSTRAP_BYTES or sys.stdin.buffer.read(1):
+    if len(packet) != BOOTSTRAP_BYTES:
         return 3
     key = packet[:FIELD_BYTES]
     context = packet[FIELD_BYTES:]
@@ -38,7 +38,9 @@ def main():
     body = tag.hex().encode("ascii")
     sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
     sys.stdout.buffer.flush()
-    return 0
+    # Keep the direct child alive until the host finishes its checks.
+    # Only EOF is accepted after the fixed-size synthetic bootstrap.
+    return 3 if sys.stdin.buffer.read(1) else 0
 
 
 if __name__ == "__main__":

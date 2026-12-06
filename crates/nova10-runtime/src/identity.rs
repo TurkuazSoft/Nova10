@@ -27,6 +27,19 @@ pub struct ProcessSnapshot {
     start_ticks: u64,
 }
 
+impl ProcessSnapshot {
+    /// Canonical diagnostic context for the experimental proof fixture.
+    /// Public context only: not a secret, peer credential or unique OS handle.
+    #[cfg(feature = "experimental-auth")]
+    pub fn diagnostic_context(&self) -> [u8; 16] {
+        let mut bytes = [0; 16];
+        bytes[..4].copy_from_slice(&self.pid.to_be_bytes());
+        bytes[4..8].copy_from_slice(&self.parent.to_be_bytes());
+        bytes[8..].copy_from_slice(&self.start_ticks.to_be_bytes());
+        bytes
+    }
+}
+
 impl std::fmt::Debug for ProcessSnapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ProcessSnapshot").finish_non_exhaustive()
