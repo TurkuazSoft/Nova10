@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests and bounded host wait, OS process snapshot diagnostics, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline 05ebcb3 [CI run 47674650703](https://github.com/TurkuazSoft/Nova10/actions/runs/47674650703): Windows/Linux verification, license inventory and RustSec audit passed; key lifecycle test and expanded lockfile not yet verified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline 05ebcb3 [CI run 47674650703](https://github.com/TurkuazSoft/Nova10/actions/runs/47674650703): Windows/Linux verification, license inventory and RustSec audit passed; expanded dependency audit passed at f8dd107 (CI 47679550058); Windows/Linux rustfmt failed, corrected formatting; key tests pending; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 

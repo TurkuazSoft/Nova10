@@ -40,7 +40,9 @@ impl OneAttemptKey {
     // @purpose Entropy dogrudan zeroizing heap buffer'a yazilir.
     // @reason Stack key kopyalarini ve partial failure riskini azaltir.
     // @contract Test only; no production key distribution or memory-lock guarantee.
-    fn generate_with(fill: impl FnOnce(&mut [u8]) -> Result<(), KeyError>) -> Result<Self, KeyError> {
+    fn generate_with(
+        fill: impl FnOnce(&mut [u8]) -> Result<(), KeyError>,
+    ) -> Result<Self, KeyError> {
         let mut key = Zeroizing::new(vec![0; KEY_BYTES]);
         fill(&mut key)?;
         if key.iter().all(|&byte| byte == 0) {
