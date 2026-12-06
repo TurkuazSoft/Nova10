@@ -54,3 +54,5 @@ Windows original-handle creation-time candidate and expanded dependency audit pa
 Cross-platform experimental identity and Python proof jobs passed at af01ffa (CI 47690471593). The new ProcessProofAttempt library composes the already-tested snapshot and one-use registry with explicit revocation and direct-child cleanup. Native Python conformance covers success and rejection; new CI pending. No peer-attested transport or task authorization.
 
 Fresh OS entropy bootstrap and cross-launch replay tests added to the existing experimental Python conformance fixture; prior process-proof compile/test results pending. No production channel attestation or key distribution is qualified.
+
+Both platform verification jobs passed at dc75a35 (CI 47691058020). Experimental versioned proof frame and terminal wire rejection tests added; new CI pending. This does not qualify production transport.

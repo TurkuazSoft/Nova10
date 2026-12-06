@@ -15,6 +15,7 @@ use crate::{
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::{HelloTranscript, TranscriptError, AUTH_FIELD_BYTES},
+    auth_wire::{decode_worker_proof, ProofWireError},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,6 +32,8 @@ pub enum AttemptCause {
     Identity(IdentityError),
     Transcript(TranscriptError),
     Proof(ProofError),
+    Wire(ProofWireError),
+    SessionMismatch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +140,24 @@ impl<'a> ProcessProofAttempt<'a> {
         }
         identity::verify(self.child, &self.snapshot)
             .map_err(|error| stop_child(self.child, AttemptCause::Identity(error), None))
+    }
+
+    // @dev-id NOVA10-RUNTIME-015
+    // @purpose Proof frame hatalarini terminal session reddine donusturur.
+    // @reason Bozuk mesajlar anahtar tekrarina veya canli child birakmaya izin vermemeli.
+    // @contract Proof-only frame, not a peer-attested transport.
+    pub fn verify_frame(mut self, frame: &[u8]) -> Result<(), AttemptFailure> {
+        match decode_worker_proof(frame) {
+            Ok((session, tag)) if session == self.session => self.verify(&tag),
+            result => {
+                let cause = match result {
+                    Ok(_) => AttemptCause::SessionMismatch,
+                    Err(error) => AttemptCause::Wire(error),
+                };
+                let revocation = self.revoke().err();
+                Err(stop_child(self.child, cause, revocation))
+            }
+        }
     }
 
     fn revoke(&mut self) -> Result<(), ProofError> {

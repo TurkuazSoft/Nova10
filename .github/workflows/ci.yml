@@ -51,7 +51,7 @@ jobs:
       - name: Experimental proof registry lint
         run: cargo clippy --locked -p nova10-ipc --all-targets --features experimental-auth -- -D warnings
       - name: Experimental proof registry conformance
-        run: cargo test --locked -p nova10-ipc --features experimental-auth --lib auth_proof::tests
+        run: cargo test --locked -p nova10-ipc --features experimental-auth --lib
       - run: cargo run --locked -p nova10-cli -- --version
 
   dependency-review:

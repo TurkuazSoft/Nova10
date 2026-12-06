@@ -19,7 +19,7 @@ DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
 
 def main():
     mode = sys.argv[1]
-    if mode not in ("valid", "wrong-role", "wrong-context", "bad-tag", "short"):
+    if mode not in ("valid", "wrong-role", "wrong-context", "bad-tag", "short", "wire-valid", "wire-session", "wire-version", "wire-short", "wire-kind"):
         return 2
     packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
     if len(packet) != BOOTSTRAP_BYTES:
@@ -36,6 +36,15 @@ def main():
     if mode == "short":
         tag = tag[:-1]
     body = tag.hex().encode("ascii")
+    if mode.startswith("wire-"):
+        session = packet[FIELD_BYTES:2 * FIELD_BYTES]
+        if mode == "wire-session":
+            session = bytes([session[0] ^ 1]) + session[1:]
+        version = "2" if mode == "wire-version" else "1"
+        kind = "REQUEST" if mode == "wire-kind" else "WORKER_PROOF"
+        if mode == "wire-short":
+            tag = tag[:-1]
+        body = f"{version}\n{kind}\n{session.hex()}\n{tag.hex()}".encode("ascii")
     sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
     sys.stdout.buffer.flush()
     # Keep the direct child alive until the host finishes its checks.

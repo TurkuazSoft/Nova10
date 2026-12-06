@@ -110,6 +110,23 @@ fn exchange_parts(
     challenge: [u8; 32],
     binding: [u8; 32],
 ) -> Vec<u8> {
+    let frame = receive_proof_frame(input, receiver, key, session, challenge, binding);
+    let body = decode_frame(&frame).unwrap();
+    assert!(body.is_ascii() && body.len() <= 64 && body.len() % 2 == 0);
+    body.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+fn receive_proof_frame(
+    input: &mut ChildStdin,
+    receiver: &Receiver<ReadResult>,
+    key: &[u8],
+    session: [u8; 32],
+    challenge: [u8; 32],
+    binding: [u8; 32],
+) -> Vec<u8> {
     assert_eq!(key.len(), 32);
     let mut packet = Zeroizing::new(vec![0; 128]);
     packet[..32].copy_from_slice(key);
@@ -118,13 +135,7 @@ fn exchange_parts(
     packet[96..].copy_from_slice(&binding);
     input.write_all(&packet).unwrap();
     drop(packet);
-    let frame = receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
-    let body = decode_frame(&frame).unwrap();
-    assert!(body.is_ascii() && body.len() <= 64 && body.len() % 2 == 0);
-    body.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-        .collect()
+    receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap()
 }
 
 fn python_proof(mode: &str, session: [u8; 32], challenge: [u8; 32]) -> Vec<u8> {
@@ -389,6 +400,69 @@ fn fresh_os_entropy_bootstrap_cannot_replay_previous_proof() {
             assert_eq!(attempt.verify(&proof), Ok(()));
         }
         previous = Some(proof);
+        fixture.finish();
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn versioned_proof_frame_rejects_invalid_session_version_kind_and_length() {
+    use nova10_ipc::auth_wire::ProofWireError;
+
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, (mode, expected)) in [
+        ("wire-valid", None),
+        ("wire-session", Some(AttemptCause::SessionMismatch)),
+        (
+            "wire-version",
+            Some(AttemptCause::Wire(ProofWireError::Version)),
+        ),
+        ("wire-kind", Some(AttemptCause::Wire(ProofWireError::Kind))),
+        (
+            "wire-short",
+            Some(AttemptCause::Wire(ProofWireError::InvalidTag)),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = LiveFixture::spawn(mode);
+        let session = [50 + index as u8 * 2; 32];
+        let challenge = [51 + index as u8 * 2; 32];
+        let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut fixture.owned,
+            session,
+            challenge,
+            key,
+            WAIT,
+        )
+        .unwrap();
+        let binding = attempt.binding();
+        let frame = receive_proof_frame(
+            &mut fixture.input,
+            &fixture.receiver,
+            &KEY,
+            session,
+            challenge,
+            binding,
+        );
+        let result = attempt.verify_frame(&frame);
+        if let Some(cause) = expected {
+            let failure = result.unwrap_err();
+            assert_eq!(failure.cause, cause);
+            assert_eq!(failure.cleanup_error, None);
+            assert_eq!(failure.revocation_error, None);
+            assert!(fixture.owned.poll_exit().unwrap().is_some());
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &[0; 32]),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
         fixture.finish();
     }
 }

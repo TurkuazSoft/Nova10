@@ -11,6 +11,8 @@ use std::{error::Error, fmt, str};
 #[cfg(feature = "experimental-auth")]
 pub mod auth_proof;
 pub mod auth_transcript;
+#[cfg(feature = "experimental-auth")]
+pub mod auth_wire;
 pub mod challenge;
 pub mod envelope;
 pub mod session;
