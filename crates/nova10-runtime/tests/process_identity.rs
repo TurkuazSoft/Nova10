@@ -14,7 +14,7 @@ use nova10_runtime::{
 use std::{
     env,
     io::{self, Read},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
 };
 
 const FIXTURE: &str = "NOVA10_IDENTITY_FIXTURE";
@@ -27,8 +27,8 @@ fn identity_fixture() {
     }
 }
 
-fn spawn() -> OwnedChild {
-    let child = Command::new(env::current_exe().unwrap())
+fn spawn_child() -> Child {
+    Command::new(env::current_exe().unwrap())
         .args(["--exact", "identity_fixture", "--nocapture"])
         .env_clear()
         .env(FIXTURE, "1")
@@ -36,8 +36,11 @@ fn spawn() -> OwnedChild {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .unwrap();
-    OwnedChild::adopt(child)
+        .unwrap()
+}
+
+fn spawn() -> OwnedChild {
+    OwnedChild::adopt(spawn_child())
 }
 
 #[cfg(target_os = "linux")]
@@ -87,4 +90,58 @@ fn windows_owned_handle_can_be_duplicated_without_pid_lookup() {
     let duplicate = retained.as_handle().try_clone_to_owned().unwrap();
     drop(duplicate);
     drop(retained);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_candidate_queries_original_child_creation_time() {
+    use win_custody::Process;
+
+    let first = spawn_child();
+    let second = spawn_child();
+    let first_pid = first.id();
+    let second_pid = second.id();
+    let first = OwnedChildWithQuery::new(first);
+    let second = OwnedChildWithQuery::new(second);
+    let first_identity = first.identity();
+    let second_identity = second.identity();
+    assert_eq!(first_identity.0, first_pid);
+    assert_eq!(second_identity.0, second_pid);
+    assert_ne!(first_identity, second_identity);
+    assert_ne!(first_identity.1, 0);
+    assert_ne!(second_identity.1, 0);
+    assert_eq!(first.identity(), first_identity);
+
+    let OwnedChildWithQuery { mut owned, query } = first;
+    assert_eq!(owned.poll_exit().unwrap(), None);
+    owned.terminate_and_reap().unwrap();
+    drop(owned);
+    // The original OS object is still available through its retained duplicate.
+    assert_eq!(query.pid().unwrap(), first_identity.0);
+    assert_eq!(query.creation_time().unwrap(), first_identity.1);
+
+    let mut other = second.owned;
+    other.terminate_and_reap().unwrap();
+
+    struct OwnedChildWithQuery {
+        owned: OwnedChild,
+        query: Process,
+    }
+
+    impl OwnedChildWithQuery {
+        fn new(child: Child) -> Self {
+            let query = Process::from_child(&child).unwrap();
+            Self {
+                owned: OwnedChild::adopt(child),
+                query,
+            }
+        }
+
+        fn identity(&self) -> (u32, u64) {
+            (
+                self.query.pid().unwrap(),
+                self.query.creation_time().unwrap(),
+            )
+        }
+    }
 }
