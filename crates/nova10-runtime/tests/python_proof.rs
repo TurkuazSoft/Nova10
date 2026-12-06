@@ -618,17 +618,14 @@ fn owned_pipe_rejects_previously_detached_endpoint() {
     let mut registry = ProofRegistry::new(Instant::now());
     let session = [100; 32];
     let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
-    let attempt = ProcessProofAttempt::begin(
-        &mut registry,
-        &mut owned,
-        session,
-        [101; 32],
-        key,
-        WAIT,
-    )
-    .unwrap();
+    let attempt =
+        ProcessProofAttempt::begin(&mut registry, &mut owned, session, [101; 32], key, WAIT)
+            .unwrap();
     let outcome = attempt.exchange_owned(Zeroizing::new(KEY.to_vec()));
-    assert_eq!(outcome.verdict.unwrap_err().cause, AttemptCause::MissingPipe);
+    assert_eq!(
+        outcome.verdict.unwrap_err().cause,
+        AttemptCause::MissingPipe
+    );
     assert!(outcome.child.is_ok());
     assert_eq!(outcome.reader, None);
     assert!(owned.poll_exit().unwrap().is_some());

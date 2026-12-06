@@ -212,7 +212,10 @@ impl<'a> ProcessProofAttempt<'a> {
         self.wait_for_frame_inner(frames)
     }
 
-    fn wait_for_frame_inner(&mut self, frames: &Receiver<ReadResult>) -> Result<(), AttemptFailure> {
+    fn wait_for_frame_inner(
+        &mut self,
+        frames: &Receiver<ReadResult>,
+    ) -> Result<(), AttemptFailure> {
         loop {
             let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
             if remaining.is_zero() {
