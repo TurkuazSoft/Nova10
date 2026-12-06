@@ -40,3 +40,5 @@ Linux diagnostic identity and Windows unsupported rejection passed at 6d42e1a (C
 Windows handle ownership passed at 7cdf54e (CI 47664810948). Linux pipe instance continuity adds adoption-time and per-frame diagnostic checks, mismatched-instance cleanup and exited-child rejection. CI pending; Windows creation-time query and peer attestation remain unqualified.
 
 RustSec and license inventory passed at 05ebcb3 (CI 47674650703) for the prior locked graph. Key lifecycle candidate adds OS entropy, single-attempt key ownership and zeroizing heap storage tests with an expanded dev-only lockfile; new CI pending. No peer attestation or production key security qualification.
+
+Key lifecycle verification passed on Windows/Linux at 599df32 (CI 47681083543), with the identical dependency graph audited at f8dd107 (CI 47679550058). The new opt-in library proof registry requires separate feature CI. This does not establish authenticated peer or execution authority.

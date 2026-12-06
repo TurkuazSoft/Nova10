@@ -8,6 +8,8 @@
 use nova10_core::MAX_FRAME_BYTES;
 use std::{error::Error, fmt, str};
 
+#[cfg(feature = "experimental-auth")]
+pub mod auth_proof;
 pub mod auth_transcript;
 pub mod challenge;
 pub mod envelope;

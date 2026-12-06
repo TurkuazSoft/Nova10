@@ -126,6 +126,21 @@ impl ChallengeRegistry {
             .ok_or(ChallengeError::UnknownOrConsumed)
     }
 
+    #[cfg(feature = "experimental-auth")]
+    pub(crate) fn expire(&mut self, now: Instant) -> Result<Vec<Field>, ChallengeError> {
+        self.check_time(now)?;
+        let expired: Vec<Field> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| now.duration_since(pending.issued) >= pending.lifetime)
+            .map(|(session, _)| *session)
+            .collect();
+        for session in &expired {
+            self.pending.remove(session);
+        }
+        Ok(expired)
+    }
+
     pub fn close(&mut self) {
         self.closed = true;
         self.pending.clear();

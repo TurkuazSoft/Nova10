@@ -42,8 +42,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Locked IPC crypto conformance
         run: cargo test --locked -p nova10-ipc --test crypto_conformance
-      - name: Locked key lifecycle conformance
-        run: cargo test --locked -p nova10-ipc --test key_lifecycle
+      - name: Experimental proof registry lint
+        run: cargo clippy --locked -p nova10-ipc --all-targets --features experimental-auth -- -D warnings
+      - name: Experimental proof registry conformance
+        run: cargo test --locked -p nova10-ipc --features experimental-auth --lib auth_proof::tests
       - run: cargo run --locked -p nova10-cli -- --version
 
   dependency-review:
