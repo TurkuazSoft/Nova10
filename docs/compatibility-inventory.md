@@ -62,3 +62,5 @@ Versioned proof frame tests passed both platform jobs at f31cfab (CI 47691327624
 Bounded proof wait platform tests passed at 2618883 (CI 47691552722). New opt-in original-child pipe exchange and explicit cleanup outcomes are unverified; no production admission or OS peer attestation.
 
 Owned original child pipe tests and audit passed at f7a132b (CI 47692204623). Experimental follow-on heartbeat integrity derives a separate key after one-use proof and adds bounded sequence/MAC validation; new CI pending. This is not a qualified authenticated worker session or live post-proof channel.
+
+Message integrity vector was independently recomputed with Python and matches the Rust fixture. Cross-process Python follow-on integrity tests added for the existing verifier; CI pending. Production authenticated transport remains unqualified.

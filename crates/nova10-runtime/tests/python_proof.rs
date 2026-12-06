@@ -11,7 +11,8 @@ use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::HelloTranscript,
     challenge::ChallengeError,
-    decode_frame,
+    decode_frame, encode_frame,
+    message_integrity::IntegrityError,
     stream::{FrameReader, StreamError},
 };
 #[cfg(any(target_os = "linux", windows))]
@@ -71,6 +72,10 @@ fn spawn_child(mode: &str) -> Child {
 
 impl LiveFixture {
     fn spawn(mode: &str) -> Self {
+        Self::spawn_for_frames(mode, 1)
+    }
+
+    fn spawn_for_frames(mode: &str, frame_count: usize) -> Self {
         let mut child = spawn_child(mode);
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
@@ -78,7 +83,13 @@ impl LiveFixture {
         let (sender, receiver) = mpsc::sync_channel(1);
         let reader = thread::spawn(move || {
             let mut reader = FrameReader::new(output);
-            let _ = sender.send(reader.read_frame());
+            for _ in 0..frame_count {
+                let result = reader.read_frame();
+                let terminal = !matches!(&result, Ok(Some(_)));
+                if sender.send(result).is_err() || terminal {
+                    break;
+                }
+            }
         });
         Self {
             owned,
@@ -101,6 +112,7 @@ impl LiveFixture {
 
     fn finish(mut self) {
         drop(self.input);
+        drop(self.receiver);
         self.owned.terminate_and_reap().unwrap();
         self.reader.join().unwrap();
     }
@@ -634,4 +646,57 @@ fn owned_pipe_rejects_previously_detached_endpoint() {
         Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
     );
     drop(detached);
+}
+
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, (mode, expected)) in [
+        ("integrity-valid", Ok(())),
+        ("integrity-replay", Err(IntegrityError::SequenceMismatch)),
+        ("integrity-gap", Err(IntegrityError::SequenceMismatch)),
+        ("integrity-tamper", Err(IntegrityError::InvalidTag)),
+        ("integrity-request", Err(IntegrityError::ForbiddenKind)),
+        ("integrity-context", Err(IntegrityError::InvalidTag)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = LiveFixture::spawn_for_frames(mode, 3);
+        let session = [110 + index as u8 * 2; 32];
+        let challenge = [111 + index as u8 * 2; 32];
+        issue(&mut registry, Instant::now(), session, challenge);
+        let proof = fixture.exchange(session, challenge, BINDING);
+        let mut verifier = registry
+            .verify_once_for_observation(Instant::now(), session, &proof)
+            .unwrap();
+
+        // Test-only synchronization, not a production host-authentication message.
+        fixture.input.write_all(b"\x01").unwrap();
+        let mut receive = || {
+            let frame = fixture.receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
+            let body = decode_frame(&frame).unwrap();
+            let mut fields = body.splitn(3, '\n');
+            let sequence: u64 = fields.next().unwrap().parse().unwrap();
+            let hex = fields.next().unwrap();
+            assert_eq!(hex.len(), 64);
+            let mut tag = [0; 32];
+            for (out, pair) in tag.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+                *out = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+            }
+            let inner = encode_frame(fields.next().unwrap()).unwrap();
+            verifier.verify_heartbeat(sequence, &inner, &tag)
+        };
+        assert_eq!(receive(), Ok(()));
+        assert_eq!(receive(), expected);
+        if expected.is_err() {
+            assert_eq!(
+                verifier.verify_heartbeat(3, &[], &[0; 32]),
+                Err(IntegrityError::Closed)
+            );
+        }
+        verifier.close();
+        fixture.finish();
+    }
 }

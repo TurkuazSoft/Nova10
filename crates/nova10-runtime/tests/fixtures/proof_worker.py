@@ -18,12 +18,56 @@ BOOTSTRAP_BYTES = 4 * FIELD_BYTES
 DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
 
 
+def send_frame(body):
+    sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+    sys.stdout.buffer.flush()
+
+
+def send_integrity_fixture(mode, key, transcript, session):
+    # Test-only outer record: decimal sequence, hex tag, semantic body.
+    # The MAC covers the existing length-prefixed semantic frame, not this record.
+    derived = hmac.digest(key, b"NOVA10/WORKER-MESSAGE-KEY/1\x00" + transcript, "sha256")
+
+    def record(sequence, body, tamper=False, wrong_context=False):
+        inner = struct.pack(">I", len(body)) + body
+        context = bytes([session[0] ^ 1]) + session[1:] if wrong_context else session
+        mac_input = (
+            b"NOVA10/WORKER-MESSAGE/1\x00"
+            + struct.pack(">H", 1)
+            + context
+            + struct.pack(">Q", sequence)
+            + inner
+        )
+        tag = hmac.digest(derived, mac_input, "sha256")
+        if tamper:
+            body = b"1\nHEARTBEAT\nmodified\n"
+        return str(sequence).encode("ascii") + b"\n" + tag.hex().encode("ascii") + b"\n" + body
+
+    first = record(1, b"1\nHEARTBEAT\nhb-1\n")
+    send_frame(first)
+    if mode == "integrity-replay":
+        second = first
+    elif mode == "integrity-gap":
+        second = record(3, b"1\nHEARTBEAT\nhb-3\n")
+    elif mode == "integrity-tamper":
+        second = record(2, b"1\nHEARTBEAT\nhb-2\n", tamper=True)
+    elif mode == "integrity-request":
+        second = record(2, b"1\nREQUEST\nreq-2\n")
+    else:
+        second = record(
+            2, b"1\nHEARTBEAT\nhb-2\n", wrong_context=mode == "integrity-context"
+        )
+    send_frame(second)
+
+
 def main():
     mode = sys.argv[1]
     if mode not in (
         "valid", "wrong-role", "wrong-context", "bad-tag", "short",
         "wire-valid", "wire-session", "wire-version", "wire-short", "wire-kind",
         "wire-eof", "wire-truncated", "wire-silent",
+        "integrity-valid", "integrity-replay", "integrity-gap",
+        "integrity-tamper", "integrity-request", "integrity-context",
     ):
         return 2
     packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
@@ -59,8 +103,11 @@ def main():
         if mode == "wire-short":
             tag = tag[:-1]
         body = f"{version}\n{kind}\n{session.hex()}\n{tag.hex()}".encode("ascii")
-    sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
-    sys.stdout.buffer.flush()
+    send_frame(body)
+    if mode.startswith("integrity-"):
+        if sys.stdin.buffer.read(1) != b"\x01":
+            return 4
+        send_integrity_fixture(mode, key, transcript, context[:FIELD_BYTES])
     # Keep the direct child alive until the host finishes its checks.
     # Only EOF is accepted after the fixed-size synthetic bootstrap.
     return 3 if sys.stdin.buffer.read(1) else 0
