@@ -15,6 +15,8 @@ pub mod auth_transcript;
 pub mod auth_wire;
 pub mod challenge;
 pub mod envelope;
+#[cfg(feature = "experimental-auth")]
+pub mod message_integrity;
 pub mod session;
 pub mod stream;
 
