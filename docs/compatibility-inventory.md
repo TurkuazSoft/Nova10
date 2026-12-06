@@ -34,3 +34,5 @@ Windows/Linux Rust/Python wire conformance passed at [`1eaaf28`](https://github.
 Cleanup hardening passed on Windows/Linux at 7f57e53 (CI 47662497493). Owned output pipe adds real silent and partial-frame timeout tests and explicit reader cleanup reporting; new CI pending. This does not qualify process identity or containment.
 
 Owned pipe tests passed at e09ab23 (CI 47663097623). Linux process-instance diagnostics and non-Linux explicit rejection tests added; CI pending. Neither peer authentication nor cross-platform identity parity is established.
+
+Linux diagnostic identity and Windows unsupported rejection passed at 6d42e1a (CI 47664584402). Windows handle bridge adds a real handle duplication and ownership test; creation-time query and peer identity remain unqualified. New CI pending.

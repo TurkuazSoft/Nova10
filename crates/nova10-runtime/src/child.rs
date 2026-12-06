@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use std::os::windows::io::{AsHandle, BorrowedHandle};
+
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -33,6 +36,15 @@ impl OwnedChild {
     /// Diagnostic PID only; never use it as authentication evidence.
     pub fn diagnostic_pid(&self) -> u32 {
         self.child.id()
+    }
+
+    // @dev-id NOVA10-RUNTIME-012
+    // @purpose Windows child handle'i sahiplik transferi olmadan sunar.
+    // @reason PID ile yeni handle acmak yerine mevcut OS handle'i korunur.
+    // @contract Lifetime-bound borrow; no identity or authentication claim.
+    #[cfg(windows)]
+    pub fn borrow_process_handle(&self) -> BorrowedHandle<'_> {
+        self.child.as_handle()
     }
 
     pub fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {

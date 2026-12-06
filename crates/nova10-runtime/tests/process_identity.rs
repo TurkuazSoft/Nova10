@@ -66,3 +66,25 @@ fn unsupported_platform_cannot_capture_identity() {
     assert_eq!(capture(&mut child), Err(IdentityError::UnsupportedPlatform));
     child.terminate_and_reap().unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_owned_handle_can_be_duplicated_without_pid_lookup() {
+    use std::os::windows::io::AsHandle;
+
+    let mut child = spawn();
+    assert_eq!(child.poll_exit().unwrap(), None);
+    let first = child.borrow_process_handle().try_clone_to_owned().unwrap();
+    drop(first);
+    assert_eq!(child.poll_exit().unwrap(), None);
+
+    let retained = child.borrow_process_handle().try_clone_to_owned().unwrap();
+    let status = child.terminate_and_reap().unwrap();
+    assert_eq!(child.poll_exit().unwrap(), Some(status));
+    drop(child);
+
+    // A duplicate is independently owned even after the original is dropped.
+    let duplicate = retained.as_handle().try_clone_to_owned().unwrap();
+    drop(duplicate);
+    drop(retained);
+}
