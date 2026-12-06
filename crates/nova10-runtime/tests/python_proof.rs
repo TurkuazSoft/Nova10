@@ -675,7 +675,12 @@ fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
         // Test-only synchronization, not a production host-authentication message.
         fixture.input.write_all(b"\x01").unwrap();
         let mut receive = || {
-            let frame = fixture.receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
+            let frame = fixture
+                .receiver
+                .recv_timeout(WAIT)
+                .unwrap()
+                .unwrap()
+                .unwrap();
             let body = decode_frame(&frame).unwrap();
             let mut fields = body.splitn(3, '\n');
             let sequence: u64 = fields.next().unwrap().parse().unwrap();

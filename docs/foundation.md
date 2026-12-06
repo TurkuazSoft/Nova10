@@ -150,3 +150,5 @@ Follow-on integrity CI 47693326409 stopped on rustfmt vector wrapping before pla
 ## Cross-language follow-on integrity fixture
 
 The existing proof worker and Python conformance test now exercise the actual Rust observation integrity verifier with independent Python stdlib HMAC over the existing semantic frame. After a valid proof, a test-only acknowledgement starts two bounded records on the same fixture pipe. The first heartbeat must pass; the second is valid, replayed, out of order, tampered, forbidden REQUEST, or wrong session context. Rejecting a record must close the verifier. The fixture reader accepts only the known finite record count, with one queued frame, and drops the receiver before joining. The outer test record and acknowledgement are not production protocols. No live runtime admission, peer attestation, automatic idle expiry, mutual authentication or dispatch. No new dependencies. CI pending.
+
+Cross-language follow-on integrity CI 47693672912 stopped at rustfmt on both platforms; the reported receive expression wrapping is corrected. No native test verdict for this revision; corrected CI pending.
