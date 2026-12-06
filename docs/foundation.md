@@ -10,14 +10,14 @@ Bagimli Oldugu Katman: Documentation
 
 - GOAL: Native AI runtime foundation and architecture draft.
 - CANONICAL_ENTRYPOINT: nova10 CLI.
-- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, read-only CLI, tests and design contract.
+- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, read-only CLI, tests and design contract.
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
-- IN_SCOPE: core, CLI, bounded in-memory IPC framing, documentation, CI.
+- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, documentation, CI.
 - NON_GOALS: process launch, IPC transport, sandbox, model calls, migration, release.
-- BLOCKERS: initial CI failed formatting on both platforms; correction and subsequent CI unverified; architecture review pending; legacy compatibility fixtures not qualified.
+- BLOCKERS: baseline f9ae9d1 CI run 47650020604 PASS on Windows/Linux; new changes unverified; architecture review pending; legacy compatibility fixtures not qualified.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
-Next slice: authenticated process lifecycle and semantic IPC envelope; no execution until identity and capability enforcement exist.
+Next slice: OS process identity, authenticated handshake and process lifecycle; no execution until identity and capability enforcement exist.
 
 Benchmark plan: cold startup, idle RSS, worker spawn latency and IPC round-trip; report OS, hardware, commit, sample count and median/p95. Baseline NOT RUN.
 

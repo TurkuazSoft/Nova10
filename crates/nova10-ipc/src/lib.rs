@@ -8,6 +8,9 @@
 use nova10_core::MAX_FRAME_BYTES;
 use std::{error::Error, fmt, str};
 
+pub mod envelope;
+pub mod session;
+
 const HEADER_BYTES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
