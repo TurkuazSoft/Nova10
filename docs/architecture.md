@@ -45,3 +45,14 @@ FrameReader reads exactly one validated frame at a time, checking the announced 
 ## Composed observation lifecycle (draft)
 
 ObservedChild checks the owned direct child before each host-driven tick or frame observation. Any rejected frame or policy timeout closes observation and attempts explicit terminate/reap. A cleanup failure is reported, not converted to success. Direct child exit is terminal; an exit can race with observation, which never grants authority. A test-only private pipe exercises the actual transport with a fixed Rust test executable. The production adapter must separately bind peer identity and authenticated channel, supply bounded I/O and enforce descendant containment before dispatch. No worker commands are exposed.
+
+## Foundation architecture review
+
+Reviewed baseline [`9fc2e7373cfeac442497d52ebcae77f1ffb7e853`](https://github.com/TurkuazSoft/Nova10/commit/9fc2e7373cfeac442497d52ebcae77f1ffb7e853); [Windows and Ubuntu verification](https://github.com/TurkuazSoft/Nova10/actions/runs/47658517050) passed. The following findings apply to the prototype, not production acceptance.
+
+- [CLI](../crates/nova10-cli/src/main.rs) exposes help and version only; it does not start a worker or connect a transport. [Session observation](../crates/nova10-ipc/src/session.rs) accepts HELLO and heartbeat as observations, not authority. The tests distinguish protocol acceptance from permission.
+- [Supervisor](../crates/nova10-runtime/src/supervisor.rs) only advances on host calls and renews the deadline on accepted messages. [Composition](../crates/nova10-runtime/src/observed_child.rs) attempts cleanup on rejection, which is stricter than the standalone observer. A cleanup failure is surfaced, but replaces the triggering error in the returned value; the first failure and cleanup outcome should both survive in production diagnostics.
+- [Owned-child cleanup](../crates/nova10-runtime/src/child.rs) covers a direct child only; best-effort drop and blocking wait are not bounded cleanup guarantees. Before production use, validate terminal outcomes under stalled I/O, failed cleanup and descendant processes on each platform.
+- [Stream tests](../crates/nova10-ipc/tests/stream_transport.rs) cover interrupted reads and terminal flush errors. No-resend behavior avoids an automatic duplicate write, but a flush error cannot establish whether the other side received the bytes. Durable delivery and replay policy are separate gates.
+
+Decision: keep the draft observation-only. Do not treat these checks as authentication, isolation, execution admission, legacy equivalence or authorization to release.

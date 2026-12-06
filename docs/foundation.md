@@ -14,7 +14,8 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- BLOCKERS: baseline 314003e [CI run 47654729569](https://github.com/TurkuazSoft/Nova10/actions/runs/47654729569) PASS on Windows/Linux; architecture review and [legacy compatibility qualification](compatibility-inventory.md) pending.
+- EVIDENCE: baseline 9fc2e73 [CI run 47658517050](https://github.com/TurkuazSoft/Nova10/actions/runs/47658517050) passed on Windows/Linux; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
 Next slice: OS peer identity, authenticated handshake and production-grade bounded I/O; no execution until identity and capability enforcement exist.
