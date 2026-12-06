@@ -31,4 +31,13 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
+      - name: Rust/Python wire conformance (required)
+        shell: pwsh
+        run: |
+          python -c "import sys; assert sys.version_info >= (3, 10); print(sys.version)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:NOVA10_TEST_PYTHON = (python -c "import sys; print(sys.executable)").Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-runtime --test python_worker -- --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: cargo run --locked -p nova10-cli -- --version

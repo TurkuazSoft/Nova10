@@ -56,3 +56,7 @@ Reviewed baseline [`9fc2e7373cfeac442497d52ebcae77f1ffb7e853`](https://github.co
 - [Stream tests](../crates/nova10-ipc/tests/stream_transport.rs) cover interrupted reads and terminal flush errors. No-resend behavior avoids an automatic duplicate write, but a flush error cannot establish whether the other side received the bytes. Durable delivery and replay policy are separate gates.
 
 Decision: keep the draft observation-only. Do not treat these checks as authentication, isolation, execution admission, legacy equivalence or authorization to release.
+
+## Cross-language observation fixture (draft)
+
+The Python fixture independently encodes the documented v1 bytes using standard library struct and verifies the exact host probe. Rust remains the owner of observation, rejection and child cleanup. The fixture is test-only, accepts fixed modes, and cannot authorize or execute arbitrary requests. Inherited pipes are not cryptographic authentication or OS peer attestation. Production Python bridge requires authenticated identity, bounded host I/O, isolation and explicit capability admission; the current fixture grants none.

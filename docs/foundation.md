@@ -10,11 +10,11 @@ Bagimli Oldugu Katman: Documentation
 
 - GOAL: Native AI runtime foundation and architecture draft.
 - CANONICAL_ENTRYPOINT: nova10 CLI.
-- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, bounded stream framing adapter, composed observation-only child lifecycle, read-only CLI, tests and design contract.
-- ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
-- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests, documentation, CI.
+- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, bounded stream framing adapter, composed observation-only child lifecycle, synthetic Rust/Python wire conformance, read-only CLI, tests and design contract.
+- ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
+- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline 9fc2e73 [CI run 47658517050](https://github.com/TurkuazSoft/Nova10/actions/runs/47658517050) passed on Windows/Linux; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline 7664772 [CI run 47660981678](https://github.com/TurkuazSoft/Nova10/actions/runs/47660981678) passed on Windows/Linux; new Python tests not yet verified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -46,3 +46,7 @@ Nova9 fixture. Legacy qualification remains pending.
 ## Child / IPC observation integration
 
 `cargo test --locked -p nova10-runtime --test worker_pipe` uses a fixed libtest subprocess and a private stderr pipe with a bounded test receiver. It exercises real HELLO/heartbeat frames, rejects REQUEST, and checks timeout/cancel cleanup. ObservedChild composes OwnedChild and ObservationSupervisor; host must drive observation and ticks. It terminates and reaps on policy failures, with explicit cleanup errors. No authentication, OS peer attestation, production worker launch, sandbox or execution authority is added. Test-only pipe ownership is not a general identity proof. Windows/Linux CI passed for this slice at baseline 314003e (CI 47654729569).
+
+## Cross-language wire conformance
+
+A fixed test-only Python script uses isolated interpreter flags (`-I -S -u`), a cleared environment (Windows SystemRoot retained where available), and private stdin/stdout pipes. Rust receives HELLO, sends a fixed heartbeat probe, and validates the response. Negative fixtures cover forbidden requests, duplicate IDs and version mismatch, with direct-child cleanup. No dynamic code, model or production worker is exposed. The tests are explicitly ignored by the default Rust-only run and mandatory in a separate Windows/Linux CI step. A missing interpreter fails that step. For local testing, set NOVA10_TEST_PYTHON to a trusted absolute Python 3.10+ executable and run `cargo test --locked -p nova10-runtime --test python_worker -- --ignored`. Hosted interpreter version is logged; it is not yet pinned. No authentication or legacy parity is implied.
