@@ -9,6 +9,7 @@ use nova10_core::MAX_FRAME_BYTES;
 use std::{error::Error, fmt, str};
 
 pub mod auth_transcript;
+pub mod challenge;
 pub mod envelope;
 pub mod session;
 pub mod stream;

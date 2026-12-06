@@ -59,6 +59,10 @@ impl HelloTranscript {
         })
     }
 
+    pub(crate) fn identifiers(&self) -> ([u8; AUTH_FIELD_BYTES], [u8; AUTH_FIELD_BYTES]) {
+        (self.session, self.challenge)
+    }
+
     // @dev-id NOVA10-IPC-006
     // @purpose Proof girdisini surum ve yon bilgisi ile kanonik kodlar.
     // @reason Farkli oturum, challenge ve proof yonleri karismamali.

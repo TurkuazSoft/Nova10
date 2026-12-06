@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests and bounded host wait, OS process snapshot diagnostics, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline 7cdf54e [CI run 47664810948](https://github.com/TurkuazSoft/Nova10/actions/runs/47664810948) passed on Windows/Linux including native Windows handle ownership; Linux pipe instance binding CI 47666292590 failed rustfmt; corrected format, tests pending; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: baseline 530c04c [CI run 47667862836](https://github.com/TurkuazSoft/Nova10/actions/runs/47667862836) passed on Windows/Linux including transcript tests; challenge registry unverified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -73,4 +73,8 @@ The existing PipeObserver adoption path captures a Linux process snapshot before
 
 ## Authenticated HELLO transcript draft
 
-The IPC crate now encodes a canonical proof input with a versioned domain, protocol version, prover role and three fixed-width 32-byte public fields (session, challenge, channel-binding digest). The encoder checks zero and duplicated fields and does not print field contents in Debug. These are structural checks, not randomness or replay verification. The existing observation-only HELLO wire protocol is unchanged. Cryptographic proof generation, verification, CSPRNG, key lifecycle, OS peer binding and session admission are deliberately absent. New tests are pending CI; the previous Linux pipe recheck rustfmt correction is also pending verification.
+The IPC crate now encodes a canonical proof input with a versioned domain, protocol version, prover role and three fixed-width 32-byte public fields (session, challenge, channel-binding digest). The encoder checks zero and duplicated fields and does not print field contents in Debug. These are structural checks, not randomness or replay verification. The existing observation-only HELLO wire protocol is unchanged. Cryptographic proof generation, verification, CSPRNG, key lifecycle, OS peer binding and session admission are deliberately absent. Transcript tests passed at 530c04c (CI 47667862836); Linux pipe recheck passed at 8157c7a (CI 47667761482).
+
+## Single-use challenge policy
+
+The in-memory host-owned ChallengeRegistry reserves both session and challenge identifiers across issued attempts in one registry, consumes a challenge before any proof verdict, rejects expired, cancelled and consumed entries, and permanently closes on clock regression. Positive lifetime is capped at 60 seconds; history is capped at 1024 issued pairs without eviction. Exhaustion rejects new issuance, not existing attempts. These are draft policy bounds, not production tuning. Tests use synthetic bytes and injected monotonic times; no authentication, CSPRNG, actual MAC verification, persistent replay protection or admission is enabled. CI pending.
