@@ -40,28 +40,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p nova10-runtime --test python_worker -- --ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Crypto candidate qualification (isolated)
-        shell: pwsh
-        run: |
-          $probe = Join-Path $env:RUNNER_TEMP "nova10-crypto-probe"
-          Copy-Item -Recurse "crates/nova10-ipc/tests/fixtures/crypto_probe" $probe
-          Push-Location $probe
-          try {
-            $env:CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS = "fallback"
-            cargo +1.85.1 generate-lockfile
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            Write-Output "NOVA10_CANDIDATE_LOCK_BEGIN"
-            Get-Content Cargo.lock
-            Write-Output "NOVA10_CANDIDATE_LOCK_END"
-            cargo +1.85.1 tree --locked
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo +1.85.1 fmt --all -- --check
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo +1.85.1 clippy --all-targets --locked -- -D warnings
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo +1.85.1 test --locked
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
-          }
+      - name: Locked IPC crypto conformance
+        run: cargo test --locked -p nova10-ipc --test crypto_conformance
       - run: cargo run --locked -p nova10-cli -- --version
