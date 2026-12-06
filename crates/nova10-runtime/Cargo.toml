@@ -13,10 +13,11 @@ rust-version.workspace = true
 
 [features]
 default = []
-experimental-auth = ["nova10-ipc/experimental-auth", "dep:win-custody"]
+experimental-auth = ["nova10-ipc/experimental-auth", "dep:win-custody", "dep:sha2"]
 
 [dependencies]
 nova10-ipc = { path = "../nova10-ipc" }
+sha2 = { version = "=0.10.9", optional = true }
 
 [dev-dependencies]
 nova10-core = { path = "../nova10-core" }

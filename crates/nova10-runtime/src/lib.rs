@@ -11,4 +11,6 @@ pub mod child;
 pub mod identity;
 pub mod observed_child;
 pub mod pipe_observer;
+#[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+pub mod process_proof;
 pub mod supervisor;

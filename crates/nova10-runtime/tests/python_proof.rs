@@ -18,6 +18,8 @@ use nova10_runtime::{
     child::OwnedChild,
     identity::{self, IdentityError},
 };
+#[cfg(any(target_os = "linux", windows))]
+use nova10_runtime::process_proof::{AttemptCause, ProcessProofAttempt};
 use std::{
     env,
     io::Write,
@@ -83,16 +85,7 @@ impl LiveFixture {
     }
 
     fn exchange(&mut self, session: [u8; 32], challenge: [u8; 32], binding: [u8; 32]) -> Vec<u8> {
-        let packet = Zeroizing::new([KEY, session, challenge, binding].concat());
-        self.input.write_all(&packet).unwrap();
-        drop(packet);
-        let frame = self.receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
-        let body = decode_frame(&frame).unwrap();
-        assert!(body.is_ascii() && body.len() <= 64 && body.len() % 2 == 0);
-        body.as_bytes()
-            .chunks_exact(2)
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect()
+        exchange_parts(&mut self.input, &self.receiver, session, challenge, binding)
     }
 
     fn finish(mut self) {
@@ -100,6 +93,25 @@ impl LiveFixture {
         self.owned.terminate_and_reap().unwrap();
         self.reader.join().unwrap();
     }
+}
+
+fn exchange_parts(
+    input: &mut ChildStdin,
+    receiver: &Receiver<ReadResult>,
+    session: [u8; 32],
+    challenge: [u8; 32],
+    binding: [u8; 32],
+) -> Vec<u8> {
+    let packet = Zeroizing::new([KEY, session, challenge, binding].concat());
+    input.write_all(&packet).unwrap();
+    drop(packet);
+    let frame = receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
+    let body = decode_frame(&frame).unwrap();
+    assert!(body.is_ascii() && body.len() <= 64 && body.len() % 2 == 0);
+    body.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
 }
 
 fn python_proof(mode: &str, session: [u8; 32], challenge: [u8; 32]) -> Vec<u8> {
@@ -189,21 +201,32 @@ fn live_snapshot_is_bound_to_proof_context() {
     let now = Instant::now();
     let mut registry = ProofRegistry::new(now);
     let mut mismatched = ProofRegistry::new(now);
-    for (registry, context) in [(&mut registry, binding), (&mut mismatched, other_binding)] {
-        let transcript = HelloTranscript::new(session, challenge, context).unwrap();
-        let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
-        registry.issue(now, transcript, key, WAIT).unwrap();
-    }
-    let proof = fixture.exchange(session, challenge, binding);
-    identity::verify(&mut fixture.owned, &snapshot).unwrap();
+    let transcript = HelloTranscript::new(session, challenge, other_binding).unwrap();
+    let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+    mismatched.issue(now, transcript, key, WAIT).unwrap();
+    let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+    let attempt = ProcessProofAttempt::begin(
+        &mut registry,
+        &mut fixture.owned,
+        session,
+        challenge,
+        key,
+        WAIT,
+    )
+    .unwrap();
+    assert_eq!(attempt.binding(), binding);
+    let proof = exchange_parts(
+        &mut fixture.input,
+        &fixture.receiver,
+        session,
+        challenge,
+        binding,
+    );
     assert_eq!(
         mismatched.verify_once(Instant::now(), session, &proof),
         Err(ProofError::InvalidProof)
     );
-    assert_eq!(
-        registry.verify_once(Instant::now(), session, &proof),
-        Ok(())
-    );
+    assert_eq!(attempt.verify(&proof), Ok(()));
     identity::verify(&mut fixture.owned, &snapshot).unwrap();
 
     fixture.owned.terminate_and_reap().unwrap();
@@ -225,4 +248,77 @@ fn unqualified_platform_rejects_process_snapshot() {
         Err(IdentityError::UnsupportedPlatform)
     );
     fixture.finish();
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn process_proof_failure_revokes_and_reaps_child() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    let mut fixture = LiveFixture::spawn("bad-tag");
+    let session = [30; 32];
+    let challenge = [31; 32];
+    let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+    let attempt = ProcessProofAttempt::begin(
+        &mut registry,
+        &mut fixture.owned,
+        session,
+        challenge,
+        key,
+        WAIT,
+    )
+    .unwrap();
+    let binding = attempt.binding();
+    let proof = exchange_parts(
+        &mut fixture.input,
+        &fixture.receiver,
+        session,
+        challenge,
+        binding,
+    );
+    let failure = attempt.verify(&proof).unwrap_err();
+    assert_eq!(failure.cause, AttemptCause::Proof(ProofError::InvalidProof));
+    assert_eq!(failure.cleanup_error, None);
+    assert_eq!(failure.revocation_error, None);
+    assert!(fixture.owned.poll_exit().unwrap().is_some());
+    assert_eq!(
+        registry.verify_once(Instant::now(), session, &proof),
+        Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+    );
+    fixture.finish();
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn abandoned_or_cancelled_process_proof_cannot_be_reused() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, explicit) in [true, false].into_iter().enumerate() {
+        let mut fixture = LiveFixture::spawn("valid");
+        let session = [40 + index as u8 * 2; 32];
+        let challenge = [41 + index as u8 * 2; 32];
+        let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut fixture.owned,
+            session,
+            challenge,
+            key,
+            WAIT,
+        )
+        .unwrap();
+        if explicit {
+            let outcome = attempt.cancel();
+            assert_eq!(outcome.revocation, Ok(()));
+            assert!(outcome.child.is_ok());
+        } else {
+            drop(attempt);
+        }
+        assert!(fixture.owned.poll_exit().unwrap().is_some());
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &[0; 32]),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
+        fixture.finish();
+    }
 }
