@@ -10,6 +10,7 @@ use std::{error::Error, fmt, str};
 
 pub mod envelope;
 pub mod session;
+pub mod stream;
 
 const HEADER_BYTES: usize = 4;
 

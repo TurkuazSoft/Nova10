@@ -10,14 +10,14 @@ Bagimli Oldugu Katman: Documentation
 
 - GOAL: Native AI runtime foundation and architecture draft.
 - CANONICAL_ENTRYPOINT: nova10 CLI.
-- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, read-only CLI, tests and design contract.
+- DELIVERABLE: dependency-free workspace, typed identifiers/errors, bounded frame codec, versioned envelope and non-authoritative worker observation, monotonic supervisor lifecycle policy, host-owned child cleanup adapter, bounded stream framing adapter, read-only CLI, tests and design contract.
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit and CLI smoke pass; architecture review and compatibility inventory complete.
-- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, documentation, CI.
-- NON_GOALS: production worker launch, IPC transport, sandbox, model calls, migration, release.
-- BLOCKERS: baseline 2f6998b CI run 47653601307 PASS on Windows/Linux; owned child adapter not yet verified; architecture review pending; legacy compatibility fixtures not qualified.
+- IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, documentation, CI.
+- NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
+- BLOCKERS: baseline 218caea CI run 47654125349 PASS on Windows/Linux; stream adapter not yet verified; architecture review pending; legacy compatibility fixtures not qualified.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
-Next slice: OS peer identity, authenticated handshake and bounded transport; no execution until identity and capability enforcement exist.
+Next slice: OS peer identity, authenticated handshake and integration of child/stream/supervisor; no execution until identity and capability enforcement exist.
 
 Benchmark plan: cold startup, idle RSS, worker spawn latency and IPC round-trip; report OS, hardware, commit, sample count and median/p95. Baseline NOT RUN.
 
@@ -36,4 +36,8 @@ Nova9 fixture. Legacy qualification remains pending.
 
 ## Direct child lifecycle
 
-`cargo test --locked -p nova10-runtime --test owned_child` starts only the test executable itself with a fixed test selector, cleared environment and private stdin. It checks natural exit, repeated reap, and termination of an owned direct child. No production launch API, peer authentication, descendant containment, or process sandbox is supplied. Explicit cleanup errors must be checked; drop is best effort and may block during OS wait. Actual platform result is pending for this commit.
+`cargo test --locked -p nova10-runtime --test owned_child` starts only the test executable itself with a fixed test selector, cleared environment and private stdin. It checks natural exit, repeated reap, and termination of an owned direct child. No production launch API, peer authentication, descendant containment, or process sandbox is supplied. Explicit cleanup errors must be checked; drop is best effort and may block during OS wait. Platform tests passed at baseline 218caea (CI 47654125349).
+
+## Stream framing
+
+`cargo test --locked -p nova10-ipc --test stream_transport` checks fragmented reads, consecutive frames, truncation, invalid length/encoding, pre-write validation, partial write failure and synthetic loopback socket round-trip. The library accepts host-supplied Read/Write implementations; no production listener is exposed. Blocking I/O must be bounded by the host; no authentication, dispatch, automatic timeout or cancellation is provided here. CI for this slice is not yet verified.
