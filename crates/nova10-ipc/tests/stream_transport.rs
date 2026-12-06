@@ -118,3 +118,59 @@ fn loopback_round_trip_over_real_socket() {
     FrameWriter::new(&server).write_frame(&response).unwrap();
     assert_eq!(FrameReader::new(&client).read_frame(), Ok(Some(response)));
 }
+
+struct InterruptEachByte<R> {
+    inner: R,
+    interrupt_next: bool,
+}
+
+impl<R: Read> Read for InterruptEachByte<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.interrupt_next {
+            self.interrupt_next = false;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.interrupt_next = true;
+        let length = buf.len().min(1);
+        self.inner.read(&mut buf[..length])
+    }
+}
+
+#[test]
+fn interrupted_reads_retry_without_losing_frame_position() {
+    let frame = encode_frame("interrupted reads").unwrap();
+    let mut reader = FrameReader::new(InterruptEachByte {
+        inner: Cursor::new(&frame),
+        interrupt_next: true,
+    });
+    assert_eq!(reader.read_frame(), Ok(Some(frame.clone())));
+    assert_eq!(reader.read_frame(), Ok(None));
+    assert_eq!(reader.read_frame(), Err(StreamError::Closed));
+}
+
+struct FlushFailure<'a>(&'a mut Vec<u8>);
+
+impl Write for FlushFailure<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn flush_failure_closes_without_resending_already_written_bytes() {
+    let frame = encode_frame("written before flush").unwrap();
+    let mut output = Vec::new();
+    {
+        let mut writer = FrameWriter::new(FlushFailure(&mut output));
+        assert_eq!(
+            writer.write_frame(&frame),
+            Err(StreamError::Io(io::ErrorKind::BrokenPipe))
+        );
+        assert_eq!(writer.write_frame(&frame), Err(StreamError::Closed));
+    }
+    assert_eq!(output, frame);
+}
