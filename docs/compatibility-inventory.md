@@ -48,3 +48,5 @@ Feature-gated cross-language proof fixture added for actual Python HMAC and Rust
 Rust/Python proof conformance and dependency audit passed at 541f7dc (CI 47681810167). Linux live snapshot/MAC composition and non-Linux unsupported-platform check added; new CI pending. The diagnostic context does not establish OS peer attestation or safe secret delivery.
 
 Windows candidate creation-time query added to process_identity test via safe public win-custody API and original Child handle. Linux live proof and Windows unsupported capture checks passed at 3437d96 (platform jobs CI 47689028863). Candidate dependency graph and native query test remain unverified; no production peer attestation.
+
+Windows original-handle creation-time candidate and expanded dependency audit passed at df5d5e1 (CI 47689223132). The existing experimental-auth feature now includes Windows capture/verify and cross-platform diagnostic proof tests; new CI pending. Default observation and production authorization remain unchanged.

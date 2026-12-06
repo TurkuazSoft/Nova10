@@ -13,7 +13,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-experimental-auth = ["nova10-ipc/experimental-auth"]
+experimental-auth = ["nova10-ipc/experimental-auth", "dep:win-custody"]
 
 [dependencies]
 nova10-ipc = { path = "../nova10-ipc" }
@@ -22,6 +22,9 @@ nova10-ipc = { path = "../nova10-ipc" }
 nova10-core = { path = "../nova10-core" }
 sha2 = "=0.10.9"
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
+
+[target.'cfg(windows)'.dependencies]
+win-custody = { version = "=0.1.6", optional = true }
 
 [target.'cfg(windows)'.dev-dependencies]
 win-custody = "=0.1.6"

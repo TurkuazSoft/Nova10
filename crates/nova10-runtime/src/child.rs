@@ -47,6 +47,13 @@ impl OwnedChild {
         self.child.as_handle()
     }
 
+    /// Internal original Child reference; only the opt-in identity adapter
+    /// uses it to duplicate the existing process handle.
+    #[cfg(all(windows, feature = "experimental-auth"))]
+    pub(crate) fn original_child(&self) -> &Child {
+        &self.child
+    }
+
     pub fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
         if self.exit.is_none() {
             self.exit = self.child.try_wait()?;

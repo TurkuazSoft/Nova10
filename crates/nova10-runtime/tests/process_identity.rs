@@ -2,10 +2,10 @@
 // Amac: Gercek child process snapshot testleri
 // Modul - Rust
 // Version: 0.1.0
-// Aciklama: Linux instance kontrolu ve unsupported platform reddi
+// Aciklama: Linux ve opt-in Windows instance kontrolu
 // Bagimli Oldugu Katman: Runtime | OS | Test
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 use nova10_runtime::identity::verify;
 use nova10_runtime::{
     child::OwnedChild,
@@ -43,7 +43,7 @@ fn spawn() -> OwnedChild {
     OwnedChild::adopt(spawn_child())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 #[test]
 fn live_instance_matches_only_its_own_snapshot() {
     let mut first = spawn();
@@ -62,7 +62,7 @@ fn live_instance_matches_only_its_own_snapshot() {
     second.terminate_and_reap().unwrap();
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", all(windows, feature = "experimental-auth"))))]
 #[test]
 fn unsupported_platform_cannot_capture_identity() {
     let mut child = spawn();
@@ -144,4 +144,23 @@ fn windows_candidate_queries_original_child_creation_time() {
             )
         }
     }
+}
+
+#[cfg(all(windows, feature = "experimental-auth"))]
+#[test]
+fn windows_snapshot_context_matches_native_creation_time() {
+    let child = spawn_child();
+    let pid = child.id();
+    let query = win_custody::Process::from_child(&child).unwrap();
+    let creation_time = query.creation_time().unwrap();
+    let mut owned = OwnedChild::adopt(child);
+    let snapshot = capture(&mut owned).unwrap();
+    let mut expected = [0; 17];
+    expected[0] = 2;
+    expected[1..5].copy_from_slice(&pid.to_be_bytes());
+    expected[9..].copy_from_slice(&creation_time.to_be_bytes());
+    assert_eq!(snapshot.diagnostic_context(), expected);
+    assert_eq!(verify(&mut owned, &snapshot), Ok(()));
+    owned.terminate_and_reap().unwrap();
+    assert_eq!(capture(&mut owned), Err(IdentityError::ChildExited));
 }

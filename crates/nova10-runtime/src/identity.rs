@@ -2,7 +2,7 @@
 // Amac: Host-owned child process identity snapshot
 // Modul - Rust
 // Version: 0.1.0
-// Aciklama: Linux proc starttime ve parent kontrolu; diger OS fail-closed
+// Aciklama: Linux procfs ve deneysel Windows original handle sorgusu
 // Bagimli Oldugu Katman: Runtime | OS
 
 use crate::child::OwnedChild;
@@ -16,6 +16,7 @@ pub enum IdentityError {
     InvalidOsRecord,
     ParentMismatch,
     IdentityMismatch,
+    NativeQueryFailed,
 }
 
 /// Diagnostic process-instance snapshot. Not a peer credential, capability,
@@ -23,19 +24,33 @@ pub enum IdentityError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ProcessSnapshot {
     pid: u32,
+    #[cfg(target_os = "linux")]
     parent: u32,
+    #[cfg(target_os = "linux")]
     start_ticks: u64,
+    #[cfg(all(windows, feature = "experimental-auth"))]
+    creation_time: u64,
 }
 
 impl ProcessSnapshot {
     /// Canonical diagnostic context for the experimental proof fixture.
     /// Public context only: not a secret, peer credential or unique OS handle.
-    #[cfg(feature = "experimental-auth")]
-    pub fn diagnostic_context(&self) -> [u8; 16] {
-        let mut bytes = [0; 16];
-        bytes[..4].copy_from_slice(&self.pid.to_be_bytes());
-        bytes[4..8].copy_from_slice(&self.parent.to_be_bytes());
-        bytes[8..].copy_from_slice(&self.start_ticks.to_be_bytes());
+    #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+    pub fn diagnostic_context(&self) -> [u8; 17] {
+        let mut bytes = [0; 17];
+        bytes[1..5].copy_from_slice(&self.pid.to_be_bytes());
+        #[cfg(target_os = "linux")]
+        {
+            bytes[0] = 1;
+            bytes[5..9].copy_from_slice(&self.parent.to_be_bytes());
+            bytes[9..].copy_from_slice(&self.start_ticks.to_be_bytes());
+        }
+        #[cfg(windows)]
+        {
+            bytes[0] = 2;
+            // Parent is not queried on Windows; the reserved field stays zero.
+            bytes[9..].copy_from_slice(&self.creation_time.to_be_bytes());
+        }
         bytes
     }
 }
@@ -158,7 +173,7 @@ mod linux {
 // @dev-id NOVA10-RUNTIME-011
 // @purpose Sahip olunan child icin OS snapshot alir.
 // @reason PID tek basina instance veya identity kaniti degildir.
-// @contract Linux diagnostic only; unsupported platforms return an error.
+// @contract Diagnostic only; Windows requires opt-in; unsupported platforms reject.
 pub fn capture(child: &mut OwnedChild) -> Result<ProcessSnapshot, IdentityError> {
     #[cfg(target_os = "linux")]
     {
@@ -170,14 +185,32 @@ pub fn capture(child: &mut OwnedChild) -> Result<ProcessSnapshot, IdentityError>
         }
         Ok(snapshot)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(windows, feature = "experimental-auth"))]
+    {
+        require_live(child)?;
+        let query = win_custody::Process::from_child(child.original_child())
+            .map_err(|_| IdentityError::NativeQueryFailed)?;
+        let pid = query.pid().map_err(|_| IdentityError::NativeQueryFailed)?;
+        let creation_time = query
+            .creation_time()
+            .map_err(|_| IdentityError::NativeQueryFailed)?;
+        require_live(child)?;
+        if pid == 0 || creation_time == 0 {
+            return Err(IdentityError::InvalidOsRecord);
+        }
+        if pid != child.diagnostic_pid() {
+            return Err(IdentityError::IdentityMismatch);
+        }
+        Ok(ProcessSnapshot { pid, creation_time })
+    }
+    #[cfg(not(any(target_os = "linux", all(windows, feature = "experimental-auth"))))]
     {
         let _ = child;
         Err(IdentityError::UnsupportedPlatform)
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 fn require_live(child: &mut OwnedChild) -> Result<(), IdentityError> {
     match child.poll_exit() {
         Ok(None) => Ok(()),

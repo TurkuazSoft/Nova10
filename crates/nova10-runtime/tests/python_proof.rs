@@ -159,10 +159,10 @@ fn python_wrong_role_context_tag_and_length_are_rejected() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 #[ignore = "requires trusted Python; mandatory feature CI"]
-fn linux_live_snapshot_is_bound_to_proof_context() {
+fn live_snapshot_is_bound_to_proof_context() {
     use sha2::{Digest, Sha256};
 
     let mut fixture = LiveFixture::spawn("valid");
@@ -171,9 +171,9 @@ fn linux_live_snapshot_is_bound_to_proof_context() {
     let other_snapshot = identity::capture(&mut other.owned).unwrap();
     let session = [20; 32];
     let challenge = [21; 32];
-    let digest = |context: [u8; 16]| -> [u8; 32] {
+    let digest = |context: [u8; 17]| -> [u8; 32] {
         let mut hasher = Sha256::new();
-        hasher.update(b"NOVA10/DIAGNOSTIC-PROCESS/1\0");
+        hasher.update(b"NOVA10/DIAGNOSTIC-PROCESS/2\0");
         hasher.update(context);
         hasher.update(session);
         hasher.finalize().into()
@@ -215,7 +215,7 @@ fn linux_live_snapshot_is_bound_to_proof_context() {
     other.finish();
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 #[test]
 #[ignore = "requires trusted Python; mandatory feature CI"]
 fn unqualified_platform_rejects_process_snapshot() {
