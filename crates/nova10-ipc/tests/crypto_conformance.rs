@@ -64,6 +64,7 @@ mod tests {
         assert_ne!(first, [0; 32]);
         assert_ne!(first, second);
     }
+
     fn transcript(session: u8, challenge: u8) -> HelloTranscript {
         HelloTranscript::new([session; 32], [challenge; 32], [3; 32]).unwrap()
     }
@@ -109,5 +110,36 @@ mod tests {
         let fresh = registry.take_worker_input(now, [4; 32]).unwrap();
         assert!(!verify(&key, &fresh, &valid));
         assert!(verify(&key, &fresh, &tag(&key, &fresh)));
+    }
+    #[test]
+    fn os_generated_session_context_rejects_previous_proof() {
+        // Session/challenge identifiers are public context. The key and binding
+        // below are synthetic fixtures; this is not a real peer handshake.
+        let key = [7; 32];
+        let binding = [3; 32];
+        let mut first_session = [0; 32];
+        let mut first_challenge = [0; 32];
+        let mut second_session = [0; 32];
+        let mut second_challenge = [0; 32];
+        for field in [
+            &mut first_session,
+            &mut first_challenge,
+            &mut second_session,
+            &mut second_challenge,
+        ] {
+            getrandom::fill(field).expect("OS entropy failure");
+        }
+        let now = Instant::now();
+        let mut registry = ChallengeRegistry::new(now);
+        let first = HelloTranscript::new(first_session, first_challenge, binding).unwrap();
+        let second = HelloTranscript::new(second_session, second_challenge, binding).unwrap();
+        registry.issue(now, first, Duration::from_secs(5)).unwrap();
+        registry.issue(now, second, Duration::from_secs(5)).unwrap();
+        let input = registry.take_worker_input(now, first_session).unwrap();
+        let proof = tag(&key, &input);
+        assert!(verify(&key, &input, &proof));
+        let next = registry.take_worker_input(now, second_session).unwrap();
+        assert!(!verify(&key, &next, &proof));
+        assert!(verify(&key, &next, &tag(&key, &next)));
     }
 }

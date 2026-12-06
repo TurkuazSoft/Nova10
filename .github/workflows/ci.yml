@@ -43,3 +43,29 @@ jobs:
       - name: Locked IPC crypto conformance
         run: cargo test --locked -p nova10-ipc --test crypto_conformance
       - run: cargo run --locked -p nova10-cli -- --version
+
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Locked dependency license inventory
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = ($metadata | Out-String | ConvertFrom-Json).packages
+          $external = @($packages | Where-Object { $_.source })
+          if ($external.Count -eq 0) { throw "Expected crypto dependency graph" }
+          foreach ($package in ($external | Sort-Object name, version)) {
+            if (-not $package.license -and -not $package.license_file) {
+              throw "Missing license metadata: $($package.name)"
+            }
+            Write-Output "$($package.name) $($package.version) | $($package.license) | $($package.license_file)"
+          }
+      - name: Install pinned RustSec audit tool
+        run: cargo +1.85.1 install cargo-audit --version 0.21.2 --locked --no-default-features
+      - name: Audit locked dependency graph
+        run: cargo audit --deny warnings
