@@ -111,9 +111,7 @@ mod linux {
 
         fn record(state: &str) -> Vec<u8> {
             let mut bytes = b"123 (a ) \xff b) ".to_vec();
-            bytes.extend_from_slice(
-                format!("{state} 42 {} 987 0", ["0"; 17].join(" ")).as_bytes(),
-            );
+            bytes.extend_from_slice(format!("{state} 42 {} 987 0", ["0"; 17].join(" ")).as_bytes());
             bytes
         }
 

@@ -63,9 +63,6 @@ fn live_instance_matches_only_its_own_snapshot() {
 #[test]
 fn unsupported_platform_cannot_capture_identity() {
     let mut child = spawn();
-    assert_eq!(
-        capture(&mut child),
-        Err(IdentityError::UnsupportedPlatform)
-    );
+    assert_eq!(capture(&mut child), Err(IdentityError::UnsupportedPlatform));
     child.terminate_and_reap().unwrap();
 }
