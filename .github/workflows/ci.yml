@@ -65,7 +65,11 @@ jobs:
             }
             Write-Output "$($package.name) $($package.version) | $($package.license) | $($package.license_file)"
           }
+      - name: Install isolated audit toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal
       - name: Install pinned RustSec audit tool
-        run: cargo +1.85.1 install cargo-audit --version 0.21.2 --locked --no-default-features
+        run: cargo +1.100.0 install cargo-audit --version 0.23.0 --locked --no-default-features
       - name: Audit locked dependency graph
-        run: cargo audit --deny warnings
+        run: |
+          cargo +1.100.0 audit --version
+          cargo +1.100.0 audit --deny warnings --file Cargo.lock

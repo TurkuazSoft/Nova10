@@ -14,7 +14,7 @@ Bagimli Oldugu Katman: Documentation
 - ACCEPTANCE: Windows/Linux fmt, clippy, build, unit, Rust/Python conformance and CLI smoke pass; architecture review and compatibility inventory complete.
 - IN_SCOPE: core, CLI, bounded in-memory IPC framing and envelope/session observation, supervisor timeout policy, host-owned child cleanup and test-only process fixtures, bounded stream framing and synthetic loopback tests, direct-child pipe integration tests and bounded host wait, OS process snapshot diagnostics, Python test fixture and cross-language tests, documentation, CI.
 - NON_GOALS: production worker launch, production IPC endpoint, sandbox, model calls, migration, release.
-- EVIDENCE: baseline cdcd5f1 [CI run 47669770436](https://github.com/TurkuazSoft/Nova10/actions/runs/47669770436) passed on Windows/Linux including locked crypto conformance; dependency review and OS-generated session context tests unverified; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
+- EVIDENCE: 2e9896f [CI run 47671032330](https://github.com/TurkuazSoft/Nova10/actions/runs/47671032330): Windows/Linux verification and license inventory passed; RustSec advisory DB parse failed (unsupported CVSS 4.0). Audit-only toolchain/parser update pending verification; [architecture review](architecture.md#foundation-architecture-review) and [compatibility inventory](compatibility-inventory.md) recorded.
 - REMAINING: legacy behavior is not qualified; production launch, integration and release are not approved by this review.
 - REPO_BRANCH: feat/foundation-v0.1; draft PR to main.
 
@@ -90,3 +90,7 @@ The isolated probe passed on Windows and Linux at 1aa3f82 (CI 47668638850). Both
 ## Dependency review and fresh session context
 
 The existing Foundation CI now has a separate Ubuntu dependency-review job: Cargo metadata --locked enumerates the full external package graph with declared license expressions and fails on missing license metadata; cargo-audit 0.21.2 is installed with its published lockfile using Rust 1.85.1 and runs with --deny warnings. Tool installation, database retrieval, or audit failures remain failures; no blanket advisory ignores. The audit tool is CI-only and its dependencies are not part of the project lockfile. License inventory is not legal approval and the audit is not a source-level security review. A new locked IPC test uses OS-generated public session and challenge identifiers in the actual registry and verifies cross-session proof rejection using a public synthetic key and binding. No actual secret lifecycle, key zeroization, production dependency activation, authenticated transport or worker authority is added. New CI pending.
+
+## Audit compatibility gate
+
+The initial audit failed before scanning the lockfile, not on an identified project vulnerability. CI now installs pinned Rust 1.100.0 and cargo-audit 0.23.0 only in dependency-review. Application builds and tests retain Rust 1.85.1. Audit uses the existing lockfile, a refreshed advisory database and warning denial. No advisory exceptions or application dependency changes. New CI pending. Secure key adoption remains blocked until the audit completes and findings are reviewed.
