@@ -78,7 +78,10 @@ impl ObservedChild {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn verify_instance(&mut self, snapshot: &ProcessSnapshot) -> Result<(), WorkerError> {
+    pub(crate) fn verify_instance(
+        &mut self,
+        snapshot: &ProcessSnapshot,
+    ) -> Result<(), WorkerError> {
         self.check_child()?;
         if let Err(error) = identity::verify(&mut self.child, snapshot) {
             return Err(self.stop(StopCause::Identity(error)));
@@ -190,7 +193,10 @@ mod identity_tests {
         fn child() -> OwnedChild {
             OwnedChild::adopt(
                 Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", "observed_child::identity_tests::identity_fixture"])
+                    .args([
+                        "--exact",
+                        "observed_child::identity_tests::identity_fixture",
+                    ])
                     .env_clear()
                     .env("NOVA10_INSTANCE_FIXTURE", "1")
                     .stdin(Stdio::piped())
