@@ -1,0 +1,185 @@
+// Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/identity.rs
+// Amac: Host-owned child process identity snapshot
+// Modul - Rust
+// Version: 0.1.0
+// Aciklama: Linux proc starttime ve parent kontrolu; diger OS fail-closed
+// Bagimli Oldugu Katman: Runtime | OS
+
+use crate::child::OwnedChild;
+use std::io;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityError {
+    UnsupportedPlatform,
+    ChildExited,
+    ProcessIo(io::ErrorKind),
+    InvalidOsRecord,
+    ParentMismatch,
+    IdentityMismatch,
+}
+
+/// Diagnostic process-instance snapshot. Not a peer credential, capability,
+/// pidfd or proof of executable integrity. Never serialize as a bearer token.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ProcessSnapshot {
+    pid: u32,
+    parent: u32,
+    start_ticks: u64,
+}
+
+impl std::fmt::Debug for ProcessSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessSnapshot").finish_non_exhaustive()
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{IdentityError, ProcessSnapshot};
+    use std::{fs::File, io::Read};
+
+    const MAX_STAT_BYTES: u64 = 4096;
+    // Fields after comm start at field 3 (state). starttime is field 22.
+    const START_INDEX: usize = 19;
+
+    pub(super) fn read(pid: u32) -> Result<ProcessSnapshot, IdentityError> {
+        let file = File::open(format!("/proc/{pid}/stat"))
+            .map_err(|error| IdentityError::ProcessIo(error.kind()))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_STAT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| IdentityError::ProcessIo(error.kind()))?;
+        if bytes.len() as u64 > MAX_STAT_BYTES {
+            return Err(IdentityError::InvalidOsRecord);
+        }
+        parse(&bytes, pid)
+    }
+
+    // @dev-id NOVA10-RUNTIME-010
+    // @purpose Kernel stat kaydindan PID, parent ve starttime cikarir.
+    // @reason Process comm bosluk, parantez ve UTF-8 disi bayt icerebilir.
+    // @contract Fixed host procfs; no peer-provided path or record.
+    pub(super) fn parse(bytes: &[u8], expected_pid: u32) -> Result<ProcessSnapshot, IdentityError> {
+        let invalid = IdentityError::InvalidOsRecord;
+        let open = bytes.iter().position(|&b| b == b'(').ok_or(invalid)?;
+        let close = bytes.iter().rposition(|&b| b == b')').ok_or(invalid)?;
+        if close <= open || open == 0 || bytes[open - 1] != b' ' {
+            return Err(invalid);
+        }
+        let pid: u32 = std::str::from_utf8(&bytes[..open - 1])
+            .map_err(|_| invalid)?
+            .parse()
+            .map_err(|_| invalid)?;
+        if pid != expected_pid || pid == 0 {
+            return Err(invalid);
+        }
+        let tail = bytes.get(close + 1..).ok_or(invalid)?;
+        if tail.first() != Some(&b' ') {
+            return Err(invalid);
+        }
+        let fields: Vec<&str> = std::str::from_utf8(tail)
+            .map_err(|_| invalid)?
+            .split_ascii_whitespace()
+            .collect();
+        let state = fields.first().ok_or(invalid)?;
+        if state.len() != 1 {
+            return Err(invalid);
+        }
+        if matches!(*state, "Z" | "X" | "x") {
+            return Err(IdentityError::ChildExited);
+        }
+        let parent = fields
+            .get(1)
+            .ok_or(invalid)?
+            .parse::<u32>()
+            .map_err(|_| invalid)?;
+        let start_ticks = fields
+            .get(START_INDEX)
+            .ok_or(invalid)?
+            .parse::<u64>()
+            .map_err(|_| invalid)?;
+        Ok(ProcessSnapshot {
+            pid,
+            parent,
+            start_ticks,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn record(state: &str) -> Vec<u8> {
+            let mut bytes = b"123 (a ) \xff b) ".to_vec();
+            bytes.extend_from_slice(
+                format!("{state} 42 {} 987 0", ["0"; 17].join(" ")).as_bytes(),
+            );
+            bytes
+        }
+
+        #[test]
+        fn parses_non_utf8_comm_and_last_parenthesis() {
+            assert_eq!(
+                parse(&record("S"), 123),
+                Ok(ProcessSnapshot {
+                    pid: 123,
+                    parent: 42,
+                    start_ticks: 987,
+                })
+            );
+        }
+
+        #[test]
+        fn rejects_malformed_mismatched_and_dead_records() {
+            assert_eq!(
+                parse(b"123 (x) S 42", 123),
+                Err(IdentityError::InvalidOsRecord)
+            );
+            assert_eq!(
+                parse(&record("S"), 124),
+                Err(IdentityError::InvalidOsRecord)
+            );
+            assert_eq!(parse(&record("Z"), 123), Err(IdentityError::ChildExited));
+        }
+    }
+}
+
+// @dev-id NOVA10-RUNTIME-011
+// @purpose Sahip olunan child icin OS snapshot alir.
+// @reason PID tek basina instance veya identity kaniti degildir.
+// @contract Linux diagnostic only; unsupported platforms return an error.
+pub fn capture(child: &mut OwnedChild) -> Result<ProcessSnapshot, IdentityError> {
+    #[cfg(target_os = "linux")]
+    {
+        require_live(child)?;
+        let snapshot = linux::read(child.diagnostic_pid())?;
+        require_live(child)?;
+        if snapshot.parent != std::process::id() {
+            return Err(IdentityError::ParentMismatch);
+        }
+        Ok(snapshot)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = child;
+        Err(IdentityError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn require_live(child: &mut OwnedChild) -> Result<(), IdentityError> {
+    match child.poll_exit() {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(IdentityError::ChildExited),
+        Err(error) => Err(IdentityError::ProcessIo(error.kind())),
+    }
+}
+
+/// Recheck a snapshot against the owned child, not a worker claim.
+/// This does not attest who wrote the pipe or prevent races after return.
+pub fn verify(child: &mut OwnedChild, expected: &ProcessSnapshot) -> Result<(), IdentityError> {
+    if capture(child)? != *expected {
+        return Err(IdentityError::IdentityMismatch);
+    }
+    Ok(())
+}
