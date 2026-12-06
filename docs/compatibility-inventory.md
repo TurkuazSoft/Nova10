@@ -64,3 +64,5 @@ Bounded proof wait platform tests passed at 2618883 (CI 47691552722). New opt-in
 Owned original child pipe tests and audit passed at f7a132b (CI 47692204623). Experimental follow-on heartbeat integrity derives a separate key after one-use proof and adds bounded sequence/MAC validation; new CI pending. This is not a qualified authenticated worker session or live post-proof channel.
 
 Message integrity vector was independently recomputed with Python and matches the Rust fixture. Cross-process Python follow-on integrity tests added for the existing verifier; CI pending. Production authenticated transport remains unqualified.
+
+Follow-on heartbeat integrity and independent Python fixture passed Windows/Linux and audit at 5c9d74d (CI 47693965723). Added bounded verifier lifetime and existing semantic replay policy; new CI pending. Continuous process and channel integration remains open.

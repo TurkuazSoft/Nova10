@@ -691,13 +691,13 @@ fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
                 *out = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
             }
             let inner = encode_frame(fields.next().unwrap()).unwrap();
-            verifier.verify_heartbeat(sequence, &inner, &tag)
+            verifier.verify_heartbeat(Instant::now(), sequence, &inner, &tag)
         };
         assert_eq!(receive(), Ok(()));
         assert_eq!(receive(), expected);
         if expected.is_err() {
             assert_eq!(
-                verifier.verify_heartbeat(3, &[], &[0; 32]),
+                verifier.verify_heartbeat(Instant::now(), 3, &[], &[0; 32]),
                 Err(IntegrityError::Closed)
             );
         }

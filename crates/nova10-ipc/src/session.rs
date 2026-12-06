@@ -34,6 +34,15 @@ pub struct WorkerObservation {
 }
 
 impl WorkerObservation {
+    /// Called only by the proof-derived integrity verifier. No synthetic HELLO ID.
+    #[cfg(feature = "experimental-auth")]
+    pub(crate) fn after_verified_proof() -> Self {
+        Self {
+            hello_seen: true,
+            seen: HashSet::new(),
+        }
+    }
+
     // @dev-id NOVA10-IPC-003
     // @purpose Kimlik dogrulanmadan sadece HELLO ve heartbeat gozlemler.
     // @reason Mesaj sirasi ve replay kontrolu execution authority vermez.

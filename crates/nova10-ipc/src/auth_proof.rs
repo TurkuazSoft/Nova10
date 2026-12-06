@@ -135,7 +135,7 @@ impl ProofRegistry {
         proof: &[u8],
     ) -> Result<ObservationIntegrity, ProofError> {
         let (key, input) = self.consume_verified(now, session, proof)?;
-        ObservationIntegrity::from_verified(&key.0, &input, session)
+        ObservationIntegrity::from_verified(&key.0, &input, session, now)
     }
 
     fn consume_verified(
@@ -231,7 +231,10 @@ mod tests {
             0x7d, 0xb4, 0x45, 0x22, 0x8a, 0xbb, 0x87, 0xa6, 0xf8, 0xc9, 0xd4, 0x14, 0xbe, 0x12,
             0x67, 0x0e, 0x9a, 0xaf,
         ];
-        assert_eq!(verifier.verify_heartbeat(1, &frame, &heartbeat_tag), Ok(()));
+        assert_eq!(
+            verifier.verify_heartbeat(now, 1, &frame, &heartbeat_tag),
+            Ok(())
+        );
         assert!(registry.keys.is_empty());
         assert!(matches!(
             registry.verify_once_for_observation(now, [1; 32], &tag),

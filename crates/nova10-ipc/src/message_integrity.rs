@@ -6,24 +6,28 @@
 // Bagimli Oldugu Katman: IPC | Crypto
 
 //! Diagnostic integrity only. No pipe binding, confidentiality, dispatch,
-//! peer attestation, or automatic lifetime management.
+//! peer attestation, or automatic timers. The trusted host drives the clock.
 
 use crate::{
     auth_proof::ProofError,
     auth_transcript::AUTH_FIELD_BYTES,
-    envelope::{decode_envelope, EnvelopeError, MessageKind},
-    session::MAX_OBSERVED_MESSAGES,
+    envelope::EnvelopeError,
+    session::{SessionError, WorkerObservation, MAX_OBSERVED_MESSAGES},
     HEADER_BYTES,
 };
 use hmac::{Hmac, Mac};
 use nova10_core::{MAX_FRAME_BYTES, PROTOCOL_VERSION};
 use sha2::Sha256;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 type Field = [u8; AUTH_FIELD_BYTES];
 type HmacSha256 = Hmac<Sha256>;
 const KEY_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE-KEY/1\0";
 const MESSAGE_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE/1\0";
+/// Experimental limits, not production configuration defaults.
+pub const OBSERVATION_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+pub const MAX_OBSERVATION_LIFETIME: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrityError {
@@ -33,16 +37,24 @@ pub enum IntegrityError {
     InvalidTag,
     Envelope(EnvelopeError),
     ForbiddenKind,
+    Observation(SessionError),
+    IdleTimeout,
+    LifetimeExpired,
+    ClockRegression,
 }
 
 /// Non-cloneable verifier for worker-to-host heartbeat integrity.
 /// Only a verified one-use proof can construct it outside this module.
-/// The host must still enforce its transport, identity and lifetime policies.
+/// The host must drive tick during idle periods and enforce transport and identity.
 #[must_use]
 pub struct ObservationIntegrity {
     key: Option<Zeroizing<Vec<u8>>>,
     session: Field,
     next_sequence: u64,
+    observation: WorkerObservation,
+    started: Instant,
+    last_progress: Instant,
+    last_tick: Instant,
 }
 
 fn message_mac(key: &[u8], session: &Field, sequence: u64, frame: &[u8]) -> HmacSha256 {
@@ -65,6 +77,7 @@ impl ObservationIntegrity {
         key: &[u8],
         proof_input: &[u8],
         session: Field,
+        now: Instant,
     ) -> Result<Self, ProofError> {
         let mut mac = HmacSha256::new_from_slice(key).map_err(|_| ProofError::InvalidKey)?;
         mac.update(KEY_DOMAIN);
@@ -74,6 +87,10 @@ impl ObservationIntegrity {
             key: Some(derived),
             session,
             next_sequence: 1,
+            observation: WorkerObservation::after_verified_proof(),
+            started: now,
+            last_progress: now,
+            last_tick: now,
         })
     }
 
@@ -83,20 +100,23 @@ impl ObservationIntegrity {
     // @contract Any rejection closes the verifier; success grants no authority.
     pub fn verify_heartbeat(
         &mut self,
+        now: Instant,
         sequence: u64,
         frame: &[u8],
         tag: &[u8],
     ) -> Result<(), IntegrityError> {
+        self.tick(now)?;
         let result = self.check(sequence, frame, tag);
         if result.is_err() || self.next_sequence == MAX_OBSERVED_MESSAGES as u64 {
             self.close();
         } else {
             self.next_sequence += 1;
+            self.last_progress = now;
         }
         result
     }
 
-    fn check(&self, sequence: u64, frame: &[u8], tag: &[u8]) -> Result<(), IntegrityError> {
+    fn check(&mut self, sequence: u64, frame: &[u8], tag: &[u8]) -> Result<(), IntegrityError> {
         let key = self.key.as_ref().ok_or(IntegrityError::Closed)?;
         if sequence != self.next_sequence {
             return Err(IntegrityError::SequenceMismatch);
@@ -107,10 +127,38 @@ impl ObservationIntegrity {
         message_mac(key, &self.session, sequence, frame)
             .verify_slice(tag)
             .map_err(|_| IntegrityError::InvalidTag)?;
-        let envelope = decode_envelope(frame).map_err(IntegrityError::Envelope)?;
-        if envelope.kind != MessageKind::Heartbeat {
-            return Err(IntegrityError::ForbiddenKind);
+        self.observation.observe(frame).map_err(|error| match error {
+            SessionError::InvalidEnvelope(error) => IntegrityError::Envelope(error),
+            SessionError::DuplicateHello | SessionError::ExecutionForbidden => {
+                IntegrityError::ForbiddenKind
+            }
+            error => IntegrityError::Observation(error),
+        })?;
+        Ok(())
+    }
+
+    // @dev-id NOVA10-IPC-015
+    // @purpose Host monotonic clock ile idle ve mutlak oturum omrunu sinirlar.
+    // @reason Gec mesajlar veya saat gerilemesi anahtari canli tutmamali.
+    // @contract Host must call tick; no autonomous timer, no process authority.
+    pub fn tick(&mut self, now: Instant) -> Result<(), IntegrityError> {
+        if self.key.is_none() {
+            return Err(IntegrityError::Closed);
         }
+        let reason = if now < self.last_tick {
+            Some(IntegrityError::ClockRegression)
+        } else if now.duration_since(self.started) >= MAX_OBSERVATION_LIFETIME {
+            Some(IntegrityError::LifetimeExpired)
+        } else if now.duration_since(self.last_progress) >= OBSERVATION_IDLE_TIMEOUT {
+            Some(IntegrityError::IdleTimeout)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.close();
+            return Err(reason);
+        }
+        self.last_tick = now;
         Ok(())
     }
 
@@ -134,6 +182,7 @@ mod tests {
             &[7; 32],
             &transcript.proof_input(ProofRole::Worker),
             [session; 32],
+            Instant::now(),
         )
         .unwrap()
     }
@@ -157,19 +206,23 @@ mod tests {
     #[test]
     fn sequential_heartbeats_and_replay_close() {
         let mut receiver = receiver(1, 2, 3);
-        let frame = heartbeat();
         for sequence in [1, 2] {
+            let frame = encode_frame(&format!("1\nHEARTBEAT\nhb-{sequence}\n")).unwrap();
             let mac = tag(&receiver, sequence, &frame);
-            assert_eq!(receiver.verify_heartbeat(sequence, &frame, &mac), Ok(()));
+            assert_eq!(
+                receiver.verify_heartbeat(Instant::now(), sequence, &frame, &mac),
+                Ok(())
+            );
         }
+        let frame = heartbeat();
         let replay = tag(&receiver, 2, &frame);
         assert_eq!(
-            receiver.verify_heartbeat(2, &frame, &replay),
+            receiver.verify_heartbeat(Instant::now(), 2, &frame, &replay),
             Err(IntegrityError::SequenceMismatch)
         );
         assert!(receiver.key.is_none());
         assert_eq!(
-            receiver.verify_heartbeat(3, &frame, &replay),
+            receiver.verify_heartbeat(Instant::now(), 3, &frame, &replay),
             Err(IntegrityError::Closed)
         );
     }
@@ -180,14 +233,14 @@ mod tests {
         let mut gap = receiver(1, 2, 3);
         let mac = tag(&gap, 2, &frame);
         assert_eq!(
-            gap.verify_heartbeat(2, &frame, &mac),
+            gap.verify_heartbeat(Instant::now(), 2, &frame, &mac),
             Err(IntegrityError::SequenceMismatch)
         );
         let mut altered = receiver(1, 2, 3);
         let mac = tag(&altered, 1, &frame);
         let changed = encode_frame("1\nHEARTBEAT\nhb-2\n").unwrap();
         assert_eq!(
-            altered.verify_heartbeat(1, &changed, &mac),
+            altered.verify_heartbeat(Instant::now(), 1, &changed, &mac),
             Err(IntegrityError::InvalidTag)
         );
         assert!(gap.key.is_none() && altered.key.is_none());
@@ -200,7 +253,7 @@ mod tests {
         for (session, challenge, binding) in [(4, 2, 3), (1, 4, 3), (1, 2, 4)] {
             let mut changed = receiver(session, challenge, binding);
             assert_eq!(
-                changed.verify_heartbeat(1, &frame, &mac),
+                changed.verify_heartbeat(Instant::now(), 1, &frame, &mac),
                 Err(IntegrityError::InvalidTag)
             );
             assert!(changed.key.is_none());
@@ -214,7 +267,7 @@ mod tests {
             let frame = encode_frame(&format!("1\n{kind}\nid\n")).unwrap();
             let mac = tag(&receiver, 1, &frame);
             assert_eq!(
-                receiver.verify_heartbeat(1, &frame, &mac),
+                receiver.verify_heartbeat(Instant::now(), 1, &frame, &mac),
                 Err(IntegrityError::ForbiddenKind)
             );
         }
@@ -222,7 +275,7 @@ mod tests {
         let frame = [0; 3];
         let mac = tag(&receiver, 1, &frame);
         assert!(matches!(
-            receiver.verify_heartbeat(1, &frame, &mac),
+            receiver.verify_heartbeat(Instant::now(), 1, &frame, &mac),
             Err(IntegrityError::Envelope(_))
         ));
         assert!(receiver.key.is_none());
@@ -233,30 +286,94 @@ mod tests {
         let mut oversized = receiver(1, 2, 3);
         let frame = vec![0; MAX_FRAME_BYTES + HEADER_BYTES + 1];
         assert_eq!(
-            oversized.verify_heartbeat(1, &frame, &[0; 32]),
+            oversized.verify_heartbeat(Instant::now(), 1, &frame, &[0; 32]),
             Err(IntegrityError::OversizedFrame)
         );
         let mut short = receiver(1, 2, 3);
         let frame = heartbeat();
         let mac = tag(&short, 1, &frame);
         assert_eq!(
-            short.verify_heartbeat(1, &frame, &mac[..31]),
+            short.verify_heartbeat(Instant::now(), 1, &frame, &mac[..31]),
             Err(IntegrityError::InvalidTag)
         );
         assert!(oversized.key.is_none() && short.key.is_none());
     }
 
     #[test]
+    fn valid_mac_with_repeated_request_id_is_terminal() {
+        let mut receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        let frame = heartbeat();
+        let first = tag(&receiver, 1, &frame);
+        let second = tag(&receiver, 2, &frame);
+        assert_eq!(receiver.verify_heartbeat(now, 1, &frame, &first), Ok(()));
+        assert_eq!(
+            receiver.verify_heartbeat(now, 2, &frame, &second),
+            Err(IntegrityError::Observation(SessionError::ReplayedRequest))
+        );
+        assert!(receiver.key.is_none());
+    }
+
+    #[test]
+    fn idle_deadline_and_clock_regression_drop_keys() {
+        let mut idle = receiver(1, 2, 3);
+        let now = idle.started;
+        let frame = heartbeat();
+        let mac = tag(&idle, 1, &frame);
+        assert_eq!(
+            idle.verify_heartbeat(now + OBSERVATION_IDLE_TIMEOUT, 1, &frame, &mac),
+            Err(IntegrityError::IdleTimeout)
+        );
+        assert!(idle.key.is_none());
+        assert_eq!(idle.tick(now), Err(IntegrityError::Closed));
+
+        let mut regression = receiver(1, 2, 3);
+        let now = regression.started;
+        assert_eq!(regression.tick(now + Duration::from_secs(1)), Ok(()));
+        assert_eq!(regression.tick(now), Err(IntegrityError::ClockRegression));
+        assert!(regression.key.is_none());
+    }
+
+    #[test]
+    fn heartbeat_refreshes_idle_but_not_absolute_lifetime() {
+        let mut receiver = receiver(1, 2, 3);
+        let start = receiver.started;
+        for sequence in 1..=7 {
+            let now = start + Duration::from_secs(sequence * 8);
+            let frame = encode_frame(&format!("1\nHEARTBEAT\nhb-{sequence}\n")).unwrap();
+            let mac = tag(&receiver, sequence, &frame);
+            assert_eq!(
+                receiver.verify_heartbeat(now, sequence, &frame, &mac),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            receiver.tick(start + MAX_OBSERVATION_LIFETIME),
+            Err(IntegrityError::LifetimeExpired)
+        );
+        assert!(receiver.key.is_none());
+    }
+
+    #[test]
     fn budget_closes_without_sequence_wrap() {
         let mut receiver = receiver(1, 2, 3);
-        let frame = heartbeat();
         for sequence in 1..=MAX_OBSERVED_MESSAGES as u64 {
+            let frame = encode_frame(&format!("1\nHEARTBEAT\nhb-{sequence}\n")).unwrap();
             let mac = tag(&receiver, sequence, &frame);
-            assert_eq!(receiver.verify_heartbeat(sequence, &frame, &mac), Ok(()));
+            assert_eq!(
+                receiver.verify_heartbeat(Instant::now(), sequence, &frame, &mac),
+                Ok(())
+            );
         }
+        let frame = heartbeat();
         assert!(receiver.key.is_none());
         assert_eq!(
-            receiver.verify_heartbeat(MAX_OBSERVED_MESSAGES as u64 + 1, &frame, &[0; 32]),
+            receiver.verify_heartbeat(
+                Instant::now(),
+                MAX_OBSERVED_MESSAGES as u64 + 1,
+                &frame,
+                &[0; 32],
+            ),
             Err(IntegrityError::Closed)
         );
     }
