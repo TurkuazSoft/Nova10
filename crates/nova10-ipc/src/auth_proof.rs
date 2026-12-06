@@ -131,7 +131,8 @@ impl ProofRegistry {
         };
         let mut mac = HmacSha256::new_from_slice(&key.0).map_err(|_| ProofError::InvalidKey)?;
         mac.update(&input);
-        mac.verify_slice(proof).map_err(|_| ProofError::InvalidProof)
+        mac.verify_slice(proof)
+            .map_err(|_| ProofError::InvalidProof)
     }
 
     pub fn tick(&mut self, now: Instant) -> Result<(), ProofError> {
