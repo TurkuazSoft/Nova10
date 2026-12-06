@@ -14,12 +14,12 @@ use nova10_ipc::{
     decode_frame,
     stream::{FrameReader, StreamError},
 };
+#[cfg(any(target_os = "linux", windows))]
+use nova10_runtime::process_proof::{AttemptCause, ProcessProofAttempt};
 use nova10_runtime::{
     child::OwnedChild,
     identity::{self, IdentityError},
 };
-#[cfg(any(target_os = "linux", windows))]
-use nova10_runtime::process_proof::{AttemptCause, ProcessProofAttempt};
 use std::{
     env,
     io::Write,
