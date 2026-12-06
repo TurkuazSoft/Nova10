@@ -85,7 +85,14 @@ impl LiveFixture {
     }
 
     fn exchange(&mut self, session: [u8; 32], challenge: [u8; 32], binding: [u8; 32]) -> Vec<u8> {
-        exchange_parts(&mut self.input, &self.receiver, session, challenge, binding)
+        exchange_parts(
+            &mut self.input,
+            &self.receiver,
+            &KEY,
+            session,
+            challenge,
+            binding,
+        )
     }
 
     fn finish(mut self) {
@@ -98,11 +105,17 @@ impl LiveFixture {
 fn exchange_parts(
     input: &mut ChildStdin,
     receiver: &Receiver<ReadResult>,
+    key: &[u8],
     session: [u8; 32],
     challenge: [u8; 32],
     binding: [u8; 32],
 ) -> Vec<u8> {
-    let packet = Zeroizing::new([KEY, session, challenge, binding].concat());
+    assert_eq!(key.len(), 32);
+    let mut packet = Zeroizing::new(vec![0; 128]);
+    packet[..32].copy_from_slice(key);
+    packet[32..64].copy_from_slice(&session);
+    packet[64..96].copy_from_slice(&challenge);
+    packet[96..].copy_from_slice(&binding);
     input.write_all(&packet).unwrap();
     drop(packet);
     let frame = receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
@@ -218,6 +231,7 @@ fn live_snapshot_is_bound_to_proof_context() {
     let proof = exchange_parts(
         &mut fixture.input,
         &fixture.receiver,
+        &KEY,
         session,
         challenge,
         binding,
@@ -272,6 +286,7 @@ fn process_proof_failure_revokes_and_reaps_child() {
     let proof = exchange_parts(
         &mut fixture.input,
         &fixture.receiver,
+        &KEY,
         session,
         challenge,
         binding,
@@ -319,6 +334,61 @@ fn abandoned_or_cancelled_process_proof_cannot_be_reused() {
             registry.verify_once(Instant::now(), session, &[0; 32]),
             Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
         );
+        fixture.finish();
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn fresh_os_entropy_bootstrap_cannot_replay_previous_proof() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    let mut previous: Option<Vec<u8>> = None;
+    for _ in 0..2 {
+        let mut fixture = LiveFixture::spawn("valid");
+        let mut key = Zeroizing::new(vec![0; 32]);
+        let mut session = [0; 32];
+        let mut challenge = [0; 32];
+        getrandom::fill(&mut key).expect("test OS entropy");
+        getrandom::fill(&mut session).expect("test OS entropy");
+        getrandom::fill(&mut challenge).expect("test OS entropy");
+
+        // The fixture has one additional owned copy for private-pipe bootstrap.
+        // Neither key nor bootstrap is printed, persisted or passed in argv/env.
+        let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut fixture.owned,
+            session,
+            challenge,
+            launch_key,
+            WAIT,
+        )
+        .unwrap();
+        let binding = attempt.binding();
+        let proof = exchange_parts(
+            &mut fixture.input,
+            &fixture.receiver,
+            &key,
+            session,
+            challenge,
+            binding,
+        );
+        drop(key);
+
+        if let Some(old_proof) = previous.as_ref() {
+            let failure = attempt.verify(old_proof).unwrap_err();
+            assert_eq!(failure.cause, AttemptCause::Proof(ProofError::InvalidProof));
+            assert_eq!(failure.cleanup_error, None);
+            assert!(fixture.owned.poll_exit().unwrap().is_some());
+            assert_eq!(
+                registry.verify_once(Instant::now(), session, &proof),
+                Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+            );
+        } else {
+            assert_eq!(attempt.verify(&proof), Ok(()));
+        }
+        previous = Some(proof);
         fixture.finish();
     }
 }

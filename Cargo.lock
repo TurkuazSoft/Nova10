@@ -115,6 +115,7 @@ dependencies = [
 name = "nova10-runtime"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "nova10-core",
  "nova10-ipc",
  "sha2",

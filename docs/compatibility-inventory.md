@@ -52,3 +52,5 @@ Windows candidate creation-time query added to process_identity test via safe pu
 Windows original-handle creation-time candidate and expanded dependency audit passed at df5d5e1 (CI 47689223132). The existing experimental-auth feature now includes Windows capture/verify and cross-platform diagnostic proof tests; new CI pending. Default observation and production authorization remain unchanged.
 
 Cross-platform experimental identity and Python proof jobs passed at af01ffa (CI 47690471593). The new ProcessProofAttempt library composes the already-tested snapshot and one-use registry with explicit revocation and direct-child cleanup. Native Python conformance covers success and rejection; new CI pending. No peer-attested transport or task authorization.
+
+Fresh OS entropy bootstrap and cross-launch replay tests added to the existing experimental Python conformance fixture; prior process-proof compile/test results pending. No production channel attestation or key distribution is qualified.
