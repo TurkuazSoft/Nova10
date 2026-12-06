@@ -16,16 +16,19 @@ use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::{HelloTranscript, TranscriptError, AUTH_FIELD_BYTES},
     auth_wire::{decode_worker_proof, ProofWireError},
+    stream::StreamError,
 };
 use sha2::{Digest, Sha256};
 use std::{
     io,
     process::ExitStatus,
+    sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
 type Field = [u8; AUTH_FIELD_BYTES];
 const DOMAIN: &[u8] = b"NOVA10/DIAGNOSTIC-PROCESS/2\0";
+const TICK_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptCause {
@@ -34,6 +37,10 @@ pub enum AttemptCause {
     Proof(ProofError),
     Wire(ProofWireError),
     SessionMismatch,
+    Transport(StreamError),
+    TransportEof,
+    TransportDisconnected,
+    ProofTimeout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +86,8 @@ pub struct ProcessProofAttempt<'a> {
     snapshot: ProcessSnapshot,
     session: Field,
     binding: Field,
+    issued_at: Instant,
+    lifetime: Duration,
     pending: bool,
 }
 
@@ -100,8 +109,9 @@ impl<'a> ProcessProofAttempt<'a> {
         let binding = diagnostic_binding(&snapshot, session);
         let transcript = HelloTranscript::new(session, challenge, binding)
             .map_err(|error| stop_child(child, AttemptCause::Transcript(error), None))?;
+        let issued_at = Instant::now();
         registry
-            .issue(Instant::now(), transcript, key, lifetime)
+            .issue(issued_at, transcript, key, lifetime)
             .map_err(|error| stop_child(child, AttemptCause::Proof(error), None))?;
         Ok(Self {
             registry,
@@ -109,6 +119,8 @@ impl<'a> ProcessProofAttempt<'a> {
             snapshot,
             session,
             binding,
+            issued_at,
+            lifetime,
             pending: true,
         })
     }
@@ -158,6 +170,44 @@ impl<'a> ProcessProofAttempt<'a> {
                 Err(stop_child(self.child, cause, revocation))
             }
         }
+    }
+
+    // @dev-id NOVA10-RUNTIME-016
+    // @purpose Sinirli frame bekleme ve terminal transport hata politikasi.
+    // @reason Sessiz veya kopan worker proof suresini atlatmamali.
+    // @contract Trusted host reader; no OS read cancellation or pipe attestation.
+    pub fn wait_for_frame(
+        mut self,
+        frames: &Receiver<Result<Option<Vec<u8>>, StreamError>>,
+    ) -> Result<(), AttemptFailure> {
+        loop {
+            let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
+            if remaining.is_zero() {
+                return Err(self.abort(AttemptCause::ProofTimeout));
+            }
+            if let Err(error) = identity::verify(self.child, &self.snapshot) {
+                return Err(self.abort(AttemptCause::Identity(error)));
+            }
+            match frames.recv_timeout(TICK_INTERVAL.min(remaining)) {
+                Ok(Ok(Some(frame))) => {
+                    if self.issued_at.elapsed() >= self.lifetime {
+                        return Err(self.abort(AttemptCause::ProofTimeout));
+                    }
+                    return self.verify_frame(&frame);
+                }
+                Ok(Ok(None)) => return Err(self.abort(AttemptCause::TransportEof)),
+                Ok(Err(error)) => return Err(self.abort(AttemptCause::Transport(error))),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(self.abort(AttemptCause::TransportDisconnected))
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn abort(&mut self, cause: AttemptCause) -> AttemptFailure {
+        let revocation = self.revoke().err();
+        stop_child(self.child, cause, revocation)
     }
 
     fn revoke(&mut self) -> Result<(), ProofError> {

@@ -127,6 +127,17 @@ fn receive_proof_frame(
     challenge: [u8; 32],
     binding: [u8; 32],
 ) -> Vec<u8> {
+    send_bootstrap(input, key, session, challenge, binding);
+    receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap()
+}
+
+fn send_bootstrap(
+    input: &mut ChildStdin,
+    key: &[u8],
+    session: [u8; 32],
+    challenge: [u8; 32],
+    binding: [u8; 32],
+) {
     assert_eq!(key.len(), 32);
     let mut packet = Zeroizing::new(vec![0; 128]);
     packet[..32].copy_from_slice(key);
@@ -135,7 +146,6 @@ fn receive_proof_frame(
     packet[96..].copy_from_slice(&binding);
     input.write_all(&packet).unwrap();
     drop(packet);
-    receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap()
 }
 
 fn python_proof(mode: &str, session: [u8; 32], challenge: [u8; 32]) -> Vec<u8> {
@@ -441,15 +451,8 @@ fn versioned_proof_frame_rejects_invalid_session_version_kind_and_length() {
         )
         .unwrap();
         let binding = attempt.binding();
-        let frame = receive_proof_frame(
-            &mut fixture.input,
-            &fixture.receiver,
-            &KEY,
-            session,
-            challenge,
-            binding,
-        );
-        let result = attempt.verify_frame(&frame);
+        send_bootstrap(&mut fixture.input, &KEY, session, challenge, binding);
+        let result = attempt.wait_for_frame(&fixture.receiver);
         if let Some(cause) = expected {
             let failure = result.unwrap_err();
             assert_eq!(failure.cause, cause);
@@ -465,4 +468,85 @@ fn versioned_proof_frame_rejects_invalid_session_version_kind_and_length() {
         );
         fixture.finish();
     }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn proof_wait_rejects_eof_truncation_and_silence() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, (mode, cause, lifetime)) in [
+        ("wire-eof", AttemptCause::TransportEof, WAIT),
+        (
+            "wire-truncated",
+            AttemptCause::Transport(StreamError::Truncated),
+            WAIT,
+        ),
+        (
+            "wire-silent",
+            AttemptCause::ProofTimeout,
+            Duration::from_secs(1),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut fixture = LiveFixture::spawn(mode);
+        let session = [70 + index as u8 * 2; 32];
+        let challenge = [71 + index as u8 * 2; 32];
+        let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut fixture.owned,
+            session,
+            challenge,
+            key,
+            lifetime,
+        )
+        .unwrap();
+        let binding = attempt.binding();
+        send_bootstrap(&mut fixture.input, &KEY, session, challenge, binding);
+        let failure = attempt.wait_for_frame(&fixture.receiver).unwrap_err();
+        assert_eq!(failure.cause, cause);
+        assert_eq!(failure.revocation_error, None);
+        assert_eq!(failure.cleanup_error, None);
+        assert!(fixture.owned.poll_exit().unwrap().is_some());
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &[0; 32]),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
+        fixture.finish();
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn proof_wait_rejects_disconnected_reader() {
+    let mut fixture = LiveFixture::spawn("wire-silent");
+    let mut registry = ProofRegistry::new(Instant::now());
+    let session = [80; 32];
+    let challenge = [81; 32];
+    let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+    let attempt = ProcessProofAttempt::begin(
+        &mut registry,
+        &mut fixture.owned,
+        session,
+        challenge,
+        key,
+        WAIT,
+    )
+    .unwrap();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    drop(sender);
+    let failure = attempt.wait_for_frame(&receiver).unwrap_err();
+    assert_eq!(failure.cause, AttemptCause::TransportDisconnected);
+    assert_eq!(failure.cleanup_error, None);
+    assert_eq!(failure.revocation_error, None);
+    assert!(fixture.owned.poll_exit().unwrap().is_some());
+    assert_eq!(
+        registry.verify_once(Instant::now(), session, &[0; 32]),
+        Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+    );
+    fixture.finish();
 }

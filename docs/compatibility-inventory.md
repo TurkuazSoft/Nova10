@@ -56,3 +56,5 @@ Cross-platform experimental identity and Python proof jobs passed at af01ffa (CI
 Fresh OS entropy bootstrap and cross-launch replay tests added to the existing experimental Python conformance fixture; prior process-proof compile/test results pending. No production channel attestation or key distribution is qualified.
 
 Both platform verification jobs passed at dc75a35 (CI 47691058020). Experimental versioned proof frame and terminal wire rejection tests added; new CI pending. This does not qualify production transport.
+
+Versioned proof frame tests passed both platform jobs at f31cfab (CI 47691327624). Bounded proof wait adds terminal EOF, truncation, silence and receiver-disconnection test coverage; new CI pending. OS I/O cancellation, peer identity and production bootstrap remain unqualified.

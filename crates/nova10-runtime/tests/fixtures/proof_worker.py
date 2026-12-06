@@ -9,6 +9,7 @@
 
 import hashlib
 import hmac
+import os
 import struct
 import sys
 
@@ -19,11 +20,24 @@ DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
 
 def main():
     mode = sys.argv[1]
-    if mode not in ("valid", "wrong-role", "wrong-context", "bad-tag", "short", "wire-valid", "wire-session", "wire-version", "wire-short", "wire-kind"):
+    if mode not in (
+        "valid", "wrong-role", "wrong-context", "bad-tag", "short",
+        "wire-valid", "wire-session", "wire-version", "wire-short", "wire-kind",
+        "wire-eof", "wire-truncated", "wire-silent",
+    ):
         return 2
     packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
     if len(packet) != BOOTSTRAP_BYTES:
         return 3
+    if mode in ("wire-eof", "wire-truncated", "wire-silent"):
+        if mode == "wire-truncated":
+            sys.stdout.buffer.write(struct.pack(">I", 64) + b"partial")
+            sys.stdout.buffer.flush()
+        if mode != "wire-silent":
+            # Close the pipe while the direct child stays alive.
+            os.close(sys.stdout.fileno())
+        return 3 if sys.stdin.buffer.read(1) else 0
+
     key = packet[:FIELD_BYTES]
     context = packet[FIELD_BYTES:]
     role = 2 if mode == "wrong-role" else 1
