@@ -66,3 +66,5 @@ Owned original child pipe tests and audit passed at f7a132b (CI 47692204623). Ex
 Message integrity vector was independently recomputed with Python and matches the Rust fixture. Cross-process Python follow-on integrity tests added for the existing verifier; CI pending. Production authenticated transport remains unqualified.
 
 Follow-on heartbeat integrity and independent Python fixture passed Windows/Linux and audit at 5c9d74d (CI 47693965723). Added bounded verifier lifetime and existing semantic replay policy; new CI pending. Continuous process and channel integration remains open.
+
+Observation lifetime CI 47694518592 stopped at rustfmt; correction and process-bound diagnostic heartbeat continuation added, new CI pending. Original child continuity and shutdown are exercised through the existing Python fixture, without production worker admission.

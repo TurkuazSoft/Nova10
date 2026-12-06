@@ -17,6 +17,7 @@ use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::{HelloTranscript, TranscriptError, AUTH_FIELD_BYTES},
     auth_wire::{decode_worker_proof, ProofWireError},
+    message_integrity::{IntegrityError, ObservationIntegrity},
     stream::{FrameReader, StreamError},
 };
 use sha2::{Digest, Sha256};
@@ -40,6 +41,8 @@ pub enum AttemptCause {
     Identity(IdentityError),
     Transcript(TranscriptError),
     Proof(ProofError),
+    Integrity(IntegrityError),
+    ObservationCleanup,
     Wire(ProofWireError),
     SessionMismatch,
     Transport(StreamError),
@@ -163,23 +166,41 @@ impl<'a> ProcessProofAttempt<'a> {
     }
 
     fn verify_inner(&mut self, proof: &[u8]) -> Result<(), AttemptFailure> {
+        self.verify_with(proof, ProofRegistry::verify_once)
+    }
+
+    fn verify_with<T>(
+        &mut self,
+        proof: &[u8],
+        verify: impl FnOnce(&mut ProofRegistry, Instant, Field, &[u8]) -> Result<T, ProofError>,
+    ) -> Result<T, AttemptFailure> {
         if let Err(error) = identity::verify(self.child, &self.snapshot) {
-            let revocation = self.revoke().err();
-            return Err(stop_child(
-                self.child,
-                AttemptCause::Identity(error),
-                revocation,
-            ));
+            return Err(self.abort(AttemptCause::Identity(error)));
         }
-        let result = self
-            .registry
-            .verify_once(Instant::now(), self.session, proof);
+        let result = verify(self.registry, Instant::now(), self.session, proof);
         self.pending = false;
-        if let Err(error) = result {
-            return Err(stop_child(self.child, AttemptCause::Proof(error), None));
+        let value =
+            result.map_err(|error| stop_child(self.child, AttemptCause::Proof(error), None))?;
+        if let Err(error) = identity::verify(self.child, &self.snapshot) {
+            drop(value);
+            return Err(stop_child(self.child, AttemptCause::Identity(error), None));
         }
-        identity::verify(self.child, &self.snapshot)
-            .map_err(|error| stop_child(self.child, AttemptCause::Identity(error), None))
+        Ok(value)
+    }
+
+    // @dev-id NOVA10-RUNTIME-018
+    // @purpose Proof sonrasi ayni child uzerinde sinirli heartbeat gozlemi.
+    // @reason Yeni process veya registry secimi proof baglamini bozmamali.
+    // @contract Trusted host fixture inputs; no transport admission.
+    pub fn verify_for_observation(
+        mut self,
+        proof: &[u8],
+    ) -> Result<ProcessObservation<'a>, AttemptFailure> {
+        let integrity = self.verify_with(proof, ProofRegistry::verify_once_for_observation)?;
+        Ok(ProcessObservation {
+            attempt: self,
+            integrity,
+        })
     }
 
     // @dev-id NOVA10-RUNTIME-015
@@ -342,5 +363,73 @@ impl Drop for ProcessProofAttempt<'_> {
             let _ = self.revoke();
             let _ = self.child.terminate_and_reap();
         }
+    }
+}
+
+/// Host-driven diagnostic continuation of the same consumed proof.
+/// Retains the original child borrow; does not own or attest the transport.
+/// No message may dispatch a task. Drop attempts direct-child cleanup.
+#[must_use]
+pub struct ProcessObservation<'a> {
+    attempt: ProcessProofAttempt<'a>,
+    integrity: ObservationIntegrity,
+}
+
+impl ProcessObservation<'_> {
+    fn stop(&mut self, cause: AttemptCause) -> AttemptFailure {
+        self.integrity.close();
+        stop_child(self.attempt.child, cause, None)
+    }
+
+    // @dev-id NOVA10-RUNTIME-019
+    // @purpose Oturum anahtari, monotonic deadline ve process continuity kontrolu.
+    // @reason Sessiz veya sonlanmis child canli oturum olarak kalmamali.
+    // @contract Host drives tick; no automatic timer or descendant cleanup.
+    pub fn tick(&mut self) -> Result<(), AttemptFailure> {
+        if let Err(error) = self.integrity.tick(Instant::now()) {
+            return Err(self.stop(AttemptCause::Integrity(error)));
+        }
+        if let Err(error) = identity::verify(self.attempt.child, &self.attempt.snapshot) {
+            return Err(self.stop(AttemptCause::Identity(error)));
+        }
+        Ok(())
+    }
+
+    pub fn verify_heartbeat(
+        &mut self,
+        sequence: u64,
+        frame: &[u8],
+        tag: &[u8],
+    ) -> Result<(), AttemptFailure> {
+        self.tick()?;
+        let result = self
+            .integrity
+            .verify_heartbeat(Instant::now(), sequence, frame, tag);
+        if let Err(error) = result {
+            return Err(self.stop(AttemptCause::Integrity(error)));
+        }
+        if let Err(error) = identity::verify(self.attempt.child, &self.attempt.snapshot) {
+            return Err(self.stop(AttemptCause::Identity(error)));
+        }
+        if self.integrity.is_closed() {
+            self.shutdown().map_err(|error| AttemptFailure {
+                cause: AttemptCause::ObservationCleanup,
+                revocation_error: None,
+                cleanup_error: Some(error.kind()),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Explicit shutdown evidence; safe to retry if cleanup fails.
+    pub fn shutdown(&mut self) -> io::Result<ExitStatus> {
+        self.integrity.close();
+        self.attempt.child.terminate_and_reap()
+    }
+}
+
+impl Drop for ProcessObservation<'_> {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
     }
 }

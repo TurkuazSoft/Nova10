@@ -675,22 +675,7 @@ fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
         // Test-only synchronization, not a production host-authentication message.
         fixture.input.write_all(b"\x01").unwrap();
         let mut receive = || {
-            let frame = fixture
-                .receiver
-                .recv_timeout(WAIT)
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            let body = decode_frame(&frame).unwrap();
-            let mut fields = body.splitn(3, '\n');
-            let sequence: u64 = fields.next().unwrap().parse().unwrap();
-            let hex = fields.next().unwrap();
-            assert_eq!(hex.len(), 64);
-            let mut tag = [0; 32];
-            for (out, pair) in tag.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-                *out = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
-            }
-            let inner = encode_frame(fields.next().unwrap()).unwrap();
+            let (sequence, inner, tag) = receive_integrity_record(&fixture.receiver);
             verifier.verify_heartbeat(Instant::now(), sequence, &inner, &tag)
         };
         assert_eq!(receive(), Ok(()));
@@ -702,6 +687,86 @@ fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
             );
         }
         verifier.close();
+        fixture.finish();
+    }
+}
+
+fn receive_integrity_record(receiver: &Receiver<ReadResult>) -> (u64, Vec<u8>, [u8; 32]) {
+    let frame = receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
+    let body = decode_frame(&frame).unwrap();
+    let mut fields = body.splitn(3, '\n');
+    let sequence = fields.next().unwrap().parse().unwrap();
+    let hex = fields.next().unwrap();
+    assert_eq!(hex.len(), 64);
+    let mut tag = [0; 32];
+    for (out, pair) in tag.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        *out = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+    }
+    let inner = encode_frame(fields.next().unwrap()).unwrap();
+    (sequence, inner, tag)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn process_observation_reuses_proof_context_and_closes_child() {
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, mode) in ["integrity-valid", "integrity-replay"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut fixture = LiveFixture::spawn_for_frames(mode, 3);
+        let session = [130 + index as u8 * 2; 32];
+        let challenge = [131 + index as u8 * 2; 32];
+        let key = LaunchKey::from_owned(Zeroizing::new(KEY.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut fixture.owned,
+            session,
+            challenge,
+            key,
+            WAIT,
+        )
+        .unwrap();
+        let binding = attempt.binding();
+        let proof = exchange_parts(
+            &mut fixture.input,
+            &fixture.receiver,
+            &KEY,
+            session,
+            challenge,
+            binding,
+        );
+        let mut observation = attempt.verify_for_observation(&proof).unwrap();
+        fixture.input.write_all(b"\x01").unwrap();
+        let (sequence, frame, tag) = receive_integrity_record(&fixture.receiver);
+        assert_eq!(
+            observation.verify_heartbeat(sequence, &frame, &tag),
+            Ok(())
+        );
+        let (sequence, frame, tag) = receive_integrity_record(&fixture.receiver);
+        let result = observation.verify_heartbeat(sequence, &frame, &tag);
+        if mode == "integrity-valid" {
+            assert_eq!(result, Ok(()));
+            assert!(observation.shutdown().is_ok());
+        } else {
+            let failure = result.unwrap_err();
+            assert_eq!(
+                failure.cause,
+                AttemptCause::Integrity(IntegrityError::SequenceMismatch)
+            );
+            assert_eq!(failure.cleanup_error, None);
+        }
+        assert_eq!(
+            observation.tick().unwrap_err().cause,
+            AttemptCause::Integrity(IntegrityError::Closed)
+        );
+        drop(observation);
+        assert!(fixture.owned.poll_exit().unwrap().is_some());
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &proof),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
         fixture.finish();
     }
 }

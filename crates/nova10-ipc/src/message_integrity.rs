@@ -127,13 +127,15 @@ impl ObservationIntegrity {
         message_mac(key, &self.session, sequence, frame)
             .verify_slice(tag)
             .map_err(|_| IntegrityError::InvalidTag)?;
-        self.observation.observe(frame).map_err(|error| match error {
-            SessionError::InvalidEnvelope(error) => IntegrityError::Envelope(error),
-            SessionError::DuplicateHello | SessionError::ExecutionForbidden => {
-                IntegrityError::ForbiddenKind
-            }
-            error => IntegrityError::Observation(error),
-        })?;
+        self.observation
+            .observe(frame)
+            .map_err(|error| match error {
+                SessionError::InvalidEnvelope(error) => IntegrityError::Envelope(error),
+                SessionError::DuplicateHello | SessionError::ExecutionForbidden => {
+                    IntegrityError::ForbiddenKind
+                }
+                error => IntegrityError::Observation(error),
+            })?;
         Ok(())
     }
 
@@ -160,6 +162,10 @@ impl ObservationIntegrity {
         }
         self.last_tick = now;
         Ok(())
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.key.is_none()
     }
 
     pub fn close(&mut self) {
