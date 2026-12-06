@@ -42,3 +42,5 @@ Windows handle ownership passed at 7cdf54e (CI 47664810948). Linux pipe instance
 RustSec and license inventory passed at 05ebcb3 (CI 47674650703) for the prior locked graph. Key lifecycle candidate adds OS entropy, single-attempt key ownership and zeroizing heap storage tests with an expanded dev-only lockfile; new CI pending. No peer attestation or production key security qualification.
 
 Key lifecycle verification passed on Windows/Linux at 599df32 (CI 47681083543), with the identical dependency graph audited at f8dd107 (CI 47679550058). The new opt-in library proof registry requires separate feature CI. This does not establish authenticated peer or execution authority.
+
+Feature-gated cross-language proof fixture added for actual Python HMAC and Rust ProofRegistry. Synthetic bootstrap and negative tests do not establish OS peer binding or production secret distribution. New CI pending.

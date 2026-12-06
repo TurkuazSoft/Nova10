@@ -1,0 +1,45 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/fixtures/proof_worker.py
+# Amac: Python HMAC proof uyumluluk fixture
+# Modul - Python
+# Version: 0.1.0
+# Aciklama: Sabit test bootstrap ve bagimsiz transcript kodlama
+# Bagimli Oldugu Katman: Runtime | IPC | Test
+
+"""Synthetic proof fixture only; never a production worker or secret channel."""
+
+import hashlib
+import hmac
+import struct
+import sys
+
+FIELD_BYTES = 32
+BOOTSTRAP_BYTES = 4 * FIELD_BYTES
+DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
+
+
+def main():
+    mode = sys.argv[1]
+    if mode not in ("valid", "wrong-role", "wrong-context", "bad-tag", "short"):
+        return 2
+    packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
+    if len(packet) != BOOTSTRAP_BYTES or sys.stdin.buffer.read(1):
+        return 3
+    key = packet[:FIELD_BYTES]
+    context = packet[FIELD_BYTES:]
+    role = 2 if mode == "wrong-role" else 1
+    if mode == "wrong-context":
+        context = bytes([context[0] ^ 1]) + context[1:]
+    transcript = DOMAIN + struct.pack(">HB", 1, role) + context
+    tag = hmac.new(key, transcript, hashlib.sha256).digest()
+    if mode == "bad-tag":
+        tag = bytes([tag[0] ^ 1]) + tag[1:]
+    if mode == "short":
+        tag = tag[:-1]
+    body = tag.hex().encode("ascii")
+    sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
+    sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

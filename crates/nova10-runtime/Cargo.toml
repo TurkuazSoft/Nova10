@@ -11,11 +11,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+experimental-auth = ["nova10-ipc/experimental-auth"]
+
 [dependencies]
 nova10-ipc = { path = "../nova10-ipc" }
 
 [dev-dependencies]
 nova10-core = { path = "../nova10-core" }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

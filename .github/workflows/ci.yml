@@ -40,6 +40,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p nova10-runtime --test python_worker -- --ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-runtime --features experimental-auth --test python_proof -- --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Experimental runtime lint
+        run: cargo clippy --locked -p nova10-runtime --all-targets --features experimental-auth -- -D warnings
       - name: Locked IPC crypto conformance
         run: cargo test --locked -p nova10-ipc --test crypto_conformance
       - name: Experimental proof registry lint

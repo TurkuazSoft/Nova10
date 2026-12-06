@@ -117,6 +117,7 @@ version = "0.1.0"
 dependencies = [
  "nova10-core",
  "nova10-ipc",
+ "zeroize",
 ]
 
 [[package]]
