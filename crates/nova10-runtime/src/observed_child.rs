@@ -5,8 +5,11 @@
 // Aciklama: Host tarafindan surulen, yetkisiz worker gozlemi ve cleanup
 // Bagimli Oldugu Katman: Runtime | IPC
 
+#[cfg(target_os = "linux")]
+use crate::identity::{self, ProcessSnapshot};
 use crate::{
     child::OwnedChild,
+    identity::IdentityError,
     supervisor::{ObservationSupervisor, Phase, SupervisorError},
 };
 use nova10_ipc::{session::Observation, stream::StreamError};
@@ -19,6 +22,7 @@ pub enum WorkerError {
     ProcessIo(io::ErrorKind),
     Transport(StreamError),
     TransportEof,
+    Identity(IdentityError),
     CleanupFailed(io::ErrorKind),
     CleanupAfterFailure {
         cause: StopCause,
@@ -32,6 +36,7 @@ pub enum StopCause {
     ProcessIo(io::ErrorKind),
     Transport(StreamError),
     TransportEof,
+    Identity(IdentityError),
 }
 
 impl StopCause {
@@ -41,6 +46,7 @@ impl StopCause {
             Self::ProcessIo(kind) => WorkerError::ProcessIo(kind),
             Self::Transport(error) => WorkerError::Transport(error),
             Self::TransportEof => WorkerError::TransportEof,
+            Self::Identity(error) => WorkerError::Identity(error),
         }
     }
 }
@@ -69,6 +75,15 @@ pub struct ObservedChild {
 impl ObservedChild {
     pub fn new(child: OwnedChild, supervisor: ObservationSupervisor) -> Self {
         Self { child, supervisor }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn verify_instance(&mut self, snapshot: &ProcessSnapshot) -> Result<(), WorkerError> {
+        self.check_child()?;
+        if let Err(error) = identity::verify(&mut self.child, snapshot) {
+            return Err(self.stop(StopCause::Identity(error)));
+        }
+        Ok(())
     }
 
     pub fn phase(&self) -> Phase {
@@ -157,5 +172,61 @@ mod tests {
                 cleanup: io::ErrorKind::PermissionDenied,
             }
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod identity_tests {
+    use super::*;
+    use std::{
+        process::{Command, Stdio},
+        time::Duration,
+    };
+
+    #[test]
+    fn wrong_instance_closes_observation_and_reaps() {
+        // Spawn only the current test binary, with a fixed filter. The fixture
+        // waits on its private stdin until this host closes the child.
+        fn child() -> OwnedChild {
+            OwnedChild::adopt(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "observed_child::identity_tests::identity_fixture"])
+                    .env_clear()
+                    .env("NOVA10_INSTANCE_FIXTURE", "1")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+        let mut other = child();
+        let wrong = identity::capture(&mut other).unwrap();
+        let policy = ObservationSupervisor::new(
+            Instant::now(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let mut worker = ObservedChild::new(child(), policy);
+        assert_eq!(
+            worker.verify_instance(&wrong),
+            Err(WorkerError::Identity(IdentityError::IdentityMismatch))
+        );
+        assert_eq!(
+            worker.phase(),
+            Phase::Closed(crate::supervisor::CloseReason::Cancelled)
+        );
+        assert!(!worker.cancel().unwrap().success());
+        other.terminate_and_reap().unwrap();
+    }
+
+    #[test]
+    fn identity_fixture() {
+        use std::io::Read;
+        if std::env::var_os("NOVA10_INSTANCE_FIXTURE").is_some() {
+            let mut byte = [0; 1];
+            assert_eq!(std::io::stdin().read(&mut byte).unwrap(), 0);
+        }
     }
 }

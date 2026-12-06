@@ -132,3 +132,21 @@ fn missing_pipe_fails_and_cleans_up() {
     assert_eq!(error.cause, PipeSetupError::MissingPipe);
     assert_eq!(error.cleanup_error, None);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn exited_child_cannot_start_bound_pipe_observation() {
+    let mut child = spawn("silent");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let result = PipeObserver::adopt(child, OutputPipe::Stderr, WAIT, WAIT);
+    let error = match result {
+        Ok(_) => panic!("exited child accepted"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.cause,
+        PipeSetupError::Identity(nova10_runtime::identity::IdentityError::ChildExited)
+    );
+    assert_eq!(error.cleanup_error, None);
+}

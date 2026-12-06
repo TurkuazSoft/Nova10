@@ -5,8 +5,11 @@
 // Aciklama: Sinirli queue, monotonic tick ve kontrollu reader cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
+#[cfg(target_os = "linux")]
+use crate::identity::{self, ProcessSnapshot};
 use crate::{
     child::OwnedChild,
+    identity::IdentityError,
     observed_child::{ObservedChild, WorkerError},
     supervisor::{ObservationSupervisor, Phase, SupervisorError},
 };
@@ -36,6 +39,7 @@ pub enum OutputPipe {
 pub enum PipeSetupError {
     Policy(SupervisorError),
     MissingPipe,
+    Identity(IdentityError),
     ReaderStart(io::ErrorKind),
 }
 
@@ -63,6 +67,8 @@ pub struct ShutdownOutcome {
 #[must_use]
 pub struct PipeObserver {
     worker: ObservedChild,
+    #[cfg(target_os = "linux")]
+    snapshot: ProcessSnapshot,
     frames: Option<Receiver<ReadResult>>,
     reader: Option<JoinHandle<()>>,
     reader_outcome: Option<ReaderStop>,
@@ -91,6 +97,8 @@ impl PipeObserver {
             OutputPipe::Stderr => child.stderr.take().map(|pipe| Box::new(pipe) as _),
         };
         let owned = OwnedChild::adopt(child);
+        #[cfg(target_os = "linux")]
+        let mut owned = owned;
         let Some(pipe) = pipe else {
             return Err(setup_failure(owned, PipeSetupError::MissingPipe));
         };
@@ -99,6 +107,11 @@ impl PipeObserver {
                 Ok(policy) => policy,
                 Err(error) => return Err(setup_failure(owned, PipeSetupError::Policy(error))),
             };
+        #[cfg(target_os = "linux")]
+        let snapshot = match identity::capture(&mut owned) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return Err(setup_failure(owned, PipeSetupError::Identity(error))),
+        };
         // A single queued frame plus the reader's current frame bounds memory.
         let (sender, frames) = mpsc::sync_channel(1);
         let reader = match thread::Builder::new().spawn(move || {
@@ -121,6 +134,8 @@ impl PipeObserver {
         };
         Ok(Self {
             worker: ObservedChild::new(owned, policy),
+            #[cfg(target_os = "linux")]
+            snapshot,
             frames: Some(frames),
             reader: Some(reader),
             reader_outcome: None,
@@ -150,7 +165,13 @@ impl PipeObserver {
                 return self.worker.receive(Instant::now(), Ok(None));
             };
             match frames.recv_timeout(TICK_INTERVAL) {
-                Ok(frame) => return self.worker.receive(Instant::now(), frame),
+                Ok(frame) => {
+                    #[cfg(target_os = "linux")]
+                    if matches!(&frame, Ok(Some(_))) {
+                        self.worker.verify_instance(&self.snapshot)?;
+                    }
+                    return self.worker.receive(Instant::now(), frame);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     return self.worker.receive(Instant::now(), Ok(None))

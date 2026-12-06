@@ -36,3 +36,5 @@ Cleanup hardening passed on Windows/Linux at 7f57e53 (CI 47662497493). Owned out
 Owned pipe tests passed at e09ab23 (CI 47663097623). Linux process-instance diagnostics and non-Linux explicit rejection tests added; CI pending. Neither peer authentication nor cross-platform identity parity is established.
 
 Linux diagnostic identity and Windows unsupported rejection passed at 6d42e1a (CI 47664584402). Windows handle bridge adds a real handle duplication and ownership test; creation-time query and peer identity remain unqualified. New CI pending.
+
+Windows handle ownership passed at 7cdf54e (CI 47664810948). Linux pipe instance continuity adds adoption-time and per-frame diagnostic checks, mismatched-instance cleanup and exited-child rejection. CI pending; Windows creation-time query and peer attestation remain unqualified.
