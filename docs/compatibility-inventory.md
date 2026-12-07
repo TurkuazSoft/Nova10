@@ -92,3 +92,5 @@ Local Linux 6.18.64 namespace experiment (UID 0): distinct user/mount/net namesp
 Platform jobs passed at 81060b7 (CI 47911458631); strict combined namespace test not selected. Added fixed native Seccomp positive/negative syscall test to required Linux foundation and strict combined fixture. New verification pending. Not a complete syscall policy, production adapter or full sandbox qualification.
 
 All platform and audit jobs passed at b4d8e95 (CI 47911971943), including actual standalone Linux Seccomp denial. Strict combined Linux tests NOT RUN. Added Windows fixed descendant creation positive/negative Job Object limit test; new CI pending. No full sandbox qualification.
+
+aa8c895 platform jobs passed at CI 47913344390, including actual Windows descendant creation limit test. New fixed root/leaf live transport cleanup case added; CI pending. Leaf socket closure is not full process-tree attestation.

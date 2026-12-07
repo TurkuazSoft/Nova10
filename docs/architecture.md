@@ -212,3 +212,7 @@ First verify mechanism, not policy completeness: a fixed disposable test process
 ## Windows descendant process limit evidence
 
 Use the locked existing Job Object fixture to compare the same fixed child-initiated leaf launch inside two jobs: positive active-process limit two, negative limit one. Both are created in the job from launch, read back the kernel limit and require the root's successful test exit. The leaf has no external work and uses original Child cleanup; job closure provides additional fixture cleanup. This qualifies one specific normal descendant creation path only, not breakaway resistance, arbitrary process-tree cleanup or a general sandbox. No production launcher or new dependency. AppContainer and remaining admission conditions stay open.
+
+## Windows descendant transport cleanup evidence
+
+Extend the same fixed Job Object test suite with a root that creates a leaf maintaining a private loopback fixture connection. Require observed readiness, a live original root and an idle open connection before native job termination. Verify expected root termination code and descendant transport closure afterward. This is a bounded test of one live descendant connection; do not equate EOF with independent leaf handle attestation or complete process-tree cleanup. All remaining sandbox admission requirements remain unqualified.

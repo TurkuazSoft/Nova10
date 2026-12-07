@@ -299,3 +299,115 @@ fn windows_job_candidate_limits_actual_descendant_creation() {
         assert_eq!(child.exit_code().unwrap(), Some(0));
     }
 }
+
+#[cfg(windows)]
+const TREE_PORT_FLAG: &str = "NOVA10_JOB_TREE_PORT";
+#[cfg(windows)]
+const TREE_READY_BYTE: u8 = 0x51;
+
+#[cfg(windows)]
+#[test]
+fn windows_job_tree_leaf_fixture() {
+    use std::{io::Write, net::TcpStream};
+
+    let Ok(port) = env::var(TREE_PORT_FLAG) else {
+        return;
+    };
+    let port: u16 = port.parse().unwrap();
+    let mut stream =
+        TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), TEST_TIMEOUT).unwrap();
+    stream.set_write_timeout(Some(TEST_TIMEOUT)).unwrap();
+    stream.write_all(&[TREE_READY_BYTE]).unwrap();
+    // A finite lifetime even if job termination fails.
+    thread::sleep(Duration::from_secs(30));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_job_tree_root_fixture() {
+    let Ok(port) = env::var(TREE_PORT_FLAG) else {
+        return;
+    };
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "windows_job_tree_leaf_fixture"])
+        .env_clear()
+        .env(TREE_PORT_FLAG, port)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    let mut child = OwnedChild::adopt(command.spawn().unwrap());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(30) {
+        assert!(child.poll_exit().unwrap().is_none(), "leaf exited early");
+        thread::sleep(Duration::from_millis(10));
+    }
+    child.terminate_and_reap().unwrap();
+}
+
+// @dev-id NOVA10-RUNTIME-031
+// @purpose Native job sonlandirmasinda root ve leaf baglantisini gozlemler.
+// @reason Root handle tek basina alt surecin temizligini kanitlamaz.
+// @contract Fixed loopback fixture; EOF is transport evidence, not leaf handle attestation.
+#[cfg(windows)]
+#[test]
+fn windows_job_termination_closes_live_descendant_connection() {
+    use std::net::TcpListener;
+    use win_custody::{Job, JobLimits, Launch, WaitOutcome};
+
+    const TERMINATION_CODE: u32 = 72;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let limits = JobLimits::new().kill_on_close(true).active_processes(2);
+    let job = Job::create(&limits).unwrap();
+    let mut launch = Launch::new(env::current_exe().unwrap());
+    launch
+        .args(["--exact", "windows_job_tree_root_fixture"])
+        .env_clear()
+        .env(TREE_PORT_FLAG, port.to_string());
+    if let Some(root) = env::var_os("SystemRoot") {
+        launch.env("SystemRoot", root);
+    }
+    let root = launch.spawn_in_job(&job).unwrap();
+    let start = Instant::now();
+    let mut stream = loop {
+        assert!(start.elapsed() < TEST_TIMEOUT, "leaf connection timed out");
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("fixture accept failed: {}", error.kind()),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    let mut ready = [0];
+    stream.read_exact(&mut ready).unwrap();
+    assert_eq!(ready, [TREE_READY_BYTE]);
+    assert_eq!(
+        root.wait(Some(Duration::ZERO)).unwrap(),
+        WaitOutcome::TimedOut
+    );
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let error = stream.read(&mut ready).unwrap_err();
+    assert!(matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    ));
+    job.terminate(TERMINATION_CODE).unwrap();
+    assert_eq!(root.wait(Some(TEST_TIMEOUT)).unwrap(), WaitOutcome::Signaled);
+    assert_eq!(root.exit_code().unwrap(), Some(TERMINATION_CODE));
+    stream.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
+    match stream.read(&mut ready) {
+        Ok(0) => {}
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+        other => panic!("leaf connection remained open: {other:?}"),
+    }
+}
