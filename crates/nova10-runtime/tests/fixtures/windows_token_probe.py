@@ -10,6 +10,7 @@
 import ctypes
 from ctypes import wintypes
 import sys
+import os
 from contextlib import ExitStack
 from pathlib import Path
 import uuid
@@ -163,6 +164,24 @@ class ProcessInformation(ctypes.Structure):
     ]
 
 
+# @dev-id NOVA10-TEST-006
+# @purpose AppContainer baslatma icin sinirli Windows environment blogu uretir.
+# @reason Bos environment blogu CreateProcessW hata 203 uretebilir.
+# @contract Only fixed allowlist, no inherited credentials or environment dump.
+def minimal_appcontainer_environment():
+    entries = []
+    for name in ("LOCALAPPDATA", "SystemRoot"):
+        value = os.environ.get(name)
+        require(value is not None and "\0" not in value,
+                "required Windows environment missing: " + name)
+        path = Path(value)
+        require(path.is_absolute() and path.is_dir(),
+                "invalid required Windows directory: " + name)
+        entries.append(name + "=" + str(path))
+    block = "\0".join(sorted(entries, key=str.casefold)) + "\0"
+    return ctypes.create_unicode_buffer(block)
+
+
 # @dev-id NOVA10-TEST-005
 # @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
@@ -249,7 +268,7 @@ def qualify_suspended_appcontainer():
         startup.StartupInfo.cb = ctypes.sizeof(startup)
         startup.lpAttributeList = ctypes.cast(attributes, pointer).value
         process = ProcessInformation()
-        environment = ctypes.create_unicode_buffer("\0", 2)
+        environment = minimal_appcontainer_environment()
         checked(create_process(
             str(executable), None, None, None, False,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,

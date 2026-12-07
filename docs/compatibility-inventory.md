@@ -100,3 +100,5 @@ CI 47913825478 stopped on rustfmt before live descendant transport test; depende
 b875f00 CI 47915865505 platform jobs passed; Windows log confirms live descendant socket closure and ordinary primary-token negative control. Added opt-in suspended AppContainer identity fixture; positive test NOT RUN. No worker execution or filesystem/network admission evidence.
 
 02b4b6b passed CI 47916610540 (three jobs); positive AppContainer test NOT RUN. Existing Windows hosted matrix now requires the positive suspended identity test. New CI pending; no positive token evidence until logs confirm it.
+
+dc455fe CI 47917698263: Linux and audit passed; Windows negative control and temporary AppContainer profile creation succeeded; CreateProcessW failed with WinError 203 before token verification. Added fixed two-variable minimal environment correction, still mandatory positive CI; verification pending, no AppContainer admission.

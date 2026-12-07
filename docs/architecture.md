@@ -228,3 +228,7 @@ Use documented Win32 process attributes in a fixed test-only Python fixture. Cre
 ## Hosted positive identity gate
 
 The existing Windows Foundation matrix now explicitly selects the suspended AppContainer identity fixture. Keep native profile and process creation, original handle identity checks and cleanup mandatory; final PASS must occur only after cleanup completes. A missing platform capability or native API error is a failed qualification, not a silent skip. Local users still select the profile explicitly. No execution of the suspended fixture, general resource isolation or production worker admission is authorized by this gate.
+
+## AppContainer minimal Windows environment
+
+The required hosted AppContainer profile was created, but CreateProcessW failed with error 203 at dc455fe (CI 47917698263). Test the narrow environment correction first: explicit Unicode block with LOCALAPPDATA and SystemRoot only, validated as existing absolute directories, sorted case-insensitively and double-NUL terminated. External evidence suggests LOCALAPPDATA is required for this API, but Nova10 must confirm the hypothesis through its own CI. No full host environment, PATH, secrets, ACL changes, capability grant or resume. Mandatory Windows identity gate remains intact; production admission denied.
