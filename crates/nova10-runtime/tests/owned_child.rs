@@ -81,7 +81,13 @@ fn linux_no_new_privileges_is_observed_after_exec() {
     assert!(tool.is_absolute() && tool.is_file());
     let executable = fs::canonicalize(env::current_exe().unwrap()).unwrap();
     let child = Command::new(tool)
-        .args(["--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all", "--"])
+        .args([
+            "--no-new-privs",
+            "--inh-caps=-all",
+            "--ambient-caps=-all",
+            "--bounding-set=-all",
+            "--",
+        ])
         .arg(&executable)
         .args(["--exact", "child_fixture", "--nocapture"])
         .env_clear()
@@ -106,7 +112,7 @@ fn linux_no_new_privileges_is_observed_after_exec() {
     assert_eq!(linux::inspect_no_new_privileges(&mut child), Ok(true));
     let privileges = linux::inspect_privilege_status(&mut child).unwrap();
     assert!(privileges.no_new_privileges);
-    assert!(privileges.active_capabilities_empty());
+    assert!(privileges.all_capability_sets_empty());
     assert_eq!(
         sandbox::deny_unqualified_launch(),
         SandboxBlocker::AdapterUnqualified

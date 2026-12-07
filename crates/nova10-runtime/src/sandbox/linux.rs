@@ -43,6 +43,14 @@ impl LinuxPrivilegeStatus {
             && self.inheritable == 0
             && self.ambient == 0
     }
+
+    // @dev-id NOVA10-RUNTIME-029
+    // @purpose Bounding set dahil tum gozlenen capability mask'lerini denetler.
+    // @reason NoNewPrivs tek basina mevcut capability'leri kaldirmaz.
+    // @contract Observed task only; not proof of full sandbox or all-thread isolation.
+    pub fn all_capability_sets_empty(&self) -> bool {
+        self.active_capabilities_empty() && self.bounding == 0
+    }
 }
 
 // @dev-id NOVA10-RUNTIME-026
@@ -140,8 +148,12 @@ CapBnd:\t00000000000000ff\n";
         assert!(status.no_new_privileges);
         assert!(status.active_capabilities_empty());
         assert_eq!(status.bounding, 255);
+        assert!(!status.all_capability_sets_empty());
         let mut active = status;
+        active.bounding = 0;
+        assert!(active.all_capability_sets_empty());
         active.effective = 1;
+        assert!(!active.all_capability_sets_empty());
         assert!(!active.active_capabilities_empty());
         active.effective = 0;
         active.permitted = 1;
