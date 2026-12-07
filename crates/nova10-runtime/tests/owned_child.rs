@@ -114,3 +114,93 @@ fn linux_no_new_privileges_is_observed_after_exec() {
         Err(linux::LinuxProbeError::Identity(IdentityError::ChildExited))
     );
 }
+
+#[cfg(windows)]
+const JOB_FIXTURE_FLAG: &str = "NOVA10_JOB_FIXTURE";
+
+#[cfg(windows)]
+#[test]
+fn windows_job_fixture() {
+    if env::var_os(JOB_FIXTURE_FLAG).is_some() {
+        // Fixed trusted fixture, bounded even if containment fails.
+        thread::sleep(Duration::from_secs(30));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_job_candidate_enforces_process_limit_and_kill_on_close() {
+    use nova10_runtime::sandbox::{self, SandboxBlocker};
+    use win_custody::{Job, JobLimits, Launch, WaitOutcome};
+
+    // @dev-id NOVA10-RUNTIME-027
+    // @purpose Native job limitlerini kernel'den okuyup gercek child ile sinar.
+    // @reason Sonradan job assignment containment boslugu olusturabilir.
+    // @contract Trusted fixture only; no production worker launch or isolation claim.
+    let limits = JobLimits::new().kill_on_close(true).active_processes(1);
+    let job = Job::create(&limits).unwrap();
+    let actual = job.limits().unwrap();
+    assert!(actual.kills_on_close());
+    assert_eq!(actual.active_process_limit(), Some(1));
+
+    let executable = env::current_exe().unwrap();
+    assert!(executable.is_absolute());
+    let mut launch = Launch::new(executable);
+    launch
+        .args(["--exact", "windows_job_fixture"])
+        .env_clear()
+        .env(JOB_FIXTURE_FLAG, "1");
+    if let Some(root) = env::var_os("SystemRoot") {
+        launch.env("SystemRoot", root);
+    }
+    let child = launch.spawn_in_job(&job).unwrap();
+    assert_eq!(
+        child.wait(Some(Duration::ZERO)).unwrap(),
+        WaitOutcome::TimedOut
+    );
+    assert!(launch.spawn_in_job(&job).is_err());
+    assert_eq!(
+        child.wait(Some(Duration::ZERO)).unwrap(),
+        WaitOutcome::TimedOut
+    );
+
+    drop(job);
+    assert_eq!(
+        child.wait(Some(TEST_TIMEOUT)).unwrap(),
+        WaitOutcome::Signaled
+    );
+    assert!(child.exit_code().unwrap().is_some());
+    assert_eq!(
+        sandbox::deny_unqualified_launch(),
+        SandboxBlocker::AdapterUnqualified
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_job_candidate_explicit_termination() {
+    use win_custody::{Job, JobLimits, Launch, WaitOutcome};
+
+    const TERMINATION_CODE: u32 = 71;
+    let limits = JobLimits::new().kill_on_close(true).active_processes(1);
+    let job = Job::create(&limits).unwrap();
+    let mut launch = Launch::new(env::current_exe().unwrap());
+    launch
+        .args(["--exact", "windows_job_fixture"])
+        .env_clear()
+        .env(JOB_FIXTURE_FLAG, "1");
+    if let Some(root) = env::var_os("SystemRoot") {
+        launch.env("SystemRoot", root);
+    }
+    let child = launch.spawn_in_job(&job).unwrap();
+    assert_eq!(
+        child.wait(Some(Duration::ZERO)).unwrap(),
+        WaitOutcome::TimedOut
+    );
+    job.terminate(TERMINATION_CODE).unwrap();
+    assert_eq!(
+        child.wait(Some(TEST_TIMEOUT)).unwrap(),
+        WaitOutcome::Signaled
+    );
+    assert_eq!(child.exit_code().unwrap(), Some(TERMINATION_CODE));
+}

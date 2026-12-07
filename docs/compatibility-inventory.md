@@ -76,3 +76,5 @@ Owned observation CI 47806322527 dependency audit passed; platform jobs stopped 
 Owned observation and host-local diagnostic policy passed at ea3f5a3 (CI 47876416278). Added read-only sandbox qualification boundary, with all native isolation requirements explicitly unqualified. CI pending; no isolation evidence or worker admission.
 
 Sandbox contract passed at 1ae16a5 (CI 47886973732). Added Linux native no-new-privileges kernel flag qualification using a fixed trusted test executable; new CI pending. This is a partial native diagnostic and does not satisfy the sandbox admission requirements.
+
+Linux native flag CI 47897650607 stopped at rustfmt; assertion formatting corrected at 029145d. Existing Windows dependency now exercised by fixed Job Object integration tests for kernel limit readback, one-process admission, kill-on-close and explicit termination. New CI pending; no descendant containment or sandbox admission claim.
