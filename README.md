@@ -19,7 +19,8 @@ cargo test --workspace --locked
 ```
 
 Run the complete platform verification locally (PowerShell 7, trusted Python
-3.10+, Rust toolchain from rust-toolchain.toml; Linux also requires setpriv):
+3.10+, Rust toolchain from rust-toolchain.toml; Linux also requires setpriv
+and the installed system libseccomp.so.2 for a test-only syscall probe):
 
 ```powershell
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1

@@ -75,6 +75,7 @@ try {
             throw 'Trusted setpriv executable is required.'
         }
         Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--test', 'owned_child', 'linux_no_new_privileges_is_observed_after_exec', '--', '--ignored', '--exact')
+        Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/linux_namespace_probe.py', '--seccomp-only')
         if ($RequireLinuxBoundingSet) {
             Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--test', 'owned_child', 'linux_empty_bounding_set_after_exec', '--', '--ignored', '--exact')
         }

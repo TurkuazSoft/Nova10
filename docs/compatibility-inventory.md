@@ -88,3 +88,5 @@ Current unprivileged Linux experiment (UID 1000): NoNewPrivs enabled and four ac
 Local Linux 6.18.64 namespace experiment (UID 0): distinct user/mount/net namespaces, temporary directory overlay hid host sentinel, host loopback denied with ENETUNREACH, host data intact. Independent strict namespace fixture added; committed fixture execution and Rust/PowerShell CI pending. Local strict capability experiment also observed all five masks zero; tests are separate, no combined isolation or general sandbox qualification.
 
 87baf0d CI 47910599123 platform jobs passed: Linux required active-set diagnostic and both Windows Job Object candidate tests confirmed by logs; strict Linux tests NOT RUN. Combined namespace-plus-empty-capabilities fixture added, not yet executed. No full sandbox or production admission qualification.
+
+Platform jobs passed at 81060b7 (CI 47911458631); strict combined namespace test not selected. Added fixed native Seccomp positive/negative syscall test to required Linux foundation and strict combined fixture. New verification pending. Not a complete syscall policy, production adapter or full sandbox qualification.
