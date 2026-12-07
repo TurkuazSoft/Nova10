@@ -68,9 +68,7 @@ fn owned_live_child_can_be_terminated_and_reaped() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-#[ignore = "requires trusted setpriv; mandatory Linux qualification CI"]
-fn linux_no_new_privileges_is_observed_after_exec() {
+fn qualify_linux_privileges(require_empty_bounding_set: bool) {
     use nova10_runtime::{
         identity::IdentityError,
         sandbox::{self, linux, SandboxBlocker},
@@ -80,14 +78,13 @@ fn linux_no_new_privileges_is_observed_after_exec() {
     let tool = PathBuf::from(env::var_os("NOVA10_TEST_SETPRIV").expect("set trusted tool path"));
     assert!(tool.is_absolute() && tool.is_file());
     let executable = fs::canonicalize(env::current_exe().unwrap()).unwrap();
-    let child = Command::new(tool)
-        .args([
-            "--no-new-privs",
-            "--inh-caps=-all",
-            "--ambient-caps=-all",
-            "--bounding-set=-all",
-            "--",
-        ])
+    let mut command = Command::new(tool);
+    command.args(["--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all"]);
+    if require_empty_bounding_set {
+        command.arg("--bounding-set=-all");
+    }
+    let child = command
+        .arg("--")
         .arg(&executable)
         .args(["--exact", "child_fixture", "--nocapture"])
         .env_clear()
@@ -112,7 +109,10 @@ fn linux_no_new_privileges_is_observed_after_exec() {
     assert_eq!(linux::inspect_no_new_privileges(&mut child), Ok(true));
     let privileges = linux::inspect_privilege_status(&mut child).unwrap();
     assert!(privileges.no_new_privileges);
-    assert!(privileges.all_capability_sets_empty());
+    assert!(privileges.active_capabilities_empty());
+    if require_empty_bounding_set {
+        assert!(privileges.all_capability_sets_empty());
+    }
     assert_eq!(
         sandbox::deny_unqualified_launch(),
         SandboxBlocker::AdapterUnqualified
@@ -122,6 +122,20 @@ fn linux_no_new_privileges_is_observed_after_exec() {
         linux::inspect_no_new_privileges(&mut child),
         Err(linux::LinuxProbeError::Identity(IdentityError::ChildExited))
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires trusted setpriv; mandatory Linux foundation CI"]
+fn linux_no_new_privileges_is_observed_after_exec() {
+    qualify_linux_privileges(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires authorized bounding-set drop; separate native qualification"]
+fn linux_empty_bounding_set_after_exec() {
+    qualify_linux_privileges(true);
 }
 
 #[cfg(windows)]

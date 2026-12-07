@@ -8,7 +8,8 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [string]$PythonPath
+    [string]$PythonPath,
+    [switch]$RequireLinuxBoundingSet
 )
 
 Set-StrictMode -Version Latest
@@ -37,6 +38,9 @@ Push-Location -LiteralPath $root
 try {
     if (-not ($IsWindows -or $IsLinux)) {
         throw 'Unsupported verification platform.'
+    }
+    if ($RequireLinuxBoundingSet -and -not $IsLinux) {
+        throw 'Bounding-set qualification requires Linux.'
     }
     $cargo = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $rustup = (Get-Command rustup -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -70,6 +74,12 @@ try {
             throw 'Trusted setpriv executable is required.'
         }
         Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--test', 'owned_child', 'linux_no_new_privileges_is_observed_after_exec', '--', '--ignored', '--exact')
+        if ($RequireLinuxBoundingSet) {
+            Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--test', 'owned_child', 'linux_empty_bounding_set_after_exec', '--', '--ignored', '--exact')
+        }
+        else {
+            Write-Host '[NOT RUN] Linux empty bounding-set qualification; full sandbox remains unqualified.'
+        }
     }
 
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--test', 'python_worker', '--', '--ignored')

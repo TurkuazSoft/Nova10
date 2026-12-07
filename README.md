@@ -30,6 +30,16 @@ This runs the same platform checks as hosted CI, including required native and
 Python fixtures. Dependency review remains a separate CI job. No production
 worker is launched; test fixtures only.
 
+On a Linux host already authorized to drop its capability bounding set, run
+strict native bounding-set qualification with the same script:
+
+```powershell
+pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet
+```
+
+No privilege elevation is attempted. The default foundation run explicitly
+reports this strict qualification as NOT RUN; neither run grants sandbox admission.
+
 CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
 
 [Architecture](docs/architecture.md) | [Foundation acceptance](docs/foundation.md)
