@@ -5,13 +5,14 @@
 // Aciklama: Kanonik session ve MAC alanlari; dispatch yetkisi vermez
 // Bagimli Oldugu Katman: IPC | Core
 
-//! Experimental proof-only frame. Not an authenticated application message.
+//! Experimental proof and observation frames. Parsing does not authorize tasks.
 
 use crate::{auth_transcript::AUTH_FIELD_BYTES, decode_frame, encode_frame, FrameError};
 use nova10_core::PROTOCOL_VERSION;
 
 type Field = [u8; AUTH_FIELD_BYTES];
 const KIND: &str = "WORKER_PROOF";
+const OBSERVATION_KIND: &str = "WORKER_HEARTBEAT";
 const HEX_BYTES: usize = AUTH_FIELD_BYTES * 2;
 const ALPHABET: &[u8; 16] = b"0123456789abcdef";
 
@@ -87,9 +88,86 @@ pub fn decode_worker_proof(frame: &[u8]) -> Result<(Field, Field), ProofWireErro
     ))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationWireError {
+    Frame(FrameError),
+    MissingFields,
+    Version,
+    Kind,
+    InvalidSequence,
+    InvalidTag,
+}
+
+pub struct ObservationFrame {
+    pub sequence: u64,
+    pub frame: Vec<u8>,
+    pub tag: Field,
+}
+
+// @dev-id NOVA10-IPC-016
+// @purpose Proof sonrasi heartbeat record icin kanonik wire parser.
+// @reason Belirsiz sira numarasi, MAC encoding ve frame sinirlari reddedilmeli.
+// @contract MAC covers reconstructed exact semantic frame; no authority.
+pub fn decode_observation_frame(frame: &[u8]) -> Result<ObservationFrame, ObservationWireError> {
+    let body = decode_frame(frame).map_err(ObservationWireError::Frame)?;
+    let mut fields = body.splitn(5, '\n');
+    let version = fields.next().ok_or(ObservationWireError::MissingFields)?;
+    let kind = fields.next().ok_or(ObservationWireError::MissingFields)?;
+    let sequence = fields.next().ok_or(ObservationWireError::MissingFields)?;
+    let tag = fields.next().ok_or(ObservationWireError::MissingFields)?;
+    let inner = fields.next().ok_or(ObservationWireError::MissingFields)?;
+    if version != PROTOCOL_VERSION.to_string() {
+        return Err(ObservationWireError::Version);
+    }
+    if kind != OBSERVATION_KIND {
+        return Err(ObservationWireError::Kind);
+    }
+    let number: u64 = sequence
+        .parse()
+        .map_err(|_| ObservationWireError::InvalidSequence)?;
+    if number == 0 || sequence != number.to_string() {
+        return Err(ObservationWireError::InvalidSequence);
+    }
+    Ok(ObservationFrame {
+        sequence: number,
+        frame: encode_frame(inner).map_err(ObservationWireError::Frame)?,
+        tag: parse_hex(tag).ok_or(ObservationWireError::InvalidTag)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observation_frame_preserves_semantic_bytes() {
+        let inner = "1\nHEARTBEAT\nhb-1\n";
+        let body = format!("1\nWORKER_HEARTBEAT\n1\n{}\n{inner}", "ab".repeat(32));
+        let record = decode_observation_frame(&encode_frame(&body).unwrap()).unwrap();
+        assert_eq!(record.sequence, 1);
+        assert_eq!(record.tag, [0xab; 32]);
+        assert_eq!(record.frame, encode_frame(inner).unwrap());
+    }
+
+    #[test]
+    fn observation_frame_rejects_noncanonical_sequence_and_tag() {
+        let tag = "ab".repeat(32);
+        for sequence in ["0", "01", "+1", "-1", "18446744073709551616", "1 "] {
+            let body = format!("1\nWORKER_HEARTBEAT\n{sequence}\n{tag}\n1\nHEARTBEAT\nid\n");
+            assert!(matches!(
+                decode_observation_frame(&encode_frame(&body).unwrap()),
+                Err(ObservationWireError::InvalidSequence)
+            ));
+        }
+        let body = format!(
+            "1\nWORKER_HEARTBEAT\n1\n{}\n1\nHEARTBEAT\nid\n",
+            tag.to_uppercase()
+        );
+        assert!(matches!(
+            decode_observation_frame(&encode_frame(&body).unwrap()),
+            Err(ObservationWireError::InvalidTag)
+        ));
+    }
 
     #[test]
     fn exact_canonical_frame() {

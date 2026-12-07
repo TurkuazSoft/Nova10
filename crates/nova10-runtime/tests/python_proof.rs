@@ -10,8 +10,9 @@
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::HelloTranscript,
+    auth_wire::decode_observation_frame,
     challenge::ChallengeError,
-    decode_frame, encode_frame,
+    decode_frame,
     message_integrity::IntegrityError,
     stream::{FrameReader, StreamError},
 };
@@ -693,17 +694,8 @@ fn python_follow_on_integrity_rejects_replay_gap_tampering_and_requests() {
 
 fn receive_integrity_record(receiver: &Receiver<ReadResult>) -> (u64, Vec<u8>, [u8; 32]) {
     let frame = receiver.recv_timeout(WAIT).unwrap().unwrap().unwrap();
-    let body = decode_frame(&frame).unwrap();
-    let mut fields = body.splitn(3, '\n');
-    let sequence = fields.next().unwrap().parse().unwrap();
-    let hex = fields.next().unwrap();
-    assert_eq!(hex.len(), 64);
-    let mut tag = [0; 32];
-    for (out, pair) in tag.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-        *out = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
-    }
-    let inner = encode_frame(fields.next().unwrap()).unwrap();
-    (sequence, inner, tag)
+    let record = decode_observation_frame(&frame).unwrap();
+    (record.sequence, record.frame, record.tag)
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -765,5 +757,75 @@ fn process_observation_reuses_proof_context_and_closes_child() {
             Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
         );
         fixture.finish();
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn owned_observation_pipe_qualifies_full_diagnostic_exchange() {
+    use nova10_runtime::pipe_observer::ReaderStop;
+
+    let mut registry = ProofRegistry::new(Instant::now());
+    for (index, (mode, expected)) in [
+        ("owned-integrity-valid", None),
+        (
+            "owned-integrity-replay",
+            Some(AttemptCause::Integrity(IntegrityError::SequenceMismatch)),
+        ),
+        (
+            "owned-integrity-tamper",
+            Some(AttemptCause::Integrity(IntegrityError::InvalidTag)),
+        ),
+        (
+            "owned-integrity-request",
+            Some(AttemptCause::Integrity(IntegrityError::ForbiddenKind)),
+        ),
+        (
+            "owned-integrity-malformed",
+            Some(AttemptCause::ObservationWire(
+                nova10_ipc::auth_wire::ObservationWireError::InvalidSequence,
+            )),
+        ),
+        (
+            "owned-integrity-silent",
+            Some(AttemptCause::Integrity(IntegrityError::IdleTimeout)),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut owned = OwnedChild::adopt(spawn_child(mode));
+        let session = [150 + index as u8 * 2; 32];
+        let challenge = [151 + index as u8 * 2; 32];
+        let mut key = Zeroizing::new(vec![0; 32]);
+        getrandom::fill(&mut key).unwrap();
+        let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut owned,
+            session,
+            challenge,
+            launch_key,
+            WAIT,
+        )
+        .unwrap();
+        let outcome = attempt.exchange_owned_observation(key);
+        assert!(outcome.child.is_ok());
+        assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+        assert!(owned.poll_exit().unwrap().is_some());
+        if let Some(cause) = expected {
+            let failure = outcome.verdict.unwrap_err();
+            assert_eq!(failure.cause, cause);
+            assert_eq!(failure.cleanup_error, None);
+            assert_eq!(outcome.observed_heartbeats, 1);
+        } else {
+            assert_eq!(outcome.verdict, Ok(()));
+            assert_eq!(outcome.observed_heartbeats, 2);
+        }
+        assert_eq!(
+            registry.verify_once(Instant::now(), session, &[0; 32]),
+            Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
+        );
     }
 }

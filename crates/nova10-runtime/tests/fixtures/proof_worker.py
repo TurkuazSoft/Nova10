@@ -24,8 +24,7 @@ def send_frame(body):
 
 
 def send_integrity_fixture(mode, key, transcript, session):
-    # Test-only outer record: decimal sequence, hex tag, semantic body.
-    # The MAC covers the existing length-prefixed semantic frame, not this record.
+    # Versioned observation record; MAC covers the original semantic frame.
     derived = hmac.digest(key, b"NOVA10/WORKER-MESSAGE-KEY/1\x00" + transcript, "sha256")
 
     def record(sequence, body, tamper=False, wrong_context=False):
@@ -41,11 +40,15 @@ def send_integrity_fixture(mode, key, transcript, session):
         tag = hmac.digest(derived, mac_input, "sha256")
         if tamper:
             body = b"1\nHEARTBEAT\nmodified\n"
-        return str(sequence).encode("ascii") + b"\n" + tag.hex().encode("ascii") + b"\n" + body
+        return b"1\nWORKER_HEARTBEAT\n" + str(sequence).encode("ascii") + b"\n" + tag.hex().encode("ascii") + b"\n" + body
 
     first = record(1, b"1\nHEARTBEAT\nhb-1\n")
     send_frame(first)
-    if mode == "integrity-replay":
+    if mode == "integrity-silent":
+        return
+    if mode == "integrity-malformed":
+        second = record(2, b"1\nHEARTBEAT\nhb-2\n").replace(b"\n2\n", b"\n02\n", 1)
+    elif mode == "integrity-replay":
         second = first
     elif mode == "integrity-gap":
         second = record(3, b"1\nHEARTBEAT\nhb-3\n")
@@ -68,6 +71,8 @@ def main():
         "wire-eof", "wire-truncated", "wire-silent",
         "integrity-valid", "integrity-replay", "integrity-gap",
         "integrity-tamper", "integrity-request", "integrity-context",
+        "owned-integrity-valid", "owned-integrity-replay", "owned-integrity-tamper",
+        "owned-integrity-request", "owned-integrity-malformed", "owned-integrity-silent",
     ):
         return 2
     packet = sys.stdin.buffer.read(BOOTSTRAP_BYTES)
@@ -94,7 +99,7 @@ def main():
     if mode == "short":
         tag = tag[:-1]
     body = tag.hex().encode("ascii")
-    if mode.startswith("wire-"):
+    if mode.startswith(("wire-", "owned-integrity-")):
         session = packet[FIELD_BYTES:2 * FIELD_BYTES]
         if mode == "wire-session":
             session = bytes([session[0] ^ 1]) + session[1:]
@@ -104,7 +109,9 @@ def main():
             tag = tag[:-1]
         body = f"{version}\n{kind}\n{session.hex()}\n{tag.hex()}".encode("ascii")
     send_frame(body)
-    if mode.startswith("integrity-"):
+    if mode.startswith("owned-integrity-"):
+        send_integrity_fixture(mode.removeprefix("owned-"), key, transcript, context[:FIELD_BYTES])
+    elif mode.startswith("integrity-"):
         if sys.stdin.buffer.read(1) != b"\x01":
             return 4
         send_integrity_fixture(mode, key, transcript, context[:FIELD_BYTES])

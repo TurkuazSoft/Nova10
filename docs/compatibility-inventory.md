@@ -68,3 +68,5 @@ Message integrity vector was independently recomputed with Python and matches th
 Follow-on heartbeat integrity and independent Python fixture passed Windows/Linux and audit at 5c9d74d (CI 47693965723). Added bounded verifier lifetime and existing semantic replay policy; new CI pending. Continuous process and channel integration remains open.
 
 Observation lifetime CI 47694518592 stopped at rustfmt; correction and process-bound diagnostic heartbeat continuation added, new CI pending. Original child continuity and shutdown are exercised through the existing Python fixture, without production worker admission.
+
+Process-bound observation tests passed on both platforms and dependency review at dd1c595 (CI 47804867268). Original pipe proof plus two-heartbeat diagnostic exchange and strict observation records added; new CI pending. No production admission or Nova9 parity qualification.
