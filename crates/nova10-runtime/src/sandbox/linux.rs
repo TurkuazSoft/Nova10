@@ -38,10 +38,7 @@ pub struct LinuxPrivilegeStatus {
 impl LinuxPrivilegeStatus {
     /// Does not include the bounding set or establish full isolation.
     pub fn active_capabilities_empty(&self) -> bool {
-        self.effective == 0
-            && self.permitted == 0
-            && self.inheritable == 0
-            && self.ambient == 0
+        self.effective == 0 && self.permitted == 0 && self.inheritable == 0 && self.ambient == 0
     }
 
     // @dev-id NOVA10-RUNTIME-029
@@ -98,7 +95,11 @@ fn status_field<'a>(bytes: &'a [u8], name: &[u8]) -> Result<&'a str, LinuxProbeE
             if field.is_some() {
                 return Err(invalid);
             }
-            field = Some(std::str::from_utf8(value).map_err(|_| invalid)?.trim_ascii());
+            field = Some(
+                std::str::from_utf8(value)
+                    .map_err(|_| invalid)?
+                    .trim_ascii(),
+            );
         }
     }
     field.ok_or(invalid)
