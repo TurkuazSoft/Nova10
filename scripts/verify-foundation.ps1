@@ -9,7 +9,8 @@
 [CmdletBinding()]
 param(
     [string]$PythonPath,
-    [switch]$RequireLinuxBoundingSet
+    [switch]$RequireLinuxBoundingSet,
+    [switch]$RequireLinuxNamespaces
 )
 
 Set-StrictMode -Version Latest
@@ -39,8 +40,8 @@ try {
     if (-not ($IsWindows -or $IsLinux)) {
         throw 'Unsupported verification platform.'
     }
-    if ($RequireLinuxBoundingSet -and -not $IsLinux) {
-        throw 'Bounding-set qualification requires Linux.'
+    if (($RequireLinuxBoundingSet -or $RequireLinuxNamespaces) -and -not $IsLinux) {
+        throw 'Strict native Linux qualification requires Linux.'
     }
     $cargo = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $rustup = (Get-Command rustup -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -79,6 +80,12 @@ try {
         }
         else {
             Write-Host '[NOT RUN] Linux empty bounding-set qualification; full sandbox remains unqualified.'
+        }
+        if ($RequireLinuxNamespaces) {
+            Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/linux_namespace_probe.py')
+        }
+        else {
+            Write-Host '[NOT RUN] Linux namespace fixture; full sandbox remains unqualified.'
         }
     }
 

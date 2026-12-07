@@ -37,8 +37,16 @@ strict native bounding-set qualification with the same script:
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet
 ```
 
+For a Linux host that permits user, mount and network namespaces and has trusted
+util-linux unshare, mount and umount, select the strict namespace fixture too:
+
+```powershell
+pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -RequireLinuxNamespaces
+```
+
 No privilege elevation is attempted. The default foundation run explicitly
-reports this strict qualification as NOT RUN; neither run grants sandbox admission.
+reports both strict qualifications as NOT RUN. These separate tests do not
+grant sandbox admission.
 
 CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
 
