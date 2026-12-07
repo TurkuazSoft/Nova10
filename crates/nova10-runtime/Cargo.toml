@@ -16,13 +16,13 @@ default = []
 experimental-auth = ["nova10-ipc/experimental-auth", "dep:win-custody", "dep:sha2", "dep:zeroize"]
 
 [dependencies]
+nova10-core = { path = "../nova10-core" }
 nova10-ipc = { path = "../nova10-ipc" }
 sha2 = { version = "=0.10.9", optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 getrandom = "=0.3.4"
-nova10-core = { path = "../nova10-core" }
 sha2 = "=0.10.9"
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 

@@ -16,7 +16,9 @@ use crate::{
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofError, ProofRegistry},
     auth_transcript::{HelloTranscript, TranscriptError, AUTH_FIELD_BYTES},
-    auth_wire::{decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError},
+    auth_wire::{
+        decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError,
+    },
     message_integrity::{IntegrityError, ObservationIntegrity},
     stream::{FrameReader, StreamError},
 };
