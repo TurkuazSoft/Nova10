@@ -72,3 +72,5 @@ Observation lifetime CI 47694518592 stopped at rustfmt; correction and process-b
 Process-bound observation tests passed on both platforms and dependency review at dd1c595 (CI 47804867268). Original pipe proof plus two-heartbeat diagnostic exchange and strict observation records added; new CI pending. No production admission or Nova9 parity qualification.
 
 Owned observation CI 47806322527 dependency audit passed; platform jobs stopped at rustfmt. Corrected format and added a host-local default-deny diagnostic capability policy prototype using existing semantic envelopes; CI pending. No worker task admission or Nova9 behavior equivalence.
+
+Owned observation and host-local diagnostic policy passed at ea3f5a3 (CI 47876416278). Added read-only sandbox qualification boundary, with all native isolation requirements explicitly unqualified. CI pending; no isolation evidence or worker admission.
