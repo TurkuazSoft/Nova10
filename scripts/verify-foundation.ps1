@@ -69,6 +69,10 @@ try {
     Invoke-Check $cargo @('build', '--workspace', '--locked')
     Invoke-Check $cargo @('test', '--workspace', '--locked')
 
+    if ($IsWindows) {
+        Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py')
+    }
+
     if ($IsLinux) {
         $env:NOVA10_TEST_SETPRIV = (Get-Command setpriv -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         if (-not [IO.Path]::IsPathFullyQualified($env:NOVA10_TEST_SETPRIV)) {

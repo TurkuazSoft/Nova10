@@ -216,3 +216,7 @@ Use the locked existing Job Object fixture to compare the same fixed child-initi
 ## Windows descendant transport cleanup evidence
 
 Extend the same fixed Job Object test suite with a root that creates a leaf maintaining a private loopback fixture connection. Require observed readiness, a live original root and an idle open connection before native job termination. Verify expected root termination code and descendant transport closure afterward. This is a bounded test of one live descendant connection; do not equate EOF with independent leaf handle attestation or complete process-tree cleanup. All remaining sandbox admission requirements remain unqualified.
+
+## Windows AppContainer identity negative control
+
+Job membership does not imply an AppContainer token. Before adopting a native launcher, qualify an ordinary process primary-token query with fixed test-only Win32 bindings. Verify token type and AppContainer flag from GetTokenInformation and require the ordinary control to be non-AppContainer. This is diagnostic, not worker-provided admission evidence. Positive qualification must use the original host-owned child process handle, verify expected AppContainer SID and capabilities before execution, and prove actual denied access. No profile creation, token mutation, authority path or unsafe Rust exception is introduced. Windows default foundation runs the negative control; production sandbox admission remains denied.

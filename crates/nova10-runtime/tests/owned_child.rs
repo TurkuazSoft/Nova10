@@ -402,7 +402,10 @@ fn windows_job_termination_closes_live_descendant_connection() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
     ));
     job.terminate(TERMINATION_CODE).unwrap();
-    assert_eq!(root.wait(Some(TEST_TIMEOUT)).unwrap(), WaitOutcome::Signaled);
+    assert_eq!(
+        root.wait(Some(TEST_TIMEOUT)).unwrap(),
+        WaitOutcome::Signaled
+    );
     assert_eq!(root.exit_code().unwrap(), Some(TERMINATION_CODE));
     stream.set_read_timeout(Some(TEST_TIMEOUT)).unwrap();
     match stream.read(&mut ready) {

@@ -94,3 +94,5 @@ Platform jobs passed at 81060b7 (CI 47911458631); strict combined namespace test
 All platform and audit jobs passed at b4d8e95 (CI 47911971943), including actual standalone Linux Seccomp denial. Strict combined Linux tests NOT RUN. Added Windows fixed descendant creation positive/negative Job Object limit test; new CI pending. No full sandbox qualification.
 
 aa8c895 platform jobs passed at CI 47913344390, including actual Windows descendant creation limit test. New fixed root/leaf live transport cleanup case added; CI pending. Leaf socket closure is not full process-tree attestation.
+
+CI 47913825478 stopped on rustfmt before live descendant transport test; dependency review passed. Corrected exact wrapping and added required Windows ordinary-primary-token AppContainer negative control. New CI pending. AppContainer positive launch/host-side identity/access isolation remain unqualified.
