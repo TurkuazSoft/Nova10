@@ -88,6 +88,9 @@ mod tests {
             assert_eq!(parse_status(bytes), Err(LinuxProbeError::InvalidStatus));
         }
         let oversized = vec![0; MAX_STATUS_BYTES as usize + 1];
-        assert_eq!(parse_status(&oversized), Err(LinuxProbeError::InvalidStatus));
+        assert_eq!(
+            parse_status(&oversized),
+            Err(LinuxProbeError::InvalidStatus)
+        );
     }
 }
