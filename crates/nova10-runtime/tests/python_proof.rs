@@ -740,10 +740,7 @@ fn process_observation_reuses_proof_context_and_closes_child() {
         let mut observation = attempt.verify_for_observation(&proof).unwrap();
         fixture.input.write_all(b"\x01").unwrap();
         let (sequence, frame, tag) = receive_integrity_record(&fixture.receiver);
-        assert_eq!(
-            observation.verify_heartbeat(sequence, &frame, &tag),
-            Ok(())
-        );
+        assert_eq!(observation.verify_heartbeat(sequence, &frame, &tag), Ok(()));
         let (sequence, frame, tag) = receive_integrity_record(&fixture.receiver);
         let result = observation.verify_heartbeat(sequence, &frame, &tag);
         if mode == "integrity-valid" {
