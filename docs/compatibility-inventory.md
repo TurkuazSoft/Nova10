@@ -98,3 +98,5 @@ aa8c895 platform jobs passed at CI 47913344390, including actual Windows descend
 CI 47913825478 stopped on rustfmt before live descendant transport test; dependency review passed. Corrected exact wrapping and added required Windows ordinary-primary-token AppContainer negative control. New CI pending. AppContainer positive launch/host-side identity/access isolation remain unqualified.
 
 b875f00 CI 47915865505 platform jobs passed; Windows log confirms live descendant socket closure and ordinary primary-token negative control. Added opt-in suspended AppContainer identity fixture; positive test NOT RUN. No worker execution or filesystem/network admission evidence.
+
+02b4b6b passed CI 47916610540 (three jobs); positive AppContainer test NOT RUN. Existing Windows hosted matrix now requires the positive suspended identity test. New CI pending; no positive token evidence until logs confirm it.

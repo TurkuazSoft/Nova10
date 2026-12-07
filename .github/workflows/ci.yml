@@ -28,7 +28,13 @@ jobs:
           persist-credentials: false
       - name: Foundation platform verification
         shell: pwsh
-        run: ./scripts/verify-foundation.ps1
+        run: |
+          if ($IsWindows) {
+            ./scripts/verify-foundation.ps1 -RequireWindowsAppContainer
+          }
+          else {
+            ./scripts/verify-foundation.ps1
+          }
 
   dependency-review:
     runs-on: ubuntu-latest

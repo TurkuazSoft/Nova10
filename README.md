@@ -27,8 +27,9 @@ pwsh -NoProfile -File ./scripts/verify-foundation.ps1
 ```
 
 Pass `-PythonPath` with a trusted absolute executable path if needed.
-This runs the same platform checks as hosted CI, including required native and
-Python fixtures. Dependency review remains a separate CI job. No production
+This runs the base platform checks, including required native and Python
+fixtures. Hosted Windows CI additionally selects suspended AppContainer
+identity qualification. Dependency review remains a separate CI job. No production
 worker is launched; test fixtures only.
 
 On a Linux host already authorized to drop its capability bounding set, run
@@ -46,7 +47,8 @@ and capability-drop fixture too:
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -RequireLinuxNamespaces
 ```
 
-On Windows, the optional suspended AppContainer identity fixture creates and
+On Windows, the locally opt-in (required in hosted Windows CI) suspended
+AppContainer identity fixture creates and
 cleans a uniquely named test profile without resuming the fixed system process:
 
 ```powershell

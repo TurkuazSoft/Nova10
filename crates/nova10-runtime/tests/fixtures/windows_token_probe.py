@@ -38,7 +38,7 @@ def require(condition, message):
 # @dev-id NOVA10-TEST-004
 # @purpose Gercek primary token AppContainer bayragini kernel API ile okur.
 # @reason Job Object veya worker claim token izolasyonu kaniti degildir.
-# @contract Test-only current process primary token; no PID input or token mutation.
+# @contract Test-only original process handle; no PID input or token mutation.
 def inspect_primary_token(process=None, expected_sid=None):
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
@@ -229,6 +229,7 @@ def qualify_suspended_appcontainer():
     with ExitStack() as cleanup:
         check_hresult(create_profile(name, name, name, None, 0, ctypes.byref(sid)))
         cleanup.callback(lambda: check_hresult(delete_profile(name)))
+        print("WINDOWS_TEST_PROFILE_CREATED", flush=True)
         require(sid.value is not None, "profile returned no SID")
         cleanup.callback(lambda: require(not free_sid(sid), "SID cleanup failed"))
 
@@ -257,8 +258,10 @@ def qualify_suspended_appcontainer():
         cleanup.callback(lambda: checked(close(process.hThread)))
         cleanup.callback(lambda: checked(close(process.hProcess)))
         cleanup.callback(stop_process, process.hProcess)
+        print("WINDOWS_SUSPENDED_TEST_PROCESS_CREATED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited early")
         require(inspect_primary_token(process.hProcess, sid), "AppContainer proof failed")
+        print("WINDOWS_SUSPENDED_APPCONTAINER_TOKEN_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
     print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
 

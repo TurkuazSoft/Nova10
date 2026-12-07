@@ -224,3 +224,7 @@ Job membership does not imply an AppContainer token. Before adopting a native la
 ## Suspended Windows AppContainer identity candidate
 
 Use documented Win32 process attributes in a fixed test-only Python fixture. Create an ephemeral uniquely named zero-requested-capability profile; launch only a fixed system executable suspended, with no inherited handles or environment. Inspect the original process handle token for primary type, AppContainer flag, expected SID and zero capability count. Never resume; terminate and verify bounded wait before cleanup, explicitly release handles, attributes, SID and profile. Opt-in positive qualification fails on unsupported operations and is not assumed to pass on hosted runners. This precedes worker execution and does not establish filesystem/network isolation, job integration, production adapter safety or full sandbox acceptance.
+
+## Hosted positive identity gate
+
+The existing Windows Foundation matrix now explicitly selects the suspended AppContainer identity fixture. Keep native profile and process creation, original handle identity checks and cleanup mandatory; final PASS must occur only after cleanup completes. A missing platform capability or native API error is a failed qualification, not a silent skip. Local users still select the profile explicitly. No execution of the suspended fixture, general resource isolation or production worker admission is authorized by this gate.
