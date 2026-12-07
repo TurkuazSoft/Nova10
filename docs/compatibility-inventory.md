@@ -102,3 +102,5 @@ b875f00 CI 47915865505 platform jobs passed; Windows log confirms live descendan
 02b4b6b passed CI 47916610540 (three jobs); positive AppContainer test NOT RUN. Existing Windows hosted matrix now requires the positive suspended identity test. New CI pending; no positive token evidence until logs confirm it.
 
 dc455fe CI 47917698263: Linux and audit passed; Windows negative control and temporary AppContainer profile creation succeeded; CreateProcessW failed with WinError 203 before token verification. Added fixed two-variable minimal environment correction, still mandatory positive CI; verification pending, no AppContainer admission.
+
+6b7f0e6 CI 47927333690 both platform jobs passed; Windows actual suspended AppContainer original-token/SID/capability verification and cleanup confirmed. Environment correction resolved observed error 203. Added combined creation-time Job Object membership/limits/termination test; new revision pending. No production execution or complete isolation.

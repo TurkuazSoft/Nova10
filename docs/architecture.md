@@ -232,3 +232,7 @@ The existing Windows Foundation matrix now explicitly selects the suspended AppC
 ## AppContainer minimal Windows environment
 
 The required hosted AppContainer profile was created, but CreateProcessW failed with error 203 at dc455fe (CI 47917698263). Test the narrow environment correction first: explicit Unicode block with LOCALAPPDATA and SystemRoot only, validated as existing absolute directories, sorted case-insensitively and double-NUL terminated. External evidence suggests LOCALAPPDATA is required for this API, but Nova10 must confirm the hypothesis through its own CI. No full host environment, PATH, secrets, ACL changes, capability grant or resume. Mandatory Windows identity gate remains intact; production admission denied.
+
+## Combined Windows token and job qualification
+
+Successful suspended AppContainer identity baseline at 6b7f0e6 (CI 47927333690 platform jobs). Next qualify creation-time Job Object membership in the same fixed test, with SECURITY_CAPABILITIES and JOB_LIST attributes, one-process limit and kill-on-close readback, original process handle membership, explicit job termination and bounded signaled wait with exact exit code. Do not use a post-launch assignment fallback; the process stays suspended and is never resumed. This is test-only ctypes, not a Rust production launcher, actual combined worker execution, file/network isolation or complete containment proof. New CI pending; admission remains denied.

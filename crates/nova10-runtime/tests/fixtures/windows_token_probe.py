@@ -22,6 +22,11 @@ TOKEN_IS_APPCONTAINER = 29
 TOKEN_CAPABILITIES = 30
 TOKEN_APPCONTAINER_SID = 31
 SECURITY_CAPABILITIES_ATTRIBUTE = 0x00020009
+JOB_LIST_ATTRIBUTE = 0x0002000D
+JOB_EXTENDED_LIMIT_INFORMATION = 9
+JOB_LIMIT_ACTIVE_PROCESS = 0x00000008
+JOB_LIMIT_KILL_ON_CLOSE = 0x00002000
+JOB_TERMINATION_CODE = 74
 CREATE_SUSPENDED = 0x00000004
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -128,6 +133,38 @@ class SecurityCapabilities(ctypes.Structure):
     ]
 
 
+class JobBasicLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_int64),
+        ("PerJobUserTimeLimit", ctypes.c_int64),
+        ("LimitFlags", wintypes.DWORD),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", wintypes.DWORD),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", wintypes.DWORD),
+        ("SchedulingClass", wintypes.DWORD),
+    ]
+
+
+class IoCounters(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_uint64) for name in (
+        "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+        "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+    )]
+
+
+class JobExtendedLimitInformation(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", JobBasicLimitInformation),
+        ("IoInfo", IoCounters),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
 class StartupInfo(ctypes.Structure):
     _fields_ = [
         ("cb", wintypes.DWORD),
@@ -185,7 +222,7 @@ def minimal_appcontainer_environment():
 # @dev-id NOVA10-TEST-005
 # @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
-# @contract Fixed system executable; never resume, no production launch or grants.
+# @contract Fixed suspended system executable, creation-time job; never resume.
 def qualify_suspended_appcontainer():
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
@@ -231,6 +268,16 @@ def qualify_suspended_appcontainer():
     close = bind(kernel, "CloseHandle", boolean, handle)
     terminate = bind(kernel, "TerminateProcess", boolean, handle, wintypes.UINT)
     wait = bind(kernel, "WaitForSingleObject", dword, handle, dword)
+    create_job = bind(kernel, "CreateJobObjectW", handle, pointer, wintypes.LPCWSTR)
+    set_job = bind(kernel, "SetInformationJobObject", boolean,
+                   handle, ctypes.c_int, pointer, dword)
+    query_job = bind(kernel, "QueryInformationJobObject", boolean,
+                     handle, ctypes.c_int, pointer, dword, ctypes.POINTER(dword))
+    in_job = bind(kernel, "IsProcessInJob", boolean,
+                  handle, handle, ctypes.POINTER(boolean))
+    terminate_job = bind(kernel, "TerminateJobObject", boolean, handle, wintypes.UINT)
+    get_exit_code = bind(kernel, "GetExitCodeProcess", boolean,
+                         handle, ctypes.POINTER(dword))
 
     def stop_process(process):
         if wait(process, 0) != WAIT_OBJECT_0:
@@ -252,18 +299,40 @@ def qualify_suspended_appcontainer():
         require(sid.value is not None, "profile returned no SID")
         cleanup.callback(lambda: require(not free_sid(sid), "SID cleanup failed"))
 
+        job = checked(create_job(None, None))
+        cleanup.callback(lambda: checked(close(job)))
+        requested = JobExtendedLimitInformation()
+        flags = JOB_LIMIT_ACTIVE_PROCESS | JOB_LIMIT_KILL_ON_CLOSE
+        requested.BasicLimitInformation.LimitFlags = flags
+        requested.BasicLimitInformation.ActiveProcessLimit = 1
+        checked(set_job(job, JOB_EXTENDED_LIMIT_INFORMATION,
+                        ctypes.byref(requested), ctypes.sizeof(requested)))
+        actual = JobExtendedLimitInformation()
+        returned = dword()
+        checked(query_job(job, JOB_EXTENDED_LIMIT_INFORMATION,
+                          ctypes.byref(actual), ctypes.sizeof(actual),
+                          ctypes.byref(returned)))
+        require(returned.value == ctypes.sizeof(actual), "invalid job limit record")
+        require(actual.BasicLimitInformation.LimitFlags == flags,
+                "unexpected job limit flags")
+        require(actual.BasicLimitInformation.ActiveProcessLimit == 1,
+                "unexpected job process limit")
+        job_handles = (handle * 1)(job)
+
         length = size()
         ctypes.set_last_error(0)
-        result = initialize(None, 1, 0, ctypes.byref(length))
+        result = initialize(None, 2, 0, ctypes.byref(length))
         require(not result and ctypes.get_last_error() == ERROR_INSUFFICIENT_BUFFER,
                 "attribute sizing failed")
         require(0 < length.value <= 65536, "invalid attribute size")
         attributes = ctypes.create_string_buffer(length.value)
-        checked(initialize(attributes, 1, 0, ctypes.byref(length)))
+        checked(initialize(attributes, 2, 0, ctypes.byref(length)))
         cleanup.callback(delete_attributes, attributes)
         caps = SecurityCapabilities(sid.value, None, 0, 0)
         checked(update(attributes, 0, SECURITY_CAPABILITIES_ATTRIBUTE,
                        ctypes.byref(caps), ctypes.sizeof(caps), None, None))
+        checked(update(attributes, 0, JOB_LIST_ATTRIBUTE,
+                       job_handles, ctypes.sizeof(job_handles), None, None))
         startup = StartupInfoEx()
         startup.StartupInfo.cb = ctypes.sizeof(startup)
         startup.lpAttributeList = ctypes.cast(attributes, pointer).value
@@ -281,8 +350,20 @@ def qualify_suspended_appcontainer():
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited early")
         require(inspect_primary_token(process.hProcess, sid), "AppContainer proof failed")
         print("WINDOWS_SUSPENDED_APPCONTAINER_TOKEN_VERIFIED", flush=True)
+        member = boolean()
+        checked(in_job(process.hProcess, job, ctypes.byref(member)))
+        require(member.value == 1, "AppContainer not in original job")
+        print("WINDOWS_APPCONTAINER_JOB_MEMBERSHIP_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
+        checked(terminate_job(job, JOB_TERMINATION_CODE))
+        require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
+                "job termination did not signal original process")
+        exit_code = dword()
+        checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
+        require(exit_code.value == JOB_TERMINATION_CODE, "unexpected job exit code")
+        print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
     print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
+    print("WINDOWS_APPCONTAINER_JOB_FIXTURE_PASS", flush=True)
 
 
 if __name__ == "__main__":
