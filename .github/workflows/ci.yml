@@ -26,41 +26,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: rustup show
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked
-      - name: Linux native no-new-privileges qualification
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export NOVA10_TEST_SETPRIV="$(command -v setpriv)"
-          test -n "$NOVA10_TEST_SETPRIV"
-          cargo test --locked -p nova10-runtime --test owned_child linux_no_new_privileges_is_observed_after_exec -- --ignored --exact
-      - name: Rust/Python wire conformance (required)
+      - name: Foundation platform verification
         shell: pwsh
-        run: |
-          python -c "import sys; assert sys.version_info >= (3, 10); print(sys.version)"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:NOVA10_TEST_PYTHON = (python -c "import sys; print(sys.executable)").Trim()
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p nova10-runtime --test python_worker -- --ignored
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p nova10-runtime --features experimental-auth --test python_proof -- --ignored
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Experimental process identity conformance
-        run: cargo test --locked -p nova10-runtime --features experimental-auth --test process_identity
-      - name: Experimental runtime lint
-        run: cargo clippy --locked -p nova10-runtime --all-targets --features experimental-auth -- -D warnings
-      - name: Locked IPC crypto conformance
-        run: cargo test --locked -p nova10-ipc --test crypto_conformance
-      - name: Experimental proof registry lint
-        run: cargo clippy --locked -p nova10-ipc --all-targets --features experimental-auth -- -D warnings
-      - name: Experimental proof registry conformance
-        run: cargo test --locked -p nova10-ipc --features experimental-auth --lib
-      - run: cargo run --locked -p nova10-cli -- --version
+        run: ./scripts/verify-foundation.ps1
 
   dependency-review:
     runs-on: ubuntu-latest
