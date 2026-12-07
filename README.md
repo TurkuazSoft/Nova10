@@ -38,15 +38,16 @@ pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet
 ```
 
 For a Linux host that permits user, mount and network namespaces and has trusted
-util-linux unshare, mount and umount, select the strict namespace fixture too:
+util-linux unshare, mount and setpriv, select the combined strict namespace
+and capability-drop fixture too:
 
 ```powershell
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -RequireLinuxNamespaces
 ```
 
 No privilege elevation is attempted. The default foundation run explicitly
-reports both strict qualifications as NOT RUN. These separate tests do not
-grant sandbox admission.
+reports both strict qualifications as NOT RUN. The namespace fixture checks a
+combined restricted test process, not full sandbox admission.
 
 CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
 

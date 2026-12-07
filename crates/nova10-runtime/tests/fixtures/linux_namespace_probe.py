@@ -18,6 +18,8 @@ import tempfile
 
 NAMESPACES = ("user", "mnt", "net")
 SENTINEL = "synthetic-fixture"
+CAPABILITY_FIELDS = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+ZERO_MASK = "0000000000000000"
 DENIED_ERRORS = {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED}
 
 
@@ -41,45 +43,83 @@ def trusted_tool(name):
 
 
 def run(command, timeout=5):
-    subprocess.run(command, env={}, check=True, timeout=timeout)
+    subprocess.run(command, env={}, stdin=subprocess.DEVNULL, close_fds=True,
+                   check=True, timeout=timeout)
 
 
 # @dev-id NOVA10-TEST-001
 # @purpose Ayrilmis mount ve network namespace icinde sentetik erisim testi.
 # @reason Namespace kimligi tek basina dosya veya ag engeli kaniti degildir.
 # @contract Fixed test only; no production admission, no host mount mutation.
-def child(root, port, mount, umount, host_ids):
+def check_namespaces(host_ids):
     current = namespace_ids()
     require(len(host_ids) == len(current), "invalid host namespace context")
     require(all(a != b for a, b in zip(current, host_ids)), "namespace mismatch")
-    print("DISTINCT_NAMESPACES", flush=True)
-    sentinel = root / "sentinel.txt"
-    require(sentinel.read_text() == SENTINEL, "missing positive file control")
+
+
+def child(root, port, mount, setpriv, host_ids):
+    check_namespaces(host_ids)
+    require((root / "sentinel.txt").read_text() == SENTINEL,
+            "missing positive file control")
     run([mount, "-t", "tmpfs", "-o", "size=64k,nosuid,nodev,noexec", "tmpfs", str(root)])
+    # The private mount lives only in this fixture's mount namespace.
+    # Replace the setup process; never run a less restricted verification fallback.
+    os.execve(setpriv, [
+        setpriv, "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
+        "--bounding-set=-all", "--", sys.executable, "-I", "-S",
+        str(Path(__file__).resolve()), "verify", str(root), str(port),
+        *host_ids,
+    ], {})
+
+
+def check_privileges():
+    required = (*CAPABILITY_FIELDS, "NoNewPrivs")
+    fields = {}
+    with open("/proc/self/status", "rb") as status:
+        record = status.read(65537)
+    require(len(record) <= 65536, "oversized status")
+    for line in record.splitlines():
+        name, separator, value = line.partition(b":")
+        if not separator or name not in [item.encode("ascii") for item in required]:
+            continue
+        key = name.decode("ascii")
+        require(key not in fields, "duplicate privilege field")
+        fields[key] = value.strip().decode("ascii")
+    require(fields.get("NoNewPrivs") == "1", "no-new-privileges missing")
+    require(all(fields.get(name) == ZERO_MASK for name in CAPABILITY_FIELDS),
+            "capability set not empty")
+
+
+# @dev-id NOVA10-TEST-002
+# @purpose Ayni process exec sonrasi namespace ve privilege kanitlarini birlestirir.
+# @reason Bagimsiz basarili deneyler birlesik izolasyon kaniti degildir.
+# @contract Synthetic access test only; no general filesystem confinement.
+def verify(root, port, host_ids):
+    check_namespaces(host_ids)
+    check_privileges()
+    print("DISTINCT_NAMESPACES_AND_EMPTY_CAPABILITIES", flush=True)
+    sentinel = root / "sentinel.txt"
     try:
+        sentinel.read_text()
+    except FileNotFoundError:
+        print("HOST_SENTINEL_HIDDEN", flush=True)
+    else:
+        raise RuntimeError("host sentinel exposed")
+    (root / "isolated.txt").write_text("private")
+    with socket.socket() as client:
+        client.settimeout(2)
         try:
-            sentinel.read_text()
-        except FileNotFoundError:
-            print("HOST_SENTINEL_HIDDEN", flush=True)
+            client.connect(("127.0.0.1", port))
+        except OSError as error:
+            require(error.errno in DENIED_ERRORS, "unexpected network result")
+            print("HOST_LOOPBACK_DENIED", flush=True)
         else:
-            raise RuntimeError("host sentinel exposed")
-        (root / "isolated.txt").write_text("private")
-        with socket.socket() as client:
-            client.settimeout(2)
-            try:
-                client.connect(("127.0.0.1", port))
-            except OSError as error:
-                require(error.errno in DENIED_ERRORS, "unexpected network result")
-                print("HOST_LOOPBACK_DENIED", flush=True)
-            else:
-                raise RuntimeError("host loopback reachable")
-    finally:
-        run([umount, str(root)])
+            raise RuntimeError("host loopback reachable")
 
 
 def parent():
     require(sys.platform == "linux", "Linux qualification required")
-    unshare, mount, umount = map(trusted_tool, ("unshare", "mount", "umount"))
+    unshare, mount, setpriv = map(trusted_tool, ("unshare", "mount", "setpriv"))
     with tempfile.TemporaryDirectory(prefix="nova10-qual-") as directory:
         root = Path(directory)
         sentinel = root / "sentinel.txt"
@@ -96,7 +136,7 @@ def parent():
                 unshare, "--user", "--map-root-user", "--mount", "--net",
                 "--propagation", "private", "--", sys.executable, "-I", "-S",
                 str(Path(__file__).resolve()), "child", str(root), str(port),
-                mount, umount, *namespace_ids(),
+                mount, setpriv, *namespace_ids(),
             ], timeout=20)
             require(sentinel.read_text() == SENTINEL, "host sentinel changed")
             require(not (root / "isolated.txt").exists(), "private write escaped")
@@ -110,5 +150,7 @@ if __name__ == "__main__":
         parent()
     elif len(sys.argv) == 9 and sys.argv[1] == "child":
         child(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6:])
+    elif len(sys.argv) == 7 and sys.argv[1] == "verify":
+        verify(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])
     else:
         raise SystemExit("invalid test arguments")
