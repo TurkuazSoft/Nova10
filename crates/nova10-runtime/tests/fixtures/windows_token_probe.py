@@ -10,11 +10,24 @@
 import ctypes
 from ctypes import wintypes
 import sys
+from contextlib import ExitStack
+from pathlib import Path
+import uuid
 
 TOKEN_QUERY = 0x0008
 TOKEN_TYPE = 8
 TOKEN_PRIMARY = 1
 TOKEN_IS_APPCONTAINER = 29
+TOKEN_CAPABILITIES = 30
+TOKEN_APPCONTAINER_SID = 31
+SECURITY_CAPABILITIES_ATTRIBUTE = 0x00020009
+CREATE_SUSPENDED = 0x00000004
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
+EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+ERROR_INSUFFICIENT_BUFFER = 122
+WAIT_OBJECT_0 = 0
+WAIT_TIMEOUT = 258
+TEST_TIMEOUT_MS = 10000
 
 
 def require(condition, message):
@@ -26,7 +39,7 @@ def require(condition, message):
 # @purpose Gercek primary token AppContainer bayragini kernel API ile okur.
 # @reason Job Object veya worker claim token izolasyonu kaniti degildir.
 # @contract Test-only current process primary token; no PID input or token mutation.
-def inspect_primary_token():
+def inspect_primary_token(process=None, expected_sid=None):
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -45,7 +58,8 @@ def inspect_primary_token():
     advapi.GetTokenInformation.restype = wintypes.BOOL
     token = wintypes.HANDLE()
     if not advapi.OpenProcessToken(
-        kernel.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)
+        kernel.GetCurrentProcess() if process is None else process,
+        TOKEN_QUERY, ctypes.byref(token)
     ):
         raise ctypes.WinError(ctypes.get_last_error())
 
@@ -64,13 +78,194 @@ def inspect_primary_token():
         require(query_dword(TOKEN_TYPE) == TOKEN_PRIMARY, "not a primary token")
         flag = query_dword(TOKEN_IS_APPCONTAINER)
         require(flag in (0, 1), "invalid AppContainer flag")
+        if expected_sid is not None:
+            require(flag == 1, "missing AppContainer token")
+            advapi.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            advapi.EqualSid.restype = wintypes.BOOL
+
+            def query_buffer(info_class):
+                buffer = ctypes.create_string_buffer(4096)
+                length = wintypes.DWORD()
+                checked(advapi.GetTokenInformation(
+                    token, info_class, buffer, ctypes.sizeof(buffer),
+                    ctypes.byref(length)
+                ))
+                require(0 < length.value <= ctypes.sizeof(buffer), "invalid token buffer")
+                return buffer, length.value
+
+            sid_buffer, length = query_buffer(TOKEN_APPCONTAINER_SID)
+            require(length >= ctypes.sizeof(ctypes.c_void_p), "invalid SID field")
+            sid = ctypes.c_void_p.from_buffer(sid_buffer).value
+            require(sid is not None, "missing AppContainer SID")
+            require(advapi.EqualSid(sid, expected_sid), "AppContainer SID mismatch")
+            caps_buffer, length = query_buffer(TOKEN_CAPABILITIES)
+            require(length >= ctypes.sizeof(wintypes.DWORD), "invalid capability field")
+            require(wintypes.DWORD.from_buffer(caps_buffer).value == 0,
+                    "unexpected capability grants")
         return bool(flag)
     finally:
         if not kernel.CloseHandle(token):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
+def checked(value):
+    if not value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return value
+
+
+def check_hresult(value):
+    require(value == 0, f"AppContainer profile HRESULT 0x{value & 0xffffffff:08x}")
+
+
+class SecurityCapabilities(ctypes.Structure):
+    _fields_ = [
+        ("AppContainerSid", ctypes.c_void_p),
+        ("Capabilities", ctypes.c_void_p),
+        ("CapabilityCount", wintypes.DWORD),
+        ("Reserved", wintypes.DWORD),
+    ]
+
+
+class StartupInfo(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class StartupInfoEx(ctypes.Structure):
+    _fields_ = [("StartupInfo", StartupInfo), ("lpAttributeList", ctypes.c_void_p)]
+
+
+class ProcessInformation(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
+# @dev-id NOVA10-TEST-005
+# @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
+# @reason Worker kodu calismadan SID ve capability set dogrulanmali.
+# @contract Fixed system executable; never resume, no production launch or grants.
+def qualify_suspended_appcontainer():
+    require(sys.platform == "win32", "Windows qualification required")
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+    userenv = ctypes.WinDLL("userenv.dll", use_last_error=True)
+
+    def bind(dll, name, result, *args):
+        function = getattr(dll, name)
+        function.argtypes = list(args)
+        function.restype = result
+        return function
+
+    pointer = ctypes.c_void_p
+    size = ctypes.c_size_t
+    dword = wintypes.DWORD
+    boolean = wintypes.BOOL
+    handle = wintypes.HANDLE
+    create_profile = bind(
+        userenv, "CreateAppContainerProfile", ctypes.c_long,
+        wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+        pointer, dword, ctypes.POINTER(pointer)
+    )
+    delete_profile = bind(userenv, "DeleteAppContainerProfile", ctypes.c_long,
+                          wintypes.LPCWSTR)
+    free_sid = bind(advapi, "FreeSid", pointer, pointer)
+    initialize = bind(
+        kernel, "InitializeProcThreadAttributeList", boolean,
+        pointer, dword, dword, ctypes.POINTER(size)
+    )
+    update = bind(
+        kernel, "UpdateProcThreadAttribute", boolean,
+        pointer, dword, size, pointer, size, pointer, pointer
+    )
+    delete_attributes = bind(kernel, "DeleteProcThreadAttributeList", None, pointer)
+    system_directory = bind(kernel, "GetSystemDirectoryW", wintypes.UINT,
+                            wintypes.LPWSTR, wintypes.UINT)
+    create_process = bind(
+        kernel, "CreateProcessW", boolean,
+        wintypes.LPCWSTR, wintypes.LPWSTR, pointer, pointer, boolean,
+        dword, pointer, wintypes.LPCWSTR,
+        ctypes.POINTER(StartupInfoEx), ctypes.POINTER(ProcessInformation)
+    )
+    close = bind(kernel, "CloseHandle", boolean, handle)
+    terminate = bind(kernel, "TerminateProcess", boolean, handle, wintypes.UINT)
+    wait = bind(kernel, "WaitForSingleObject", dword, handle, dword)
+
+    def stop_process(process):
+        if wait(process, 0) != WAIT_OBJECT_0:
+            checked(terminate(process, 73))
+        require(wait(process, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
+                "suspended process cleanup failed")
+
+    directory = ctypes.create_unicode_buffer(32768)
+    length = system_directory(directory, len(directory))
+    require(0 < length < len(directory), "system directory query failed")
+    executable = Path(directory.value) / "whoami.exe"
+    require(executable.is_absolute() and executable.is_file(), "missing system fixture")
+    name = "Nova10.Test." + uuid.uuid4().hex
+    sid = pointer()
+    with ExitStack() as cleanup:
+        check_hresult(create_profile(name, name, name, None, 0, ctypes.byref(sid)))
+        cleanup.callback(lambda: check_hresult(delete_profile(name)))
+        require(sid.value is not None, "profile returned no SID")
+        cleanup.callback(lambda: require(not free_sid(sid), "SID cleanup failed"))
+
+        length = size()
+        ctypes.set_last_error(0)
+        result = initialize(None, 1, 0, ctypes.byref(length))
+        require(not result and ctypes.get_last_error() == ERROR_INSUFFICIENT_BUFFER,
+                "attribute sizing failed")
+        require(0 < length.value <= 65536, "invalid attribute size")
+        attributes = ctypes.create_string_buffer(length.value)
+        checked(initialize(attributes, 1, 0, ctypes.byref(length)))
+        cleanup.callback(delete_attributes, attributes)
+        caps = SecurityCapabilities(sid.value, None, 0, 0)
+        checked(update(attributes, 0, SECURITY_CAPABILITIES_ATTRIBUTE,
+                       ctypes.byref(caps), ctypes.sizeof(caps), None, None))
+        startup = StartupInfoEx()
+        startup.StartupInfo.cb = ctypes.sizeof(startup)
+        startup.lpAttributeList = ctypes.cast(attributes, pointer).value
+        process = ProcessInformation()
+        environment = ctypes.create_unicode_buffer("\0", 2)
+        checked(create_process(
+            str(executable), None, None, None, False,
+            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+            environment, directory.value, ctypes.byref(startup), ctypes.byref(process)
+        ))
+        cleanup.callback(lambda: checked(close(process.hThread)))
+        cleanup.callback(lambda: checked(close(process.hProcess)))
+        cleanup.callback(stop_process, process.hProcess)
+        require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited early")
+        require(inspect_primary_token(process.hProcess, sid), "AppContainer proof failed")
+        require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
+    print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
+
+
 if __name__ == "__main__":
-    require(len(sys.argv) == 1, "unexpected test arguments")
+    require(sys.argv[1:] in ([], ["--suspended-appcontainer"]), "unexpected test arguments")
     require(not inspect_primary_token(), "ordinary-token control requires non-AppContainer")
     print("WINDOWS_ORDINARY_TOKEN_NEGATIVE_CONTROL_PASS", flush=True)
+    if sys.argv[1:]:
+        qualify_suspended_appcontainer()

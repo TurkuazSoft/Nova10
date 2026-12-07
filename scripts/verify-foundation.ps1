@@ -10,7 +10,8 @@
 param(
     [string]$PythonPath,
     [switch]$RequireLinuxBoundingSet,
-    [switch]$RequireLinuxNamespaces
+    [switch]$RequireLinuxNamespaces,
+    [switch]$RequireWindowsAppContainer
 )
 
 Set-StrictMode -Version Latest
@@ -43,6 +44,9 @@ try {
     if (($RequireLinuxBoundingSet -or $RequireLinuxNamespaces) -and -not $IsLinux) {
         throw 'Strict native Linux qualification requires Linux.'
     }
+    if ($RequireWindowsAppContainer -and -not $IsWindows) {
+        throw 'AppContainer qualification requires Windows.'
+    }
     $cargo = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $rustup = (Get-Command rustup -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 
@@ -71,6 +75,12 @@ try {
 
     if ($IsWindows) {
         Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py')
+        if ($RequireWindowsAppContainer) {
+            Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py', '--suspended-appcontainer')
+        }
+        else {
+            Write-Host '[NOT RUN] Windows suspended AppContainer qualification; full sandbox remains unqualified.'
+        }
     }
 
     if ($IsLinux) {

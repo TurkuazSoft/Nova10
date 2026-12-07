@@ -46,9 +46,16 @@ and capability-drop fixture too:
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -RequireLinuxNamespaces
 ```
 
+On Windows, the optional suspended AppContainer identity fixture creates and
+cleans a uniquely named test profile without resuming the fixed system process:
+
+```powershell
+pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireWindowsAppContainer
+```
+
 No privilege elevation is attempted. The default foundation run explicitly
-reports both strict qualifications as NOT RUN. The namespace fixture checks a
-combined restricted test process, not full sandbox admission.
+reports unselected strict qualifications as NOT RUN. These fixtures do not
+grant full sandbox admission.
 
 CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
 
