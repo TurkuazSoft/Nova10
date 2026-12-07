@@ -31,6 +31,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
+      - name: Linux native no-new-privileges qualification
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NOVA10_TEST_SETPRIV="$(command -v setpriv)"
+          test -n "$NOVA10_TEST_SETPRIV"
+          cargo test --locked -p nova10-runtime --test owned_child linux_no_new_privileges_is_observed_after_exec -- --ignored --exact
       - name: Rust/Python wire conformance (required)
         shell: pwsh
         run: |

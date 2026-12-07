@@ -74,3 +74,5 @@ Process-bound observation tests passed on both platforms and dependency review a
 Owned observation CI 47806322527 dependency audit passed; platform jobs stopped at rustfmt. Corrected format and added a host-local default-deny diagnostic capability policy prototype using existing semantic envelopes; CI pending. No worker task admission or Nova9 behavior equivalence.
 
 Owned observation and host-local diagnostic policy passed at ea3f5a3 (CI 47876416278). Added read-only sandbox qualification boundary, with all native isolation requirements explicitly unqualified. CI pending; no isolation evidence or worker admission.
+
+Sandbox contract passed at 1ae16a5 (CI 47886973732). Added Linux native no-new-privileges kernel flag qualification using a fixed trusted test executable; new CI pending. This is a partial native diagnostic and does not satisfy the sandbox admission requirements.

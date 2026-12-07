@@ -8,6 +8,9 @@
 //! Read-only qualification contract. No sandbox is implemented or admitted.
 //! Never infer isolation from a process snapshot or an IPC proof.
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxPlatform {
     Windows,

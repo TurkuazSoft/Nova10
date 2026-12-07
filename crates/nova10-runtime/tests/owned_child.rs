@@ -66,3 +66,51 @@ fn owned_live_child_can_be_terminated_and_reaped() {
     assert_eq!(child.poll_exit().unwrap(), Some(status));
     assert_eq!(child.terminate_and_reap().unwrap(), status);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires trusted setpriv; mandatory Linux qualification CI"]
+fn linux_no_new_privileges_is_observed_after_exec() {
+    use nova10_runtime::{
+        identity::IdentityError,
+        sandbox::{self, linux, SandboxBlocker},
+    };
+    use std::{fs, path::PathBuf};
+
+    let tool = PathBuf::from(env::var_os("NOVA10_TEST_SETPRIV").expect("set trusted tool path"));
+    assert!(tool.is_absolute() && tool.is_file());
+    let executable = fs::canonicalize(env::current_exe().unwrap()).unwrap();
+    let child = Command::new(tool)
+        .args(["--no-new-privs", "--"])
+        .arg(&executable)
+        .args(["--exact", "child_fixture", "--nocapture"])
+        .env_clear()
+        .env(FIXTURE_FLAG, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut child = OwnedChild::adopt(child);
+    let proc_exe = format!("/proc/{}/exe", child.diagnostic_pid());
+    let start = Instant::now();
+    // Wait for the fixed fixture executable, not just the setpriv wrapper.
+    loop {
+        assert!(child.poll_exit().unwrap().is_none(), "fixture exited early");
+        if fs::read_link(&proc_exe).is_ok_and(|path| path == executable) {
+            break;
+        }
+        assert!(start.elapsed() < TEST_TIMEOUT, "fixture exec not observed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(linux::inspect_no_new_privileges(&mut child), Ok(true));
+    assert_eq!(
+        sandbox::deny_unqualified_launch(),
+        SandboxBlocker::AdapterUnqualified
+    );
+    assert!(child.terminate_and_reap().is_ok());
+    assert_eq!(
+        linux::inspect_no_new_privileges(&mut child),
+        Err(linux::LinuxProbeError::Identity(IdentityError::ChildExited))
+    );
+}
