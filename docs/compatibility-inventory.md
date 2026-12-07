@@ -78,3 +78,5 @@ Owned observation and host-local diagnostic policy passed at ea3f5a3 (CI 4787641
 Sandbox contract passed at 1ae16a5 (CI 47886973732). Added Linux native no-new-privileges kernel flag qualification using a fixed trusted test executable; new CI pending. This is a partial native diagnostic and does not satisfy the sandbox admission requirements.
 
 Linux native flag CI 47897650607 stopped at rustfmt; assertion formatting corrected at 029145d. Existing Windows dependency now exercised by fixed Job Object integration tests for kernel limit readback, one-process admission, kill-on-close and explicit termination. New CI pending; no descendant containment or sandbox admission claim.
+
+Linux capability-set diagnostic extension and Windows AppContainer candidate review added. No CI run visible for prior native candidate heads 029145d and 152cfa5 at inspection. New CI pending; no native isolation or AppContainer qualification claim.

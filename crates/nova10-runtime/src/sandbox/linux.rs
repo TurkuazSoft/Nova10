@@ -5,7 +5,7 @@
 // Aciklama: Owned child procfs kaydi, sinirli okuma ve instance recheck
 // Bagimli Oldugu Katman: Runtime | OS
 
-//! Read-only diagnostic of one kernel flag, never a sandbox admission test.
+//! Read-only kernel privilege diagnostics, never a sandbox admission test.
 
 use crate::{
     child::OwnedChild,
@@ -25,11 +25,48 @@ pub enum LinuxProbeError {
     InvalidStatus,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinuxPrivilegeStatus {
+    pub no_new_privileges: bool,
+    pub effective: u64,
+    pub permitted: u64,
+    pub inheritable: u64,
+    pub ambient: u64,
+    pub bounding: u64,
+}
+
+impl LinuxPrivilegeStatus {
+    /// Does not include the bounding set or establish full isolation.
+    pub fn active_capabilities_empty(&self) -> bool {
+        self.effective == 0
+            && self.permitted == 0
+            && self.inheritable == 0
+            && self.ambient == 0
+    }
+}
+
 // @dev-id NOVA10-RUNTIME-026
 // @purpose Ayni owned child uzerinde kernel NoNewPrivs alanini okur.
 // @reason Peer claim veya baslatma argumani izolasyon kaniti degildir.
 // @contract Diagnostic only; no filesystem/network isolation or admission.
 pub fn inspect_no_new_privileges(child: &mut OwnedChild) -> Result<bool, LinuxProbeError> {
+    inspect_status(child, parse_status)
+}
+
+// @dev-id NOVA10-RUNTIME-028
+// @purpose Kernel capability set'lerini ayni status kaydindan okur.
+// @reason NoNewPrivs mevcut capability'leri kaldirmaz.
+// @contract Diagnostic only; no admission or all-thread attestation.
+pub fn inspect_privilege_status(
+    child: &mut OwnedChild,
+) -> Result<LinuxPrivilegeStatus, LinuxProbeError> {
+    inspect_status(child, parse_privilege_status)
+}
+
+fn inspect_status<T>(
+    child: &mut OwnedChild,
+    parse: impl FnOnce(&[u8]) -> Result<T, LinuxProbeError>,
+) -> Result<T, LinuxProbeError> {
     let snapshot = identity::capture(child).map_err(LinuxProbeError::Identity)?;
     let file = File::open(format!("/proc/{}/status", child.diagnostic_pid()))
         .map_err(|error| LinuxProbeError::ProcessIo(error.kind()))?;
@@ -37,36 +74,104 @@ pub fn inspect_no_new_privileges(child: &mut OwnedChild) -> Result<bool, LinuxPr
     file.take(MAX_STATUS_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| LinuxProbeError::ProcessIo(error.kind()))?;
-    let enabled = parse_status(&bytes)?;
+    let value = parse(&bytes)?;
     identity::verify(child, &snapshot).map_err(LinuxProbeError::Identity)?;
-    Ok(enabled)
+    Ok(value)
 }
 
-fn parse_status(bytes: &[u8]) -> Result<bool, LinuxProbeError> {
+fn status_field<'a>(bytes: &'a [u8], name: &[u8]) -> Result<&'a str, LinuxProbeError> {
     let invalid = LinuxProbeError::InvalidStatus;
     if bytes.len() as u64 > MAX_STATUS_BYTES {
         return Err(invalid);
     }
-    let mut flag = None;
+    let mut field = None;
     for line in bytes.split(|&byte| byte == b'\n') {
-        if let Some(value) = line.strip_prefix(b"NoNewPrivs:") {
-            if flag.is_some() {
+        if let Some(value) = line.strip_prefix(name) {
+            if field.is_some() {
                 return Err(invalid);
             }
-            let value = std::str::from_utf8(value).map_err(|_| invalid)?;
-            flag = Some(match value.trim_ascii() {
-                "0" => false,
-                "1" => true,
-                _ => return Err(invalid),
-            });
+            field = Some(std::str::from_utf8(value).map_err(|_| invalid)?.trim_ascii());
         }
     }
-    flag.ok_or(invalid)
+    field.ok_or(invalid)
+}
+
+fn parse_status(bytes: &[u8]) -> Result<bool, LinuxProbeError> {
+    match status_field(bytes, b"NoNewPrivs:")? {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(LinuxProbeError::InvalidStatus),
+    }
+}
+
+fn parse_capability_set(bytes: &[u8], name: &[u8]) -> Result<u64, LinuxProbeError> {
+    let field = status_field(bytes, name)?;
+    if field.len() != 16 || !field.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(LinuxProbeError::InvalidStatus);
+    }
+    u64::from_str_radix(field, 16).map_err(|_| LinuxProbeError::InvalidStatus)
+}
+
+fn parse_privilege_status(bytes: &[u8]) -> Result<LinuxPrivilegeStatus, LinuxProbeError> {
+    Ok(LinuxPrivilegeStatus {
+        no_new_privileges: parse_status(bytes)?,
+        effective: parse_capability_set(bytes, b"CapEff:")?,
+        permitted: parse_capability_set(bytes, b"CapPrm:")?,
+        inheritable: parse_capability_set(bytes, b"CapInh:")?,
+        ambient: parse_capability_set(bytes, b"CapAmb:")?,
+        bounding: parse_capability_set(bytes, b"CapBnd:")?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EMPTY_CAPS: &[u8] = b"NoNewPrivs:\t1\n\
+CapEff:\t0000000000000000\n\
+CapPrm:\t0000000000000000\n\
+CapInh:\t0000000000000000\n\
+CapAmb:\t0000000000000000\n\
+CapBnd:\t00000000000000ff\n";
+
+    #[test]
+    fn distinguishes_active_and_bounding_capabilities() {
+        let status = parse_privilege_status(EMPTY_CAPS).unwrap();
+        assert!(status.no_new_privileges);
+        assert!(status.active_capabilities_empty());
+        assert_eq!(status.bounding, 255);
+        let mut active = status;
+        active.effective = 1;
+        assert!(!active.active_capabilities_empty());
+        active.effective = 0;
+        active.permitted = 1;
+        assert!(!active.active_capabilities_empty());
+        active.permitted = 0;
+        active.inheritable = 1;
+        assert!(!active.active_capabilities_empty());
+        active.inheritable = 0;
+        active.ambient = 1;
+        assert!(!active.active_capabilities_empty());
+    }
+
+    #[test]
+    fn malformed_capability_records_fail_closed() {
+        for bytes in [
+            &b"CapEff:\t0\n"[..],
+            &b"CapEff:\t000000000000000g\n"[..],
+            &b"CapEff:\t00000000000000000\n"[..],
+            &b"CapEff:\t0000000000000000\nCapEff:\t0000000000000000\n"[..],
+        ] {
+            assert_eq!(
+                parse_capability_set(bytes, b"CapEff:"),
+                Err(LinuxProbeError::InvalidStatus)
+            );
+        }
+        assert_eq!(
+            parse_privilege_status(b"NoNewPrivs:\t1\n"),
+            Err(LinuxProbeError::InvalidStatus)
+        );
+    }
 
     #[test]
     fn accepts_only_explicit_kernel_flag() {
