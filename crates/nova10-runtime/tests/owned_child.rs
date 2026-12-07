@@ -227,3 +227,75 @@ fn windows_job_candidate_explicit_termination() {
     );
     assert_eq!(child.exit_code().unwrap(), Some(TERMINATION_CODE));
 }
+
+#[cfg(windows)]
+const DESCENDANT_FIXTURE_FLAG: &str = "NOVA10_JOB_DESCENDANT_FIXTURE";
+
+#[cfg(windows)]
+#[test]
+fn windows_job_leaf_fixture() {}
+
+#[cfg(windows)]
+#[test]
+fn windows_job_descendant_fixture() {
+    let Ok(mode) = env::var(DESCENDANT_FIXTURE_FLAG) else {
+        return;
+    };
+    assert!(matches!(mode.as_str(), "allow" | "deny"));
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "windows_job_leaf_fixture"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    match command.spawn() {
+        Ok(child) => {
+            let mut child = OwnedChild::adopt(child);
+            let start = Instant::now();
+            let status = loop {
+                if let Some(status) = child.poll_exit().unwrap() {
+                    break status;
+                }
+                assert!(start.elapsed() < TEST_TIMEOUT, "leaf did not exit");
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(mode, "allow", "descendant unexpectedly created");
+            assert!(status.success());
+        }
+        Err(_) => assert_eq!(mode, "deny", "positive descendant control failed"),
+    }
+}
+
+// @dev-id NOVA10-RUNTIME-030
+// @purpose Job icindeki child surecinin yeni child olusturmasini sinar.
+// @reason Host tarafindan ikinci launch reddi descendant davranisini kanitlamaz.
+// @contract Fixed leaf, positive control, bounded waits; no production admission.
+#[cfg(windows)]
+#[test]
+fn windows_job_candidate_limits_actual_descendant_creation() {
+    use win_custody::{Job, JobLimits, Launch, WaitOutcome};
+
+    for (limit, mode) in [(2, "allow"), (1, "deny")] {
+        let limits = JobLimits::new().kill_on_close(true).active_processes(limit);
+        let job = Job::create(&limits).unwrap();
+        assert_eq!(job.limits().unwrap().active_process_limit(), Some(limit));
+        let mut launch = Launch::new(env::current_exe().unwrap());
+        launch
+            .args(["--exact", "windows_job_descendant_fixture"])
+            .env_clear()
+            .env(DESCENDANT_FIXTURE_FLAG, mode);
+        if let Some(root) = env::var_os("SystemRoot") {
+            launch.env("SystemRoot", root);
+        }
+        let child = launch.spawn_in_job(&job).unwrap();
+        assert_eq!(
+            child.wait(Some(TEST_TIMEOUT)).unwrap(),
+            WaitOutcome::Signaled
+        );
+        assert_eq!(child.exit_code().unwrap(), Some(0));
+    }
+}

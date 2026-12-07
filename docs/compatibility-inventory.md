@@ -90,3 +90,5 @@ Local Linux 6.18.64 namespace experiment (UID 0): distinct user/mount/net namesp
 87baf0d CI 47910599123 platform jobs passed: Linux required active-set diagnostic and both Windows Job Object candidate tests confirmed by logs; strict Linux tests NOT RUN. Combined namespace-plus-empty-capabilities fixture added, not yet executed. No full sandbox or production admission qualification.
 
 Platform jobs passed at 81060b7 (CI 47911458631); strict combined namespace test not selected. Added fixed native Seccomp positive/negative syscall test to required Linux foundation and strict combined fixture. New verification pending. Not a complete syscall policy, production adapter or full sandbox qualification.
+
+All platform and audit jobs passed at b4d8e95 (CI 47911971943), including actual standalone Linux Seccomp denial. Strict combined Linux tests NOT RUN. Added Windows fixed descendant creation positive/negative Job Object limit test; new CI pending. No full sandbox qualification.
