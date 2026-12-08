@@ -5,7 +5,7 @@
 // Aciklama: Host tarafindan surulen, yetkisiz worker gozlemi ve cleanup
 // Bagimli Oldugu Katman: Runtime | IPC
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 use crate::identity::{self, ProcessSnapshot};
 use crate::{
     child::OwnedChild,
@@ -77,7 +77,7 @@ impl ObservedChild {
         Self { child, supervisor }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
     pub(crate) fn verify_instance(
         &mut self,
         snapshot: &ProcessSnapshot,
@@ -178,7 +178,10 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(
+    test,
+    any(target_os = "linux", all(windows, feature = "experimental-auth"))
+))]
 mod identity_tests {
     use super::*;
     use std::{
