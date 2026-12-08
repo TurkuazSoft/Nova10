@@ -24,6 +24,8 @@ TOKEN_PRIMARY = 1
 TOKEN_IS_APPCONTAINER = 29
 TOKEN_CAPABILITIES = 30
 TOKEN_APPCONTAINER_SID = 31
+INTERNET_CLIENT_CAPABILITY_SID = "S-1-15-3-1"
+SE_GROUP_ENABLED = 0x00000004
 SECURITY_CAPABILITIES_ATTRIBUTE = 0x00020009
 JOB_LIST_ATTRIBUTE = 0x0002000D
 JOB_EXTENDED_LIMIT_INFORMATION = 9
@@ -135,8 +137,8 @@ def inspect_primary_token(process=None, expected_sid=None):
                 raise TokenIdentityRejected("AppContainer SID mismatch")
             caps_buffer, length = query_buffer(TOKEN_CAPABILITIES)
             require(length >= ctypes.sizeof(wintypes.DWORD), "invalid capability field")
-            require(wintypes.DWORD.from_buffer(caps_buffer).value == 0,
-                    "unexpected capability grants")
+            if wintypes.DWORD.from_buffer(caps_buffer).value != 0:
+                raise TokenIdentityRejected("unexpected capability grants")
         return bool(flag)
     finally:
         if not kernel.CloseHandle(token):
@@ -151,6 +153,13 @@ def checked(value):
 
 def check_hresult(value):
     require(value == 0, f"AppContainer profile HRESULT 0x{value & 0xffffffff:08x}")
+
+
+class TokenCapabilityEntry(ctypes.Structure):
+    _fields_ = [
+        ("Sid", ctypes.c_void_p),
+        ("Attributes", wintypes.DWORD),
+    ]
 
 
 class SecurityCapabilities(ctypes.Structure):
@@ -333,8 +342,11 @@ def require_no_pending_connection(listener):
 # @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
 # @contract Fixed system executable, verified creation-time job; test only.
-def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
+def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
+                                   capability_control=False):
     require(not file_fixture or run_fixture, "invalid fixture mode")
+    require(not capability_control or not run_fixture,
+            "capability control must never resume")
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -359,6 +371,9 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
     delete_profile = bind(userenv, "DeleteAppContainerProfile", ctypes.c_long,
                           wintypes.LPCWSTR)
     free_sid = bind(advapi, "FreeSid", pointer, pointer)
+    convert_sid = bind(advapi, "ConvertStringSidToSidW", boolean,
+                       wintypes.LPCWSTR, ctypes.POINTER(pointer))
+    local_free = bind(kernel, "LocalFree", handle, handle)
     derive_sid = bind(userenv, "DeriveAppContainerSidFromAppContainerName",
                       ctypes.c_long, wintypes.LPCWSTR, ctypes.POINTER(pointer))
     initialize = bind(
@@ -407,7 +422,24 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
     name = "Nova10.Test." + uuid.uuid4().hex
     sid = pointer()
     with ExitStack() as cleanup:
-        check_hresult(create_profile(name, name, name, None, 0, ctypes.byref(sid)))
+        capability_entries = None
+        capability_pointer = None
+        capability_count = 0
+        if capability_control:
+            # Synthetic positive capability token; never start its thread.
+            capability_sid = pointer()
+            checked(convert_sid(INTERNET_CLIENT_CAPABILITY_SID,
+                                ctypes.byref(capability_sid)))
+            require(capability_sid.value is not None, "missing capability SID")
+            cleanup.callback(lambda: require(not local_free(capability_sid),
+                                             "capability SID cleanup failed"))
+            capability_entries = (TokenCapabilityEntry * 1)(
+                TokenCapabilityEntry(capability_sid.value, SE_GROUP_ENABLED)
+            )
+            capability_pointer = ctypes.cast(capability_entries, pointer)
+            capability_count = 1
+        check_hresult(create_profile(name, name, name, capability_pointer,
+                                     capability_count, ctypes.byref(sid)))
         cleanup.callback(lambda: check_hresult(delete_profile(name)))
         print("WINDOWS_TEST_PROFILE_CREATED", flush=True)
         require(sid.value is not None, "profile returned no SID")
@@ -442,7 +474,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
         attributes = ctypes.create_string_buffer(length.value)
         checked(initialize(attributes, 2, 0, ctypes.byref(length)))
         cleanup.callback(delete_attributes, attributes)
-        caps = SecurityCapabilities(sid.value, None, 0, 0)
+        caps = SecurityCapabilities(sid.value, capability_pointer,
+                                    capability_count, 0)
         checked(update(attributes, 0, SECURITY_CAPABILITIES_ATTRIBUTE,
                        ctypes.byref(caps), ctypes.sizeof(caps), None, None))
         checked(update(attributes, 0, JOB_LIST_ATTRIBUTE,
@@ -481,14 +514,24 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
         cleanup.callback(stop_process, process.hProcess)
         print("WINDOWS_SUSPENDED_TEST_PROCESS_CREATED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited early")
-        require(inspect_primary_token(process.hProcess, sid), "AppContainer proof failed")
-        print("WINDOWS_SUSPENDED_APPCONTAINER_TOKEN_VERIFIED", flush=True)
+        if capability_control:
+            # @dev-id NOVA10-TEST-012
+            # @purpose Dogru SID iceren fakat capability verilmis tokeni reddeder.
+            # @reason Bos capability kontrolu named capability sorgusuna indirgenmemeli.
+            # @contract Original suspended handle; typed exact rejection; no resume.
+            require_identity_rejection(
+                lambda: inspect_primary_token(process.hProcess, sid),
+                "unexpected capability grants"
+            )
+        else:
+            require(inspect_primary_token(process.hProcess, sid), "AppContainer proof failed")
+            print("WINDOWS_SUSPENDED_APPCONTAINER_TOKEN_VERIFIED", flush=True)
         member = boolean()
         checked(in_job(process.hProcess, job, ctypes.byref(member)))
         require(member.value == 1, "AppContainer not in original job")
         print("WINDOWS_APPCONTAINER_JOB_MEMBERSHIP_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
-        if not run_fixture:
+        if not run_fixture and not capability_control:
             # @dev-id NOVA10-TEST-011
             # @purpose Yanlis SID ve normal token icin kesin ret kontrolu.
             # @reason Pozitif token sorgusu tek basina yanlis kimligi ayirt etmez.
@@ -542,7 +585,9 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
             require(exit_code.value == JOB_TERMINATION_CODE, "unexpected job exit code")
             print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
-    if file_fixture:
+    if capability_control:
+        print("WINDOWS_TOKEN_NONEMPTY_CAPABILITY_REJECTION_PASS", flush=True)
+    elif file_fixture:
         print("WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS", flush=True)
         if loopback_denied:
             print("WINDOWS_APPCONTAINER_LIVE_LOOPBACK_DENIAL_PASS", flush=True)
@@ -562,5 +607,6 @@ if __name__ == "__main__":
     print("WINDOWS_ORDINARY_TOKEN_NEGATIVE_CONTROL_PASS", flush=True)
     if sys.argv[1:]:
         qualify_suspended_appcontainer()
+        qualify_suspended_appcontainer(capability_control=True)
         qualify_suspended_appcontainer(run_fixture=True)
         qualify_suspended_appcontainer(run_fixture=True, file_fixture=True)
