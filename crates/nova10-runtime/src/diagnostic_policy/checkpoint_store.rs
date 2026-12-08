@@ -21,6 +21,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod anchor_transaction;
+
 const HEADER: &[u8] = b"NOVA10-DIAGNOSTIC-CHECKPOINT/1\n";
 const DIGEST_BYTES: usize = 32;
 const PREFIX_BYTES: usize = HEADER.len() + DIGEST_BYTES;
