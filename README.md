@@ -71,7 +71,25 @@ cargo run --locked -p nova10-cli -- chat --provider fixture
 
 Enter one UTF-8 line (maximum 4096 bytes). The fixture reports the byte count,
 not a model-generated response. It never calls a model, runs a tool, or grants
-execution authority. No actual AI provider is connected yet.
+execution authority.
+
+For an explicitly selected local Ollama model, start a trusted local-only
+Ollama server separately and install the desired model yourself. No automatic
+pull, provider fallback or tool dispatch occurs. For example, PowerShell:
+
+```powershell
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+cargo run --locked -p nova10-cli -- chat --provider ollama --model qwen2.5:3b --python "$python"
+```
+
+Choose a model tag already installed on your machine. The adapter uses only
+127.0.0.1:11434/api/chat; the local server must itself be configured not to
+forward requests to cloud services. A loopback endpoint is not proof of offline
+inference or server authenticity. Use a trusted Python 3.10+ executable.
+Prompt limit 4096 UTF-8 bytes, reply limit 16384 bytes, 120-second host deadline.
+No saved conversation, tools, shell or task execution. Actual model inference
+and portable artifact acceptance have not been verified. CI tests use a
+synthetic loopback HTTP server. See https://docs.ollama.com/api/chat.
 
 [Alpha roadmap and acceptance](docs/alpha-v0.2.md). No production worker
 execution or security enforcement is available yet.
