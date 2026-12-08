@@ -189,8 +189,7 @@ mod tests {
             expected: [u8; DIGEST_BYTES],
             event: [u8; DIGEST_BYTES],
         ) -> Result<(), TransportError> {
-            if self.observation.binding != enrollment.binding
-                || self.observation.digest != expected
+            if self.observation.binding != enrollment.binding || self.observation.digest != expected
             {
                 return Err(TransportError::AuthenticationFailed);
             }
