@@ -16,6 +16,8 @@ use super::{
 };
 use std::path::Path;
 
+pub mod task_session;
+
 const RECORD_HEADER: &[u8] = b"NOVA10-ANCHOR/1\n";
 const ANCHOR_BYTES: usize = 8 + DIGEST_BYTES;
 const STABLE_TAG: u8 = 0;
@@ -424,5 +426,94 @@ mod tests {
                 CheckpointStoreError::MissingGeneration
             ))
         ));
+    }
+
+    #[test]
+    fn session_requires_publication_and_never_restores_live_approval() {
+        use task_session::{DiagnosticSession, SessionError};
+        let (dir, backend, _) = fixture();
+        let genesis = backend.state;
+        let frame = encode_frame("1\nREQUEST\ntask-a\nCOUNT_UTF8_BYTES\nabc").unwrap();
+        let mut session = DiagnosticSession::open(dir.0.clone(), backend).unwrap();
+        let id = session
+            .submit(DiagnosticProposal::parse(&frame).unwrap())
+            .unwrap();
+        assert!(dir.0.join("generation-001.bin").exists());
+        assert_eq!(session.status(&id), Some(DiagnosticStatus::Proposed));
+        let now = std::time::Instant::now();
+        session.approve(&id, now).unwrap();
+        assert_eq!(session.evaluate(&id, now, &frame).unwrap().utf8_bytes, 3);
+        drop(session);
+
+        let AnchorState::Stable(previous) = genesis else {
+            panic!("expected genesis");
+        };
+        let mut ledger = DiagnosticLedger::default();
+        ledger
+            .submit(DiagnosticProposal::parse(&frame).unwrap())
+            .unwrap();
+        let next =
+            HeadAnchor::from_trusted_parts(1, chain_step(previous.digest(), 1, &ledger)).unwrap();
+        let backend = TestBackend {
+            state: AnchorState::Stable(next),
+            fail_on_stable: false,
+            fail_on_pending: false,
+        };
+        let mut restored = DiagnosticSession::open(dir.0.clone(), backend).unwrap();
+        assert_eq!(restored.status(&id), Some(DiagnosticStatus::Recovered));
+        assert!(matches!(
+            restored.submit(DiagnosticProposal::parse(&frame).unwrap()),
+            Err(SessionError::Ledger(
+                crate::diagnostic_policy::DiagnosticLedgerError::DuplicateRequest
+            ))
+        ));
+        assert!(restored.approve(&id, now).is_err());
+    }
+
+    #[test]
+    fn uncertain_publication_closes_session_before_any_approval() {
+        use task_session::{DiagnosticSession, SessionError};
+        let (dir, mut backend, _) = fixture();
+        backend.fail_on_stable = true;
+        let mut session = DiagnosticSession::open(dir.0.clone(), backend).unwrap();
+        let frame = encode_frame("1\nREQUEST\ntask-a\nCOUNT_UTF8_BYTES\nabc").unwrap();
+        let id = nova10_core::RequestId::parse("task-a").unwrap();
+        assert!(matches!(
+            session.submit(DiagnosticProposal::parse(&frame).unwrap()),
+            Err(SessionError::Transaction(TransactionError::Backend(
+                BackendError::Uncertain
+            )))
+        ));
+        assert!(session.is_closed());
+        assert!(session.pending_proposal(&id).is_none());
+        assert_eq!(
+            session.approve(&id, std::time::Instant::now()),
+            Err(SessionError::Closed)
+        );
+        assert_eq!(
+            session.evaluate(&id, std::time::Instant::now(), &frame),
+            Err(SessionError::Closed)
+        );
+    }
+
+    #[test]
+    fn session_closes_if_checkpoint_disappears_after_approval() {
+        use task_session::{DiagnosticSession, SessionError};
+        let (dir, backend, _) = fixture();
+        let mut session = DiagnosticSession::open(dir.0.clone(), backend).unwrap();
+        let frame = encode_frame("1\nREQUEST\ntask-a\nCOUNT_UTF8_BYTES\nabc").unwrap();
+        let id = session
+            .submit(DiagnosticProposal::parse(&frame).unwrap())
+            .unwrap();
+        let now = std::time::Instant::now();
+        session.approve(&id, now).unwrap();
+        fs::remove_file(dir.0.join("generation-001.bin")).unwrap();
+        assert!(matches!(
+            session.evaluate(&id, now, &frame),
+            Err(SessionError::Transaction(TransactionError::Checkpoint(
+                CheckpointStoreError::MissingGeneration
+            )))
+        ));
+        assert!(session.is_closed());
     }
 }
