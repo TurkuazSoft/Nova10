@@ -8,12 +8,13 @@
 //! Experimental single-writer checkpoint file codec. The host must choose a
 //! private trusted directory and filename, never from a worker proposal.
 //! SHA-256 detects accidental corruption, not malicious edits or rollback.
-//! No atomic publication, directory durability or recovery fallback is implied.
+//! Successor publication uses a same-directory hard link without overwrite.
+//! Directory durability, hostile-path safety and rollback protection are not implied.
 
 use super::{CheckpointError, DiagnosticLedger, MAX_CHECKPOINT_BYTES};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::Path,
 };
@@ -31,6 +32,11 @@ pub enum CheckpointStoreError {
     Oversized,
     InvalidFormat,
     DigestMismatch,
+    InvalidPublicationPaths,
+    HistoryRegression,
+    NoHistoryProgress,
+    ReadbackMismatch,
+    PublishedCleanup(io::ErrorKind),
     Checkpoint(CheckpointError),
 }
 
@@ -97,6 +103,76 @@ pub fn load(path: &Path) -> Result<DiagnosticLedger, CheckpointStoreError> {
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
     decode(&bytes)
+}
+
+fn verify_successor(
+    old: &DiagnosticLedger,
+    next: &DiagnosticLedger,
+) -> Result<(), CheckpointStoreError> {
+    if old.tasks.keys().any(|id| !next.tasks.contains_key(id)) {
+        return Err(CheckpointStoreError::HistoryRegression);
+    }
+    if next.len() == old.len() {
+        return Err(CheckpointStoreError::NoHistoryProgress);
+    }
+    Ok(())
+}
+
+// @dev-id NOVA10-RUNTIME-051
+// @purpose Sync edilmis successor checkpoint'i onceki kayit korunarak yayinlar.
+// @reason Eksik history veya overwrite edilen checkpoint replay riskidir.
+// @contract Trusted single writer; no fallback, directory sync or rollback proof.
+// On any error, stop and reconcile the named files. A cleanup error may occur
+// after publication. Never retry using an older checkpoint as the current one.
+pub fn publish_successor(
+    previous: &Path,
+    staging: &Path,
+    destination: &Path,
+    ledger: &DiagnosticLedger,
+) -> Result<(), CheckpointStoreError> {
+    for path in [previous, staging, destination] {
+        require_absolute(path)?;
+    }
+    if previous == staging
+        || previous == destination
+        || staging == destination
+        || previous.file_name().is_none()
+        || staging.file_name().is_none()
+        || destination.file_name().is_none()
+        || previous.parent() != staging.parent()
+        || previous.parent() != destination.parent()
+    {
+        return Err(CheckpointStoreError::InvalidPublicationPaths);
+    }
+    let old = load(previous)?;
+    verify_successor(&old, ledger)?;
+    write_new(staging, ledger)?;
+    let expected = ledger.checkpoint_ids();
+    if load(staging)?.checkpoint_ids() != expected {
+        return Err(CheckpointStoreError::ReadbackMismatch);
+    }
+    // No rename fallback: hard-link publication must not replace a destination.
+    fs::hard_link(staging, destination).map_err(io_error)?;
+    if load(destination)?.checkpoint_ids() != expected {
+        return Err(CheckpointStoreError::ReadbackMismatch);
+    }
+    fs::remove_file(staging)
+        .map_err(|error| CheckpointStoreError::PublishedCleanup(error.kind()))?;
+    Ok(())
+}
+
+// @dev-id NOVA10-RUNTIME-052
+// @purpose Host tarafindan secilen successor kaydini tam history ile dogrular.
+// @reason Eksik veya bozuk yeni kayit eski kayda sessizce donmemeli.
+// @contract No directory scan, automatic fallback or trusted generation anchor.
+pub fn recover_successor(
+    previous: &Path,
+    destination: &Path,
+) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    let old = load(previous)?;
+    let next = load(destination)?;
+    verify_successor(&old, &next)?;
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -196,5 +272,99 @@ mod tests {
             write_new(relative, &DiagnosticLedger::default()),
             Err(CheckpointStoreError::RelativePath)
         );
+    }
+
+    fn submit(ledger: &mut DiagnosticLedger, name: &str) {
+        let frame = encode_frame(&format!("1\nREQUEST\n{name}\nCOUNT_UTF8_BYTES\nabc")).unwrap();
+        let proposal = DiagnosticProposal::parse(&frame).unwrap();
+        ledger.submit(proposal).unwrap();
+    }
+
+    #[test]
+    fn successor_publication_preserves_previous_and_recovers_all_ids() {
+        let dir = TestDir::create();
+        let previous = dir.checkpoint();
+        let staging = dir.0.join("next.pending");
+        let destination = dir.0.join("next.bin");
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        write_new(&previous, &ledger).unwrap();
+        let original = fs::read(&previous).unwrap();
+        submit(&mut ledger, "task-b");
+        publish_successor(&previous, &staging, &destination, &ledger).unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), original);
+        assert!(!staging.exists());
+        let recovered = recover_successor(&previous, &destination).unwrap();
+        assert_eq!(recovered.checkpoint_ids(), ledger.checkpoint_ids());
+        assert_eq!(recovered.len(), 2);
+    }
+
+    #[test]
+    fn successor_rejects_history_loss_and_unchanged_history() {
+        let dir = TestDir::create();
+        let previous = dir.checkpoint();
+        let staging = dir.0.join("next.pending");
+        let destination = dir.0.join("next.bin");
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        write_new(&previous, &ledger).unwrap();
+        assert_eq!(
+            publish_successor(&previous, &staging, &destination, &ledger),
+            Err(CheckpointStoreError::NoHistoryProgress)
+        );
+        let mut wrong = DiagnosticLedger::default();
+        submit(&mut wrong, "task-b");
+        assert_eq!(
+            publish_successor(&previous, &staging, &destination, &wrong),
+            Err(CheckpointStoreError::HistoryRegression)
+        );
+        assert!(!staging.exists());
+        assert!(!destination.exists());
+        write_new(&destination, &wrong).unwrap();
+        assert!(matches!(
+            recover_successor(&previous, &destination),
+            Err(CheckpointStoreError::HistoryRegression)
+        ));
+    }
+
+    #[test]
+    fn existing_destination_is_never_replaced() {
+        let dir = TestDir::create();
+        let previous = dir.checkpoint();
+        let staging = dir.0.join("next.pending");
+        let destination = dir.0.join("next.bin");
+        let mut ledger = DiagnosticLedger::default();
+        write_new(&previous, &ledger).unwrap();
+        fs::write(&destination, b"existing").unwrap();
+        submit(&mut ledger, "task-a");
+        assert_eq!(
+            publish_successor(&previous, &staging, &destination, &ledger),
+            Err(CheckpointStoreError::Io(io::ErrorKind::AlreadyExists))
+        );
+        assert_eq!(fs::read(&destination).unwrap(), b"existing");
+        assert!(staging.exists());
+    }
+
+    #[test]
+    fn partial_staging_never_becomes_published_history() {
+        let dir = TestDir::create();
+        let previous = dir.checkpoint();
+        let staging = dir.0.join("next.pending");
+        let destination = dir.0.join("next.bin");
+        let mut ledger = DiagnosticLedger::default();
+        write_new(&previous, &ledger).unwrap();
+        submit(&mut ledger, "task-a");
+        fs::write(&staging, HEADER).unwrap();
+        assert_eq!(
+            publish_successor(&previous, &staging, &destination, &ledger),
+            Err(CheckpointStoreError::Io(io::ErrorKind::AlreadyExists))
+        );
+        assert!(matches!(
+            recover_successor(&previous, &destination),
+            Err(CheckpointStoreError::Io(io::ErrorKind::NotFound))
+        ));
+        assert!(load(&staging).is_err());
+        assert_eq!(fs::read(&staging).unwrap(), HEADER);
+        assert!(!destination.exists());
     }
 }
