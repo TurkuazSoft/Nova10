@@ -256,3 +256,7 @@ The d249a65 staged Rust live file-access case passed Windows CI 47990159518. Ext
 ## Windows network observation is not admission evidence
 
 At ae77024, hosted Windows failed the explicit Winsock 10013 expectation (raw OS error absent after the connection budget). Preserve the actual error categories in Rust sandbox/windows.rs and require distinct completion markers. A read-only native loopback exemption query before and after the fixed local attempt rejects an exemption for the exact temporary profile SID. A timed-out connection with no accepted peer and healthy positive controls is bounded non-connectivity evidence only, not proof of a WFP deny decision; report NOT QUALIFIED. The explicit-denial marker remains reserved for 10013. No permission changes, no downgrade of the production default-deny contract. New native CI pending.
+
+## Rust job custody boundary
+
+Move the previously tested Windows Job Object primitives into an experimental owned Rust type, with creation-time one-process and kill-on-close settings, required native readback and typed failure. Do not expose the raw job or a generic process launch; only private fixed test code joins a process, checks second launch denial and verifies the original process handle on explicit termination and drop. Termination request is not a cleanup receipt. No additional dependency or authority; feature runtime library tests are required. The be637d4 network timeout is not policy denial and the production sandbox remains unqualified.

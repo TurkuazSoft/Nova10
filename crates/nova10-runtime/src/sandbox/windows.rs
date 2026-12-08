@@ -7,6 +7,9 @@
 
 //! Read-only diagnostics. Neither outcome grants sandbox admission.
 
+#[cfg(feature = "experimental-auth")]
+pub mod job;
+
 use std::io;
 
 const WSAEACCES: i32 = 10013;
