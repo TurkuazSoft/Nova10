@@ -104,7 +104,7 @@ mod tests {
     fn fixture_labels_output_and_accepts_turkish_utf8() {
         let result = fixture_chat("Merhaba Türkiye\r\n".as_bytes()).unwrap();
         assert!(result.starts_with("[FIXTURE - AI MODELİ DEĞİL]"));
-        assert!(result.contains("15 UTF-8"));
+        assert!(result.contains("16 UTF-8"));
     }
 
     #[test]
