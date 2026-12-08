@@ -48,8 +48,8 @@ pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -
 ```
 
 On Windows, the locally opt-in (required in hosted Windows CI) suspended
-AppContainer identity fixture creates and
-cleans a uniquely named test profile without resuming the fixed system process:
+AppContainer qualification runs a suspended identity/termination case and a
+separate fixed system help-execution case, each with a temporary test profile:
 
 ```powershell
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireWindowsAppContainer

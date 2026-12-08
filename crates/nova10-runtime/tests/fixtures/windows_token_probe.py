@@ -11,6 +11,7 @@ import ctypes
 from ctypes import wintypes
 import sys
 import os
+import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 import uuid
@@ -222,8 +223,8 @@ def minimal_appcontainer_environment():
 # @dev-id NOVA10-TEST-005
 # @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
-# @contract Fixed suspended system executable, creation-time job; never resume.
-def qualify_suspended_appcontainer():
+# @contract Fixed system executable, verified creation-time job; test only.
+def qualify_suspended_appcontainer(run_fixture=False):
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -268,6 +269,7 @@ def qualify_suspended_appcontainer():
     close = bind(kernel, "CloseHandle", boolean, handle)
     terminate = bind(kernel, "TerminateProcess", boolean, handle, wintypes.UINT)
     wait = bind(kernel, "WaitForSingleObject", dword, handle, dword)
+    resume = bind(kernel, "ResumeThread", dword, handle)
     create_job = bind(kernel, "CreateJobObjectW", handle, pointer, wintypes.LPCWSTR)
     set_job = bind(kernel, "SetInformationJobObject", boolean,
                    handle, ctypes.c_int, pointer, dword)
@@ -338,8 +340,12 @@ def qualify_suspended_appcontainer():
         startup.lpAttributeList = ctypes.cast(attributes, pointer).value
         process = ProcessInformation()
         environment = minimal_appcontainer_environment()
+        # Fixed help argument only; never expose identity or accept a command.
+        command_line = ctypes.create_unicode_buffer(
+            subprocess.list2cmdline([str(executable), "/?"])
+        )
         checked(create_process(
-            str(executable), None, None, None, False,
+            str(executable), command_line, None, None, False,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
             environment, directory.value, ctypes.byref(startup), ctypes.byref(process)
         ))
@@ -355,15 +361,29 @@ def qualify_suspended_appcontainer():
         require(member.value == 1, "AppContainer not in original job")
         print("WINDOWS_APPCONTAINER_JOB_MEMBERSHIP_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
-        checked(terminate_job(job, JOB_TERMINATION_CODE))
-        require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
-                "job termination did not signal original process")
-        exit_code = dword()
-        checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
-        require(exit_code.value == JOB_TERMINATION_CODE, "unexpected job exit code")
-        print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
-    print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
-    print("WINDOWS_APPCONTAINER_JOB_FIXTURE_PASS", flush=True)
+        if run_fixture:
+            # Exactly one suspension is expected. A different count fails closed.
+            previous_count = resume(process.hThread)
+            require(previous_count == 1, "unexpected primary thread suspend count")
+            require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
+                    "fixed AppContainer help fixture did not exit")
+            exit_code = dword()
+            checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
+            require(exit_code.value == 0, "fixed AppContainer help fixture failed")
+            print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_VERIFIED", flush=True)
+        else:
+            checked(terminate_job(job, JOB_TERMINATION_CODE))
+            require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
+                    "job termination did not signal original process")
+            exit_code = dword()
+            checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
+            require(exit_code.value == JOB_TERMINATION_CODE, "unexpected job exit code")
+            print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
+    if run_fixture:
+        print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_PASS", flush=True)
+    else:
+        print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
+        print("WINDOWS_APPCONTAINER_JOB_FIXTURE_PASS", flush=True)
 
 
 if __name__ == "__main__":
@@ -372,3 +392,4 @@ if __name__ == "__main__":
     print("WINDOWS_ORDINARY_TOKEN_NEGATIVE_CONTROL_PASS", flush=True)
     if sys.argv[1:]:
         qualify_suspended_appcontainer()
+        qualify_suspended_appcontainer(run_fixture=True)
