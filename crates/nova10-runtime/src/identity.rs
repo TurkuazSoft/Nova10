@@ -211,13 +211,7 @@ pub(crate) fn capture_windows_process(
     expected_pid: u32,
 ) -> Result<ProcessSnapshot, IdentityError> {
     use std::time::Duration;
-    use win_custody::WaitOutcome;
-
-    let require_running = || match query.wait(Some(Duration::ZERO)) {
-        Ok(WaitOutcome::TimedOut) => Ok(()),
-        Ok(WaitOutcome::Signaled) => Err(IdentityError::ChildExited),
-        Err(_) => Err(IdentityError::NativeQueryFailed),
-    };
+    let require_running = || classify_windows_wait(query.wait(Some(Duration::ZERO)));
     require_running()?;
     let pid = query.pid().map_err(|_| IdentityError::NativeQueryFailed)?;
     let creation_time = query
@@ -231,6 +225,42 @@ pub(crate) fn capture_windows_process(
         return Err(IdentityError::IdentityMismatch);
     }
     Ok(ProcessSnapshot { pid, creation_time })
+}
+
+// Only a nonsignaled process handle is acceptable for a live observation.
+// WAIT_ABANDONED is not a valid live-process result and must fail closed.
+#[cfg(all(windows, feature = "experimental-auth"))]
+fn classify_windows_wait(result: io::Result<win_custody::WaitOutcome>) -> Result<(), IdentityError> {
+    use win_custody::WaitOutcome;
+
+    match result {
+        Ok(WaitOutcome::TimedOut) => Ok(()),
+        Ok(WaitOutcome::Signaled) => Err(IdentityError::ChildExited),
+        Ok(WaitOutcome::Abandoned) | Err(_) => Err(IdentityError::NativeQueryFailed),
+    }
+}
+
+#[cfg(all(test, windows, feature = "experimental-auth"))]
+mod windows_wait_tests {
+    use super::*;
+    use win_custody::WaitOutcome;
+
+    #[test]
+    fn only_nonsignaled_handle_allows_live_observation() {
+        assert_eq!(classify_windows_wait(Ok(WaitOutcome::TimedOut)), Ok(()));
+        assert_eq!(
+            classify_windows_wait(Ok(WaitOutcome::Signaled)),
+            Err(IdentityError::ChildExited)
+        );
+        assert_eq!(
+            classify_windows_wait(Ok(WaitOutcome::Abandoned)),
+            Err(IdentityError::NativeQueryFailed)
+        );
+        assert_eq!(
+            classify_windows_wait(Err(io::Error::from(io::ErrorKind::PermissionDenied))),
+            Err(IdentityError::NativeQueryFailed)
+        );
+    }
 }
 
 #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
