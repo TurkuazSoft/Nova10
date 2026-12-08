@@ -237,7 +237,7 @@ pub fn recover_chain(
     directory: &Path,
     expected_last: usize,
 ) -> Result<DiagnosticLedger, CheckpointStoreError> {
-    recover_chain_state(directory, expected_last).map(|(ledger, _)| ledger)
+    recover_chain_state(directory, expected_last, None).map(|(ledger, _)| ledger)
 }
 
 /// Expected chain identity from a separately trusted host record.
@@ -285,7 +285,11 @@ fn chain_step(
 fn recover_chain_state(
     directory: &Path,
     expected_last: usize,
+    previous: Option<HeadAnchor>,
 ) -> Result<(DiagnosticLedger, HeadAnchor), CheckpointStoreError> {
+    if previous.is_some_and(|anchor| anchor.generation.checked_add(1) != Some(expected_last)) {
+        return Err(CheckpointStoreError::InvalidGeneration);
+    }
     require_inventory(directory, Some(expected_last))?;
     let mut current = load(&generation_path(directory, 0))?;
     if !current.is_empty() {
@@ -293,6 +297,11 @@ fn recover_chain_state(
     }
     let mut digest = chain_step([0; DIGEST_BYTES], 0, &current);
     for generation in 1..=expected_last {
+        if previous.is_some_and(|anchor| {
+            anchor.generation == generation - 1 && anchor.digest != digest
+        }) {
+            return Err(CheckpointStoreError::AnchorMismatch);
+        }
         let next = load(&generation_path(directory, generation))?;
         verify_successor(&current, &next)?;
         digest = chain_step(digest, generation, &next);
@@ -310,8 +319,24 @@ pub fn recover_anchored_chain(
     directory: &Path,
     anchor: HeadAnchor,
 ) -> Result<DiagnosticLedger, CheckpointStoreError> {
-    let (ledger, actual) = recover_chain_state(directory, anchor.generation)?;
+    let (ledger, actual) = recover_chain_state(directory, anchor.generation, None)?;
     if actual != anchor {
+        return Err(CheckpointStoreError::AnchorMismatch);
+    }
+    Ok(ledger)
+}
+
+// @dev-id NOVA10-RUNTIME-061
+// @purpose Pending recovery sirasinda onceki ve yeni anchor'i ayni zincirde dogrular.
+// @reason Gecerli son digest tutarsiz predecessor kaydini gizlememeli.
+// @contract No mutation, rollback or anchor repair; exact consecutive anchors only.
+fn recover_pending_chain(
+    directory: &Path,
+    previous: HeadAnchor,
+    next: HeadAnchor,
+) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    let (ledger, actual) = recover_chain_state(directory, next.generation, Some(previous))?;
+    if actual != next {
         return Err(CheckpointStoreError::AnchorMismatch);
     }
     Ok(ledger)
@@ -344,7 +369,7 @@ pub fn publish_anchored_generation(
     let next = anchor.generation + 1;
     let expected = HeadAnchor::from_trusted_parts(next, chain_step(anchor.digest, next, ledger))?;
     publish_next_generation(directory, anchor.generation, ledger)?;
-    recover_anchored_chain(directory, expected)?;
+    recover_pending_chain(directory, anchor, expected)?;
     Ok(expected)
 }
 
