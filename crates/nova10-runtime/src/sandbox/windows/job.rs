@@ -82,7 +82,9 @@ impl JobCustody {
 mod tests {
     use super::*;
     use crate::{
-        identity::{capture_windows_process, observe_windows_exit, IdentityError, WindowsExitError},
+        identity::{
+            capture_windows_process, observe_windows_exit, IdentityError, WindowsExitError,
+        },
         sandbox::{deny_unqualified_launch, SandboxBlocker},
     };
     use std::{env, path::PathBuf, thread, time::Duration};
