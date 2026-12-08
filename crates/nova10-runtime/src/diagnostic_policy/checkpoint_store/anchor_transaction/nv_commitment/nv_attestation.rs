@@ -12,6 +12,8 @@
 
 use super::DIGEST_BYTES;
 
+pub mod signature;
+
 const TPM_GENERATED_VALUE: [u8; 4] = 0xff54_4347u32.to_be_bytes();
 const ATTEST_NV: [u8; 2] = 0x8014u16.to_be_bytes();
 const SHA256_ALG: [u8; 2] = 0x000bu16.to_be_bytes();
