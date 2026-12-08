@@ -297,9 +297,9 @@ fn recover_chain_state(
     }
     let mut digest = chain_step([0; DIGEST_BYTES], 0, &current);
     for generation in 1..=expected_last {
-        if previous.is_some_and(|anchor| {
-            anchor.generation == generation - 1 && anchor.digest != digest
-        }) {
+        if previous
+            .is_some_and(|anchor| anchor.generation == generation - 1 && anchor.digest != digest)
+        {
             return Err(CheckpointStoreError::AnchorMismatch);
         }
         let next = load(&generation_path(directory, generation))?;
