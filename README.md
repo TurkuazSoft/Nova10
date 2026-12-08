@@ -63,6 +63,17 @@ No privilege elevation is attempted. The default foundation run explicitly
 reports unselected strict qualifications as NOT RUN. These fixtures do not
 grant full sandbox admission.
 
-CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
+On the v0.2 alpha draft branch, try the single-line offline CLI fixture:
+
+```sh
+cargo run --locked -p nova10-cli -- chat --provider fixture
+```
+
+Enter one UTF-8 line (maximum 4096 bytes). The fixture reports the byte count,
+not a model-generated response. It never calls a model, runs a tool, or grants
+execution authority. No actual AI provider is connected yet.
+
+[Alpha roadmap and acceptance](docs/alpha-v0.2.md). No production worker
+execution or security enforcement is available yet.
 
 [Architecture](docs/architecture.md) | [Foundation acceptance](docs/foundation.md)
