@@ -50,6 +50,30 @@ impl LinuxPrivilegeStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeccompMode {
+    Disabled,
+    Strict,
+    Filter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinuxSeccompStatus {
+    pub mode: SeccompMode,
+    pub filter_count: u32,
+    pub no_new_privileges: bool,
+}
+
+// @dev-id NOVA10-RUNTIME-041
+// @purpose Owned child icin kernel seccomp mode ve filtre sayisini okur.
+// @reason Miras alinan filtre veya mode tek basina sandbox policy kaniti degildir.
+// @contract Diagnostic only; same child instance, no policy or admission.
+pub fn inspect_seccomp_status(
+    child: &mut OwnedChild,
+) -> Result<LinuxSeccompStatus, LinuxProbeError> {
+    inspect_status(child, parse_seccomp_status)
+}
+
 // @dev-id NOVA10-RUNTIME-026
 // @purpose Ayni owned child uzerinde kernel NoNewPrivs alanini okur.
 // @reason Peer claim veya baslatma argumani izolasyon kaniti degildir.
@@ -132,6 +156,29 @@ fn parse_privilege_status(bytes: &[u8]) -> Result<LinuxPrivilegeStatus, LinuxPro
     })
 }
 
+fn parse_seccomp_status(bytes: &[u8]) -> Result<LinuxSeccompStatus, LinuxProbeError> {
+    let invalid = LinuxProbeError::InvalidStatus;
+    let mode = match status_field(bytes, b"Seccomp:")? {
+        "0" => SeccompMode::Disabled,
+        "1" => SeccompMode::Strict,
+        "2" => SeccompMode::Filter,
+        _ => return Err(invalid),
+    };
+    let count = status_field(bytes, b"Seccomp_filters:")?;
+    if count.is_empty() || !count.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid);
+    }
+    let filter_count = count.parse::<u32>().map_err(|_| invalid)?;
+    if (mode == SeccompMode::Filter) != (filter_count > 0) {
+        return Err(invalid);
+    }
+    Ok(LinuxSeccompStatus {
+        mode,
+        filter_count,
+        no_new_privileges: parse_status(bytes)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +189,48 @@ CapPrm:\t0000000000000000\n\
 CapInh:\t0000000000000000\n\
 CapAmb:\t0000000000000000\n\
 CapBnd:\t00000000000000ff\n";
+
+    #[test]
+    fn observes_seccomp_modes_without_claiming_policy() {
+        for (mode, count, expected) in [
+            (0, 0, SeccompMode::Disabled),
+            (1, 0, SeccompMode::Strict),
+            (2, 1, SeccompMode::Filter),
+            (2, 3, SeccompMode::Filter),
+        ] {
+            let record = format!(
+                "Seccomp:\t{mode}\nSeccomp_filters:\t{count}\nNoNewPrivs:\t1\n"
+            );
+            assert_eq!(
+                parse_seccomp_status(record.as_bytes()),
+                Ok(LinuxSeccompStatus {
+                    mode: expected,
+                    filter_count: count,
+                    no_new_privileges: true,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_missing_malformed_or_inconsistent_seccomp_fields() {
+        for record in [
+            "Seccomp: 2\nNoNewPrivs: 1\n",
+            "Seccomp: 3\nSeccomp_filters: 0\nNoNewPrivs: 1\n",
+            "Seccomp: 2\nSeccomp_filters: 0\nNoNewPrivs: 1\n",
+            "Seccomp: 0\nSeccomp_filters: 1\nNoNewPrivs: 0\n",
+            "Seccomp: 1\nSeccomp_filters: 1\nNoNewPrivs: 0\n",
+            "Seccomp: 2\nSeccomp_filters: +1\nNoNewPrivs: 1\n",
+            "Seccomp: 2\nSeccomp_filters: 4294967296\nNoNewPrivs: 1\n",
+            "Seccomp: 2\nSeccomp_filters: 1\nSeccomp_filters: 1\nNoNewPrivs: 1\n",
+            "Seccomp: 2\nSeccomp_filters: 1\nNoNewPrivs: 2\n",
+        ] {
+            assert_eq!(
+                parse_seccomp_status(record.as_bytes()),
+                Err(LinuxProbeError::InvalidStatus)
+            );
+        }
+    }
 
     #[test]
     fn distinguishes_active_and_bounding_capabilities() {
