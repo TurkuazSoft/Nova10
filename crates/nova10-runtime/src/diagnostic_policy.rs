@@ -295,7 +295,9 @@ impl DiagnosticLedger {
     }
 
     pub fn pending_proposal(&self, id: &RequestId) -> Option<&DiagnosticProposal> {
-        self.tasks.get(id).and_then(DiagnosticGate::pending_proposal)
+        self.tasks
+            .get(id)
+            .and_then(DiagnosticGate::pending_proposal)
     }
 
     fn task_mut(&mut self, id: &RequestId) -> Result<&mut DiagnosticGate, DiagnosticLedgerError> {
@@ -535,7 +537,10 @@ mod tests {
         ledger.approve(&id, now).unwrap();
         let result = DiagnosticResult { utf8_bytes: 3 };
         assert_eq!(ledger.evaluate(&id, now, &frame), Ok(result));
-        assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Completed(result)));
+        assert_eq!(
+            ledger.status(&id),
+            Some(DiagnosticStatus::Completed(result))
+        );
         assert!(ledger.pending_proposal(&id).is_none());
         let duplicate = DiagnosticProposal::parse(&frame).unwrap();
         assert_eq!(
@@ -546,7 +551,10 @@ mod tests {
         assert_eq!(ledger.approve(&id, now), Err(denied));
         assert_eq!(ledger.evaluate(&id, now, &frame), Err(denied));
         ledger.revoke(&id).unwrap();
-        assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Completed(result)));
+        assert_eq!(
+            ledger.status(&id),
+            Some(DiagnosticStatus::Completed(result))
+        );
     }
 
     #[test]
@@ -568,7 +576,10 @@ mod tests {
             ledger.evaluate(&a, now, &second),
             Err(DiagnosticLedgerError::Policy(mismatch))
         );
-        assert_eq!(ledger.status(&a), Some(DiagnosticStatus::Rejected(mismatch)));
+        assert_eq!(
+            ledger.status(&a),
+            Some(DiagnosticStatus::Rejected(mismatch))
+        );
         assert_eq!(ledger.status(&b), Some(DiagnosticStatus::Approved));
         assert_eq!(
             ledger.evaluate(&b, now, &second),
