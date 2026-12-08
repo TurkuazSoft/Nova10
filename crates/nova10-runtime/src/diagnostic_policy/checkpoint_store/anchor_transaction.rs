@@ -71,12 +71,10 @@ impl AnchorState {
             .ok_or(AnchorRecordError::InvalidFormat)?;
         let state = match body.split_first() {
             Some((&STABLE_TAG, record)) => Self::Stable(decode_anchor(record)?),
-            Some((&PENDING_TAG, records)) if records.len() == 2 * ANCHOR_BYTES => {
-                Self::Pending {
-                    previous: decode_anchor(&records[..ANCHOR_BYTES])?,
-                    next: decode_anchor(&records[ANCHOR_BYTES..])?,
-                }
-            }
+            Some((&PENDING_TAG, records)) if records.len() == 2 * ANCHOR_BYTES => Self::Pending {
+                previous: decode_anchor(&records[..ANCHOR_BYTES])?,
+                next: decode_anchor(&records[ANCHOR_BYTES..])?,
+            },
             _ => return Err(AnchorRecordError::InvalidFormat),
         };
         state.validate()?;
