@@ -47,6 +47,19 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+class TokenIdentityRejected(RuntimeError):
+    """Expected identity is absent or differs; not a native query failure."""
+
+
+def require_identity_rejection(check, expected_message):
+    try:
+        check()
+    except TokenIdentityRejected as error:
+        require(str(error) == expected_message, "wrong token rejection reason")
+    else:
+        raise RuntimeError("unexpected token identity acceptance")
+
+
 # @dev-id NOVA10-TEST-004
 # @purpose Gercek primary token AppContainer bayragini kernel API ile okur.
 # @reason Job Object veya worker claim token izolasyonu kaniti degildir.
@@ -91,7 +104,8 @@ def inspect_primary_token(process=None, expected_sid=None):
         flag = query_dword(TOKEN_IS_APPCONTAINER)
         require(flag in (0, 1), "invalid AppContainer flag")
         if expected_sid is not None:
-            require(flag == 1, "missing AppContainer token")
+            if flag != 1:
+                raise TokenIdentityRejected("missing AppContainer token")
             advapi.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             advapi.EqualSid.restype = wintypes.BOOL
 
@@ -109,7 +123,16 @@ def inspect_primary_token(process=None, expected_sid=None):
             require(length >= ctypes.sizeof(ctypes.c_void_p), "invalid SID field")
             sid = ctypes.c_void_p.from_buffer(sid_buffer).value
             require(sid is not None, "missing AppContainer SID")
-            require(advapi.EqualSid(sid, expected_sid), "AppContainer SID mismatch")
+            # A TOKEN_APPCONTAINER_INFORMATION pointer must refer to the
+            # complete SID inside this owned query buffer before dereference.
+            offset = sid - ctypes.addressof(sid_buffer)
+            require(ctypes.sizeof(ctypes.c_void_p) <= offset <= length - 8,
+                    "AppContainer SID outside token buffer")
+            header = sid_buffer[offset:offset + 8]
+            require(header[0] == 1 and header[1] <= 15, "invalid SID header")
+            require(offset + 8 + 4 * header[1] <= length, "truncated token SID")
+            if not advapi.EqualSid(sid, expected_sid):
+                raise TokenIdentityRejected("AppContainer SID mismatch")
             caps_buffer, length = query_buffer(TOKEN_CAPABILITIES)
             require(length >= ctypes.sizeof(wintypes.DWORD), "invalid capability field")
             require(wintypes.DWORD.from_buffer(caps_buffer).value == 0,
@@ -336,6 +359,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
     delete_profile = bind(userenv, "DeleteAppContainerProfile", ctypes.c_long,
                           wintypes.LPCWSTR)
     free_sid = bind(advapi, "FreeSid", pointer, pointer)
+    derive_sid = bind(userenv, "DeriveAppContainerSidFromAppContainerName",
+                      ctypes.c_long, wintypes.LPCWSTR, ctypes.POINTER(pointer))
     initialize = bind(
         kernel, "InitializeProcThreadAttributeList", boolean,
         pointer, dword, dword, ctypes.POINTER(size)
@@ -464,6 +489,29 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
         print("WINDOWS_APPCONTAINER_JOB_MEMBERSHIP_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
         if not run_fixture:
+            # @dev-id NOVA10-TEST-011
+            # @purpose Yanlis SID ve normal token icin kesin ret kontrolu.
+            # @reason Pozitif token sorgusu tek basina yanlis kimligi ayirt etmez.
+            # @contract Test only; derive an unrelated SID without creating a profile.
+            other_sid = pointer()
+            other_name = "Nova10.Test." + uuid.uuid4().hex
+            check_hresult(derive_sid(other_name, ctypes.byref(other_sid)))
+            require(other_sid.value is not None, "missing negative-control SID")
+            cleanup.callback(lambda: require(not free_sid(other_sid),
+                                             "negative-control SID cleanup failed"))
+            require_identity_rejection(
+                lambda: inspect_primary_token(process.hProcess, other_sid),
+                "AppContainer SID mismatch"
+            )
+            require_identity_rejection(
+                lambda: inspect_primary_token(expected_sid=sid),
+                "missing AppContainer token"
+            )
+            require(inspect_primary_token(process.hProcess, sid),
+                    "valid identity rejected after negative controls")
+            require(wait(process.hProcess, 0) == WAIT_TIMEOUT,
+                    "fixture exited during negative controls")
+            print("WINDOWS_TOKEN_IDENTITY_NEGATIVE_CONTROLS_PASS", flush=True)
             probe = runpy.run_path(str(Path(__file__).with_name("windows_file_access.py")))
             probe["qualify_file_access"](process.hProcess, sid)
             require(wait(process.hProcess, 0) == WAIT_TIMEOUT,
