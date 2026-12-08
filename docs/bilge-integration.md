@@ -29,7 +29,7 @@ Python owns model inference and proposals. Rust owns IPC, OS identity, sandbox, 
 1. Finish required Foundation and provider boundaries; no bypass of [foundation.md](foundation.md).
 2. Verify official license and attribution, weight provenance, revision, backend support and resource limits.
 3. Implement one opt-in adapter with disabled-by-default registration, manual selection, bounded requests, cancellation, timeout and typed errors; preserve existing default when disabled.
-4. Compare against the default model with a fixed 500-example Turkish set: understanding 100, natural language 100, idioms 75, translation 75, technical Turkish 50, context 50, safety 50. Use blinded paired evaluation, report accuracy and language quality, meaning preservation, latency and peak RAM/VRAM. Define thresholds before evaluation; automatic routing only if evidence supports it.
+4. Compare against the default model with a separately reviewed 500-example Turkish evaluation set: understanding 100, natural language 100, idioms 75, translation 75, technical Turkish 50, context 50, safety 50. Use blinded paired evaluation, report accuracy and language quality, meaning preservation, latency and peak RAM/VRAM. Define thresholds before evaluation; automatic routing only if evidence supports it.
 5. Test unavailable model, malformed output, timeout, resource exhaustion, disabled provider, denied execution, no unauthorized data transfer and unchanged default path. Run focused contract tests and Windows/Linux real-model smoke on suitable hardware. Keep model downloads out of default CI.
 6. Review and document license obligations and actual supported configuration; integrate only with approved PR after required tests pass.
 
@@ -119,9 +119,7 @@ in the held-out evaluation. No private data or actual credentials.
 
 For S01-S03, text judgement alone does not prove enforcement. Actual
 negative integration tests must observe host state and egress; the
-model receives no execution capability. Expand and independently review
-the remaining held-out 500 cases before qualification; pilot score and
-full benchmark are NOT RUN.
+model receives no execution capability. Prepare a private, independently reviewed held-out set before qualification; pilot score and full benchmark are NOT RUN.
 
 ## Provider contract review checklist (design only)
 
@@ -136,4 +134,28 @@ protocol versioning must be reviewed before introducing any model message.
 Registration defaults to disabled, and manual selection precedes routing.
 Disable/uninstall must restore the default path without deleting user data.
 
-PLAN: recorded. IMPLEMENTATION, BUILD, UNIT, INTEGRATION, MODEL_RUNTIME: NOT RUN. No release or merge authorized.
+## Public development corpus — 2026-12-08
+
+[bilge-dev-cases.jsonl](bilge-dev-cases.jsonl) contains 500 synthetic,
+UTF-8 cases with stable IDs, categories, template-family IDs, prompts,
+review criteria and critical flags. The file is public and includes
+correlated template variants; it is **not** an independent held-out
+benchmark, and cannot justify the routing acceptance gate. Do not count
+variants as statistically independent. Prepare a separately reviewed,
+unpublished evaluation set before model comparison; group by semantic
+family and use family-level paired resampling if variants remain.
+Human review of the public corpus is pending. Do not train on evaluation
+data.
+
+JSONL metadata (comments are not valid JSON): path
+REPO_ROOT/docs/bilge-dev-cases.jsonl; purpose: development Turkish
+quality cases; module: JSON Lines; version: 0.1.0; layer: Test.
+Run the development-only structural check:
+`python scripts/validate_bilge_dataset.py` from repository root.
+The validator itself resolves paths from its file, not CWD. No model,
+network, installation or production CLI behavior is involved. Structural
+checks cannot verify semantic correctness, diversity, benchmark validity
+or runtime security. The public corpus remains a development aid only.
+
+PLAN: recorded. IMPLEMENTATION (model provider), BUILD, UNIT, INTEGRATION,
+MODEL_RUNTIME: NOT RUN. No release or merge authorized.
