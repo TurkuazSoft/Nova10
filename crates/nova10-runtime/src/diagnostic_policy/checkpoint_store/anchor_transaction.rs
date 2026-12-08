@@ -16,6 +16,7 @@ use super::{
 };
 use std::path::Path;
 
+pub mod nv_commitment;
 pub mod task_session;
 
 const RECORD_HEADER: &[u8] = b"NOVA10-ANCHOR/1\n";
