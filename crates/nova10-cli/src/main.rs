@@ -11,8 +11,7 @@ use std::{
     process::ExitCode,
 };
 
-const HELP: &str =
-    "NOVA10\nUsage: nova10 [--help | --version | chat --provider fixture]\n\
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version | chat --provider fixture]\n\
      Chat reads one UTF-8 line from stdin. Fixture is not an AI model.";
 const MAX_PROMPT_BYTES: usize = 4096;
 
