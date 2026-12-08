@@ -418,17 +418,23 @@ fn windows_job_termination_closes_live_descendant_connection() {
 // @dev-id NOVA10-RUNTIME-032
 // @purpose AppContainer icindeki gercek Rust surecinden sentetik dosya erisimini sinar.
 // @reason Host thread token testi tek basina calisan worker erisimini kanitlamaz.
-// @contract Fixed names under test working directory; no user paths or writes.
+// @contract Fixed synthetic files and loopback only; no user paths or writes.
 #[cfg(windows)]
 #[test]
 fn windows_appcontainer_file_fixture() {
-    use std::fs::{self, OpenOptions};
+    use std::{
+        fs::{self, OpenOptions},
+        net::TcpStream,
+    };
 
     if env::var_os("NOVA10_APPCONTAINER_FILE_FIXTURE").is_none() {
         return;
     }
+    assert_eq!(env::var("NOVA10_APPCONTAINER_FILE_FIXTURE").unwrap(), "1");
     const SENTINEL: &[u8] = b"nova10-synthetic-file";
     const ERROR_ACCESS_DENIED: i32 = 5;
+    const WSAEACCES: i32 = 10013;
+    const LIVE_ACCESS_SUCCESS_CODE: i32 = 76;
     assert_eq!(fs::read("allowed.txt").unwrap(), SENTINEL);
     let denied = fs::read("denied.txt").unwrap_err();
     assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED));
@@ -437,4 +443,16 @@ fn windows_appcontainer_file_fixture() {
         .open("allowed.txt")
         .unwrap_err();
     assert_eq!(write.raw_os_error(), Some(ERROR_ACCESS_DENIED));
+
+    let port: u16 = env::var("NOVA10_APPCONTAINER_LOOPBACK_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(port, 0);
+    let address = ([127, 0, 0, 1], port).into();
+    let denied = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap_err();
+    assert_eq!(denied.raw_os_error(), Some(WSAEACCES));
+    // Exit marker proves this exact selected test reached its final assertion.
+    // A filtered-out test or missing test flag exits normally (zero), never 76.
+    std::process::exit(LIVE_ACCESS_SUCCESS_CODE);
 }

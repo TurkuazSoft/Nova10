@@ -12,6 +12,7 @@ from ctypes import wintypes
 import sys
 import os
 import subprocess
+import socket
 import runpy
 from contextlib import ExitStack
 from pathlib import Path
@@ -29,6 +30,8 @@ JOB_EXTENDED_LIMIT_INFORMATION = 9
 JOB_LIMIT_ACTIVE_PROCESS = 0x00000008
 JOB_LIMIT_KILL_ON_CLOSE = 0x00002000
 JOB_TERMINATION_CODE = 74
+LIVE_ACCESS_SUCCESS_CODE = 76
+LOOPBACK_TIMEOUT_SECONDS = 2
 CREATE_SUSPENDED = 0x00000004
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -207,7 +210,7 @@ class ProcessInformation(ctypes.Structure):
 # @purpose AppContainer baslatma icin sinirli Windows environment blogu uretir.
 # @reason Bos environment blogu CreateProcessW hata 203 uretebilir.
 # @contract Only fixed allowlist, no inherited credentials or environment dump.
-def minimal_appcontainer_environment(file_fixture=False):
+def minimal_appcontainer_environment(file_fixture=False, loopback_port=None):
     entries = []
     for name in ("LOCALAPPDATA", "SystemRoot"):
         value = os.environ.get(name)
@@ -218,9 +221,41 @@ def minimal_appcontainer_environment(file_fixture=False):
                 "invalid required Windows directory: " + name)
         entries.append(name + "=" + str(path))
     if file_fixture:
+        require(isinstance(loopback_port, int) and 0 < loopback_port <= 65535,
+                "invalid synthetic loopback port")
         entries.append("NOVA10_APPCONTAINER_FILE_FIXTURE=1")
+        entries.append("NOVA10_APPCONTAINER_LOOPBACK_PORT=" + str(loopback_port))
+    else:
+        require(loopback_port is None, "unexpected loopback port")
     block = "\0".join(sorted(entries, key=str.casefold)) + "\0"
     return ctypes.create_unicode_buffer(block)
+
+
+# @dev-id NOVA10-TEST-009
+# @purpose Host loopback erisiminin gercek pozitif kontrolunu yapar.
+# @reason Kapali port veya timeout erisim politikasinin kaniti degildir.
+# @contract Fixed local listener only; no external networking or firewall changes.
+def loopback_positive_control(listener):
+    listener.settimeout(LOOPBACK_TIMEOUT_SECONDS)
+    with socket.create_connection(listener.getsockname(),
+                                  timeout=LOOPBACK_TIMEOUT_SECONDS) as client:
+        client.sendall(b"Q")
+        peer, _ = listener.accept()
+        with peer:
+            peer.settimeout(LOOPBACK_TIMEOUT_SECONDS)
+            require(peer.recv(1) == b"Q", "host loopback positive control failed")
+    print("WINDOWS_HOST_LOOPBACK_POSITIVE_CONTROL", flush=True)
+
+
+def require_no_pending_connection(listener):
+    listener.setblocking(False)
+    try:
+        peer, _ = listener.accept()
+    except BlockingIOError:
+        return
+    else:
+        peer.close()
+        raise RuntimeError("unexpected AppContainer loopback connection")
 
 
 # @dev-id NOVA10-TEST-005
@@ -343,7 +378,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
         startup.StartupInfo.cb = ctypes.sizeof(startup)
         startup.lpAttributeList = ctypes.cast(attributes, pointer).value
         process = ProcessInformation()
-        environment = minimal_appcontainer_environment(file_fixture)
+        listener = None
+        loopback_port = None
         working_directory = directory.value
         arguments = [str(executable), "/?"]
         if file_fixture:
@@ -354,6 +390,12 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
             executable = root / "fixture.exe"
             working_directory = str(root)
             arguments = [str(executable), "--exact", "windows_appcontainer_file_fixture"]
+            listener = cleanup.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(4)
+            loopback_port = listener.getsockname()[1]
+            loopback_positive_control(listener)
+        environment = minimal_appcontainer_environment(file_fixture, loopback_port)
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(arguments))
         checked(create_process(
             str(executable), command_line, None, None, False,
@@ -385,7 +427,12 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
                     "fixed AppContainer fixture did not exit")
             exit_code = dword()
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
-            require(exit_code.value == 0, "fixed AppContainer fixture failed")
+            expected_exit = LIVE_ACCESS_SUCCESS_CODE if file_fixture else 0
+            require(exit_code.value == expected_exit, "fixed AppContainer fixture failed")
+            if file_fixture:
+                require_no_pending_connection(listener)
+                loopback_positive_control(listener)
+                print("WINDOWS_APPCONTAINER_LOOPBACK_DENIAL_VERIFIED", flush=True)
             print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_VERIFIED", flush=True)
         else:
             checked(terminate_job(job, JOB_TERMINATION_CODE))
@@ -397,6 +444,7 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
             print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
     if file_fixture:
         print("WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS", flush=True)
+        print("WINDOWS_APPCONTAINER_LIVE_LOOPBACK_DENIAL_PASS", flush=True)
     elif run_fixture:
         print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_PASS", flush=True)
     else:

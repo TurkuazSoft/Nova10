@@ -248,3 +248,7 @@ Preserve successful fixed execution and original-handle identity checks. Qualify
 ## Live AppContainer file access transition
 
 Token-scoped CreateFileW controls passed at 319bd30 (CI 47989777644 platform jobs). Require a separate fixed Rust integration-test executable case under the original verified AppContainer and one-process Job Object. Resolve the existing owned_child artifact via Cargo build metadata, stage a copy only in the synthetic ACL directory, launch suspended with a fixed exact test and validate before resume. The live fixture checks allowed read and exact access-denied results for denied read/write-open, and the host checks unchanged sentinel contents. No shared directory ACL changes, general command API, network policy or production runtime enforcement. New native execution result pending.
+
+## Live AppContainer loopback denial evidence
+
+The d249a65 staged Rust live file-access case passed Windows CI 47990159518. Extend the same verified AppContainer and Job Object case with a fixed local TCP listener, positive host connection/data checks before and after, and a two-second restricted Rust connection attempt to the supplied ephemeral port at 127.0.0.1 only. Require WSAEACCES, no pending connection and exact dedicated child exit marker 76; no alternative error or zero-test success. Preserve file assertions and cleanup. No exemptions, firewall edits, external traffic, general network policy or production authority. New native result pending.
