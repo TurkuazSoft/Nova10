@@ -1,0 +1,200 @@
+// Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/diagnostic_policy/checkpoint_store.rs
+// Amac: Host-owned checkpoint dosya kaydi ve bozulma kontrolu
+// Modul - Rust
+// Version: 0.1.0
+// Aciklama: Create-new, sync ve sinirli SHA-256 dogrulamali okuma
+// Bagimli Oldugu Katman: Runtime | OS | Crypto
+
+//! Experimental single-writer checkpoint file codec. The host must choose a
+//! private trusted directory and filename, never from a worker proposal.
+//! SHA-256 detects accidental corruption, not malicious edits or rollback.
+//! No atomic publication, directory durability or recovery fallback is implied.
+
+use super::{CheckpointError, DiagnosticLedger, MAX_CHECKPOINT_BYTES};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{File, OpenOptions},
+    io::{self, Read, Write},
+    path::Path,
+};
+
+const HEADER: &[u8] = b"NOVA10-DIAGNOSTIC-CHECKPOINT/1\n";
+const DIGEST_BYTES: usize = 32;
+const PREFIX_BYTES: usize = HEADER.len() + DIGEST_BYTES;
+const MAX_FILE_BYTES: usize = PREFIX_BYTES + MAX_CHECKPOINT_BYTES;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointStoreError {
+    RelativePath,
+    NotRegularFile,
+    Io(io::ErrorKind),
+    Oversized,
+    InvalidFormat,
+    DigestMismatch,
+    Checkpoint(CheckpointError),
+}
+
+fn io_error(error: io::Error) -> CheckpointStoreError {
+    CheckpointStoreError::Io(error.kind())
+}
+
+fn require_absolute(path: &Path) -> Result<(), CheckpointStoreError> {
+    if !path.is_absolute() {
+        return Err(CheckpointStoreError::RelativePath);
+    }
+    Ok(())
+}
+
+fn decode(bytes: &[u8]) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(CheckpointStoreError::Oversized);
+    }
+    if bytes.len() < PREFIX_BYTES || !bytes.starts_with(HEADER) {
+        return Err(CheckpointStoreError::InvalidFormat);
+    }
+    let payload = &bytes[PREFIX_BYTES..];
+    let actual: [u8; DIGEST_BYTES] = Sha256::digest(payload).into();
+    if actual.as_slice() != &bytes[HEADER.len()..PREFIX_BYTES] {
+        return Err(CheckpointStoreError::DigestMismatch);
+    }
+    DiagnosticLedger::recover_ids(payload).map_err(CheckpointStoreError::Checkpoint)
+}
+
+// @dev-id NOVA10-RUNTIME-049
+// @purpose Yeni checkpoint dosyasini mevcut kayitlari ezmeden yazar.
+// @reason Partial write veya onceki kaydin ustune yazilmasi replay riski olusturur.
+// @contract Trusted private path; file sync only; failed writes leave evidence.
+pub fn write_new(path: &Path, ledger: &DiagnosticLedger) -> Result<(), CheckpointStoreError> {
+    require_absolute(path)?;
+    let payload = ledger.checkpoint_ids();
+    if payload.len() > MAX_CHECKPOINT_BYTES {
+        return Err(CheckpointStoreError::Oversized);
+    }
+    let digest: [u8; DIGEST_BYTES] = Sha256::digest(payload.as_bytes()).into();
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(io_error)?;
+    file.write_all(HEADER).map_err(io_error)?;
+    file.write_all(&digest).map_err(io_error)?;
+    file.write_all(payload.as_bytes()).map_err(io_error)?;
+    file.sync_all().map_err(io_error)
+}
+
+// @dev-id NOVA10-RUNTIME-050
+// @purpose Sinirli dosya okuma ve checksum sonrasi terminal ID kurtarma.
+// @reason Eksik veya bozuk checkpoint bos ledger olarak kabul edilmemeli.
+// @contract No fallback, authentication, approval restoration or task execution.
+pub fn load(path: &Path) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    require_absolute(path)?;
+    let file = File::open(path).map_err(io_error)?;
+    if !file.metadata().map_err(io_error)?.is_file() {
+        return Err(CheckpointStoreError::NotRegularFile);
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    decode(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic_policy::{DiagnosticProposal, DiagnosticStatus};
+    use nova10_ipc::encode_frame;
+    use std::{fs, path::PathBuf, time::Instant};
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn create() -> Self {
+            let mut random = [0; 16];
+            getrandom::fill(&mut random).unwrap();
+            let name = format!("nova10-checkpoint-{:032x}", u128::from_be_bytes(random));
+            let path = std::env::temp_dir().join(name);
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn checkpoint(&self) -> PathBuf {
+            self.0.join("checkpoint.bin")
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn file_round_trip_does_not_restore_approval() {
+        let dir = TestDir::create();
+        let path = dir.checkpoint();
+        let frame = encode_frame("1\nREQUEST\ntask-1\nCOUNT_UTF8_BYTES\nprivate").unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        let proposal = DiagnosticProposal::parse(&frame).unwrap();
+        let id = ledger.submit(proposal).unwrap();
+        ledger.approve(&id, Instant::now()).unwrap();
+        write_new(&path, &ledger).unwrap();
+        let recovered = load(&path).unwrap();
+        assert_eq!(recovered.status(&id), Some(DiagnosticStatus::Recovered));
+        assert_eq!(recovered.checkpoint_ids(), ledger.checkpoint_ids());
+        assert!(recovered.pending_proposal(&id).is_none());
+    }
+
+    #[test]
+    fn refuses_to_replace_existing_checkpoint() {
+        let dir = TestDir::create();
+        let path = dir.checkpoint();
+        let ledger = DiagnosticLedger::default();
+        write_new(&path, &ledger).unwrap();
+        let original = fs::read(&path).unwrap();
+        assert_eq!(
+            write_new(&path, &ledger),
+            Err(CheckpointStoreError::Io(io::ErrorKind::AlreadyExists))
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn corrupted_and_truncated_files_are_rejected() {
+        let dir = TestDir::create();
+        let path = dir.checkpoint();
+        write_new(&path, &DiagnosticLedger::default()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut damaged = original.clone();
+        damaged[HEADER.len()] ^= 1;
+        fs::write(&path, damaged).unwrap();
+        assert!(matches!(
+            load(&path),
+            Err(CheckpointStoreError::DigestMismatch)
+        ));
+        for length in [0, HEADER.len(), original.len() - 1] {
+            fs::write(&path, &original[..length]).unwrap();
+            assert!(load(&path).is_err());
+        }
+        fs::write(&path, vec![0; MAX_FILE_BYTES + 1]).unwrap();
+        assert!(matches!(load(&path), Err(CheckpointStoreError::Oversized)));
+    }
+
+    #[test]
+    fn missing_and_relative_paths_never_return_empty_history() {
+        let dir = TestDir::create();
+        assert!(matches!(
+            load(&dir.checkpoint()),
+            Err(CheckpointStoreError::Io(io::ErrorKind::NotFound))
+        ));
+        let relative = Path::new("checkpoint.bin");
+        assert!(matches!(
+            load(relative),
+            Err(CheckpointStoreError::RelativePath)
+        ));
+        assert_eq!(
+            write_new(relative, &DiagnosticLedger::default()),
+            Err(CheckpointStoreError::RelativePath)
+        );
+    }
+}
