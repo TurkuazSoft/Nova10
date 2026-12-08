@@ -376,7 +376,67 @@ download and installation need an approved, isolated host path.
 No production model call until Foundation security and common provider
 admission are qualified; a successful development CI does not open that gate.
 
-PLAN: recorded. DEVELOPMENT REPORT, PROVIDER DECISION and ARTIFACT FIXTURES:
-prior synthetic tests passed. Combined Windows/Linux checks: PENDING on
-this change. PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION,
+## Verified cross-platform checkpoint — 2026-12-08
+
+At 0945214, [CI 48002730999](https://github.com/TurkuazSoft/Nova10/actions/runs/48002730999)
+completed successfully. Inspected job logs, not just overall status:
+- [Ubuntu](https://github.com/TurkuazSoft/Nova10/actions/runs/48002730999/job/147261532127):
+  Python 3.14.4; DATASET_STRUCTURE_PASS rows=500; 25 unittest methods OK.
+- [Windows](https://github.com/TurkuazSoft/Nova10/actions/runs/48002730999/job/147261532435):
+  Python 3.12.10; DATASET_STRUCTURE_PASS rows=500; 25 unittest methods OK.
+- Both platforms ran test_links_rejected successfully; no skipped tests.
+  Foundation platform verification and dependency-review also succeeded
+  in this run. This evidence belongs to 0945214, not later revisions or
+  the latest Foundation HEAD.
+- No real model, production artifact, host isolation or independent
+  language evaluation was tested. The public corpus is synthetic.
+
+## Pre-publication license screening — 2026-12-08
+
+The [official model catalogue](https://bilge.gov.tr/acik-modellerimiz/)
+still shows the 27B instruction model as coming soon. The
+[homepage](https://bilge.gov.tr/) announces December 11 at 12:00 TRT.
+Preliminary reading of [license and additional terms](https://bilge.gov.tr/license/)
+and the 27B-it section of [model terms](https://bilge.gov.tr/kullanici-bilgilendirme-ve-sorumluluk-metni/)
+(version 1.0, effective December 1, 2026) identifies the following
+release obligations. This is an engineering checklist, not legal
+approval, acceptance of terms, or a grant of download authority.
+
+- Review Gemma terms and prohibited-use policy plus the Bilge additional
+  terms, trademark policy, model-specific terms and shipped NOTICE.
+  Retain the actual versions accompanying the acquired artifact.
+- At acquisition, require an authorized operator to review and accept
+  applicable terms. Do not silently download or accept on their behalf.
+- Public products using the model need visible attribution
+  "Built with Bilge" (or the permitted Turkish equivalent) linked to
+  https://bilge.gov.tr/license. Do not claim official endorsement.
+  Distribution of weights or derivatives also needs applicable notices,
+  license copies, pass-through restrictions and modification notices.
+  No weight redistribution is planned for the initial integration.
+- Local processing does not eliminate data protection or output-review
+  duties. Keep user prompts and private review data local unless a
+  separate permitted flow is explicitly selected.
+- The additional terms describe quantisation as a derivative, while
+  model-specific terms section 4.1(m),(o) restrict reverse engineering
+  and certain weight copying activities. Clarify the applicable terms
+  and authorized acquisition/conversion route before any conversion
+  or repackaging. Prefer an officially supplied compatible format.
+  Do not infer permission to modify or redistribute solely from the
+  public model listing.
+- Review the actual evaluation prompts against applicable use restrictions
+  before running them with BILGE. The current synthetic contract tests
+  remain model-free; do not tune away safeguards or train on outputs.
+
+At inspection, Foundation PR #1 HEAD 22b0b07 still documents unresolved
+native token query, explicit network denial and full isolation. Production
+model admission is blocked independently of upstream publication.
+
+Next meaningful gate: obtain and review official artifact metadata after
+publication, and qualify one supported backend within the approved host
+boundary. No speculative backend, parallel CLI or further synthetic
+scaffolding is required simply to mark progress.
+
+PLAN: recorded. Combined Windows/Linux checks: PASS at 0945214 (50/50,
+500-row structure on each platform); this documentation revision has not
+been tested. PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION,
 MODEL_RUNTIME: NOT RUN. No release or merge authorized.
