@@ -280,6 +280,62 @@ authenticated IPC, sandboxing, no-egress enforcement, tool denial or
 real model operation. All those production checks remain NOT RUN.
 The common provider interface and BILGE backend remain unimplemented.
 
-PLAN: recorded. DEVELOPMENT REPORT and PROVIDER DECISION FIXTURE: synthetic tests passed.
-PRODUCTION PROVIDER, BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
+## Artifact registration and integrity — proposed, 2026-12-08
+
+Use one future shared registry, owned by the Rust host, not a parallel
+BILGE runtime registry. The descriptor should record provider ID, model
+identity, immutable upstream revision, engine revision, license review
+reference and a trusted manifest digest. Do not hardcode a download URL,
+upstream revision, real model file list or engine before publication.
+
+Separate discovery, local presence, integrity, publisher provenance,
+license approval, runtime qualification and user opt-in. A matching
+digest alone is not authorization, authenticity or eligibility.
+The initial provider remains disabled; no download, installation or
+activation from text, model output or metadata supplied by a worker.
+
+Proposed flow: user-approved acquisition into controlled staging,
+verify upstream identity and trust evidence independently of files,
+verify exact expected file inventory, reject unexpected content, stream
+SHA-256 with real resource budgets, inspect model format without executing
+remote code, promote atomically under the trusted host, revalidate on
+load and keep rollback to the previously approved revision. On any
+failure leave the model unavailable and default behavior unchanged.
+Use OS app-data/config roots, never CWD or a developer machine path.
+Production must address TOCTOU, file identity, hard links, reparse points,
+trusted root ancestry, concurrent writers, immutable handle-based access,
+crash recovery and permissions before accepting artifacts.
+
+The development-only [artifact fixture](../scripts/test_bilge_artifact_contract.py)
+uses synthetic files in a fresh temporary directory. Its manifest is a
+Python mapping with a synthetic 64-hex revision and file records (path,
+size, sha256). Bounds (64 files, 1 MiB per file) are deliberately tiny
+test limits, not BILGE model limits or an upstream schema. Relative
+ASCII paths reject traversal, absolute/drive/UNC/ADS syntax, reserved
+Windows names, case-insensitive duplicate file paths and file/directory
+prefix collisions. Existing symbolic links/reparse points are rejected
+before reads. Successful inspection reports integrity MATCH, provenance
+NOT_VERIFIED, enabled false. The fixture does not verify signatures,
+publisher provenance, the full inventory, hard links, root ancestry,
+race-free file access or production filesystem isolation. Do not use
+it to inspect untrusted or real model installations.
+
+Local Linux evidence: 8/8 unittest methods passed with no skips, including
+real temporary-file corruption and link rejection. Run:
+`python -m unittest discover -s scripts -p test_bilge_artifact_contract.py -v`.
+Windows behavior, real artifact and upstream checks remain NOT RUN.
+Previous branch CI 47999087499 completed successfully; that workflow
+does not by itself establish execution of the Python artifact tests.
+
+### Backend adapter decision boundary
+
+Choose one backend after reviewing the official model card, actual weight
+format, tokenizer/template and supported inference engine. The future
+Python adapter may only return bounded text and typed inference outcomes
+through the approved authenticated worker channel. No external endpoint,
+download command, model loading code or fallback backend is implemented
+in this slice. Registry admission and execution remain Rust-owned.
+
+PLAN: recorded. DEVELOPMENT REPORT, PROVIDER DECISION and ARTIFACT FIXTURES: synthetic tests passed.
+PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
 No release or merge authorized.
