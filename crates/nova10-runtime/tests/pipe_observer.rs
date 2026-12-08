@@ -51,10 +51,12 @@ fn bound_pipe_fixture() {
         writer
             .write_frame(&frame(MessageKind::Hello, "hello"))
             .unwrap();
-        let id = if mode == "replay" { "hello" } else { "hb" };
-        writer
-            .write_frame(&frame(MessageKind::Heartbeat, id))
-            .unwrap();
+        if mode != "hello-only" {
+            let id = if mode == "replay" { "hello" } else { "hb" };
+            writer
+                .write_frame(&frame(MessageKind::Heartbeat, id))
+                .unwrap();
+        }
     }
     let mut byte = [0_u8; 1];
     assert_eq!(io::stdin().read(&mut byte).unwrap(), 0);
@@ -78,9 +80,11 @@ fn adopt(mode: &str, hello_timeout: Duration) -> PipeObserver {
 
 fn assert_cleanup(worker: &mut PipeObserver) {
     let outcome = worker.shutdown();
-    assert!(outcome.child.is_ok());
+    let exit = outcome.child.unwrap();
     assert_eq!(outcome.reader, ReaderStop::Joined);
-    assert_eq!(worker.shutdown().reader, ReaderStop::Joined);
+    let repeated = worker.shutdown();
+    assert_eq!(repeated.child, Ok(exit));
+    assert_eq!(repeated.reader, ReaderStop::Joined);
 }
 
 #[test]
@@ -123,6 +127,32 @@ fn same_child_replay_is_terminal() {
 }
 
 #[test]
+fn heartbeat_timeout_closes_live_child_and_reader() {
+    let mut worker =
+        PipeObserver::adopt(spawn("hello-only"), OutputPipe::Stderr, WAIT, SHORT).unwrap();
+    assert_eq!(worker.next_observation(), Ok(Observation::HelloObserved));
+    let closed = SupervisorError::Closed(CloseReason::HeartbeatTimeout);
+    assert_eq!(worker.next_observation(), Err(WorkerError::Policy(closed)));
+    assert_eq!(worker.next_observation(), Err(WorkerError::Policy(closed)));
+    assert_eq!(worker.phase(), Phase::Closed(CloseReason::HeartbeatTimeout));
+    assert_cleanup(&mut worker);
+}
+
+#[test]
+fn cancelled_observer_never_accepts_another_frame() {
+    let mut worker = adopt("normal", WAIT);
+    assert_eq!(worker.next_observation(), Ok(Observation::HelloObserved));
+    assert_cleanup(&mut worker);
+    assert_eq!(
+        worker.next_observation(),
+        Err(WorkerError::Policy(SupervisorError::Closed(
+            CloseReason::Cancelled
+        )))
+    );
+    assert_eq!(worker.phase(), Phase::Closed(CloseReason::Cancelled));
+}
+
+#[test]
 fn missing_pipe_fails_and_cleans_up() {
     let result = PipeObserver::adopt(spawn("silent"), OutputPipe::Stdout, WAIT, WAIT);
     let error = match result {
@@ -133,7 +163,7 @@ fn missing_pipe_fails_and_cleans_up() {
     assert_eq!(error.cleanup_error, None);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 #[test]
 fn exited_child_cannot_start_bound_pipe_observation() {
     let mut child = spawn("silent");
