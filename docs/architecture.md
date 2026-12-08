@@ -260,3 +260,7 @@ At ae77024, hosted Windows failed the explicit Winsock 10013 expectation (raw OS
 ## Rust job custody boundary
 
 Move the previously tested Windows Job Object primitives into an experimental owned Rust type, with creation-time one-process and kill-on-close settings, required native readback and typed failure. Do not expose the raw job or a generic process launch; only private fixed test code joins a process, checks second launch denial and verifies the original process handle on explicit termination and drop. Termination request is not a cleanup receipt. No additional dependency or authority; feature runtime library tests are required. The be637d4 network timeout is not policy denial and the production sandbox remains unqualified.
+
+## Job termination ownership transition
+
+Correct exact rustfmt failures at 18dd82e (CI 47991450670). Consuming JobCustody::terminate transfers the job to a must-use JobTerminationRequested on successful native termination request. The object owns custody until drop and is not process-exit evidence; an empty job may accept the same request. Fixed native tests must still observe original process handle signal and exact exit code for actual termination. On error job drop is best-effort kill-on-close, not verified cleanup. No process launch or admission path is added. New verification pending.

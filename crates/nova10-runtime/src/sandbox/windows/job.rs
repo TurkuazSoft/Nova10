@@ -23,6 +23,20 @@ pub struct JobCustody {
     job: Job,
 }
 
+/// A successful native termination request, not an observed process exit.
+/// Retains the job until dropped. Does not expose a launch or admission path.
+#[must_use]
+pub struct JobTerminationRequested {
+    _job: Job,
+    requested_exit_code: u32,
+}
+
+impl JobTerminationRequested {
+    pub fn requested_exit_code(&self) -> u32 {
+        self.requested_exit_code
+    }
+}
+
 impl JobCustody {
     // @dev-id NOVA10-RUNTIME-034
     // @purpose Tek surec ve kill-on-close limitli native job olusturur.
@@ -39,7 +53,10 @@ impl JobCustody {
     }
 
     pub fn verify_limits(&self) -> Result<(), JobCustodyError> {
-        let limits = self.job.limits().map_err(|_| JobCustodyError::QueryFailed)?;
+        let limits = self
+            .job
+            .limits()
+            .map_err(|_| JobCustodyError::QueryFailed)?;
         if !limits.kills_on_close() || limits.active_process_limit() != Some(PROCESS_LIMIT) {
             return Err(JobCustodyError::LimitsMismatch);
         }
@@ -49,11 +66,15 @@ impl JobCustody {
     // @dev-id NOVA10-RUNTIME-035
     // @purpose Sahip olunan job icin native sonlandirma talebi gonderir.
     // @reason Termination request tek basina process exit kaniti degildir.
-    // @contract Caller must independently verify owned process exit.
-    pub fn terminate(&self, exit_code: u32) -> Result<(), JobCustodyError> {
+    // @contract Consumes custody; caller must independently verify owned process exit.
+    pub fn terminate(self, exit_code: u32) -> Result<JobTerminationRequested, JobCustodyError> {
         self.job
             .terminate(exit_code)
-            .map_err(|_| JobCustodyError::TerminationFailed)
+            .map_err(|_| JobCustodyError::TerminationFailed)?;
+        Ok(JobTerminationRequested {
+            _job: self.job,
+            requested_exit_code: exit_code,
+        })
     }
 }
 
@@ -97,7 +118,10 @@ mod tests {
             let custody = JobCustody {
                 job: Job::create(&limits).unwrap(),
             };
-            assert_eq!(custody.verify_limits(), Err(JobCustodyError::LimitsMismatch));
+            assert_eq!(
+                custody.verify_limits(),
+                Err(JobCustodyError::LimitsMismatch)
+            );
         }
     }
 
@@ -112,10 +136,27 @@ mod tests {
         );
         assert!(launch.spawn_in_job(&custody.job).is_err());
         custody.verify_limits().unwrap();
-        custody.terminate(78).unwrap();
+        let requested = custody.terminate(78).unwrap();
+        assert_eq!(requested.requested_exit_code(), 78);
         assert_eq!(child.wait(Some(WAIT)).unwrap(), WaitOutcome::Signaled);
         assert_eq!(child.exit_code().unwrap(), Some(78));
-        assert_eq!(deny_unqualified_launch(), SandboxBlocker::AdapterUnqualified);
+        drop(requested);
+        assert_eq!(
+            deny_unqualified_launch(),
+            SandboxBlocker::AdapterUnqualified
+        );
+    }
+
+    #[test]
+    fn empty_job_termination_request_is_not_process_exit() {
+        let custody = JobCustody::create().unwrap();
+        let requested = custody.terminate(79).unwrap();
+        assert_eq!(requested.requested_exit_code(), 79);
+        // An empty job can accept termination without any child exit evidence.
+        assert_eq!(
+            deny_unqualified_launch(),
+            SandboxBlocker::AdapterUnqualified
+        );
     }
 
     #[test]
