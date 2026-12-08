@@ -16,6 +16,8 @@ use std::{
     path::Path,
 };
 
+pub mod recovery;
+
 const HEADER: &[u8] = b"NOVA10-NV-JOURNAL/1\n";
 const MAX_RECORDS: usize = super::MAX_TRANSITIONS + 1;
 const MAX_RECORD_BYTES: usize = 128;
