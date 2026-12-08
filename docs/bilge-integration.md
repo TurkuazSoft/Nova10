@@ -207,6 +207,79 @@ a digest mismatch exited 2 without a report. These tests do not use real
 BILGE responses or the committed corpus. The standalone corpus validator
 against the real checked-in corpus and Windows runtime tests remain NOT RUN.
 
-PLAN: recorded. DEVELOPMENT REPORT: synthetic tests passed; MODEL PROVIDER,
-PRODUCTION BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
+## Common provider contract — candidate, test-only — 2026-12-08
+
+This is a proposal for the future shared model layer, not an active
+provider, wire protocol or second CLI. Foundation PR #1 at 489a92e still
+excludes production model calls; the latest documented negative controls
+do not qualify network isolation or the safe Rust token-query API.
+
+### Ownership and lifecycle
+
+- Rust owns trusted model selection, identity, resource admission, session
+  binding, monotonic deadlines, cancellation, worker cleanup and policy.
+- A future Python adapter may tokenize and generate text only within the
+  approved worker boundary. It cannot grant capabilities or decide which
+  external service receives a user's data.
+- A provider descriptor binds an opaque registered provider ID, upstream
+  model identity, immutable artifact revision and one qualified engine
+  revision. Installation, verification, opt-in and availability are
+  separate states; no installation or activation follows from a model
+  response. Default is disabled.
+- A host-created request binds a unique request ID, selected provider
+  revision, bounded UTF-8 text/context, output token budget and deadline.
+  The host tracks one terminal outcome per request. Late, duplicate,
+  cancelled, mismatched-session or mismatched-revision replies are
+  discarded. No streaming or automatic retry in this first proposal.
+- Responses carry bounded text and a typed result, never a shell, tool
+  invocation or capability. JSON-looking text is still untrusted text.
+  Never interpret a provider reply as a privileged command.
+- Manual selection is first. An unavailable explicitly chosen provider
+  returns a typed error, not a silent fallback. Automatic routing and
+  any external fallback need separate evidence and explicit policy.
+- Disabling stops new admissions and cancels pending work; terminal
+  cleanup and revocation must be verified by the real host. Removal
+  does not delete user data. Artifact installs and removals require
+  separate explicit user actions.
+
+### Proposed fixture budgets and outcome ordering
+
+For in-memory test vectors only: nonempty UTF-8 text up to 16,384 bytes
+per input/output, 1..2,048 output tokens, 1..120,000 ms timeout.
+These are conservative exploratory limits, not measured runtime limits.
+The complete IPC envelope must independently meet the existing frame
+budget; JSON escaping and metadata overhead count. Do not adopt these
+values or wire fields before protocol and hardware review.
+
+Synthetic request validation precedes disabled/not-installed/busy checks.
+Cancellation precedes timeout at the deadline boundary. Next come
+resource-limit, backend-error, invalid-response or successful text.
+The host must own the decision and time source; a worker's token-count
+claim is not proof of budget compliance. A successful text classification
+never means host execution admission or verified provider availability.
+The real implementation must separately handle concurrent state changes,
+request identity, schema parsing, bounded allocation, tokenization,
+actual deadlines, backpressure, cleanup, and OS resource enforcement.
+
+### Test-only reference
+
+[scripts/test_model_provider_contract.py](../scripts/test_model_provider_contract.py)
+contains pure, isolated decision fixtures, not a reusable runtime
+adapter. There is no backend invocation, new production dependency,
+network or subprocess access in the fixture. Run from repository root:
+
+    python -m unittest discover -s scripts -p test_model_provider_contract.py -v
+
+Local evidence: 9/9 Python unittest methods passed on synthetic data in
+the Linux container, before upload. The uploaded fixture blob must match
+the tested file. The tests cover default disabled, unavailable states,
+UTF-8 boundaries, invalid fields, success text, deadline/cancellation,
+resource/backend failures, invalid output, and text-only classification.
+They do not demonstrate actual timeouts, concurrent cancellation,
+authenticated IPC, sandboxing, no-egress enforcement, tool denial or
+real model operation. All those production checks remain NOT RUN.
+The common provider interface and BILGE backend remain unimplemented.
+
+PLAN: recorded. DEVELOPMENT REPORT and PROVIDER DECISION FIXTURE: synthetic tests passed.
+PRODUCTION PROVIDER, BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
 No release or merge authorized.
