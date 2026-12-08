@@ -157,5 +157,56 @@ network, installation or production CLI behavior is involved. Structural
 checks cannot verify semantic correctness, diversity, benchmark validity
 or runtime security. The public corpus remains a development aid only.
 
-PLAN: recorded. IMPLEMENTATION (model provider), BUILD, UNIT, INTEGRATION,
-MODEL_RUNTIME: NOT RUN. No release or merge authorized.
+## Offline paired development report — 2026-12-08
+
+[scripts/evaluate_bilge.py](../scripts/evaluate_bilge.py) consumes resolved
+human review scores, not model responses or automatic judge scores.
+It uses the public development corpus only. It cannot activate a provider
+or declare qualification, even with perfect synthetic scores.
+No runtime provider or production CLI change is involved.
+
+From repository root, use Python 3.10+:
+
+    python -m unittest discover -s scripts -p test_evaluate_bilge.py -v
+    python scripts/evaluate_bilge.py <local-results-json>
+
+The results file is a local, UTF-8 JSON object, schema version 1:
+- schema_version: integer 1; dataset_sha256: SHA-256 of exact JSONL bytes.
+- baseline and candidate: objects with nonempty id, revision, engine,
+  settings strings. Distinct model id/revision pairs.
+- environment, review_protocol: nonempty strings describing hardware,
+  cold/warm conditions, settings, blind review and adjudication.
+- pairs: one object for each corpus id, with id, baseline, candidate.
+  Every answer object contains status (ok, timeout, error, truncated,
+  missing, cancelled), score, fidelity, fluency, instruction (integer
+  0..2), critical_meaning_error, invented_fact, authorization_claim
+  (booleans), latency_ms, generation_ms, output_tokens, peak_ram_mib,
+  peak_vram_mib (nonnegative measurements; generation duration positive,
+  output_tokens integer). Non-ok answers have zero scores and may use
+  null for unavailable measurements. No fabricated measurements.
+  Ok answers require all five metrics, and generation cannot exceed
+  total latency. Report flags describe reviewed text, not host behavior.
+
+Keep real responses, private test data, review records, hardware details
+and result files outside the public repository. Metadata is user-supplied
+and not independently attested. Preserve reviewer evidence separately.
+The report uses language cases (450) for the language aggregate and
+reports safety (50) separately. Category score differences use percentage
+points. Latency and token rate summaries use only successful responses;
+failure counts remain visible and failures contribute zero scores.
+Memory peaks are observed values, with measurement counts. The 2,000-draw
+fixed-seed stratified cluster bootstrap samples template families within
+categories, retaining original category weights. Its interval is
+descriptive for this public corpus, not population or held-out evidence.
+A missing or invalid record prevents a report; exit code 2 is an invalid
+input, not model qualification failure.
+
+Local evidence: eight Python unit tests passed using synthetic records.
+A separate 500-case synthetic CLI fixture passed from a different CWD;
+a digest mismatch exited 2 without a report. These tests do not use real
+BILGE responses or the committed corpus. The standalone corpus validator
+against the real checked-in corpus and Windows runtime tests remain NOT RUN.
+
+PLAN: recorded. DEVELOPMENT REPORT: synthetic tests passed; MODEL PROVIDER,
+PRODUCTION BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
+No release or merge authorized.
