@@ -97,6 +97,7 @@ pub enum DiagnosticStatus {
     Completed(DiagnosticResult),
     Rejected(DiagnosticError),
     Revoked,
+    Recovered,
 }
 
 #[derive(Default)]
@@ -108,6 +109,7 @@ enum DiagnosticState {
     Completed(DiagnosticResult),
     Rejected(DiagnosticError),
     Revoked,
+    Recovered,
 }
 
 /// Default deny; no peer-controlled permit, grant list, or dispatch method.
@@ -144,6 +146,7 @@ impl DiagnosticGate {
             DiagnosticState::Completed(result) => DiagnosticStatus::Completed(*result),
             DiagnosticState::Rejected(error) => DiagnosticStatus::Rejected(*error),
             DiagnosticState::Revoked => DiagnosticStatus::Revoked,
+            DiagnosticState::Recovered => DiagnosticStatus::Recovered,
         }
     }
 
@@ -244,6 +247,17 @@ impl DiagnosticGate {
 
 /// Experimental bounded, host-local task history. Never evict a used ID.
 pub const MAX_DIAGNOSTIC_TASKS: usize = 128;
+const CHECKPOINT_HEADER: &str = "NOVA10-DIAGNOSTIC-IDS/1";
+const MAX_CHECKPOINT_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointError {
+    Oversized,
+    InvalidFormat,
+    InvalidRequestId,
+    CapacityExhausted,
+    NonCanonicalOrder,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticLedgerError {
@@ -253,8 +267,8 @@ pub enum DiagnosticLedgerError {
     Policy(DiagnosticError),
 }
 
-/// Owns each gate for its entire ledger lifetime. Neither persistence nor
-/// cross-restart replay protection is implied. Only the pure diagnostic
+/// Owns each gate for its entire ledger lifetime. Checkpoint data alone is
+/// not durable or authenticated. Only the pure diagnostic
 /// operation is available; no worker dispatch or admission path exists.
 #[derive(Default)]
 pub struct DiagnosticLedger {
@@ -280,6 +294,71 @@ impl DiagnosticLedger {
         self.tasks
             .insert(id.clone(), DiagnosticGate::propose(proposal));
         Ok(id)
+    }
+
+    // @dev-id NOVA10-RUNTIME-047
+    // @purpose Kullanilmis ID'leri deterministik ve sinirli checkpoint'e aktarir.
+    // @reason Onay, payload veya monotonic timestamp diske tasinmamali.
+    // @contract Trusted host snapshot only; no storage, integrity or durability.
+    pub fn checkpoint_ids(&self) -> String {
+        use std::fmt::Write;
+        let mut ids: Vec<_> = self.tasks.keys().map(RequestId::as_str).collect();
+        ids.sort_unstable();
+        let mut checkpoint = String::new();
+        writeln!(&mut checkpoint, "{CHECKPOINT_HEADER}").unwrap();
+        writeln!(&mut checkpoint, "{}", ids.len()).unwrap();
+        for id in ids {
+            writeln!(&mut checkpoint, "{id}").unwrap();
+        }
+        checkpoint
+    }
+
+    // @dev-id NOVA10-RUNTIME-048
+    // @purpose Checkpoint ID'lerini yetkisiz terminal kayit olarak geri yukler.
+    // @reason Restart sonrasi eski onaylar veya sonuc iddialari canlanmamali.
+    // @contract Trusted complete checkpoint only; no authenticity or rollback proof.
+    pub fn recover_ids(bytes: &[u8]) -> Result<Self, CheckpointError> {
+        if bytes.len() > MAX_CHECKPOINT_BYTES {
+            return Err(CheckpointError::Oversized);
+        }
+        let source = std::str::from_utf8(bytes).map_err(|_| CheckpointError::InvalidFormat)?;
+        if !source.ends_with('\n') {
+            return Err(CheckpointError::InvalidFormat);
+        }
+        let mut lines = source.split_terminator('\n');
+        if lines.next() != Some(CHECKPOINT_HEADER) {
+            return Err(CheckpointError::InvalidFormat);
+        }
+        let raw_count = lines.next().ok_or(CheckpointError::InvalidFormat)?;
+        let count: usize = raw_count
+            .parse()
+            .map_err(|_| CheckpointError::InvalidFormat)?;
+        if raw_count != count.to_string() {
+            return Err(CheckpointError::InvalidFormat);
+        }
+        if count > MAX_DIAGNOSTIC_TASKS {
+            return Err(CheckpointError::CapacityExhausted);
+        }
+        let mut recovered = Self::default();
+        let mut previous = None;
+        for _ in 0..count {
+            let raw_id = lines.next().ok_or(CheckpointError::InvalidFormat)?;
+            let id = RequestId::parse(raw_id).map_err(|_| CheckpointError::InvalidRequestId)?;
+            if previous.is_some_and(|last| last >= raw_id) {
+                return Err(CheckpointError::NonCanonicalOrder);
+            }
+            previous = Some(raw_id);
+            recovered.tasks.insert(
+                id,
+                DiagnosticGate {
+                    state: DiagnosticState::Recovered,
+                },
+            );
+        }
+        if lines.next().is_some() {
+            return Err(CheckpointError::InvalidFormat);
+        }
+        Ok(recovered)
     }
 
     pub fn len(&self) -> usize {
@@ -625,5 +704,80 @@ mod tests {
         assert_eq!(ledger.evaluate(&id, now, &[]), Err(unknown));
         assert_eq!(ledger.revoke(&id), Err(unknown));
         assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn checkpoint_recovery_never_restores_approval_or_payload() {
+        let now = Instant::now();
+        let frame = request("task-b", COUNT_UTF8_BYTES, "private-input");
+        let mut ledger = DiagnosticLedger::default();
+        let id = ledger
+            .submit(DiagnosticProposal::parse(&frame).unwrap())
+            .unwrap();
+        ledger.approve(&id, now).unwrap();
+        let other = request("task-a", COUNT_UTF8_BYTES, "other-input");
+        let other = ledger
+            .submit(DiagnosticProposal::parse(&other).unwrap())
+            .unwrap();
+        ledger.revoke(&other).unwrap();
+        let checkpoint = ledger.checkpoint_ids();
+        assert_eq!(
+            checkpoint,
+            format!("{CHECKPOINT_HEADER}\n2\ntask-a\ntask-b\n")
+        );
+        assert!(!checkpoint.contains("private-input"));
+        let mut recovered = DiagnosticLedger::recover_ids(checkpoint.as_bytes()).unwrap();
+        assert_eq!(recovered.checkpoint_ids(), checkpoint);
+        for id in [&id, &other] {
+            assert_eq!(recovered.status(id), Some(DiagnosticStatus::Recovered));
+            assert!(recovered.pending_proposal(id).is_none());
+            let denied = DiagnosticLedgerError::Policy(DiagnosticError::Denied);
+            assert_eq!(recovered.approve(id, now), Err(denied));
+            assert_eq!(recovered.evaluate(id, now, &frame), Err(denied));
+            recovered.revoke(id).unwrap();
+            assert_eq!(recovered.status(id), Some(DiagnosticStatus::Recovered));
+        }
+        let proposal = DiagnosticProposal::parse(&frame).unwrap();
+        assert_eq!(
+            recovered.submit(proposal),
+            Err(DiagnosticLedgerError::DuplicateRequest)
+        );
+    }
+
+    #[test]
+    fn checkpoint_rejects_malformed_or_partial_records() {
+        for body in [
+            "01\na\n",
+            "2\na\n",
+            "1\na",
+            "1\na\nb\n",
+            "2\na\na\n",
+            "2\nb\na\n",
+            "1\n../a\n",
+            "0\n\n",
+        ] {
+            let checkpoint = format!("{CHECKPOINT_HEADER}\n{body}");
+            assert!(DiagnosticLedger::recover_ids(checkpoint.as_bytes()).is_err());
+        }
+        assert!(DiagnosticLedger::recover_ids(b"UNKNOWN/2\n0\n").is_err());
+        assert!(DiagnosticLedger::recover_ids(&[0xff]).is_err());
+        let oversized = vec![0; MAX_CHECKPOINT_BYTES + 1];
+        assert!(matches!(
+            DiagnosticLedger::recover_ids(&oversized),
+            Err(CheckpointError::Oversized)
+        ));
+        let excess = format!("{CHECKPOINT_HEADER}\n{}\n", MAX_DIAGNOSTIC_TASKS + 1);
+        assert!(matches!(
+            DiagnosticLedger::recover_ids(excess.as_bytes()),
+            Err(CheckpointError::CapacityExhausted)
+        ));
+    }
+
+    #[test]
+    fn empty_checkpoint_round_trip() {
+        let checkpoint = DiagnosticLedger::default().checkpoint_ids();
+        let recovered = DiagnosticLedger::recover_ids(checkpoint.as_bytes()).unwrap();
+        assert!(recovered.is_empty());
+        assert_eq!(recovered.checkpoint_ids(), checkpoint);
     }
 }
