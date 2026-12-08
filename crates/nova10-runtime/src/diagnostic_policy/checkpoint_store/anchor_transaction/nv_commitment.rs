@@ -70,8 +70,8 @@ fn extend(previous: [u8; DIGEST_BYTES], event: [u8; DIGEST_BYTES]) -> [u8; DIGES
 
 fn genesis() -> Result<AnchorState, CommitmentError> {
     let digest = super::chain_step([0; DIGEST_BYTES], 0, &DiagnosticLedger::default());
-    let anchor = HeadAnchor::from_trusted_parts(0, digest)
-        .map_err(|_| CommitmentError::InvalidGenesis)?;
+    let anchor =
+        HeadAnchor::from_trusted_parts(0, digest).map_err(|_| CommitmentError::InvalidGenesis)?;
     Ok(AnchorState::Stable(anchor))
 }
 
