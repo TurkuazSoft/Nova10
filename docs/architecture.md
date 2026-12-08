@@ -268,3 +268,7 @@ Correct exact rustfmt failures at 18dd82e (CI 47991450670). Consuming JobCustody
 ## Feature compilation gate ordering
 
 a26d0dd CI 47991955400 passed Linux and dependency review but the Windows feature library test did not compile: missing Launch lifetime and mutable builder. Correct the test builder against the actual compiler diagnostics, retaining repeated-spawn and original-handle exit checks. Run the existing runtime feature Clippy gate immediately after base Clippy, not after native execution. New validation pending; no general AppContainer launcher or production sandbox admission.
+
+## Native Windows adapter selection gate
+
+Rust JobCustody verified on Windows at 13ca103 (CI 47992558935, all jobs passed). Native AppContainer adapter selection requires review of exact locked package source rather than older online API documentation. The canonical Windows verification includes bounded, read-only source discovery for the installed win-custody 0.1.6 crate. Source candidates must subsequently be reviewed for original-handle identity, pre-resume security-capability/job/handle attributes, lifetime ownership and deterministic cleanup. rappct 0.12.4 advertises Rust 1.90, so do not add it to the 1.85.1 workspace without an explicit compatible solution. No unreviewed FFI or dependency changes. Full sandbox admission remains denied.

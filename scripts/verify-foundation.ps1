@@ -76,6 +76,7 @@ try {
     Invoke-Check $cargo @('test', '--workspace', '--locked')
 
     if ($IsWindows) {
+        & (Join-Path $PSScriptRoot 'inspect-windows-adapter.ps1')
         Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py')
         if ($RequireWindowsAppContainer) {
             $records = & $cargo test --locked -p nova10-runtime --test owned_child --no-run --message-format=json

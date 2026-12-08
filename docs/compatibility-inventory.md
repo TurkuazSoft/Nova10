@@ -120,3 +120,5 @@ be637d4 CI 47990914518 platform jobs passed; live file access PASS, no loopback 
 18dd82e CI 47991450670 stopped at rustfmt on both platforms before native JobCustody tests. Applied reported formatting changes and added consuming termination-request ownership type with empty-job and real child checks. New CI pending; no sandbox admission.
 
 a26d0dd CI 47991955400 Linux and dependency-review passed; Windows feature test compile failed E0106/E0596. Corrected test-only Launch lifetime/mutability and moved existing feature Clippy ahead of native fixtures. New Windows native JobCustody result pending.
+
+13ca103 CI 47992558935 all three jobs passed; native Rust JobCustody tests confirmed in Windows logs. Added exact locked public crate source inventory to existing Windows verification for AppContainer API selection. New CI pending; source inventory does not qualify an adapter. No dependency/toolchain changes.
