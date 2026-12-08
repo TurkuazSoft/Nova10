@@ -49,7 +49,8 @@ pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireLinuxBoundingSet -
 
 On Windows, the locally opt-in (required in hosted Windows CI) suspended
 AppContainer qualification runs a suspended identity/termination case and a
-separate fixed system help-execution case, each with a temporary test profile:
+separate fixed system help-execution case, each with a temporary test profile.
+The suspended case also checks synthetic file access under its verified token:
 
 ```powershell
 pwsh -NoProfile -File ./scripts/verify-foundation.ps1 -RequireWindowsAppContainer

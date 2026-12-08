@@ -12,6 +12,7 @@ from ctypes import wintypes
 import sys
 import os
 import subprocess
+import runpy
 from contextlib import ExitStack
 from pathlib import Path
 import uuid
@@ -361,6 +362,11 @@ def qualify_suspended_appcontainer(run_fixture=False):
         require(member.value == 1, "AppContainer not in original job")
         print("WINDOWS_APPCONTAINER_JOB_MEMBERSHIP_VERIFIED", flush=True)
         require(wait(process.hProcess, 0) == WAIT_TIMEOUT, "fixture exited during query")
+        if not run_fixture:
+            probe = runpy.run_path(str(Path(__file__).with_name("windows_file_access.py")))
+            probe["qualify_file_access"](process.hProcess, sid)
+            require(wait(process.hProcess, 0) == WAIT_TIMEOUT,
+                    "fixture exited during file probe")
         if run_fixture:
             # Exactly one suspension is expected. A different count fails closed.
             previous_count = resume(process.hThread)

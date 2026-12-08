@@ -1,0 +1,206 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/fixtures/windows_file_access.py
+# Amac: AppContainer token ile sentetik dosya erisimini sinar
+# Modul - Python
+# Version: 0.1.0
+# Aciklama: Gecici dosyalar, sinirli ACL ve native erisim kontrolu
+# Bagimli Oldugu Katman: Runtime | OS | Test
+
+"""Test-only file access probe using a verified child token, not worker execution."""
+
+import ctypes
+from ctypes import wintypes
+from contextlib import ExitStack
+from pathlib import Path
+import tempfile
+
+TOKEN_QUERY = 0x0008
+TOKEN_DUPLICATE = 0x0002
+TOKEN_IMPERSONATE = 0x0004
+TOKEN_USER = 1
+TOKEN_IS_APPCONTAINER = 29
+TOKEN_APPCONTAINER_SID = 31
+SECURITY_IMPERSONATION = 2
+TOKEN_IMPERSONATION = 2
+SDDL_REVISION = 1
+SE_FILE_OBJECT = 1
+DACL_SECURITY_INFORMATION = 0x00000004
+PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+OPEN_EXISTING = 3
+FILE_SHARE_READ = 1
+FILE_ATTRIBUTE_NORMAL = 0x80
+ERROR_ACCESS_DENIED = 5
+INVALID_HANDLE = ctypes.c_void_p(-1).value
+SENTINEL = b"nova10-synthetic-file"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def checked(result):
+    if not result:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return result
+
+
+def bind(dll, name, result, *args):
+    function = getattr(dll, name)
+    function.argtypes = list(args)
+    function.restype = result
+    return function
+
+
+# @dev-id NOVA10-TEST-007
+# @purpose Dogrulanmis child token ile gercek dosya acma davranisini karsilastirir.
+# @reason SID ve capability bilgisi tek basina dosya erisim reddi kaniti degildir.
+# @contract Fixed synthetic files; scoped impersonation; no production authority.
+def qualify_file_access(process, expected_sid):
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+    ptr = ctypes.c_void_p
+    handle = wintypes.HANDLE
+    dword = wintypes.DWORD
+    boolean = wintypes.BOOL
+    string = wintypes.LPCWSTR
+
+    current = bind(kernel, "GetCurrentProcess", handle)
+    thread = bind(kernel, "GetCurrentThread", handle)
+    close = bind(kernel, "CloseHandle", boolean, handle)
+    local_free = bind(kernel, "LocalFree", ptr, ptr)
+    open_token = bind(advapi, "OpenProcessToken", boolean,
+                      handle, dword, ctypes.POINTER(handle))
+    open_thread_token = bind(advapi, "OpenThreadToken", boolean,
+                             handle, dword, boolean, ctypes.POINTER(handle))
+    query = bind(advapi, "GetTokenInformation", boolean, handle, ctypes.c_int,
+                 ptr, dword, ctypes.POINTER(dword))
+    duplicate = bind(advapi, "DuplicateTokenEx", boolean, handle, dword, ptr,
+                     ctypes.c_int, ctypes.c_int, ctypes.POINTER(handle))
+    impersonate = bind(advapi, "ImpersonateLoggedOnUser", boolean, handle)
+    revert = bind(advapi, "RevertToSelf", boolean)
+    equal_sid = bind(advapi, "EqualSid", boolean, ptr, ptr)
+    sid_string = bind(advapi, "ConvertSidToStringSidW", boolean,
+                      ptr, ctypes.POINTER(ptr))
+    convert_sd = bind(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                      boolean, string, dword, ctypes.POINTER(ptr), ctypes.POINTER(dword))
+    get_dacl = bind(advapi, "GetSecurityDescriptorDacl", boolean, ptr,
+                    ctypes.POINTER(boolean), ctypes.POINTER(ptr), ctypes.POINTER(boolean))
+    set_security = bind(advapi, "SetNamedSecurityInfoW", dword, wintypes.LPWSTR,
+                        ctypes.c_int, dword, ptr, ptr, ptr, ptr)
+    open_file = bind(kernel, "CreateFileW", handle, string, dword, dword,
+                     ptr, dword, dword, handle)
+    read_file = bind(kernel, "ReadFile", boolean, handle, ptr, dword,
+                     ctypes.POINTER(dword), ptr)
+
+    def token_buffer(token, kind):
+        buffer = ctypes.create_string_buffer(4096)
+        length = dword()
+        checked(query(token, kind, buffer, ctypes.sizeof(buffer), ctypes.byref(length)))
+        require(0 < length.value <= ctypes.sizeof(buffer), "invalid token field size")
+        return buffer, length.value
+
+    def token_sid(token, kind):
+        buffer, length = token_buffer(token, kind)
+        require(length >= ctypes.sizeof(ptr), "missing token SID")
+        sid = ptr.from_buffer(buffer).value
+        require(sid is not None, "null token SID")
+        return buffer, sid
+
+    def sid_text(sid):
+        result = ptr()
+        checked(sid_string(sid, ctypes.byref(result)))
+        try:
+            value = ctypes.wstring_at(result)
+            require(value.startswith("S-1-") and all(
+                char.isascii() and (char.isdigit() or char in "S-") for char in value
+            ), "invalid SID text")
+            return value
+        finally:
+            require(not local_free(result), "SID text cleanup failed")
+
+    def protect(path, sddl):
+        descriptor = ptr()
+        checked(convert_sd(sddl, SDDL_REVISION, ctypes.byref(descriptor), None))
+        try:
+            present, defaulted, acl = boolean(), boolean(), ptr()
+            checked(get_dacl(descriptor, ctypes.byref(present),
+                             ctypes.byref(acl), ctypes.byref(defaulted)))
+            require(present.value and acl.value, "missing explicit DACL")
+            result = set_security(str(path), SE_FILE_OBJECT,
+                                  DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                  None, None, acl, None)
+            require(result == 0, f"synthetic DACL setup failed: {result}")
+        finally:
+            require(not local_free(descriptor), "descriptor cleanup failed")
+
+    def expect_access(path, access, allowed):
+        ctypes.set_last_error(0)
+        file = open_file(str(path), access, FILE_SHARE_READ, None,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+        if file == INVALID_HANDLE:
+            error = ctypes.get_last_error()
+            require(not allowed and error == ERROR_ACCESS_DENIED,
+                    f"unexpected synthetic file open error: {error}")
+            return
+        try:
+            require(allowed, "unexpected synthetic file access")
+            if access == GENERIC_READ:
+                buffer, length = ctypes.create_string_buffer(64), dword()
+                checked(read_file(file, buffer, ctypes.sizeof(buffer),
+                                  ctypes.byref(length), None))
+                require(buffer.raw[:length.value] == SENTINEL,
+                        "synthetic file content mismatch")
+        finally:
+            checked(close(file))
+
+    with ExitStack() as cleanup:
+        host_token = handle()
+        checked(open_token(current(), TOKEN_QUERY, ctypes.byref(host_token)))
+        cleanup.callback(lambda: checked(close(host_token)))
+        host_buffer, host_sid = token_sid(host_token, TOKEN_USER)
+        host = sid_text(host_sid)
+        app = sid_text(expected_sid)
+        primary = handle()
+        checked(open_token(process, TOKEN_QUERY | TOKEN_DUPLICATE, ctypes.byref(primary)))
+        cleanup.callback(lambda: checked(close(primary)))
+        restricted = handle()
+        checked(duplicate(primary, TOKEN_QUERY | TOKEN_IMPERSONATE, None,
+                          SECURITY_IMPERSONATION, TOKEN_IMPERSONATION,
+                          ctypes.byref(restricted)))
+        cleanup.callback(lambda: checked(close(restricted)))
+
+        root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="nova10-file-")))
+        allowed, denied = root / "allowed.txt", root / "denied.txt"
+        allowed.write_bytes(SENTINEL)
+        denied.write_bytes(SENTINEL)
+        base = "D:P(A;;FA;;;SY)(A;;FA;;;" + host + ")"
+        # Only newly created synthetic objects receive ACL changes.
+        protect(root, base + "(A;;GRGX;;;" + app + ")")
+        protect(allowed, base + "(A;;GR;;;" + app + ")")
+        protect(denied, base)
+        expect_access(allowed, GENERIC_READ, True)
+        expect_access(denied, GENERIC_READ, True)
+        expect_access(allowed, GENERIC_WRITE, True)
+
+        checked(impersonate(restricted))
+        try:
+            effective = handle()
+            checked(open_thread_token(thread(), TOKEN_QUERY, True, ctypes.byref(effective)))
+            try:
+                flag, length = token_buffer(effective, TOKEN_IS_APPCONTAINER)
+                require(length == ctypes.sizeof(dword)
+                        and dword.from_buffer(flag).value == 1, "thread token not AppContainer")
+                app_buffer, app_sid = token_sid(effective, TOKEN_APPCONTAINER_SID)
+                require(equal_sid(app_sid, expected_sid), "thread AppContainer SID mismatch")
+            finally:
+                checked(close(effective))
+            expect_access(allowed, GENERIC_READ, True)
+            expect_access(denied, GENERIC_READ, False)
+            expect_access(allowed, GENERIC_WRITE, False)
+        finally:
+            checked(revert())
+        require(allowed.read_bytes() == SENTINEL and denied.read_bytes() == SENTINEL,
+                "host sentinel changed")
+    print("WINDOWS_APPCONTAINER_TOKEN_FILE_ACCESS_PASS", flush=True)
