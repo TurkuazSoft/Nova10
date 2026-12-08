@@ -82,8 +82,8 @@ impl JobCustody {
 mod tests {
     use super::*;
     use crate::sandbox::{deny_unqualified_launch, SandboxBlocker};
-    use std::{env, thread, time::Duration};
-    use win_custody::{Launch, WaitOutcome};
+    use std::{env, path::PathBuf, thread, time::Duration};
+    use win_custody::{AppContainerProfile, Launch, WaitOutcome};
 
     const FIXTURE_FLAG: &str = "NOVA10_JOB_CUSTODY_FIXTURE";
     const FIXTURE_TEST: &str = "sandbox::windows::job::tests::job_fixture";
@@ -106,6 +106,88 @@ mod tests {
             launch.env("SystemRoot", root);
         }
         launch
+    }
+
+    // Test profiles persist in Windows unless explicitly deleted. Never delete
+    // an existing profile that this fixture did not create.
+    struct TestProfile(Option<AppContainerProfile>);
+
+    impl TestProfile {
+        fn create() -> Self {
+            let mut random = [0_u8; 16];
+            getrandom::fill(&mut random).unwrap();
+            let name = format!("Nova10.Test.{:032x}", u128::from_be_bytes(random));
+            let profile = AppContainerProfile::create_or_open(&name, &name, &name).unwrap();
+            assert!(profile.was_created(), "unexpected existing test profile");
+            Self(Some(profile))
+        }
+
+        fn profile(&self) -> &AppContainerProfile {
+            self.0.as_ref().unwrap()
+        }
+
+        fn delete(mut self) {
+            self.0.take().unwrap().delete().unwrap();
+        }
+    }
+
+    impl Drop for TestProfile {
+        fn drop(&mut self) {
+            if let Some(profile) = self.0.take() {
+                let _ = profile.delete();
+            }
+        }
+    }
+
+    // @dev-id NOVA10-RUNTIME-036
+    // @purpose Native Rust AppContainer ve job olusturma uyumunu askida sinar.
+    // @reason Exact SID ve tam capability kaniti olmadan resume yapilamaz.
+    // @contract Fixed system fixture; no ACL changes, resume or sandbox admission.
+    #[test]
+    fn suspended_appcontainer_fixture_remains_denied_and_is_reaped() {
+        let root = PathBuf::from(env::var_os("SystemRoot").unwrap());
+        assert!(root.is_absolute());
+        let system = root.join("System32");
+        let executable = system.join("whoami.exe");
+        assert!(executable.is_file());
+        let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+        assert!(local.is_absolute());
+
+        let profile = TestProfile::create();
+        let custody = JobCustody::create().unwrap();
+        let mut launch = Launch::new(executable);
+        launch
+            .args(["/?"])
+            .env_clear()
+            .env("SystemRoot", &root)
+            .env("LOCALAPPDATA", &local)
+            .current_dir(&system)
+            .app_container(profile.profile());
+        let child = launch.spawn_suspended_in_job(&custody.job).unwrap();
+        assert_eq!(
+            child.process().wait(Some(Duration::ZERO)).unwrap(),
+            WaitOutcome::TimedOut
+        );
+        assert!(child.process().is_app_container().unwrap());
+        assert!(!child.process().has_capability("internetClient").unwrap());
+        assert!(launch.spawn_suspended_in_job(&custody.job).is_err());
+        custody.verify_limits().unwrap();
+        assert_eq!(
+            deny_unqualified_launch(),
+            SandboxBlocker::AdapterUnqualified
+        );
+        // Terminate through the job without resuming the initial thread.
+        // Keep the original handle for independent exit observation.
+        let requested = custody.terminate(80).unwrap();
+        assert_eq!(
+            child.process().wait(Some(WAIT)).unwrap(),
+            WaitOutcome::Signaled
+        );
+        assert_eq!(child.process().exit_code().unwrap(), Some(80));
+        drop(child);
+        drop(requested);
+        drop(launch);
+        profile.delete();
     }
 
     #[test]
