@@ -46,6 +46,7 @@ pub enum AttemptCause {
     Proof(ProofError),
     Integrity(IntegrityError),
     ObservationCleanup,
+    ReaderCleanup(ReaderStop),
     Wire(ProofWireError),
     ObservationWire(ObservationWireError),
     SessionMismatch,
@@ -72,6 +73,7 @@ pub struct CancelOutcome {
 }
 
 /// One-shot diagnostic verdict and explicit shutdown evidence.
+/// Success requires both direct-child reap and a joined reader.
 #[derive(Debug)]
 pub struct OwnedPipeOutcome {
     pub verdict: Result<(), AttemptFailure>,
@@ -98,6 +100,33 @@ fn stop_child(
     }
 }
 
+// @dev-id NOVA10-RUNTIME-042
+// @purpose Proof basarisi ile process ve reader cleanup sonucunu birlestirir.
+// @reason Basarili MAC tek basina tamamlanmis yasam dongusu degildir.
+// @contract Preserve the first failure; never grant execution authority.
+fn completion_verdict(
+    verdict: Result<(), AttemptFailure>,
+    cleanup_error: Option<io::ErrorKind>,
+    reader: ReaderStop,
+) -> Result<(), AttemptFailure> {
+    verdict?;
+    if let Some(error) = cleanup_error {
+        return Err(AttemptFailure {
+            cause: AttemptCause::ObservationCleanup,
+            revocation_error: None,
+            cleanup_error: Some(error),
+        });
+    }
+    if reader != ReaderStop::Joined {
+        return Err(AttemptFailure {
+            cause: AttemptCause::ReaderCleanup(reader),
+            revocation_error: None,
+            cleanup_error: None,
+        });
+    }
+    Ok(())
+}
+
 fn finish_owned_io(
     child: &mut OwnedChild,
     io: OwnedProofIo,
@@ -109,6 +138,7 @@ fn finish_owned_io(
     let child = child.terminate_and_reap().map_err(|error| error.kind());
     let mut reader = Some(io.reader);
     let reader = join_reader_with_budget(&mut reader);
+    let verdict = completion_verdict(verdict, child.as_ref().err().copied(), reader);
     OwnedPipeOutcome {
         verdict,
         child,
@@ -524,5 +554,42 @@ impl ProcessObservation<'_> {
 impl Drop for ProcessObservation<'_> {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+
+    #[test]
+    fn successful_proof_requires_successful_cleanup() {
+        assert_eq!(completion_verdict(Ok(()), None, ReaderStop::Joined), Ok(()));
+        let cleanup_error = Some(io::ErrorKind::TimedOut);
+        let failure = completion_verdict(Ok(()), cleanup_error, ReaderStop::Joined).unwrap_err();
+        assert_eq!(failure.cause, AttemptCause::ObservationCleanup);
+        assert_eq!(failure.cleanup_error, Some(io::ErrorKind::TimedOut));
+        for reader in [ReaderStop::Panicked, ReaderStop::StillRunning] {
+            assert_eq!(
+                completion_verdict(Ok(()), None, reader).unwrap_err().cause,
+                AttemptCause::ReaderCleanup(reader)
+            );
+        }
+    }
+
+    #[test]
+    fn cleanup_does_not_replace_original_proof_failure() {
+        let original = AttemptFailure {
+            cause: AttemptCause::Integrity(IntegrityError::InvalidTag),
+            revocation_error: None,
+            cleanup_error: None,
+        };
+        assert_eq!(
+            completion_verdict(
+                Err(original),
+                Some(io::ErrorKind::PermissionDenied),
+                ReaderStop::StillRunning,
+            ),
+            Err(original)
+        );
     }
 }

@@ -213,24 +213,76 @@ pub(crate) fn capture_windows_process(
     use std::time::Duration;
     let require_running = || classify_windows_wait(query.wait(Some(Duration::ZERO)));
     require_running()?;
+    let snapshot = read_windows_instance(query)?;
+    require_running()?;
+    if snapshot.pid != expected_pid {
+        return Err(IdentityError::IdentityMismatch);
+    }
+    Ok(snapshot)
+}
+
+#[cfg(all(windows, feature = "experimental-auth"))]
+fn read_windows_instance(query: &win_custody::Process) -> Result<ProcessSnapshot, IdentityError> {
     let pid = query.pid().map_err(|_| IdentityError::NativeQueryFailed)?;
     let creation_time = query
         .creation_time()
         .map_err(|_| IdentityError::NativeQueryFailed)?;
-    require_running()?;
     if pid == 0 || creation_time == 0 {
         return Err(IdentityError::InvalidOsRecord);
     }
-    if pid != expected_pid {
-        return Err(IdentityError::IdentityMismatch);
-    }
     Ok(ProcessSnapshot { pid, creation_time })
+}
+
+/// A process-exit diagnostic is not evidence of job membership or cleanup.
+#[cfg(all(windows, feature = "experimental-auth"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsExitError {
+    StillRunning,
+    QueryFailed,
+    Identity(IdentityError),
+    IdentityMismatch,
+    MissingExitCode,
+    ExitCodeMismatch,
+}
+
+// @dev-id NOVA10-RUNTIME-040
+// @purpose Orijinal process handle ile instance ve beklenen exit code dogrular.
+// @reason Termination request ve tek basina PID cleanup kaniti degildir.
+// @contract Nonblocking diagnostic; no job membership, cleanup receipt or admission.
+#[cfg(all(windows, feature = "experimental-auth"))]
+pub fn observe_windows_exit(
+    query: &win_custody::Process,
+    expected: &ProcessSnapshot,
+    expected_exit_code: u32,
+) -> Result<(), WindowsExitError> {
+    use std::time::Duration;
+    use win_custody::WaitOutcome;
+
+    match query.wait(Some(Duration::ZERO)) {
+        Ok(WaitOutcome::Signaled) => {}
+        Ok(WaitOutcome::TimedOut) => return Err(WindowsExitError::StillRunning),
+        Ok(WaitOutcome::Abandoned) | Err(_) => return Err(WindowsExitError::QueryFailed),
+    }
+    let snapshot = read_windows_instance(query).map_err(WindowsExitError::Identity)?;
+    if snapshot != *expected {
+        return Err(WindowsExitError::IdentityMismatch);
+    }
+    let code = query
+        .exit_code()
+        .map_err(|_| WindowsExitError::QueryFailed)?
+        .ok_or(WindowsExitError::MissingExitCode)?;
+    if code != expected_exit_code {
+        return Err(WindowsExitError::ExitCodeMismatch);
+    }
+    Ok(())
 }
 
 // Only a nonsignaled process handle is acceptable for a live observation.
 // WAIT_ABANDONED is not a valid live-process result and must fail closed.
 #[cfg(all(windows, feature = "experimental-auth"))]
-fn classify_windows_wait(result: io::Result<win_custody::WaitOutcome>) -> Result<(), IdentityError> {
+fn classify_windows_wait(
+    result: io::Result<win_custody::WaitOutcome>,
+) -> Result<(), IdentityError> {
     use win_custody::WaitOutcome;
 
     match result {

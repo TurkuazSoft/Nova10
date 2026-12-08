@@ -5,7 +5,7 @@
 // Aciklama: Sinirli queue, monotonic tick ve kontrollu reader cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
 use crate::identity::{self, ProcessSnapshot};
 use crate::{
     child::OwnedChild,
@@ -67,7 +67,7 @@ pub struct ShutdownOutcome {
 #[must_use]
 pub struct PipeObserver {
     worker: ObservedChild,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
     snapshot: ProcessSnapshot,
     frames: Option<Receiver<ReadResult>>,
     reader: Option<JoinHandle<()>>,
@@ -97,7 +97,7 @@ impl PipeObserver {
             OutputPipe::Stderr => child.stderr.take().map(|pipe| Box::new(pipe) as _),
         };
         let owned = OwnedChild::adopt(child);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
         let mut owned = owned;
         let Some(pipe) = pipe else {
             return Err(setup_failure(owned, PipeSetupError::MissingPipe));
@@ -107,7 +107,7 @@ impl PipeObserver {
                 Ok(policy) => policy,
                 Err(error) => return Err(setup_failure(owned, PipeSetupError::Policy(error))),
             };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
         let snapshot = match identity::capture(&mut owned) {
             Ok(snapshot) => snapshot,
             Err(error) => return Err(setup_failure(owned, PipeSetupError::Identity(error))),
@@ -134,7 +134,7 @@ impl PipeObserver {
         };
         Ok(Self {
             worker: ObservedChild::new(owned, policy),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
             snapshot,
             frames: Some(frames),
             reader: Some(reader),
@@ -166,7 +166,7 @@ impl PipeObserver {
             };
             match frames.recv_timeout(TICK_INTERVAL) {
                 Ok(frame) => {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
                     if matches!(&frame, Ok(Some(_))) {
                         self.worker.verify_instance(&self.snapshot)?;
                     }

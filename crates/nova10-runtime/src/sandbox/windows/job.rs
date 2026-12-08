@@ -82,7 +82,9 @@ impl JobCustody {
 mod tests {
     use super::*;
     use crate::{
-        identity::{capture_windows_process, IdentityError},
+        identity::{
+            capture_windows_process, observe_windows_exit, IdentityError, WindowsExitError,
+        },
         sandbox::{deny_unqualified_launch, SandboxBlocker},
     };
     use std::{env, path::PathBuf, thread, time::Duration};
@@ -187,6 +189,10 @@ mod tests {
         );
         let snapshot = capture_windows_process(child.process(), child.pid()).unwrap();
         assert_eq!(
+            observe_windows_exit(child.process(), &snapshot, 80),
+            Err(WindowsExitError::StillRunning)
+        );
+        assert_eq!(
             capture_windows_process(child.process(), child.pid()),
             Ok(snapshot)
         );
@@ -209,7 +215,11 @@ mod tests {
             child.process().wait(Some(WAIT)).unwrap(),
             WaitOutcome::Signaled
         );
-        assert_eq!(child.process().exit_code().unwrap(), Some(80));
+        assert_eq!(observe_windows_exit(child.process(), &snapshot, 80), Ok(()));
+        assert_eq!(
+            observe_windows_exit(child.process(), &snapshot, 81),
+            Err(WindowsExitError::ExitCodeMismatch)
+        );
         assert_eq!(
             capture_windows_process(child.process(), child.pid()),
             Err(IdentityError::ChildExited)
@@ -295,6 +305,28 @@ mod tests {
             deny_unqualified_launch(),
             SandboxBlocker::AdapterUnqualified
         );
+    }
+
+    #[test]
+    fn exit_observation_rejects_another_process_instance() {
+        let first_job = JobCustody::create().unwrap();
+        let second_job = JobCustody::create().unwrap();
+        let first = fixed_launch().spawn_in_job(&first_job.job).unwrap();
+        let second = fixed_launch().spawn_in_job(&second_job.job).unwrap();
+        let first_snapshot = capture_windows_process(&first, first.pid().unwrap()).unwrap();
+        let second_snapshot = capture_windows_process(&second, second.pid().unwrap()).unwrap();
+        let first_request = first_job.terminate(82).unwrap();
+        let second_request = second_job.terminate(82).unwrap();
+        assert_eq!(first.wait(Some(WAIT)).unwrap(), WaitOutcome::Signaled);
+        assert_eq!(second.wait(Some(WAIT)).unwrap(), WaitOutcome::Signaled);
+        assert_eq!(observe_windows_exit(&first, &first_snapshot, 82), Ok(()));
+        assert_eq!(observe_windows_exit(&second, &second_snapshot, 82), Ok(()));
+        assert_eq!(
+            observe_windows_exit(&second, &first_snapshot, 82),
+            Err(WindowsExitError::IdentityMismatch)
+        );
+        drop(first_request);
+        drop(second_request);
     }
 
     #[test]

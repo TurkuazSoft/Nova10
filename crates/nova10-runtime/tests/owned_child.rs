@@ -110,6 +110,13 @@ fn qualify_linux_privileges(require_empty_bounding_set: bool) {
     let privileges = linux::inspect_privilege_status(&mut child).unwrap();
     assert!(privileges.no_new_privileges);
     assert!(privileges.active_capabilities_empty());
+    let seccomp = linux::inspect_seccomp_status(&mut child).unwrap();
+    assert!(seccomp.no_new_privileges);
+    // The host may already enforce seccomp. This is not a new policy proof.
+    assert_eq!(
+        seccomp.mode == linux::SeccompMode::Filter,
+        seccomp.filter_count > 0
+    );
     if require_empty_bounding_set {
         assert!(privileges.all_capability_sets_empty());
     }
@@ -120,6 +127,10 @@ fn qualify_linux_privileges(require_empty_bounding_set: bool) {
     assert!(child.terminate_and_reap().is_ok());
     assert_eq!(
         linux::inspect_no_new_privileges(&mut child),
+        Err(linux::LinuxProbeError::Identity(IdentityError::ChildExited))
+    );
+    assert_eq!(
+        linux::inspect_seccomp_status(&mut child),
         Err(linux::LinuxProbeError::Identity(IdentityError::ChildExited))
     );
 }
