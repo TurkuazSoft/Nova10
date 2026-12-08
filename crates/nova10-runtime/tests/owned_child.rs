@@ -414,3 +414,27 @@ fn windows_job_termination_closes_live_descendant_connection() {
         other => panic!("leaf connection remained open: {other:?}"),
     }
 }
+
+// @dev-id NOVA10-RUNTIME-032
+// @purpose AppContainer icindeki gercek Rust surecinden sentetik dosya erisimini sinar.
+// @reason Host thread token testi tek basina calisan worker erisimini kanitlamaz.
+// @contract Fixed names under test working directory; no user paths or writes.
+#[cfg(windows)]
+#[test]
+fn windows_appcontainer_file_fixture() {
+    use std::fs::{self, OpenOptions};
+
+    if env::var_os("NOVA10_APPCONTAINER_FILE_FIXTURE").is_none() {
+        return;
+    }
+    const SENTINEL: &[u8] = b"nova10-synthetic-file";
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    assert_eq!(fs::read("allowed.txt").unwrap(), SENTINEL);
+    let denied = fs::read("denied.txt").unwrap_err();
+    assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED));
+    let write = OpenOptions::new()
+        .write(true)
+        .open("allowed.txt")
+        .unwrap_err();
+    assert_eq!(write.raw_os_error(), Some(ERROR_ACCESS_DENIED));
+}

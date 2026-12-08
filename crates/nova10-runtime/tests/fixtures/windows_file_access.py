@@ -9,9 +9,10 @@
 
 import ctypes
 from ctypes import wintypes
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import tempfile
+import shutil
 
 TOKEN_QUERY = 0x0008
 TOKEN_DUPLICATE = 0x0002
@@ -54,10 +55,11 @@ def bind(dll, name, result, *args):
 
 
 # @dev-id NOVA10-TEST-007
-# @purpose Dogrulanmis child token ile gercek dosya acma davranisini karsilastirir.
-# @reason SID ve capability bilgisi tek basina dosya erisim reddi kaniti degildir.
-# @contract Fixed synthetic files; scoped impersonation; no production authority.
-def qualify_file_access(process, expected_sid):
+# @purpose Gecici dosyalari kesin AppContainer SID izinleri ile hazirlar.
+# @reason Token ve calisan fixture ayni ACL kosullarini kullanmali.
+# @contract Only newly created synthetic objects; no production authority.
+@contextmanager
+def synthetic_file_case(expected_sid, source=None):
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
     ptr = ctypes.c_void_p
@@ -67,20 +69,12 @@ def qualify_file_access(process, expected_sid):
     string = wintypes.LPCWSTR
 
     current = bind(kernel, "GetCurrentProcess", handle)
-    thread = bind(kernel, "GetCurrentThread", handle)
     close = bind(kernel, "CloseHandle", boolean, handle)
     local_free = bind(kernel, "LocalFree", ptr, ptr)
     open_token = bind(advapi, "OpenProcessToken", boolean,
                       handle, dword, ctypes.POINTER(handle))
-    open_thread_token = bind(advapi, "OpenThreadToken", boolean,
-                             handle, dword, boolean, ctypes.POINTER(handle))
     query = bind(advapi, "GetTokenInformation", boolean, handle, ctypes.c_int,
                  ptr, dword, ctypes.POINTER(dword))
-    duplicate = bind(advapi, "DuplicateTokenEx", boolean, handle, dword, ptr,
-                     ctypes.c_int, ctypes.c_int, ctypes.POINTER(handle))
-    impersonate = bind(advapi, "ImpersonateLoggedOnUser", boolean, handle)
-    revert = bind(advapi, "RevertToSelf", boolean)
-    equal_sid = bind(advapi, "EqualSid", boolean, ptr, ptr)
     sid_string = bind(advapi, "ConvertSidToStringSidW", boolean,
                       ptr, ctypes.POINTER(ptr))
     convert_sd = bind(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
@@ -162,15 +156,6 @@ def qualify_file_access(process, expected_sid):
         host_buffer, host_sid = token_sid(host_token, TOKEN_USER)
         host = sid_text(host_sid)
         app = sid_text(expected_sid)
-        primary = handle()
-        checked(open_token(process, TOKEN_QUERY | TOKEN_DUPLICATE, ctypes.byref(primary)))
-        cleanup.callback(lambda: checked(close(primary)))
-        restricted = handle()
-        checked(duplicate(primary, TOKEN_QUERY | TOKEN_IMPERSONATE, None,
-                          SECURITY_IMPERSONATION, TOKEN_IMPERSONATION,
-                          ctypes.byref(restricted)))
-        cleanup.callback(lambda: checked(close(restricted)))
-
         root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="nova10-file-")))
         allowed, denied = root / "allowed.txt", root / "denied.txt"
         allowed.write_bytes(SENTINEL)
@@ -183,6 +168,69 @@ def qualify_file_access(process, expected_sid):
         expect_access(allowed, GENERIC_READ, True)
         expect_access(denied, GENERIC_READ, True)
         expect_access(allowed, GENERIC_WRITE, True)
+
+
+        if source is not None:
+            source = Path(source)
+            require(source.is_absolute() and source.is_file(), "invalid trusted test executable")
+            staged = root / "fixture.exe"
+            shutil.copyfile(source, staged)
+            protect(staged, base + "(A;;GRGX;;;" + app + ")")
+        yield root, expect_access
+        require(allowed.read_bytes() == SENTINEL and denied.read_bytes() == SENTINEL,
+                "host sentinel changed")
+
+
+# @dev-id NOVA10-TEST-008
+# @purpose Dogrulanmis child token ile gercek dosya acma davranisini karsilastirir.
+# @reason SID ve capability bilgisi tek basina dosya erisim reddi kaniti degildir.
+# @contract Scoped impersonation, synthetic files only.
+def qualify_file_access(process, expected_sid):
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+    ptr = ctypes.c_void_p
+    handle = wintypes.HANDLE
+    dword = wintypes.DWORD
+    boolean = wintypes.BOOL
+    thread = bind(kernel, "GetCurrentThread", handle)
+    close = bind(kernel, "CloseHandle", boolean, handle)
+    open_token = bind(advapi, "OpenProcessToken", boolean,
+                      handle, dword, ctypes.POINTER(handle))
+    open_thread_token = bind(advapi, "OpenThreadToken", boolean,
+                             handle, dword, boolean, ctypes.POINTER(handle))
+    query = bind(advapi, "GetTokenInformation", boolean, handle, ctypes.c_int,
+                 ptr, dword, ctypes.POINTER(dword))
+    duplicate = bind(advapi, "DuplicateTokenEx", boolean, handle, dword, ptr,
+                     ctypes.c_int, ctypes.c_int, ctypes.POINTER(handle))
+    impersonate = bind(advapi, "ImpersonateLoggedOnUser", boolean, handle)
+    revert = bind(advapi, "RevertToSelf", boolean)
+    equal_sid = bind(advapi, "EqualSid", boolean, ptr, ptr)
+
+    def token_buffer(token, kind):
+        buffer = ctypes.create_string_buffer(4096)
+        length = dword()
+        checked(query(token, kind, buffer, ctypes.sizeof(buffer), ctypes.byref(length)))
+        require(0 < length.value <= ctypes.sizeof(buffer), "invalid token field size")
+        return buffer, length.value
+
+    def token_sid(token, kind):
+        buffer, length = token_buffer(token, kind)
+        require(length >= ctypes.sizeof(ptr), "missing token SID")
+        sid = ptr.from_buffer(buffer).value
+        require(sid is not None, "null token SID")
+        return buffer, sid
+
+    with ExitStack() as cleanup:
+        root, expect_access = cleanup.enter_context(synthetic_file_case(expected_sid))
+        allowed, denied = root / "allowed.txt", root / "denied.txt"
+        primary = handle()
+        checked(open_token(process, TOKEN_QUERY | TOKEN_DUPLICATE, ctypes.byref(primary)))
+        cleanup.callback(lambda: checked(close(primary)))
+        restricted = handle()
+        checked(duplicate(primary, TOKEN_QUERY | TOKEN_IMPERSONATE, None,
+                          SECURITY_IMPERSONATION, TOKEN_IMPERSONATION,
+                          ctypes.byref(restricted)))
+        cleanup.callback(lambda: checked(close(restricted)))
 
         checked(impersonate(restricted))
         try:

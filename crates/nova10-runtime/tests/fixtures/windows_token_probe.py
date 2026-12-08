@@ -207,7 +207,7 @@ class ProcessInformation(ctypes.Structure):
 # @purpose AppContainer baslatma icin sinirli Windows environment blogu uretir.
 # @reason Bos environment blogu CreateProcessW hata 203 uretebilir.
 # @contract Only fixed allowlist, no inherited credentials or environment dump.
-def minimal_appcontainer_environment():
+def minimal_appcontainer_environment(file_fixture=False):
     entries = []
     for name in ("LOCALAPPDATA", "SystemRoot"):
         value = os.environ.get(name)
@@ -217,6 +217,8 @@ def minimal_appcontainer_environment():
         require(path.is_absolute() and path.is_dir(),
                 "invalid required Windows directory: " + name)
         entries.append(name + "=" + str(path))
+    if file_fixture:
+        entries.append("NOVA10_APPCONTAINER_FILE_FIXTURE=1")
     block = "\0".join(sorted(entries, key=str.casefold)) + "\0"
     return ctypes.create_unicode_buffer(block)
 
@@ -225,7 +227,8 @@ def minimal_appcontainer_environment():
 # @purpose Askida olusturulan AppContainer primary token kimligini host'ta sinar.
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
 # @contract Fixed system executable, verified creation-time job; test only.
-def qualify_suspended_appcontainer(run_fixture=False):
+def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
+    require(not file_fixture or run_fixture, "invalid fixture mode")
     require(sys.platform == "win32", "Windows qualification required")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -340,15 +343,22 @@ def qualify_suspended_appcontainer(run_fixture=False):
         startup.StartupInfo.cb = ctypes.sizeof(startup)
         startup.lpAttributeList = ctypes.cast(attributes, pointer).value
         process = ProcessInformation()
-        environment = minimal_appcontainer_environment()
-        # Fixed help argument only; never expose identity or accept a command.
-        command_line = ctypes.create_unicode_buffer(
-            subprocess.list2cmdline([str(executable), "/?"])
-        )
+        environment = minimal_appcontainer_environment(file_fixture)
+        working_directory = directory.value
+        arguments = [str(executable), "/?"]
+        if file_fixture:
+            probe = runpy.run_path(str(Path(__file__).with_name("windows_file_access.py")))
+            source = os.environ.get("NOVA10_TEST_WINDOWS_FIXTURE")
+            require(source is not None, "missing trusted Rust test executable")
+            root, _ = cleanup.enter_context(probe["synthetic_file_case"](sid, source))
+            executable = root / "fixture.exe"
+            working_directory = str(root)
+            arguments = [str(executable), "--exact", "windows_appcontainer_file_fixture"]
+        command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(arguments))
         checked(create_process(
             str(executable), command_line, None, None, False,
             CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-            environment, directory.value, ctypes.byref(startup), ctypes.byref(process)
+            environment, working_directory, ctypes.byref(startup), ctypes.byref(process)
         ))
         cleanup.callback(lambda: checked(close(process.hThread)))
         cleanup.callback(lambda: checked(close(process.hProcess)))
@@ -372,10 +382,10 @@ def qualify_suspended_appcontainer(run_fixture=False):
             previous_count = resume(process.hThread)
             require(previous_count == 1, "unexpected primary thread suspend count")
             require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
-                    "fixed AppContainer help fixture did not exit")
+                    "fixed AppContainer fixture did not exit")
             exit_code = dword()
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
-            require(exit_code.value == 0, "fixed AppContainer help fixture failed")
+            require(exit_code.value == 0, "fixed AppContainer fixture failed")
             print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_VERIFIED", flush=True)
         else:
             checked(terminate_job(job, JOB_TERMINATION_CODE))
@@ -385,7 +395,9 @@ def qualify_suspended_appcontainer(run_fixture=False):
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
             require(exit_code.value == JOB_TERMINATION_CODE, "unexpected job exit code")
             print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
-    if run_fixture:
+    if file_fixture:
+        print("WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS", flush=True)
+    elif run_fixture:
         print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_PASS", flush=True)
     else:
         print("WINDOWS_SUSPENDED_APPCONTAINER_IDENTITY_PASS", flush=True)
@@ -399,3 +411,4 @@ if __name__ == "__main__":
     if sys.argv[1:]:
         qualify_suspended_appcontainer()
         qualify_suspended_appcontainer(run_fixture=True)
+        qualify_suspended_appcontainer(run_fixture=True, file_fixture=True)

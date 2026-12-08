@@ -108,3 +108,5 @@ dc455fe CI 47917698263: Linux and audit passed; Windows negative control and tem
 47232c5 CI 47927892679 all three jobs passed; combined AppContainer identity/creation-time Job Object and cleanup verified. Added separate fixed system help execution under the same qualified pre-resume conditions, preserving the suspended termination test. New hosted execution test pending; no file/network isolation or production admission claim.
 
 3e606aa Windows and Linux platform jobs passed at CI 47989200899; fixed AppContainer execution confirmed by log. New token-scoped synthetic file access positive/negative probe added and required in the suspended case. NOT RUN at this revision; no worker filesystem or network isolation claim.
+
+319bd30 platform jobs passed at CI 47989777644, including native token file access positive/negative checks. Added third fixed Rust AppContainer live file access case with exact staged ACL and Cargo artifact discovery. New CI pending; no broad filesystem/network isolation or production admission.

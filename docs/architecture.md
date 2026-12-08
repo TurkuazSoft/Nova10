@@ -244,3 +244,7 @@ Successful suspended AppContainer identity baseline at 6b7f0e6 (CI 47927333690 p
 ## AppContainer token file access evidence
 
 Preserve successful fixed execution and original-handle identity checks. Qualify actual file access with the verified suspended child's duplicated token on a test thread; verify that thread's AppContainer flag and SID before any access. Use only a temporary synthetic directory and two protected DACL files, explicit exact-SID read grant to one, host positive controls, actual CreateFileW/ReadFile and exact access-denied results for ungranted read and write. Revert impersonation, close all handles and remove synthetic objects; no fallback. This measures token-scoped access only, not live worker filesystem policy, network confinement or production sandbox admission. New CI pending.
+
+## Live AppContainer file access transition
+
+Token-scoped CreateFileW controls passed at 319bd30 (CI 47989777644 platform jobs). Require a separate fixed Rust integration-test executable case under the original verified AppContainer and one-process Job Object. Resolve the existing owned_child artifact via Cargo build metadata, stage a copy only in the synthetic ACL directory, launch suspended with a fixed exact test and validate before resume. The live fixture checks allowed read and exact access-denied results for denied read/write-open, and the host checks unchanged sentinel contents. No shared directory ACL changes, general command API, network policy or production runtime enforcement. New native execution result pending.

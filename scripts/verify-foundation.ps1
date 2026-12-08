@@ -36,6 +36,7 @@ function Invoke-Check {
 $root = Split-Path -Parent $PSScriptRoot
 $oldPython = [Environment]::GetEnvironmentVariable('NOVA10_TEST_PYTHON', 'Process')
 $oldSetpriv = [Environment]::GetEnvironmentVariable('NOVA10_TEST_SETPRIV', 'Process')
+$oldWindowsFixture = [Environment]::GetEnvironmentVariable('NOVA10_TEST_WINDOWS_FIXTURE', 'Process')
 Push-Location -LiteralPath $root
 try {
     if (-not ($IsWindows -or $IsLinux)) {
@@ -76,6 +77,24 @@ try {
     if ($IsWindows) {
         Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py')
         if ($RequireWindowsAppContainer) {
+            $records = & $cargo test --locked -p nova10-runtime --test owned_child --no-run --message-format=json
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Trusted Windows fixture build failed.'
+            }
+            $artifacts = @($records | ForEach-Object { $_ | ConvertFrom-Json } |
+                Where-Object {
+                    $_.reason -eq 'compiler-artifact' -and
+                    $_.target.name -eq 'owned_child' -and
+                    $_.target.kind -contains 'test' -and $_.executable
+                })
+            if ($artifacts.Count -ne 1) {
+                throw 'Expected exactly one owned_child test executable.'
+            }
+            $env:NOVA10_TEST_WINDOWS_FIXTURE = [string]$artifacts[0].executable
+            if (-not [IO.Path]::IsPathFullyQualified($env:NOVA10_TEST_WINDOWS_FIXTURE) -or
+                -not (Test-Path -LiteralPath $env:NOVA10_TEST_WINDOWS_FIXTURE -PathType Leaf)) {
+                throw 'Invalid trusted Windows fixture path.'
+            }
             Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/windows_token_probe.py', '--suspended-appcontainer')
         }
         else {
@@ -117,5 +136,6 @@ try {
 finally {
     [Environment]::SetEnvironmentVariable('NOVA10_TEST_PYTHON', $oldPython, 'Process')
     [Environment]::SetEnvironmentVariable('NOVA10_TEST_SETPRIV', $oldSetpriv, 'Process')
+    [Environment]::SetEnvironmentVariable('NOVA10_TEST_WINDOWS_FIXTURE', $oldWindowsFixture, 'Process')
     Pop-Location
 }
