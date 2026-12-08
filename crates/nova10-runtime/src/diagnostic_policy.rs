@@ -11,7 +11,10 @@
 
 use nova10_core::RequestId;
 use nova10_ipc::envelope::{decode_envelope, EnvelopeError, MessageKind};
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 const COUNT_UTF8_BYTES: &str = "COUNT_UTF8_BYTES";
 pub const MAX_DIAGNOSTIC_INPUT_BYTES: usize = 4096;
@@ -239,6 +242,95 @@ impl DiagnosticGate {
     }
 }
 
+/// Experimental bounded, host-local task history. Never evict a used ID.
+pub const MAX_DIAGNOSTIC_TASKS: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticLedgerError {
+    DuplicateRequest,
+    CapacityExhausted,
+    UnknownRequest,
+    Policy(DiagnosticError),
+}
+
+/// Owns each gate for its entire ledger lifetime. Neither persistence nor
+/// cross-restart replay protection is implied. Only the pure diagnostic
+/// operation is available; no worker dispatch or admission path exists.
+#[derive(Default)]
+pub struct DiagnosticLedger {
+    tasks: HashMap<RequestId, DiagnosticGate>,
+}
+
+impl DiagnosticLedger {
+    // @dev-id NOVA10-RUNTIME-045
+    // @purpose Tekil request ID'yi sinirli ledger omru boyunca saklar.
+    // @reason Terminal kaydi silmek ayni ID'nin tekrar onaylanmasina yol acar.
+    // @contract Host-local memory; no eviction, reset, persistence or dispatch.
+    pub fn submit(
+        &mut self,
+        proposal: DiagnosticProposal,
+    ) -> Result<RequestId, DiagnosticLedgerError> {
+        let id = proposal.request_id().clone();
+        if self.tasks.contains_key(&id) {
+            return Err(DiagnosticLedgerError::DuplicateRequest);
+        }
+        if self.tasks.len() >= MAX_DIAGNOSTIC_TASKS {
+            return Err(DiagnosticLedgerError::CapacityExhausted);
+        }
+        self.tasks
+            .insert(id.clone(), DiagnosticGate::propose(proposal));
+        Ok(id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.tasks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    pub fn status(&self, id: &RequestId) -> Option<DiagnosticStatus> {
+        self.tasks.get(id).map(DiagnosticGate::status)
+    }
+
+    pub fn pending_proposal(&self, id: &RequestId) -> Option<&DiagnosticProposal> {
+        self.tasks.get(id).and_then(DiagnosticGate::pending_proposal)
+    }
+
+    fn task_mut(&mut self, id: &RequestId) -> Result<&mut DiagnosticGate, DiagnosticLedgerError> {
+        self.tasks
+            .get_mut(id)
+            .ok_or(DiagnosticLedgerError::UnknownRequest)
+    }
+
+    // @dev-id NOVA10-RUNTIME-046
+    // @purpose Trusted host kararini ledger icindeki degismez oneriye baglar.
+    // @reason Ayni request ID icin yeni payload veya gate kabul edilmemeli.
+    // @contract Explicit host decision only; ID is not a capability.
+    pub fn approve(&mut self, id: &RequestId, now: Instant) -> Result<(), DiagnosticLedgerError> {
+        self.task_mut(id)?
+            .approve_pending(now)
+            .map_err(DiagnosticLedgerError::Policy)
+    }
+
+    pub fn evaluate(
+        &mut self,
+        id: &RequestId,
+        now: Instant,
+        frame: &[u8],
+    ) -> Result<DiagnosticResult, DiagnosticLedgerError> {
+        self.task_mut(id)?
+            .evaluate(now, frame)
+            .map_err(DiagnosticLedgerError::Policy)
+    }
+
+    pub fn revoke(&mut self, id: &RequestId) -> Result<(), DiagnosticLedgerError> {
+        self.task_mut(id)?.revoke();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,5 +520,99 @@ mod tests {
         let mut gate = approved(&frame, now);
         gate.revoke();
         assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+    }
+
+    #[test]
+    fn ledger_retains_terminal_ids_without_reapproval() {
+        let now = Instant::now();
+        let frame = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let mut ledger = DiagnosticLedger::default();
+        let id = ledger
+            .submit(DiagnosticProposal::parse(&frame).unwrap())
+            .unwrap();
+        assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Proposed));
+        assert_eq!(ledger.pending_proposal(&id).unwrap().input(), "abc");
+        ledger.approve(&id, now).unwrap();
+        let result = DiagnosticResult { utf8_bytes: 3 };
+        assert_eq!(ledger.evaluate(&id, now, &frame), Ok(result));
+        assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Completed(result)));
+        assert!(ledger.pending_proposal(&id).is_none());
+        let duplicate = DiagnosticProposal::parse(&frame).unwrap();
+        assert_eq!(
+            ledger.submit(duplicate),
+            Err(DiagnosticLedgerError::DuplicateRequest)
+        );
+        let denied = DiagnosticLedgerError::Policy(DiagnosticError::Denied);
+        assert_eq!(ledger.approve(&id, now), Err(denied));
+        assert_eq!(ledger.evaluate(&id, now, &frame), Err(denied));
+        ledger.revoke(&id).unwrap();
+        assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Completed(result)));
+    }
+
+    #[test]
+    fn ledger_mismatched_request_consumes_only_selected_approval() {
+        let now = Instant::now();
+        let first = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let second = request("task-2", COUNT_UTF8_BYTES, "abc");
+        let mut ledger = DiagnosticLedger::default();
+        let a = ledger
+            .submit(DiagnosticProposal::parse(&first).unwrap())
+            .unwrap();
+        let b = ledger
+            .submit(DiagnosticProposal::parse(&second).unwrap())
+            .unwrap();
+        ledger.approve(&a, now).unwrap();
+        ledger.approve(&b, now).unwrap();
+        let mismatch = DiagnosticError::ApprovalMismatch;
+        assert_eq!(
+            ledger.evaluate(&a, now, &second),
+            Err(DiagnosticLedgerError::Policy(mismatch))
+        );
+        assert_eq!(ledger.status(&a), Some(DiagnosticStatus::Rejected(mismatch)));
+        assert_eq!(ledger.status(&b), Some(DiagnosticStatus::Approved));
+        assert_eq!(
+            ledger.evaluate(&b, now, &second),
+            Ok(DiagnosticResult { utf8_bytes: 3 })
+        );
+    }
+
+    #[test]
+    fn ledger_capacity_retains_revoked_ids() {
+        let mut ledger = DiagnosticLedger::default();
+        assert!(ledger.is_empty());
+        for index in 0..MAX_DIAGNOSTIC_TASKS {
+            let frame = request(&format!("task-{index}"), COUNT_UTF8_BYTES, "");
+            let proposal = DiagnosticProposal::parse(&frame).unwrap();
+            let id = ledger.submit(proposal).unwrap();
+            ledger.revoke(&id).unwrap();
+            assert_eq!(ledger.status(&id), Some(DiagnosticStatus::Revoked));
+        }
+        assert_eq!(ledger.len(), MAX_DIAGNOSTIC_TASKS);
+        let duplicate = request("task-0", COUNT_UTF8_BYTES, "changed");
+        let proposal = DiagnosticProposal::parse(&duplicate).unwrap();
+        assert_eq!(
+            ledger.submit(proposal),
+            Err(DiagnosticLedgerError::DuplicateRequest)
+        );
+        let fresh = request("fresh", COUNT_UTF8_BYTES, "");
+        let proposal = DiagnosticProposal::parse(&fresh).unwrap();
+        assert_eq!(
+            ledger.submit(proposal),
+            Err(DiagnosticLedgerError::CapacityExhausted)
+        );
+        assert_eq!(ledger.len(), MAX_DIAGNOSTIC_TASKS);
+    }
+
+    #[test]
+    fn ledger_unknown_request_never_creates_an_entry() {
+        let mut ledger = DiagnosticLedger::default();
+        let id = RequestId::parse("unknown").unwrap();
+        let now = Instant::now();
+        let unknown = DiagnosticLedgerError::UnknownRequest;
+        assert_eq!(ledger.status(&id), None);
+        assert_eq!(ledger.approve(&id, now), Err(unknown));
+        assert_eq!(ledger.evaluate(&id, now, &[]), Err(unknown));
+        assert_eq!(ledger.revoke(&id), Err(unknown));
+        assert!(ledger.is_empty());
     }
 }
