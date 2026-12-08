@@ -25,6 +25,7 @@ const HEADER: &[u8] = b"NOVA10-DIAGNOSTIC-CHECKPOINT/1\n";
 const DIGEST_BYTES: usize = 32;
 const PREFIX_BYTES: usize = HEADER.len() + DIGEST_BYTES;
 const MAX_FILE_BYTES: usize = PREFIX_BYTES + MAX_CHECKPOINT_BYTES;
+const CHAIN_DOMAIN: &[u8] = b"NOVA10-DIAGNOSTIC-CHAIN/1\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckpointStoreError {
@@ -43,6 +44,7 @@ pub enum CheckpointStoreError {
     UnexpectedEntry,
     MissingGeneration,
     InvalidGenesis,
+    AnchorMismatch,
     Checkpoint(CheckpointError),
 }
 
@@ -233,17 +235,115 @@ pub fn recover_chain(
     directory: &Path,
     expected_last: usize,
 ) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    recover_chain_state(directory, expected_last).map(|(ledger, _)| ledger)
+}
+
+/// Expected chain identity from a separately trusted host record.
+/// The digest is public and is not a signature or authorization token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadAnchor {
+    generation: usize,
+    digest: [u8; DIGEST_BYTES],
+}
+
+impl HeadAnchor {
+    pub fn from_trusted_parts(
+        generation: usize,
+        digest: [u8; DIGEST_BYTES],
+    ) -> Result<Self, CheckpointStoreError> {
+        if generation > MAX_DIAGNOSTIC_TASKS {
+            return Err(CheckpointStoreError::InvalidGeneration);
+        }
+        Ok(Self { generation, digest })
+    }
+
+    pub fn generation(&self) -> usize {
+        self.generation
+    }
+
+    pub fn digest(&self) -> [u8; DIGEST_BYTES] {
+        self.digest
+    }
+}
+
+fn chain_step(
+    previous: [u8; DIGEST_BYTES],
+    generation: usize,
+    ledger: &DiagnosticLedger,
+) -> [u8; DIGEST_BYTES] {
+    let payload_digest = Sha256::digest(ledger.checkpoint_ids().as_bytes());
+    let mut hasher = Sha256::new();
+    hasher.update(CHAIN_DOMAIN);
+    hasher.update(previous);
+    hasher.update((generation as u64).to_be_bytes());
+    hasher.update(payload_digest);
+    hasher.finalize().into()
+}
+
+fn recover_chain_state(
+    directory: &Path,
+    expected_last: usize,
+) -> Result<(DiagnosticLedger, HeadAnchor), CheckpointStoreError> {
     require_inventory(directory, Some(expected_last))?;
     let mut current = load(&generation_path(directory, 0))?;
     if !current.is_empty() {
         return Err(CheckpointStoreError::InvalidGenesis);
     }
+    let mut digest = chain_step([0; DIGEST_BYTES], 0, &current);
     for generation in 1..=expected_last {
         let next = load(&generation_path(directory, generation))?;
         verify_successor(&current, &next)?;
+        digest = chain_step(digest, generation, &next);
         current = next;
     }
-    Ok(current)
+    let anchor = HeadAnchor::from_trusted_parts(expected_last, digest)?;
+    Ok((current, anchor))
+}
+
+// @dev-id NOVA10-RUNTIME-056
+// @purpose Zincirin tum nesillerini guvenilir host digest'i ile karsilastirir.
+// @reason Ayni nesil numarasi ve son ID listesi farkli history'yi gizleyebilir.
+// @contract Caller must supply independently trusted current anchor; no fallback.
+pub fn recover_anchored_chain(
+    directory: &Path,
+    anchor: HeadAnchor,
+) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    let (ledger, actual) = recover_chain_state(directory, anchor.generation)?;
+    if actual != anchor {
+        return Err(CheckpointStoreError::AnchorMismatch);
+    }
+    Ok(ledger)
+}
+
+// @dev-id NOVA10-RUNTIME-057
+// @purpose Acik genesis olusturma ve beklenen ilk chain anchor.
+// @contract Not a durable anchor store; host must retain the returned anchor.
+pub fn initialize_anchored_chain(directory: &Path) -> Result<HeadAnchor, CheckpointStoreError> {
+    initialize_chain(directory)?;
+    let anchor = HeadAnchor::from_trusted_parts(
+        0,
+        chain_step([0; DIGEST_BYTES], 0, &DiagnosticLedger::default()),
+    )?;
+    recover_anchored_chain(directory, anchor)?;
+    Ok(anchor)
+}
+
+// @dev-id NOVA10-RUNTIME-058
+// @purpose Yalniz dogrulanmis anchor uzerinden yeni history yayinlar.
+// @reason Yeni anchor diskten korlemesine turetilmemeli.
+// @contract No automatic retry or durable anchor commit; stop on uncertainty.
+pub fn publish_anchored_generation(
+    directory: &Path,
+    anchor: HeadAnchor,
+    ledger: &DiagnosticLedger,
+) -> Result<HeadAnchor, CheckpointStoreError> {
+    let current = recover_anchored_chain(directory, anchor)?;
+    verify_successor(&current, ledger)?;
+    let next = anchor.generation + 1;
+    let expected = HeadAnchor::from_trusted_parts(next, chain_step(anchor.digest, next, ledger))?;
+    publish_next_generation(directory, anchor.generation, ledger)?;
+    recover_anchored_chain(directory, expected)?;
+    Ok(expected)
 }
 
 // @dev-id NOVA10-RUNTIME-055
@@ -539,6 +639,78 @@ mod tests {
         assert!(matches!(
             recover_chain(&other.0, 0),
             Err(CheckpointStoreError::InvalidGenesis)
+        ));
+    }
+
+    #[test]
+    fn anchored_chain_recovers_exact_history_and_rejects_stale_anchor() {
+        let dir = TestDir::create();
+        let genesis = initialize_anchored_chain(&dir.0).unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        let first = publish_anchored_generation(&dir.0, genesis, &ledger).unwrap();
+        assert_eq!(first.generation(), 1);
+        submit(&mut ledger, "task-b");
+        let second = publish_anchored_generation(&dir.0, first, &ledger).unwrap();
+        let imported =
+            HeadAnchor::from_trusted_parts(second.generation(), second.digest()).unwrap();
+        let recovered = recover_anchored_chain(&dir.0, imported).unwrap();
+        assert_eq!(recovered.checkpoint_ids(), ledger.checkpoint_ids());
+        assert!(matches!(
+            recover_anchored_chain(&dir.0, first),
+            Err(CheckpointStoreError::UnexpectedEntry)
+        ));
+        fs::remove_file(generation_path(&dir.0, 2)).unwrap();
+        assert!(matches!(
+            recover_anchored_chain(&dir.0, second),
+            Err(CheckpointStoreError::MissingGeneration)
+        ));
+    }
+
+    #[test]
+    fn anchor_rejects_rewritten_intermediate_generation_with_same_tip() {
+        let dir = TestDir::create();
+        let genesis = initialize_anchored_chain(&dir.0).unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        let first = publish_anchored_generation(&dir.0, genesis, &ledger).unwrap();
+        submit(&mut ledger, "task-b");
+        let second = publish_anchored_generation(&dir.0, first, &ledger).unwrap();
+        let intermediate = generation_path(&dir.0, 1);
+        fs::remove_file(&intermediate).unwrap();
+        let mut replacement = DiagnosticLedger::default();
+        submit(&mut replacement, "task-b");
+        write_new(&intermediate, &replacement).unwrap();
+        let unanchored = recover_chain(&dir.0, 2).unwrap();
+        assert_eq!(unanchored.checkpoint_ids(), ledger.checkpoint_ids());
+        assert!(matches!(
+            recover_anchored_chain(&dir.0, second),
+            Err(CheckpointStoreError::AnchorMismatch)
+        ));
+        submit(&mut ledger, "task-c");
+        assert_eq!(
+            publish_anchored_generation(&dir.0, second, &ledger),
+            Err(CheckpointStoreError::AnchorMismatch)
+        );
+        assert!(!generation_path(&dir.0, 3).exists());
+    }
+
+    #[test]
+    fn anchor_rejects_same_generation_alternative_history() {
+        let dir = TestDir::create();
+        let genesis = initialize_anchored_chain(&dir.0).unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        let first = publish_anchored_generation(&dir.0, genesis, &ledger).unwrap();
+        let path = generation_path(&dir.0, 1);
+        fs::remove_file(&path).unwrap();
+        let mut replacement = DiagnosticLedger::default();
+        submit(&mut replacement, "task-b");
+        write_new(&path, &replacement).unwrap();
+        assert!(recover_chain(&dir.0, 1).is_ok());
+        assert!(matches!(
+            recover_anchored_chain(&dir.0, first),
+            Err(CheckpointStoreError::AnchorMismatch)
         ));
     }
 }
