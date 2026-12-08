@@ -81,7 +81,10 @@ impl JobCustody {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::{deny_unqualified_launch, SandboxBlocker};
+    use crate::{
+        identity::{capture_windows_process, IdentityError},
+        sandbox::{deny_unqualified_launch, SandboxBlocker},
+    };
     use std::{env, path::PathBuf, thread, time::Duration};
     use win_custody::{AppContainerProfile, Launch, WaitOutcome};
 
@@ -168,6 +171,15 @@ mod tests {
             child.process().wait(Some(Duration::ZERO)).unwrap(),
             WaitOutcome::TimedOut
         );
+        let snapshot = capture_windows_process(child.process(), child.pid()).unwrap();
+        assert_eq!(
+            capture_windows_process(child.process(), child.pid()),
+            Ok(snapshot)
+        );
+        assert_eq!(
+            capture_windows_process(child.process(), 0),
+            Err(IdentityError::IdentityMismatch)
+        );
         assert!(child.process().is_app_container().unwrap());
         assert!(!child.process().has_capability("internetClient").unwrap());
         assert!(launch.spawn_suspended_in_job(&custody.job).is_err());
@@ -184,6 +196,10 @@ mod tests {
             WaitOutcome::Signaled
         );
         assert_eq!(child.process().exit_code().unwrap(), Some(80));
+        assert_eq!(
+            capture_windows_process(child.process(), child.pid()),
+            Err(IdentityError::ChildExited)
+        );
         drop(child);
         drop(requested);
         drop(launch);
