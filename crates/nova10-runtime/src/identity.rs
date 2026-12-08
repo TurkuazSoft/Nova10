@@ -190,24 +190,47 @@ pub fn capture(child: &mut OwnedChild) -> Result<ProcessSnapshot, IdentityError>
         require_live(child)?;
         let query = win_custody::Process::from_child(child.original_child())
             .map_err(|_| IdentityError::NativeQueryFailed)?;
-        let pid = query.pid().map_err(|_| IdentityError::NativeQueryFailed)?;
-        let creation_time = query
-            .creation_time()
-            .map_err(|_| IdentityError::NativeQueryFailed)?;
+        let snapshot = capture_windows_process(&query, child.diagnostic_pid())?;
         require_live(child)?;
-        if pid == 0 || creation_time == 0 {
-            return Err(IdentityError::InvalidOsRecord);
-        }
-        if pid != child.diagnostic_pid() {
-            return Err(IdentityError::IdentityMismatch);
-        }
-        Ok(ProcessSnapshot { pid, creation_time })
+        Ok(snapshot)
     }
     #[cfg(not(any(target_os = "linux", all(windows, feature = "experimental-auth"))))]
     {
         let _ = child;
         Err(IdentityError::UnsupportedPlatform)
     }
+}
+
+// @dev-id NOVA10-RUNTIME-037
+// @purpose Orijinal owned Windows process handle uzerinden instance snapshot alir.
+// @reason Native askida child ve std child ayni kimlik kontratini kullanmali.
+// @contract Diagnostic only; no PID reopen, token attestation or admission.
+#[cfg(all(windows, feature = "experimental-auth"))]
+pub(crate) fn capture_windows_process(
+    query: &win_custody::Process,
+    expected_pid: u32,
+) -> Result<ProcessSnapshot, IdentityError> {
+    use std::time::Duration;
+    use win_custody::WaitOutcome;
+
+    let require_running = || match query.wait(Some(Duration::ZERO)) {
+        Ok(WaitOutcome::TimedOut) => Ok(()),
+        Ok(WaitOutcome::Signaled) => Err(IdentityError::ChildExited),
+        Err(_) => Err(IdentityError::NativeQueryFailed),
+    };
+    require_running()?;
+    let pid = query.pid().map_err(|_| IdentityError::NativeQueryFailed)?;
+    let creation_time = query
+        .creation_time()
+        .map_err(|_| IdentityError::NativeQueryFailed)?;
+    require_running()?;
+    if pid == 0 || creation_time == 0 {
+        return Err(IdentityError::InvalidOsRecord);
+    }
+    if pid != expected_pid {
+        return Err(IdentityError::IdentityMismatch);
+    }
+    Ok(ProcessSnapshot { pid, creation_time })
 }
 
 #[cfg(any(target_os = "linux", all(windows, feature = "experimental-auth")))]
