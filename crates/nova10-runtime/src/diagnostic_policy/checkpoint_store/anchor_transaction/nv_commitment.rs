@@ -15,6 +15,7 @@ use crate::diagnostic_policy::{DiagnosticLedger, MAX_DIAGNOSTIC_TASKS};
 use sha2::{Digest, Sha256};
 
 pub mod journal;
+pub mod nv_attestation;
 pub mod public_area;
 pub mod transport;
 
