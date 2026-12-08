@@ -230,7 +230,9 @@ pub(crate) fn capture_windows_process(
 // Only a nonsignaled process handle is acceptable for a live observation.
 // WAIT_ABANDONED is not a valid live-process result and must fail closed.
 #[cfg(all(windows, feature = "experimental-auth"))]
-fn classify_windows_wait(result: io::Result<win_custody::WaitOutcome>) -> Result<(), IdentityError> {
+fn classify_windows_wait(
+    result: io::Result<win_custody::WaitOutcome>,
+) -> Result<(), IdentityError> {
     use win_custody::WaitOutcome;
 
     match result {
