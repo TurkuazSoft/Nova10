@@ -71,6 +71,7 @@ try {
     Invoke-Check $rustup @('show')
     Invoke-Check $cargo @('fmt', '--all', '--', '--check')
     Invoke-Check $cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+    Invoke-Check $cargo @('clippy', '--locked', '-p', 'nova10-runtime', '--all-targets', '--features', 'experimental-auth', '--', '-D', 'warnings')
     Invoke-Check $cargo @('build', '--workspace', '--locked')
     Invoke-Check $cargo @('test', '--workspace', '--locked')
 
@@ -127,7 +128,6 @@ try {
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--features', 'experimental-auth', '--test', 'python_proof', '--', '--ignored')
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--features', 'experimental-auth', '--test', 'process_identity')
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-runtime', '--features', 'experimental-auth', '--lib')
-    Invoke-Check $cargo @('clippy', '--locked', '-p', 'nova10-runtime', '--all-targets', '--features', 'experimental-auth', '--', '-D', 'warnings')
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-ipc', '--test', 'crypto_conformance')
     Invoke-Check $cargo @('clippy', '--locked', '-p', 'nova10-ipc', '--all-targets', '--features', 'experimental-auth', '--', '-D', 'warnings')
     Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-ipc', '--features', 'experimental-auth', '--lib')

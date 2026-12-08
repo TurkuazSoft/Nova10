@@ -118,3 +118,5 @@ ae77024 CI 47990480478: Linux passed; Windows live loopback exact-error assertio
 be637d4 CI 47990914518 platform jobs passed; live file access PASS, no loopback exemption, timeout observed and explicit Windows network denial NOT QUALIFIED. Added experimental Rust JobCustody native limits/readback/termination with fixed native unit tests, no launch API. New CI pending; production sandbox still denied.
 
 18dd82e CI 47991450670 stopped at rustfmt on both platforms before native JobCustody tests. Applied reported formatting changes and added consuming termination-request ownership type with empty-job and real child checks. New CI pending; no sandbox admission.
+
+a26d0dd CI 47991955400 Linux and dependency-review passed; Windows feature test compile failed E0106/E0596. Corrected test-only Launch lifetime/mutability and moved existing feature Clippy ahead of native fixtures. New Windows native JobCustody result pending.

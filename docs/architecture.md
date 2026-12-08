@@ -264,3 +264,7 @@ Move the previously tested Windows Job Object primitives into an experimental ow
 ## Job termination ownership transition
 
 Correct exact rustfmt failures at 18dd82e (CI 47991450670). Consuming JobCustody::terminate transfers the job to a must-use JobTerminationRequested on successful native termination request. The object owns custody until drop and is not process-exit evidence; an empty job may accept the same request. Fixed native tests must still observe original process handle signal and exact exit code for actual termination. On error job drop is best-effort kill-on-close, not verified cleanup. No process launch or admission path is added. New verification pending.
+
+## Feature compilation gate ordering
+
+a26d0dd CI 47991955400 passed Linux and dependency review but the Windows feature library test did not compile: missing Launch lifetime and mutable builder. Correct the test builder against the actual compiler diagnostics, retaining repeated-spawn and original-handle exit checks. Run the existing runtime feature Clippy gate immediately after base Clippy, not after native execution. New validation pending; no general AppContainer launcher or production sandbox admission.

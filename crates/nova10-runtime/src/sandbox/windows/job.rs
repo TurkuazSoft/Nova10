@@ -96,7 +96,7 @@ mod tests {
         }
     }
 
-    fn fixed_launch() -> Launch {
+    fn fixed_launch() -> Launch<'static> {
         let mut launch = Launch::new(env::current_exe().unwrap());
         launch
             .args(["--exact", FIXTURE_TEST])
@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn job_custody_terminates_fixed_child_and_keeps_admission_denied() {
         let custody = JobCustody::create().unwrap();
-        let launch = fixed_launch();
+        let mut launch = fixed_launch();
         let child = launch.spawn_in_job(&custody.job).unwrap();
         assert_eq!(
             child.wait(Some(Duration::ZERO)).unwrap(),
