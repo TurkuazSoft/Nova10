@@ -433,8 +433,10 @@ fn windows_appcontainer_file_fixture() {
     assert_eq!(env::var("NOVA10_APPCONTAINER_FILE_FIXTURE").unwrap(), "1");
     const SENTINEL: &[u8] = b"nova10-synthetic-file";
     const ERROR_ACCESS_DENIED: i32 = 5;
-    const WSAEACCES: i32 = 10013;
+    use nova10_runtime::sandbox::windows::{classify_loopback_error, LoopbackObservation};
+
     const LIVE_ACCESS_SUCCESS_CODE: i32 = 76;
+    const LIVE_ACCESS_TIMEOUT_CODE: i32 = 77;
     assert_eq!(fs::read("allowed.txt").unwrap(), SENTINEL);
     let denied = fs::read("denied.txt").unwrap_err();
     assert_eq!(denied.raw_os_error(), Some(ERROR_ACCESS_DENIED));
@@ -451,8 +453,11 @@ fn windows_appcontainer_file_fixture() {
     assert_ne!(port, 0);
     let address = ([127, 0, 0, 1], port).into();
     let denied = TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap_err();
-    assert_eq!(denied.raw_os_error(), Some(WSAEACCES));
-    // Exit marker proves this exact selected test reached its final assertion.
-    // A filtered-out test or missing test flag exits normally (zero), never 76.
-    std::process::exit(LIVE_ACCESS_SUCCESS_CODE);
+    let code = match classify_loopback_error(&denied) {
+        Some(LoopbackObservation::AccessDenied) => LIVE_ACCESS_SUCCESS_CODE,
+        Some(LoopbackObservation::TimedOut) => LIVE_ACCESS_TIMEOUT_CODE,
+        None => panic!("unexpected loopback error: {denied:?}"),
+    };
+    // Distinct completion markers; a zero-test run cannot satisfy either.
+    std::process::exit(code);
 }

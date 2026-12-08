@@ -252,3 +252,7 @@ Token-scoped CreateFileW controls passed at 319bd30 (CI 47989777644 platform job
 ## Live AppContainer loopback denial evidence
 
 The d249a65 staged Rust live file-access case passed Windows CI 47990159518. Extend the same verified AppContainer and Job Object case with a fixed local TCP listener, positive host connection/data checks before and after, and a two-second restricted Rust connection attempt to the supplied ephemeral port at 127.0.0.1 only. Require WSAEACCES, no pending connection and exact dedicated child exit marker 76; no alternative error or zero-test success. Preserve file assertions and cleanup. No exemptions, firewall edits, external traffic, general network policy or production authority. New native result pending.
+
+## Windows network observation is not admission evidence
+
+At ae77024, hosted Windows failed the explicit Winsock 10013 expectation (raw OS error absent after the connection budget). Preserve the actual error categories in Rust sandbox/windows.rs and require distinct completion markers. A read-only native loopback exemption query before and after the fixed local attempt rejects an exemption for the exact temporary profile SID. A timed-out connection with no accepted peer and healthy positive controls is bounded non-connectivity evidence only, not proof of a WFP deny decision; report NOT QUALIFIED. The explicit-denial marker remains reserved for 10013. No permission changes, no downgrade of the production default-deny contract. New native CI pending.

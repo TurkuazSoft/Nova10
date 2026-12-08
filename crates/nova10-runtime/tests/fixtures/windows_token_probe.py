@@ -31,6 +31,7 @@ JOB_LIMIT_ACTIVE_PROCESS = 0x00000008
 JOB_LIMIT_KILL_ON_CLOSE = 0x00002000
 JOB_TERMINATION_CODE = 74
 LIVE_ACCESS_SUCCESS_CODE = 76
+LIVE_ACCESS_TIMEOUT_CODE = 77
 LOOPBACK_TIMEOUT_SECONDS = 2
 CREATE_SUSPENDED = 0x00000004
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -231,6 +232,53 @@ def minimal_appcontainer_environment(file_fixture=False, loopback_port=None):
     return ctypes.create_unicode_buffer(block)
 
 
+# @dev-id NOVA10-TEST-010
+# @purpose Test AppContainer SID icin loopback istisnasi olmadigini okur.
+# @reason Timeout tek basina ag policy reddi kaniti degildir.
+# @contract Read-only native query; no exemption changes or SID logging.
+def require_no_loopback_exemption(expected_sid):
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
+    firewall = ctypes.WinDLL("FirewallAPI.dll", use_last_error=True)
+    ptr = ctypes.c_void_p
+    dword = wintypes.DWORD
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ptr), ("Attributes", dword)]
+
+    entries = ctypes.POINTER(SidAndAttributes)()
+    count = dword()
+    firewall.NetworkIsolationGetAppContainerConfig.argtypes = [
+        ctypes.POINTER(dword), ctypes.POINTER(ctypes.POINTER(SidAndAttributes))
+    ]
+    firewall.NetworkIsolationGetAppContainerConfig.restype = dword
+    kernel.GetProcessHeap.argtypes = []
+    kernel.GetProcessHeap.restype = wintypes.HANDLE
+    kernel.HeapFree.argtypes = [wintypes.HANDLE, dword, ptr]
+    kernel.HeapFree.restype = wintypes.BOOL
+    advapi.EqualSid.argtypes = [ptr, ptr]
+    advapi.EqualSid.restype = wintypes.BOOL
+    heap = checked(kernel.GetProcessHeap())
+    result = firewall.NetworkIsolationGetAppContainerConfig(
+        ctypes.byref(count), ctypes.byref(entries)
+    )
+    require(result == 0, f"loopback exemption query failed: {result}")
+    require(count.value == 0 or bool(entries), "missing exemption array")
+    with ExitStack() as cleanup:
+        if entries:
+            cleanup.callback(lambda: checked(kernel.HeapFree(heap, 0, entries)))
+        for index in range(count.value):
+            sid = entries[index].Sid
+            if sid:
+                cleanup.callback(lambda item=sid: checked(kernel.HeapFree(heap, 0, item)))
+        for index in range(count.value):
+            sid = entries[index].Sid
+            require(sid is not None, "invalid exemption SID")
+            require(not advapi.EqualSid(sid, expected_sid),
+                    "unexpected AppContainer loopback exemption")
+    print("WINDOWS_APPCONTAINER_NO_LOOPBACK_EXEMPTION", flush=True)
+
+
 # @dev-id NOVA10-TEST-009
 # @purpose Host loopback erisiminin gercek pozitif kontrolunu yapar.
 # @reason Kapali port veya timeout erisim politikasinin kaniti degildir.
@@ -394,6 +442,7 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
             listener.bind(("127.0.0.1", 0))
             listener.listen(4)
             loopback_port = listener.getsockname()[1]
+            require_no_loopback_exemption(sid)
             loopback_positive_control(listener)
         environment = minimal_appcontainer_environment(file_fixture, loopback_port)
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(arguments))
@@ -427,12 +476,15 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
                     "fixed AppContainer fixture did not exit")
             exit_code = dword()
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
-            expected_exit = LIVE_ACCESS_SUCCESS_CODE if file_fixture else 0
-            require(exit_code.value == expected_exit, "fixed AppContainer fixture failed")
             if file_fixture:
+                require(exit_code.value in (LIVE_ACCESS_SUCCESS_CODE, LIVE_ACCESS_TIMEOUT_CODE),
+                        "fixed AppContainer access fixture failed")
                 require_no_pending_connection(listener)
                 loopback_positive_control(listener)
-                print("WINDOWS_APPCONTAINER_LOOPBACK_DENIAL_VERIFIED", flush=True)
+                require_no_loopback_exemption(sid)
+                loopback_denied = exit_code.value == LIVE_ACCESS_SUCCESS_CODE
+            else:
+                require(exit_code.value == 0, "fixed AppContainer fixture failed")
             print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_VERIFIED", flush=True)
         else:
             checked(terminate_job(job, JOB_TERMINATION_CODE))
@@ -444,7 +496,11 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False):
             print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
     if file_fixture:
         print("WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS", flush=True)
-        print("WINDOWS_APPCONTAINER_LIVE_LOOPBACK_DENIAL_PASS", flush=True)
+        if loopback_denied:
+            print("WINDOWS_APPCONTAINER_LIVE_LOOPBACK_DENIAL_PASS", flush=True)
+        else:
+            print("WINDOWS_APPCONTAINER_LIVE_LOOPBACK_TIMEOUT_OBSERVED", flush=True)
+            print("[NOT QUALIFIED] Explicit Windows network policy denial", flush=True)
     elif run_fixture:
         print("WINDOWS_APPCONTAINER_FIXED_EXECUTION_PASS", flush=True)
     else:

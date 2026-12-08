@@ -112,3 +112,5 @@ dc455fe CI 47917698263: Linux and audit passed; Windows negative control and tem
 319bd30 platform jobs passed at CI 47989777644, including native token file access positive/negative checks. Added third fixed Rust AppContainer live file access case with exact staged ACL and Cargo artifact discovery. New CI pending; no broad filesystem/network isolation or production admission.
 
 d249a65 platform jobs passed at CI 47990159518, including WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS. Added mandatory fixed live IPv4 loopback denial with host positive controls and dedicated success exit marker to the same case. New CI pending; full network isolation unqualified.
+
+ae77024 CI 47990480478: Linux passed; Windows live loopback exact-error assertion failed after two seconds, raw OS error None. Add typed Rust diagnostic distinction, read-only exact SID loopback exemption check and separate timeout NOT QUALIFIED marker. New CI pending; network admission remains denied.
