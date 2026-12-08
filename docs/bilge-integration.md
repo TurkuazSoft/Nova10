@@ -336,6 +336,47 @@ through the approved authenticated worker channel. No external endpoint,
 download command, model loading code or fallback backend is implemented
 in this slice. Registry admission and execution remain Rust-owned.
 
-PLAN: recorded. DEVELOPMENT REPORT, PROVIDER DECISION and ARTIFACT FIXTURES: synthetic tests passed.
-PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION, MODEL_RUNTIME: NOT RUN.
-No release or merge authorized.
+## Combined development verification — 2026-12-08
+
+Reuse the existing Foundation CI Windows/Linux verify matrix; add one
+development-only step before the existing platform verification.
+No new workflow, runner, dependency, model download or runtime entry
+point. The prior BILGE CI [48002082215](https://github.com/TurkuazSoft/Nova10/actions/runs/48002082215)
+was successful at 4cd167e, but did not execute these Python checks.
+
+The new step logs the hosted Python version, validates the actual checked-in
+500-row corpus and runs the three explicitly named unittest modules
+(8 reporter, 9 provider-decision and 8 artifact fixture methods, 25 total).
+Run equivalent development checks from the repository root:
+
+    python -B scripts/validate_bilge_dataset.py
+    cd scripts
+    python -B -m unittest -v test_evaluate_bilge test_model_provider_contract test_bilge_artifact_contract
+
+Every command exit status is checked. Unittest reports skips explicitly;
+the artifact symlink negative test may be skipped if the runner cannot
+create a link. Such a skip is not a verified Windows link-denial result;
+inspect per-platform logs and count skips before making a coverage claim.
+These checks are synthetic and structural only. Keep the existing
+Foundation and dependency review gates unchanged.
+
+### Release-day evidence handoff
+
+Official [BILGE catalogue](https://bilge.gov.tr/acik-modellerimiz/) was
+rechecked on 2026-12-08: model download still coming soon; the official
+[homepage](https://bilge.gov.tr/) announces 2026-12-11 12:00 TRT.
+Do not infer artifact names, revisions or backend support before release.
+After publication, record the official model card, download provenance,
+immutable revision and expected file hashes where published. Review the
+actual license and model-specific terms before accepting them. Choose a
+single locally supported engine only after inspecting format, tokenizer,
+chat template, context and memory requirements. Keep private machine
+measurements and review records out of this public repository. Actual
+download and installation need an approved, isolated host path.
+No production model call until Foundation security and common provider
+admission are qualified; a successful development CI does not open that gate.
+
+PLAN: recorded. DEVELOPMENT REPORT, PROVIDER DECISION and ARTIFACT FIXTURES:
+prior synthetic tests passed. Combined Windows/Linux checks: PENDING on
+this change. PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION,
+MODEL_RUNTIME: NOT RUN. No release or merge authorized.
