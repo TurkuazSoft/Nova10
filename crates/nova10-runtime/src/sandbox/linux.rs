@@ -198,9 +198,7 @@ CapBnd:\t00000000000000ff\n";
             (2, 1, SeccompMode::Filter),
             (2, 3, SeccompMode::Filter),
         ] {
-            let record = format!(
-                "Seccomp:\t{mode}\nSeccomp_filters:\t{count}\nNoNewPrivs:\t1\n"
-            );
+            let record = format!("Seccomp:\t{mode}\nSeccomp_filters:\t{count}\nNoNewPrivs:\t1\n");
             assert_eq!(
                 parse_seccomp_status(record.as_bytes()),
                 Ok(LinuxSeccompStatus {
