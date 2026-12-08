@@ -85,21 +85,93 @@ pub struct DiagnosticResult {
     pub utf8_bytes: usize,
 }
 
+/// Host-local task state, not a durable receipt or execution capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticStatus {
+    Unapproved,
+    Proposed,
+    Approved,
+    Completed(DiagnosticResult),
+    Rejected(DiagnosticError),
+    Revoked,
+}
+
+#[derive(Default)]
+enum DiagnosticState {
+    #[default]
+    Unapproved,
+    Proposed(DiagnosticProposal),
+    Approved(Approval),
+    Completed(DiagnosticResult),
+    Rejected(DiagnosticError),
+    Revoked,
+}
+
 /// Default deny; no peer-controlled permit, grant list, or dispatch method.
 /// Exactly one approved proposal can be evaluated; any attempt consumes it.
+/// Terminal states preserve the first outcome and retain no proposal input.
 #[derive(Default)]
 pub struct DiagnosticGate {
-    approval: Option<Approval>,
+    state: DiagnosticState,
 }
 
 impl DiagnosticGate {
+    // @dev-id NOVA10-RUNTIME-043
+    // @purpose Host incelemesi icin yetkisiz oneriyi beklemeye alir.
+    // @reason Oneri parse edilmesi acik host onayi yerine gecmemeli.
+    // @contract Local memory only; no worker admission or durable intent.
+    pub fn propose(proposal: DiagnosticProposal) -> Self {
+        Self {
+            state: DiagnosticState::Proposed(proposal),
+        }
+    }
+
+    pub fn pending_proposal(&self) -> Option<&DiagnosticProposal> {
+        match &self.state {
+            DiagnosticState::Proposed(proposal) => Some(proposal),
+            _ => None,
+        }
+    }
+
+    pub fn status(&self) -> DiagnosticStatus {
+        match &self.state {
+            DiagnosticState::Unapproved => DiagnosticStatus::Unapproved,
+            DiagnosticState::Proposed(_) => DiagnosticStatus::Proposed,
+            DiagnosticState::Approved(_) => DiagnosticStatus::Approved,
+            DiagnosticState::Completed(result) => DiagnosticStatus::Completed(*result),
+            DiagnosticState::Rejected(error) => DiagnosticStatus::Rejected(*error),
+            DiagnosticState::Revoked => DiagnosticStatus::Revoked,
+        }
+    }
+
+    // @dev-id NOVA10-RUNTIME-044
+    // @purpose Yalniz bekleyen tam oneriyi trusted host onayina gecirir.
+    // @reason Terminal durumlar yeniden onaylanmamali ve deadline yenilenmemeli.
+    // @contract Host supplies explicit approval and monotonic time.
+    pub fn approve_pending(&mut self, now: Instant) -> Result<(), DiagnosticError> {
+        let state = std::mem::take(&mut self.state);
+        match state {
+            DiagnosticState::Proposed(proposal) => {
+                self.state = DiagnosticState::Approved(Approval {
+                    proposal,
+                    issued_at: now,
+                });
+                Ok(())
+            }
+            other => {
+                self.state = other;
+                Err(DiagnosticError::Denied)
+            }
+        }
+    }
+
     // @dev-id NOVA10-RUNTIME-022
     // @purpose Trusted host tarafindan incelenmis tam oneriyi onaya baglar.
     // @reason Istek ID'si veya operation adi tek basina yeterli degil.
     // @contract Explicit trusted-host decision only; no process admission.
     pub fn approve(proposal: DiagnosticProposal, now: Instant) -> Self {
         Self {
-            approval: Some(Approval {
+            state: DiagnosticState::Approved(Approval {
                 proposal,
                 issued_at: now,
             }),
@@ -115,7 +187,31 @@ impl DiagnosticGate {
         now: Instant,
         frame: &[u8],
     ) -> Result<DiagnosticResult, DiagnosticError> {
-        let approval = self.approval.take().ok_or(DiagnosticError::Denied)?;
+        let state = std::mem::take(&mut self.state);
+        let approval = match state {
+            DiagnosticState::Approved(approval) => approval,
+            DiagnosticState::Proposed(_) => {
+                self.state = DiagnosticState::Rejected(DiagnosticError::Denied);
+                return Err(DiagnosticError::Denied);
+            }
+            other => {
+                self.state = other;
+                return Err(DiagnosticError::Denied);
+            }
+        };
+        let result = Self::evaluate_approved(approval, now, frame);
+        self.state = match result {
+            Ok(value) => DiagnosticState::Completed(value),
+            Err(error) => DiagnosticState::Rejected(error),
+        };
+        result
+    }
+
+    fn evaluate_approved(
+        approval: Approval,
+        now: Instant,
+        frame: &[u8],
+    ) -> Result<DiagnosticResult, DiagnosticError> {
         let age = now
             .checked_duration_since(approval.issued_at)
             .ok_or(DiagnosticError::ClockRegression)?;
@@ -134,7 +230,12 @@ impl DiagnosticGate {
     }
 
     pub fn revoke(&mut self) {
-        self.approval = None;
+        if matches!(
+            self.status(),
+            DiagnosticStatus::Unapproved | DiagnosticStatus::Proposed | DiagnosticStatus::Approved
+        ) {
+            self.state = DiagnosticState::Revoked;
+        }
     }
 }
 
@@ -254,6 +355,70 @@ mod tests {
             Err(DiagnosticError::ClockRegression)
         );
         assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+    }
+
+    #[test]
+    fn proposal_requires_explicit_host_approval() {
+        let now = Instant::now();
+        let frame = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let mut gate = DiagnosticGate::propose(DiagnosticProposal::parse(&frame).unwrap());
+        assert_eq!(gate.status(), DiagnosticStatus::Proposed);
+        assert_eq!(gate.pending_proposal().unwrap().input(), "abc");
+        assert_eq!(gate.approve_pending(now), Ok(()));
+        assert_eq!(gate.status(), DiagnosticStatus::Approved);
+        assert!(gate.pending_proposal().is_none());
+        let result = DiagnosticResult { utf8_bytes: 3 };
+        assert_eq!(gate.evaluate(now, &frame), Ok(result));
+        assert_eq!(gate.status(), DiagnosticStatus::Completed(result));
+        assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+        assert_eq!(gate.approve_pending(now), Err(DiagnosticError::Denied));
+        gate.revoke();
+        assert_eq!(gate.status(), DiagnosticStatus::Completed(result));
+    }
+
+    #[test]
+    fn premature_evaluation_is_terminal() {
+        let now = Instant::now();
+        let frame = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let mut gate = DiagnosticGate::propose(DiagnosticProposal::parse(&frame).unwrap());
+        assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+        let rejected = DiagnosticStatus::Rejected(DiagnosticError::Denied);
+        assert_eq!(gate.status(), rejected);
+        assert!(gate.pending_proposal().is_none());
+        assert_eq!(gate.approve_pending(now), Err(DiagnosticError::Denied));
+        gate.revoke();
+        assert_eq!(gate.status(), rejected);
+    }
+
+    #[test]
+    fn repeated_approval_does_not_renew_deadline() {
+        let now = Instant::now();
+        let frame = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let mut gate = DiagnosticGate::propose(DiagnosticProposal::parse(&frame).unwrap());
+        gate.approve_pending(now).unwrap();
+        let deadline = now + DIAGNOSTIC_APPROVAL_LIFETIME;
+        assert_eq!(gate.approve_pending(deadline), Err(DiagnosticError::Denied));
+        assert_eq!(
+            gate.evaluate(deadline, &frame),
+            Err(DiagnosticError::ApprovalExpired)
+        );
+        let rejected = DiagnosticStatus::Rejected(DiagnosticError::ApprovalExpired);
+        assert_eq!(gate.status(), rejected);
+        assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+        assert_eq!(gate.status(), rejected);
+    }
+
+    #[test]
+    fn revoked_proposal_cannot_be_approved() {
+        let now = Instant::now();
+        let frame = request("task-1", COUNT_UTF8_BYTES, "abc");
+        let mut gate = DiagnosticGate::propose(DiagnosticProposal::parse(&frame).unwrap());
+        gate.revoke();
+        assert_eq!(gate.status(), DiagnosticStatus::Revoked);
+        assert!(gate.pending_proposal().is_none());
+        assert_eq!(gate.approve_pending(now), Err(DiagnosticError::Denied));
+        assert_eq!(gate.evaluate(now, &frame), Err(DiagnosticError::Denied));
+        assert_eq!(gate.status(), DiagnosticStatus::Revoked);
     }
 
     #[test]
