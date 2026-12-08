@@ -11,12 +11,14 @@
 //! Successor publication uses a same-directory hard link without overwrite.
 //! Directory durability, hostile-path safety and rollback protection are not implied.
 
-use super::{CheckpointError, DiagnosticLedger, MAX_CHECKPOINT_BYTES};
+use super::{CheckpointError, DiagnosticLedger, MAX_CHECKPOINT_BYTES, MAX_DIAGNOSTIC_TASKS};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const HEADER: &[u8] = b"NOVA10-DIAGNOSTIC-CHECKPOINT/1\n";
@@ -37,6 +39,10 @@ pub enum CheckpointStoreError {
     NoHistoryProgress,
     ReadbackMismatch,
     PublishedCleanup(io::ErrorKind),
+    InvalidGeneration,
+    UnexpectedEntry,
+    MissingGeneration,
+    InvalidGenesis,
     Checkpoint(CheckpointError),
 }
 
@@ -175,12 +181,102 @@ pub fn recover_successor(
     Ok(next)
 }
 
+fn generation_path(directory: &Path, generation: usize) -> PathBuf {
+    directory.join(format!("generation-{generation:03}.bin"))
+}
+
+fn require_inventory(
+    directory: &Path,
+    expected_last: Option<usize>,
+) -> Result<(), CheckpointStoreError> {
+    require_absolute(directory)?;
+    if !fs::symlink_metadata(directory).map_err(io_error)?.is_dir() {
+        return Err(CheckpointStoreError::UnexpectedEntry);
+    }
+    let mut expected = HashSet::<OsString>::new();
+    if let Some(last) = expected_last {
+        if last > MAX_DIAGNOSTIC_TASKS {
+            return Err(CheckpointStoreError::InvalidGeneration);
+        }
+        for generation in 0..=last {
+            let path = generation_path(directory, generation);
+            expected.insert(path.file_name().expect("fixed generation name").to_owned());
+        }
+    }
+    // Reject on the first unexpected entry; no unbounded directory collection.
+    for entry in fs::read_dir(directory).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        if !expected.remove(&entry.file_name()) || !entry.file_type().map_err(io_error)?.is_file() {
+            return Err(CheckpointStoreError::UnexpectedEntry);
+        }
+    }
+    if !expected.is_empty() {
+        return Err(CheckpointStoreError::MissingGeneration);
+    }
+    Ok(())
+}
+
+// @dev-id NOVA10-RUNTIME-053
+// @purpose Yalniz acik host karari ile bos checkpoint zinciri olusturur.
+// @reason Eksik history otomatik yeni ledger olarak yorumlanmamali.
+// @contract Existing dedicated trusted directory; no automatic initialization.
+pub fn initialize_chain(directory: &Path) -> Result<(), CheckpointStoreError> {
+    require_inventory(directory, None)?;
+    write_new(&generation_path(directory, 0), &DiagnosticLedger::default())
+}
+
+// @dev-id NOVA10-RUNTIME-054
+// @purpose Beklenen tum nesilleri sirayla ve kayipsiz history ile dogrular.
+// @reason Eksik nesil veya belirsiz staging dosyasi replay riskini arttirir.
+// @contract Expected tip is trusted host input, not a durable rollback anchor.
+pub fn recover_chain(
+    directory: &Path,
+    expected_last: usize,
+) -> Result<DiagnosticLedger, CheckpointStoreError> {
+    require_inventory(directory, Some(expected_last))?;
+    let mut current = load(&generation_path(directory, 0))?;
+    if !current.is_empty() {
+        return Err(CheckpointStoreError::InvalidGenesis);
+    }
+    for generation in 1..=expected_last {
+        let next = load(&generation_path(directory, generation))?;
+        verify_successor(&current, &next)?;
+        current = next;
+    }
+    Ok(current)
+}
+
+// @dev-id NOVA10-RUNTIME-055
+// @purpose Dogrulanmis zincir ucuna tek yeni nesil ekler.
+// @reason Belirsiz disk durumu veya eski history ile publication yapilmamali.
+// @contract Single trusted writer; caller must reconcile any uncertain result.
+pub fn publish_next_generation(
+    directory: &Path,
+    expected_last: usize,
+    ledger: &DiagnosticLedger,
+) -> Result<usize, CheckpointStoreError> {
+    let current = recover_chain(directory, expected_last)?;
+    verify_successor(&current, ledger)?;
+    let next = expected_last + 1;
+    if next > MAX_DIAGNOSTIC_TASKS {
+        return Err(CheckpointStoreError::InvalidGeneration);
+    }
+    let staging = directory.join("generation.pending");
+    publish_successor(
+        &generation_path(directory, expected_last),
+        &staging,
+        &generation_path(directory, next),
+        ledger,
+    )?;
+    Ok(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::diagnostic_policy::{DiagnosticProposal, DiagnosticStatus};
     use nova10_ipc::encode_frame;
-    use std::{fs, path::PathBuf, time::Instant};
+    use std::time::Instant;
 
     struct TestDir(PathBuf);
 
@@ -366,5 +462,83 @@ mod tests {
         assert!(load(&staging).is_err());
         assert_eq!(fs::read(&staging).unwrap(), HEADER);
         assert!(!destination.exists());
+    }
+
+    #[test]
+    fn chain_initialization_is_explicit_and_never_overwrites() {
+        let dir = TestDir::create();
+        assert!(matches!(
+            recover_chain(&dir.0, 0),
+            Err(CheckpointStoreError::MissingGeneration)
+        ));
+        initialize_chain(&dir.0).unwrap();
+        assert!(recover_chain(&dir.0, 0).unwrap().is_empty());
+        assert_eq!(
+            initialize_chain(&dir.0),
+            Err(CheckpointStoreError::UnexpectedEntry)
+        );
+    }
+
+    #[test]
+    fn chain_recovers_all_generations_without_restoring_approvals() {
+        let dir = TestDir::create();
+        initialize_chain(&dir.0).unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        let first = publish_next_generation(&dir.0, 0, &ledger).unwrap();
+        assert_eq!(first, 1);
+        submit(&mut ledger, "task-b");
+        let second = publish_next_generation(&dir.0, first, &ledger).unwrap();
+        assert_eq!(second, 2);
+        let recovered = recover_chain(&dir.0, second).unwrap();
+        assert_eq!(recovered.checkpoint_ids(), ledger.checkpoint_ids());
+        let id = nova10_core::RequestId::parse("task-a").unwrap();
+        assert_eq!(recovered.status(&id), Some(DiagnosticStatus::Recovered));
+        assert!(matches!(
+            recover_chain(&dir.0, first),
+            Err(CheckpointStoreError::UnexpectedEntry)
+        ));
+        fs::remove_file(generation_path(&dir.0, first)).unwrap();
+        assert!(matches!(
+            recover_chain(&dir.0, second),
+            Err(CheckpointStoreError::MissingGeneration)
+        ));
+    }
+
+    #[test]
+    fn chain_rejects_staging_and_out_of_range_tip() {
+        let dir = TestDir::create();
+        initialize_chain(&dir.0).unwrap();
+        fs::write(dir.0.join("generation.pending"), HEADER).unwrap();
+        assert!(matches!(
+            recover_chain(&dir.0, 0),
+            Err(CheckpointStoreError::UnexpectedEntry)
+        ));
+        assert!(matches!(
+            recover_chain(&dir.0, MAX_DIAGNOSTIC_TASKS + 1),
+            Err(CheckpointStoreError::InvalidGeneration)
+        ));
+    }
+
+    #[test]
+    fn chain_rejects_valid_but_regressed_history_and_invalid_genesis() {
+        let dir = TestDir::create();
+        initialize_chain(&dir.0).unwrap();
+        let mut ledger = DiagnosticLedger::default();
+        submit(&mut ledger, "task-a");
+        publish_next_generation(&dir.0, 0, &ledger).unwrap();
+        let mut wrong = DiagnosticLedger::default();
+        submit(&mut wrong, "task-b");
+        write_new(&generation_path(&dir.0, 2), &wrong).unwrap();
+        assert!(matches!(
+            recover_chain(&dir.0, 2),
+            Err(CheckpointStoreError::HistoryRegression)
+        ));
+        let other = TestDir::create();
+        write_new(&generation_path(&other.0, 0), &wrong).unwrap();
+        assert!(matches!(
+            recover_chain(&other.0, 0),
+            Err(CheckpointStoreError::InvalidGenesis)
+        ));
     }
 }
