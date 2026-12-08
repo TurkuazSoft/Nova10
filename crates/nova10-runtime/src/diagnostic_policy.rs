@@ -16,6 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "experimental-auth")]
+pub mod checkpoint_store;
+
 const COUNT_UTF8_BYTES: &str = "COUNT_UTF8_BYTES";
 pub const MAX_DIAGNOSTIC_INPUT_BYTES: usize = 4096;
 pub const DIAGNOSTIC_APPROVAL_LIFETIME: Duration = Duration::from_secs(30);
