@@ -7,7 +7,7 @@
 
 use std::{
     env,
-    io::{self, BufRead, Read},
+    io::{self, BufRead},
     process::ExitCode,
 };
 
