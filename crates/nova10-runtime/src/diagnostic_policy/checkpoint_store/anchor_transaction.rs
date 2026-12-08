@@ -37,6 +37,7 @@ pub enum AnchorRecordError {
     InvalidFormat,
     InvalidGeneration,
     InvalidTransition,
+    RevisionMismatch,
 }
 
 impl AnchorState {
@@ -45,6 +46,44 @@ impl AnchorState {
             if previous.generation().checked_add(1) != Some(next.generation()) {
                 return Err(AnchorRecordError::InvalidTransition);
             }
+        }
+        Ok(())
+    }
+
+    // @dev-id NOVA10-RUNTIME-064
+    // @purpose Stable ve Pending durumlarini tek monoton mantiksal revizyona baglar.
+    // @contract Logical revision only; hardware counter enrollment is separate.
+    pub fn revision(self) -> Result<u64, AnchorRecordError> {
+        self.validate()?;
+        Ok(match self {
+            Self::Stable(anchor) => 2 * anchor.generation() as u64,
+            Self::Pending { previous, .. } => 2 * previous.generation() as u64 + 1,
+        })
+    }
+
+    /// The caller must obtain this revision independently from a qualified
+    /// freshness source. A revision stored alongside this record is not proof.
+    pub fn verify_revision(self, observed: u64) -> Result<(), AnchorRecordError> {
+        if self.revision()? != observed {
+            return Err(AnchorRecordError::RevisionMismatch);
+        }
+        Ok(())
+    }
+
+    // @dev-id NOVA10-RUNTIME-065
+    // @purpose Yalniz exact Stable -> Pending -> Stable ilerlemesini kabul eder.
+    // @reason CAS tek basina geri alma veya farkli intent'i engellemez.
+    // @contract Provider must enforce this before durable mutation as well.
+    pub fn validate_successor(self, replacement: Self) -> Result<(), AnchorRecordError> {
+        self.validate()?;
+        replacement.validate()?;
+        let linked = match (self, replacement) {
+            (Self::Stable(current), Self::Pending { previous, .. }) => current == previous,
+            (Self::Pending { next, .. }, Self::Stable(current)) => next == current,
+            _ => false,
+        };
+        if !linked || self.revision()?.checked_add(1) != Some(replacement.revision()?) {
+            return Err(AnchorRecordError::InvalidTransition);
         }
         Ok(())
     }
@@ -112,6 +151,8 @@ pub enum BackendError {
 /// A successful CAS must durably store the exact replacement atomically.
 /// Missing, corrupt or stale state must be an error, not an empty state.
 /// An uncertain write must never be reported as a conflict or success.
+/// Implementations must enforce exact successor transitions and independently
+/// verify freshness; the logical revision is not itself a trusted counter.
 pub trait AnchorBackend {
     fn read(&mut self) -> Result<AnchorState, BackendError>;
 
@@ -142,6 +183,9 @@ fn transition(
     expected: AnchorState,
     replacement: AnchorState,
 ) -> Result<(), TransactionError> {
+    expected
+        .validate_successor(replacement)
+        .map_err(TransactionError::Record)?;
     backend
         .compare_and_set(expected, replacement)
         .map_err(TransactionError::Backend)?;
@@ -515,5 +559,57 @@ mod tests {
             )))
         ));
         assert!(session.is_closed());
+    }
+
+    #[test]
+    fn anchor_revisions_distinguish_pending_and_stable_states() {
+        let genesis = HeadAnchor::from_trusted_parts(0, [1; DIGEST_BYTES]).unwrap();
+        let first = HeadAnchor::from_trusted_parts(1, [2; DIGEST_BYTES]).unwrap();
+        let stable = AnchorState::Stable(genesis);
+        let pending = AnchorState::Pending {
+            previous: genesis,
+            next: first,
+        };
+        let completed = AnchorState::Stable(first);
+        for (revision, state) in [stable, pending, completed].into_iter().enumerate() {
+            assert_eq!(state.revision(), Ok(revision as u64));
+            assert_eq!(state.verify_revision(revision as u64), Ok(()));
+            assert_eq!(
+                state.verify_revision(revision as u64 + 1),
+                Err(AnchorRecordError::RevisionMismatch)
+            );
+        }
+        assert_eq!(stable.validate_successor(pending), Ok(()));
+        assert_eq!(pending.validate_successor(completed), Ok(()));
+    }
+
+    #[test]
+    fn anchor_transition_rejects_skips_rollback_and_wrong_digest() {
+        let genesis = HeadAnchor::from_trusted_parts(0, [1; DIGEST_BYTES]).unwrap();
+        let first = HeadAnchor::from_trusted_parts(1, [2; DIGEST_BYTES]).unwrap();
+        let wrong = HeadAnchor::from_trusted_parts(1, [3; DIGEST_BYTES]).unwrap();
+        let stable = AnchorState::Stable(genesis);
+        let pending = AnchorState::Pending {
+            previous: genesis,
+            next: first,
+        };
+        let completed = AnchorState::Stable(first);
+        for (before, after) in [
+            (stable, completed),
+            (pending, stable),
+            (completed, pending),
+            (stable, stable),
+            (pending, AnchorState::Stable(wrong)),
+            (pending, pending),
+        ] {
+            assert_eq!(
+                before.validate_successor(after),
+                Err(AnchorRecordError::InvalidTransition)
+            );
+        }
+        assert_eq!(
+            stable.verify_revision(completed.revision().unwrap()),
+            Err(AnchorRecordError::RevisionMismatch)
+        );
     }
 }
