@@ -117,10 +117,20 @@ mod tests {
 
     impl TestProfile {
         fn create() -> Self {
+            Self::with_capabilities(&[])
+        }
+
+        fn with_capabilities(capabilities: &[&str]) -> Self {
             let mut random = [0_u8; 16];
             getrandom::fill(&mut random).unwrap();
             let name = format!("Nova10.Test.{:032x}", u128::from_be_bytes(random));
-            let profile = AppContainerProfile::create_or_open(&name, &name, &name).unwrap();
+            let profile = AppContainerProfile::create_or_open_with_capabilities(
+                &name,
+                &name,
+                &name,
+                capabilities,
+            )
+            .unwrap();
             assert!(profile.was_created(), "unexpected existing test profile");
             Self(Some(profile))
         }
@@ -142,12 +152,7 @@ mod tests {
         }
     }
 
-    // @dev-id NOVA10-RUNTIME-036
-    // @purpose Native Rust AppContainer ve job olusturma uyumunu askida sinar.
-    // @reason Exact SID ve tam capability kaniti olmadan resume yapilamaz.
-    // @contract Fixed system fixture; no ACL changes, resume or sandbox admission.
-    #[test]
-    fn suspended_appcontainer_fixture_remains_denied_and_is_reaped() {
+    fn fixed_appcontainer_launch(profile: &AppContainerProfile) -> Launch<'_> {
         let root = PathBuf::from(env::var_os("SystemRoot").unwrap());
         assert!(root.is_absolute());
         let system = root.join("System32");
@@ -155,17 +160,26 @@ mod tests {
         assert!(executable.is_file());
         let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
         assert!(local.is_absolute());
-
-        let profile = TestProfile::create();
-        let custody = JobCustody::create().unwrap();
         let mut launch = Launch::new(executable);
         launch
             .args(["/?"])
             .env_clear()
-            .env("SystemRoot", &root)
-            .env("LOCALAPPDATA", &local)
-            .current_dir(&system)
-            .app_container(profile.profile());
+            .env("SystemRoot", root)
+            .env("LOCALAPPDATA", local)
+            .current_dir(system)
+            .app_container(profile);
+        launch
+    }
+
+    // @dev-id NOVA10-RUNTIME-036
+    // @purpose Native Rust AppContainer ve job olusturma uyumunu askida sinar.
+    // @reason Exact SID ve tam capability kaniti olmadan resume yapilamaz.
+    // @contract Fixed system fixture; no ACL changes, resume or sandbox admission.
+    #[test]
+    fn suspended_appcontainer_fixture_remains_denied_and_is_reaped() {
+        let profile = TestProfile::create();
+        let custody = JobCustody::create().unwrap();
+        let mut launch = fixed_appcontainer_launch(profile.profile());
         let child = launch.spawn_suspended_in_job(&custody.job).unwrap();
         assert_eq!(
             child.process().wait(Some(Duration::ZERO)).unwrap(),
@@ -200,6 +214,44 @@ mod tests {
             capture_windows_process(child.process(), child.pid()),
             Err(IdentityError::ChildExited)
         );
+        drop(child);
+        drop(requested);
+        drop(launch);
+        profile.delete();
+    }
+
+    // @dev-id NOVA10-RUNTIME-038
+    // @purpose Named capability sorgusunun pozitif ve negatif kontrolunu sinar.
+    // @reason Her zaman false donen sorgu bos capability listesi kaniti degildir.
+    // @contract Synthetic suspended process only; no resume, network traffic or ACL grants.
+    #[test]
+    fn suspended_appcontainer_named_capability_positive_control() {
+        const CAPABILITY: &str = "internetClient";
+        let profile = TestProfile::with_capabilities(&[CAPABILITY]);
+        let custody = JobCustody::create().unwrap();
+        let mut launch = fixed_appcontainer_launch(profile.profile());
+        let child = launch.spawn_suspended_in_job(&custody.job).unwrap();
+        assert_eq!(
+            child.process().wait(Some(Duration::ZERO)).unwrap(),
+            WaitOutcome::TimedOut
+        );
+        assert!(child.process().is_app_container().unwrap());
+        assert!(child.process().has_capability(CAPABILITY).unwrap());
+        assert!(!child
+            .process()
+            .has_capability("internetClientServer")
+            .unwrap());
+        assert_eq!(
+            deny_unqualified_launch(),
+            SandboxBlocker::AdapterUnqualified
+        );
+
+        let requested = custody.terminate(81).unwrap();
+        assert_eq!(
+            child.process().wait(Some(WAIT)).unwrap(),
+            WaitOutcome::Signaled
+        );
+        assert_eq!(child.process().exit_code().unwrap(), Some(81));
         drop(child);
         drop(requested);
         drop(launch);
