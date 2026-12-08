@@ -72,8 +72,7 @@ pub fn verify_public_area(
         return Err(PublicAreaError::UnsupportedAlgorithm);
     }
     let attributes = u32_at(public, 6);
-    let forbidden =
-        NV_ORDERLY | NV_CLEAR_STCLEAR | NV_WRITELOCKED | NV_READLOCKED | NV_RESERVED;
+    let forbidden = NV_ORDERLY | NV_CLEAR_STCLEAR | NV_WRITELOCKED | NV_READLOCKED | NV_RESERVED;
     if attributes & NV_TYPE_MASK != NV_EXTEND
         || attributes & NV_WRITTEN == 0
         || attributes & forbidden != 0
@@ -83,9 +82,7 @@ pub fn verify_public_area(
         return Err(PublicAreaError::InvalidAttributes);
     }
     let policy_size = usize::from(u16_at(public, 10));
-    if !matches!(policy_size, 0 | DIGEST_SIZE)
-        || public.len() != MIN_PUBLIC_BYTES + policy_size
-    {
+    if !matches!(policy_size, 0 | DIGEST_SIZE) || public.len() != MIN_PUBLIC_BYTES + policy_size {
         return Err(PublicAreaError::InvalidFormat);
     }
     if usize::from(u16_at(public, 12 + policy_size)) != DIGEST_SIZE {
