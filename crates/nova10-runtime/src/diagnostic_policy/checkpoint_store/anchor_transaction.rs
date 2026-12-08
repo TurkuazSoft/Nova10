@@ -11,8 +11,8 @@
 //! All operations require a single trusted writer; no execution authority.
 
 use super::{
-    chain_step, publish_anchored_generation, recover_anchored_chain, verify_successor,
-    CheckpointStoreError, DiagnosticLedger, HeadAnchor, DIGEST_BYTES,
+    chain_step, publish_anchored_generation, recover_anchored_chain, recover_pending_chain,
+    verify_successor, CheckpointStoreError, DiagnosticLedger, HeadAnchor, DIGEST_BYTES,
 };
 use std::path::Path;
 
@@ -192,9 +192,9 @@ pub fn recover(
         AnchorState::Stable(anchor) => {
             recover_anchored_chain(directory, anchor).map_err(TransactionError::Checkpoint)
         }
-        AnchorState::Pending { next, .. } => {
-            let ledger =
-                recover_anchored_chain(directory, next).map_err(TransactionError::Checkpoint)?;
+        AnchorState::Pending { previous, next } => {
+            let ledger = recover_pending_chain(directory, previous, next)
+                .map_err(TransactionError::Checkpoint)?;
             transition(backend, state, AnchorState::Stable(next))?;
             Ok(ledger)
         }
@@ -352,5 +352,77 @@ mod tests {
             ))
         ));
         assert_eq!(backend.state, pending);
+    }
+
+    #[test]
+    fn pending_recovery_rejects_inconsistent_previous_anchor() {
+        let (dir, mut backend, ledger) = fixture();
+        backend.fail_on_stable = true;
+        assert_eq!(
+            publish(&dir.0, &mut backend, &ledger),
+            Err(TransactionError::Backend(BackendError::Uncertain))
+        );
+        let AnchorState::Pending { previous, next } = backend.state else {
+            panic!("pending intent lost");
+        };
+        let mut digest = previous.digest();
+        digest[0] ^= 1;
+        let wrong = HeadAnchor::from_trusted_parts(previous.generation(), digest).unwrap();
+        let inconsistent = AnchorState::Pending {
+            previous: wrong,
+            next,
+        };
+        backend.state = inconsistent;
+        backend.fail_on_stable = false;
+        assert!(recover_anchored_chain(&dir.0, next).is_ok());
+        assert!(matches!(
+            recover(&dir.0, &mut backend),
+            Err(TransactionError::Checkpoint(
+                CheckpointStoreError::AnchorMismatch
+            ))
+        ));
+        assert_eq!(backend.state, inconsistent);
+    }
+
+    #[test]
+    fn persisted_intent_with_lost_acknowledgement_stays_pending() {
+        struct LostAckBackend(AnchorState);
+
+        impl AnchorBackend for LostAckBackend {
+            fn read(&mut self) -> Result<AnchorState, BackendError> {
+                Ok(self.0)
+            }
+
+            fn compare_and_set(
+                &mut self,
+                expected: AnchorState,
+                replacement: AnchorState,
+            ) -> Result<(), BackendError> {
+                if self.0 != expected {
+                    return Err(BackendError::Conflict);
+                }
+                self.0 = replacement;
+                Err(BackendError::Uncertain)
+            }
+        }
+
+        let (dir, backend, ledger) = fixture();
+        let mut backend = LostAckBackend(backend.state);
+        assert_eq!(
+            publish(&dir.0, &mut backend, &ledger),
+            Err(TransactionError::Backend(BackendError::Uncertain))
+        );
+        assert!(matches!(backend.0, AnchorState::Pending { .. }));
+        assert!(!dir.0.join("generation-001.bin").exists());
+        assert_eq!(
+            publish(&dir.0, &mut backend, &ledger),
+            Err(TransactionError::PendingRecovery)
+        );
+        assert!(matches!(
+            recover(&dir.0, &mut backend),
+            Err(TransactionError::Checkpoint(
+                CheckpointStoreError::MissingGeneration
+            ))
+        ));
     }
 }
