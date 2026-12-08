@@ -14,6 +14,8 @@ use super::{AnchorRecordError, AnchorState, HeadAnchor, DIGEST_BYTES};
 use crate::diagnostic_policy::{DiagnosticLedger, MAX_DIAGNOSTIC_TASKS};
 use sha2::{Digest, Sha256};
 
+pub mod journal;
+
 const EVENT_DOMAIN: &[u8] = b"NOVA10-ANCHOR-NV-EXTEND/1\0";
 const MAX_TRANSITIONS: usize = 2 * MAX_DIAGNOSTIC_TASKS;
 
