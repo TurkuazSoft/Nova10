@@ -9,6 +9,8 @@
 
 pub mod child;
 pub mod diagnostic_policy;
+pub mod goal;
+pub mod goal_store;
 pub mod identity;
 pub mod observed_child;
 pub mod pipe_observer;
