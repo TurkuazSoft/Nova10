@@ -62,17 +62,28 @@ fn response_text(bytes: Vec<u8>) -> Result<String, OllamaError> {
 }
 
 fn cleanup(child: &mut Child) -> Result<(), OllamaError> {
-    if child.try_wait().map_err(|_| OllamaError::Cleanup)?.is_some() {
+    if child
+        .try_wait()
+        .map_err(|_| OllamaError::Cleanup)?
+        .is_some()
+    {
         return Ok(());
     }
     if child.kill().is_err()
-        && child.try_wait().map_err(|_| OllamaError::Cleanup)?.is_none()
+        && child
+            .try_wait()
+            .map_err(|_| OllamaError::Cleanup)?
+            .is_none()
     {
         return Err(OllamaError::Cleanup);
     }
     let started = Instant::now();
     loop {
-        if child.try_wait().map_err(|_| OllamaError::Cleanup)?.is_some() {
+        if child
+            .try_wait()
+            .map_err(|_| OllamaError::Cleanup)?
+            .is_some()
+        {
             return Ok(());
         }
         if started.elapsed() >= CLEANUP_TIMEOUT {
@@ -155,7 +166,15 @@ mod tests {
     #[test]
     fn explicit_model_tag_rejects_cloud_and_path_like_values() {
         assert!(valid_model("qwen2.5:3b"));
-        for model in ["", "qwen2.5", "a:cloud", "https://a:b", "a:b:c", "../a:b", "a:"] {
+        for model in [
+            "",
+            "qwen2.5",
+            "a:cloud",
+            "https://a:b",
+            "a:b:c",
+            "../a:b",
+            "a:",
+        ] {
             assert!(!valid_model(model));
         }
     }
@@ -166,7 +185,12 @@ mod tests {
             response_text("Merhaba Türkiye\n".as_bytes().to_vec()).unwrap(),
             "Merhaba Türkiye\n"
         );
-        for bytes in [vec![0xff], vec![0x1b], vec![], vec![b'a'; MAX_RESPONSE_BYTES + 1]] {
+        for bytes in [
+            vec![0xff],
+            vec![0x1b],
+            vec![],
+            vec![b'a'; MAX_RESPONSE_BYTES + 1],
+        ] {
             assert_eq!(response_text(bytes), Err(OllamaError::InvalidResponse));
         }
     }
