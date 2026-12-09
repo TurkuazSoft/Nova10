@@ -121,7 +121,9 @@ fn parse_inventory(text: &str) -> Result<Vec<String>, OllamaError> {
     if body.is_empty() {
         return Ok(Vec::new());
     }
-    let body = body.strip_suffix('\n').ok_or(OllamaError::InvalidResponse)?;
+    let body = body
+        .strip_suffix('\n')
+        .ok_or(OllamaError::InvalidResponse)?;
     let mut models = Vec::new();
     for tag in body.split('\n') {
         if !valid_model(tag)
