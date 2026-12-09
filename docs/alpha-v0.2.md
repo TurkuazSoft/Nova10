@@ -65,4 +65,34 @@ probe sends a fixed Turkish question via the actual CLI and checks a
 non-fixture reply containing Ankara. It performs no model download or retry,
 and does not certify inference authenticity or Turkish language quality.
 It is not part of mandatory hosted CI because no actual model is assumed.
-Real model smoke: NOT RUN. Multi-turn conversation remains pending.
+Real model smoke: NOT RUN.
+
+## Interactive conversation
+
+CI 48226028757 at a989fc7 passed both Windows and Linux verification and
+dependency review. Interactive mode was added after this verified baseline;
+its new CI is pending verification.
+
+```powershell
+cargo run --locked -p nova10-cli -- chat --interactive --provider ollama --model qwen2.5:3b --python "$python"
+```
+
+Each line is a new user message. The Rust host retains at most eight successful
+turns and 32768 UTF-8 bytes of combined user/assistant text. Each prompt is
+limited to 4096 bytes and each reply to 16384 bytes. If the limit is reached
+(including a reply that would exceed the limit), the turn is not retained;
+the user must shorten the next input, use /reset or exit. No silent eviction.
+History is not persisted to disk; /reset discards it from the session
+without claiming secure memory erasure or erasure from the external server.
+/exit and EOF close the session between requests. In-flight cancellation
+is not qualified; the existing request deadline remains in force.
+
+The embedded Python adapter receives bounded NOVA10-CHAT/1 frames: one odd
+message count (1 through 15), then big-endian u32 byte lengths and UTF-8
+contents. Roles are assigned by position; user text cannot supply role
+metadata. The adapter validates the entire frame before sending a text-only
+request to the selected local model. No tools, execution authority or
+provider fallback. Existing single-turn CLI syntax remains supported.
+New tests cover history framing, exact ordered HTTP messages, malformed
+frames, context limits and local reset/exit controls. Actual model memory
+quality and the new cross-platform CI have not yet been verified.
