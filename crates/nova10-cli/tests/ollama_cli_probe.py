@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HOST = "127.0.0.1"
@@ -214,6 +215,8 @@ def probe(binary):
     inventory_failure = False
     framed_reply = False
     memory_smoke = False
+    ui_smoke = False
+    ui_wrong_first = False
     multiline = "Birinci satır\n/exit\nİkinci satır"
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -253,6 +256,21 @@ def probe(binary):
                            "tool_calls": [{"function": {"name": "execute"}}]}
             elif framed_reply:
                 message = {"role": "assistant", "content": multiline}
+            elif ui_smoke:
+                messages = body["messages"]
+                prompt = messages[-1]["content"]
+                if prompt == smoke.prompts[0]:
+                    reply = "İstanbul" if ui_wrong_first else "Ankara"
+                elif len(messages) == 3 and re.fullmatch(
+                    r"Bu oturumdaki doğrulama kodum NOVA[0-9A-F]{8}\. Sadece TAMAM yaz.", prompt
+                ):
+                    reply = "TAMAM"
+                elif len(messages) == 5 and prompt == smoke.prompts[2]:
+                    match = re.search(r"NOVA[0-9A-F]{8}", messages[2]["content"])
+                    reply = match.group() if match else "INVALID"
+                else:
+                    reply = "INVALID"
+                message = {"role": "assistant", "content": reply}
             elif memory_smoke:
                 prompt = body["messages"][-1]["content"]
                 reply = ["Ankara", "TAMAM", token][smoke.prompts.index(prompt)]
@@ -409,6 +427,107 @@ def probe(binary):
                 else:
                     raise RuntimeError("Invalid live-check transcript accepted")
             memory_smoke = False
+
+            # Exercise the actual Tk controls on the Windows desktop runner,
+            # using the same exclusive synthetic HTTP fixture and real CLI.
+            if sys.platform == "win32":
+                ui_smoke = True
+                ui_outcome = []
+
+                def drive(root, w):
+                    stage = 0
+                    deadline = time.monotonic() + 30
+                    draft = "Gönderilmemiş Türkçe taslak"
+
+                    def enabled(name):
+                        return str(w[name].cget("state")) == "normal"
+
+                    def tick():
+                        nonlocal stage, ui_wrong_first
+                        try:
+                            require(time.monotonic() < deadline, f"Tk model smoke timeout: {stage}")
+                            if stage == 0 and root.winfo_ismapped():
+                                w["provider"].set("ollama")
+                                w["provider"].event_generate("<<ComboboxSelected>>")
+                                require(enabled("inventory"), "Inventory button unavailable")
+                                w["inventory"].invoke()
+                                stage = 1
+                            elif stage == 1 and enabled("inventory"):
+                                require(tuple(root.tk.splitlist(w["model"].cget("values")))
+                                        == (MODEL, OTHER_MODEL), "Rendered inventory mismatch")
+                                require(w["model"].get() == "", "Model was selected automatically")
+                                require("2 uyumlu model" in w["connection"].get(),
+                                        "Rendered inventory status mismatch")
+                                w["model"].set(MODEL)
+                                w["start"].invoke()
+                                stage = 2
+                            elif stage == 2 and enabled("test"):
+                                require(w["identity"].get() == "Ollama | " + MODEL,
+                                        "Rendered session identity mismatch")
+                                w["prompt"].insert(0, draft)
+                                w["test"].invoke()
+                                stage = 3
+                            elif stage == 3 and enabled("test"):
+                                require(w["result"].get() == "Model testi: PASS (3/3) — " + MODEL,
+                                        "Rendered model test did not pass")
+                                require(w["prompt"].get() == draft, "Model test changed draft")
+                                require(len(requests) == 4, "Unexpected Tk smoke HTTP count")
+                                actual = requests[1:]
+                                match = re.search(r"NOVA[0-9A-F]{8}",
+                                                  actual[1][2]["messages"][-1]["content"])
+                                require(match is not None, "Missing fresh Tk test token")
+                                fresh_token = match.group()
+                                history = []
+                                for index, (method, path, body) in enumerate(actual):
+                                    history.append({"role": "user", "content": live["prompts_for"](fresh_token)[index]})
+                                    require(method == "POST" and path == "/api/chat"
+                                            and body["model"] == MODEL and body["messages"] == history,
+                                            "Tk model test lost ordered context")
+                                    history.append({"role": "assistant", "content": ["Ankara", "TAMAM", fresh_token][index]})
+                                require(fresh_token in w["transcript"].get("1.0", "end"),
+                                        "Rendered transcript lost test answer")
+                                w["reset"].invoke()
+                                stage = 4
+                            elif stage == 4 and enabled("test"):
+                                require(w["transcript"].get("1.0", "end-1c") == "",
+                                        "Rendered reset failed")
+                                require(w["result"].get() == "Model testi: PASS (3/3) — " + MODEL,
+                                        "Reset lost latest test result")
+                                ui_wrong_first = True
+                                w["test"].invoke()
+                                stage = 5
+                            elif stage == 5 and enabled("test"):
+                                require(w["result"].get() == "Model testi: FAIL (1/3) — " + MODEL,
+                                        "Rendered failure status mismatch")
+                                require(len(requests) == 5 and requests[-1][2]["messages"]
+                                        == [{"role": "user", "content": smoke.prompts[0]}],
+                                        "Failed test retried or continued")
+                                require(w["prompt"].get() == draft, "Failed test changed draft")
+                                w["stop"].invoke()
+                                stage = 6
+                            elif stage == 6 and enabled("start"):
+                                require(w["identity"].get() == "Aktif oturum yok",
+                                        "Rendered stop failed")
+                                require(w["result"].get() == "Model testi: FAIL (1/3) — " + MODEL,
+                                        "Stop lost latest test result")
+                                ui_outcome.append("PASS")
+                                w["close"]()
+                                return
+                            root.after(50, tick)
+                        except Exception as error:
+                            ui_outcome.append(str(error))
+                            w["close"]()
+
+                    root.after(100, tick)
+
+                require(gui["launch"](str(binary), str(python), version, test_driver=drive) == 0,
+                        "Tk integration launch failed")
+                require(ui_outcome == ["PASS"], f"Tk model smoke failed: {ui_outcome}")
+                require(requests[0] == ("GET", "/api/tags", None)
+                        and len(requests) == 5, "Unexpected Tk inventory/model traffic")
+                requests.clear()
+                ui_smoke = False
+                print("[PASS] Windows Tk inventory, model selection, three-turn test and first-failure stop")
 
             bad_response = True
             lines = run(["chat", "--provider", "ollama", "--model", MODEL],
