@@ -496,3 +496,33 @@ existing real Tk window smoke with injected daytime/nighttime values and
 all three palettes. Latest CI and actual clock/timezone/DST/resume
 behavior remain unverified. Real inference remains NOT RUN. No release,
 merge or dependency change.
+
+## Windows GUI source delivery correction
+
+CI 48362628467 at 3631951 passed Windows/Linux verification and dependency
+review. The optimized Windows binary built successfully, but the relocated
+GUI smoke failed with an unexpected CLI exit code. No artifact uploaded.
+
+The embedded gui.py source is 38430 characters at that revision, exceeding
+the Windows process command-line limit of 32767 UTF-16 code units even
+before quoting and other arguments. The previous launcher passed the whole
+source as a Python -c argument. This is a concrete launch defect, although
+the previous CI did not preserve the precise child-launch diagnostic.
+
+The canonical launcher now supplies a small fixed bootstrap argument and
+sends the build-embedded UTF-8 source via stdin, closes the source pipe and
+waits for the trusted interpreter. A 256 KiB source budget is checked before
+spawn. The bootstrap compiles only this embedded source; no external script,
+prompt or model response enters the code channel. Interpreter selection,
+isolated flags, environment filtering, current executable identity and
+GUI arguments remain unchanged. Source-delivery failure attempts direct
+child cleanup and reports a typed error. This is not hostile-interpreter
+containment or an independent GUI startup deadline.
+
+The packaging smoke keeps all existing acceptance checks, including the
+relocated window, preference round trip and theme switching. It now
+reports the failing CLI command, exit code and recognized launcher error
+identifier without dumping raw child output. A Rust regression checks
+the source budget and short bootstrap contract. The exact Windows
+root-cause resolution, real GUI smoke and new ZIP remain pending CI.
+No release or merge. No additional dependency or executable.
