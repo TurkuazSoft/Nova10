@@ -14,6 +14,7 @@ import queue
 import runpy
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -39,6 +40,58 @@ def probe(binary):
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
     gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
+    encode_preferences = gui["encode_preferences"]
+    parse_preferences = gui["parse_preferences"]
+    save_preferences = gui["save_preferences"]
+    load_preferences = gui["load_preferences"]
+    require(parse_preferences(encode_preferences("Açık", 15)) == ("Açık", 15),
+            "Appearance codec round trip")
+    require(parse_preferences(b"NOVA10-APPEARANCE/1\r\ntheme=dark\r\nfont=11\r\n")
+            == ("Koyu", 11), "Appearance CRLF")
+    for bad in [
+        b"", b"x" * 129, b"\xff",
+        b"NOVA10-APPEARANCE/2\ntheme=dark\nfont=11\n",
+        b"NOVA10-APPEARANCE/1\ntheme=dark\nfont=999\n",
+        b"NOVA10-APPEARANCE/1\ntheme=dark\nfont=11\npython=evil\n",
+        b"NOVA10-APPEARANCE/1\ntheme=dark\nfont=11",
+    ]:
+        try:
+            parse_preferences(bad)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Invalid appearance accepted")
+    with tempfile.TemporaryDirectory(prefix="nova10-appearance-") as temporary:
+        root = Path(temporary).resolve()
+        folder = root / "Türkçe görünüm"
+        folder.mkdir()
+        path = folder / "appearance.conf"
+        save_preferences(path, "Açık", 15)
+        require(load_preferences(path) == ("Açık", 15), "Saved appearance")
+        save_preferences(path, "Koyu", 17)
+        require(load_preferences(path) == ("Koyu", 17), "Updated appearance")
+        invalid = folder / "other.conf"
+        invalid.write_bytes(b"unrelated user file")
+        for rejected in [invalid, folder / "wrong.txt", Path("relative.conf")]:
+            try:
+                save_preferences(rejected, "Koyu", 11)
+            except (OSError, ValueError):
+                pass
+            else:
+                raise RuntimeError("Unsafe appearance destination accepted")
+        require(invalid.read_bytes() == b"unrelated user file", "Unrelated file changed")
+        require(sorted(p.name for p in folder.iterdir()) == ["appearance.conf", "other.conf"],
+                "Unexpected appearance staging file")
+        if sys.platform != "win32":
+            link = folder / "link.conf"
+            link.symlink_to(path)
+            try:
+                save_preferences(link, "Açık", 11)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("Linked appearance destination accepted")
+            require(load_preferences(path) == ("Koyu", 17), "Linked target changed")
     live_answer_ok = gui["live_answer_ok"]
     for valid in ["Ankara", " ANKARA ", "ankara.", "Ankara!"]:
         require(live_answer_ok(valid), "Expected Turkish live answer rejected")
