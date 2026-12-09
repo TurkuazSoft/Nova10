@@ -461,3 +461,38 @@ version label and untouched Ollama status; synthetic integration tests
 cover runtime version threshold and distinct inventory statuses. The
 canonical CLI and appearance persistence checks remain mandatory.
 New CI and real model inference are not yet verified. No release or merge.
+
+## Three-theme desktop appearance and automatic schedule
+
+CI 48361016964 at 0445f54 failed rustfmt on main.rs before functional
+verification. Dependency review passed; packaging skipped. 8e87f03 applies
+the exact reported formatting fixes. Previous verified artifact remains
+16298051661 (64ccead).
+
+The desktop implements the user-approved theme direction from DevStandards
+draft PR 29, BURAK-THEME-001 (33f8925). The project remains pinned to the
+existing approved v3.1.0 commit; the central draft is not merged here.
+One Tk window shares semantic palette tokens for light, dark and Turkuaz.
+Automatic (default) resolves light from 07:00 inclusive to 19:00 exclusive
+in device-local time. The editable HH:MM schedule accepts overnight
+intervals; equal or invalid times preserve the last applied schedule.
+A 15-second Tk timer re-resolves local time, with no new network access.
+Manual themes remain fixed; reset restores appearance only, including
+font size and default schedule. Native OS title bar and file dialogs
+remain native. Tk does not expose a qualified system-theme change adapter
+in this slice; time mode is the sole automatic method. Full accessibility,
+contrast, native dialogs, high-contrast and OS theme qualification remain
+open; this is not a claim of complete BURAK-THEME-001 conformance.
+
+Preferences v2 adds stable theme keys auto/light/dark/turkuaz, method=time,
+light and dark HH:MM values. Existing v1 light/dark files remain readable
+with the original manual theme and font preserved and default schedule.
+Explicit saving migrates to v2. No automatic writes or discovery; invalid
+file handling and trusted-directory assumptions are unchanged.
+
+Tests cover all four selections, six default time boundaries, overnight
+intervals, invalid/equal schedules, v1 migration, v2 persistence and the
+existing real Tk window smoke with injected daytime/nighttime values and
+all three palettes. Latest CI and actual clock/timezone/DST/resume
+behavior remain unverified. Real inference remains NOT RUN. No release,
+merge or dependency change.
