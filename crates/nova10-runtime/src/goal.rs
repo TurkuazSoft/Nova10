@@ -52,9 +52,7 @@ impl GoalState {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|state| state.as_str() == value)
+        Self::ALL.into_iter().find(|state| state.as_str() == value)
     }
 
     pub const fn terminal(self) -> bool {
@@ -76,10 +74,7 @@ impl GoalState {
             ),
             Waiting => matches!(target, Ready | Running | Paused | Cancelled),
             Paused | BlockedAuthority => matches!(target, Ready | Cancelled),
-            Recovering => matches!(
-                target,
-                Running | Waiting | BlockedAuthority | Failed | Cancelled
-            ),
+            Recovering => matches!(target, Running | Waiting | BlockedAuthority | Failed | Cancelled),
             Completed | Failed | Cancelled => false,
         }
     }
