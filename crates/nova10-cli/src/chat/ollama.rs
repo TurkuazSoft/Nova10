@@ -33,7 +33,7 @@ pub enum OllamaError {
     Cleanup,
 }
 
-fn valid_model(model: &str) -> bool {
+pub(super) fn valid_model(model: &str) -> bool {
     let Some((name, tag)) = model.split_once(':') else {
         return false;
     };
