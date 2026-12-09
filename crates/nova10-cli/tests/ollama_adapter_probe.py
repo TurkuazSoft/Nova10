@@ -17,6 +17,7 @@ MODULE = runpy.run_path(str(ADAPTER))
 CHAT = MODULE["chat"]
 CHAT_MESSAGES = MODULE["chat_messages"]
 DECODE = MODULE["decode_frame"]
+LIST_MODELS = MODULE["list_models"]
 HEADER = MODULE["FRAME_HEADER"]
 MODEL = "qwen2.5:3b"
 PROMPT = "Merhaba Türkiye"
@@ -32,13 +33,21 @@ def answer(**fields):
 
 
 class AdapterTests(unittest.TestCase):
-    def exchange(self, payload, status=200, messages=None):
+    def exchange(self, payload, status=200, messages=None, inventory=False):
         requests = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 requests.append((self.path, json.loads(body)))
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_GET(self):
+                requests.append((self.path, None))
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -53,7 +62,9 @@ class AdapterTests(unittest.TestCase):
             worker = threading.Thread(target=server.handle_request)
             worker.start()
             try:
-                if messages is None:
+                if inventory:
+                    raw = LIST_MODELS(port=server.server_port)
+                elif messages is None:
                     raw = CHAT(MODEL, PROMPT, port=server.server_port)
                 else:
                     raw = CHAT_MESSAGES(MODEL, messages, port=server.server_port)
@@ -62,6 +73,28 @@ class AdapterTests(unittest.TestCase):
                 worker.join(6)
                 if worker.is_alive():
                     self.fail("HTTP test fixture did not finish")
+
+    def test_inventory_is_read_only_sorted_and_filtered(self):
+        payload = {"models": [
+            {"name": "qwen2.5:3b"}, {"name": "gemma3:4b"},
+            {"name": "remote:cloud"}, {"name": "namespace/model:tag"},
+        ]}
+        raw, requests = self.exchange(json.dumps(payload).encode(), inventory=True)
+        self.assertEqual(requests, [("/api/tags", None)])
+        self.assertEqual(raw, b"NOVA10-MODELS/1\ngemma3:4b\nqwen2.5:3b\n")
+        raw, _ = self.exchange(b'{"models":[]}', inventory=True)
+        self.assertEqual(raw, b"NOVA10-MODELS/1\n")
+
+    def test_inventory_rejects_invalid_schema_and_duplicates(self):
+        for payload in [
+            {}, {"models": {}}, {"models": [None]},
+            {"models": [{"name": "a:1"}, {"name": "a:1"}]},
+            {"models": [{"name": f"a:{i}"} for i in range(121)]},
+        ]:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                self.exchange(json.dumps(payload).encode(), inventory=True)
+        with self.assertRaises(ValueError):
+            self.exchange(b"{}", status=302, inventory=True)
 
     def test_exact_local_text_exchange(self):
         raw, requests = self.exchange(json.dumps(answer()).encode("utf-8"))
