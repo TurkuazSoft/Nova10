@@ -13,6 +13,7 @@ import json
 import queue
 import re
 import runpy
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,55 @@ def probe(binary):
     require(binary.is_absolute() and binary.is_file(), "Absolute trusted binary required")
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
+    # @dev-id NOVA10-GOAL-005
+    # @purpose Exercise actual canonical binary across separate process starts.
+    # @contract Only synthetic inert drafts in isolated temporary directories.
+    with tempfile.TemporaryDirectory(prefix="nova10-goals-") as temporary:
+        directory = Path(temporary).resolve() / "Görev taslakları"
+        directory.mkdir()
+        db = directory / "nova10-goals.sqlite3"
+
+        def goal(verb, payload=b"", code=0, folder=directory):
+            result = subprocess.run(
+                [str(binary), "goals", verb, "--directory", str(folder),
+                 "--python", str(python)],
+                input=payload, capture_output=True, timeout=25, check=False,
+            )
+            require(result.returncode == code, f"Goal {verb}: unexpected exit")
+            return result.stdout.decode("utf-8").splitlines()
+
+        goal("list", code=2)
+        require(not db.exists(), "List created database")
+        require(goal("init") == ["NOVA10-GOALS/1"], "Goal init failed")
+        goal("init", code=2)
+        title = "Türkçe görev taslağı"
+        created = goal("create", (title + "\n").encode("utf-8"))
+        require(len(created) == 2 and created[0] == "NOVA10-GOALS/1",
+                "Unexpected create output")
+        fields = created[1].split("\t")
+        require(len(fields) == 4 and re.fullmatch(r"[0-9a-f]{32}", fields[0])
+                and fields[1:] == ["CREATED", "1", title], "Draft state or title mismatch")
+        require(goal("list") == created, "Draft not preserved across process restart")
+        for invalid in (b"", b"line\nbreak", b"x" * 513, b"\xff", b"\t"):
+            goal("create", invalid, code=2)
+        goal("run", code=2)
+        require(goal("list") == created, "Rejected operation modified draft")
+        with sqlite3.connect(db) as connection:
+            require(connection.execute("PRAGMA journal_mode").fetchone() == ("wal",),
+                    "Goal database is not WAL")
+            require(connection.execute("SELECT goal_id,event_type FROM goal_events").fetchall()
+                    == [(fields[0], "GOAL_CREATED")], "Missing atomic creation event")
+        foreign = Path(temporary).resolve() / "foreign"
+        foreign.mkdir()
+        foreign_db = foreign / "nova10-goals.sqlite3"
+        with sqlite3.connect(foreign_db) as connection:
+            connection.execute("CREATE TABLE unrelated (value TEXT)")
+            connection.execute("INSERT INTO unrelated VALUES ('unchanged')")
+        before = foreign_db.read_bytes()
+        for verb in ("init", "list", "create"):
+            goal(verb, b"inert" if verb == "create" else b"", code=2, folder=foreign)
+        require(foreign_db.read_bytes() == before, "Foreign database changed")
+    print("[PASS] Native goal draft SQLite persistence, restart, validation and foreign database rejection")
     gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
     duration_label = gui["duration_label"]
     require(duration_label([]) == "Test yanıt süreleri: ölçülmedi", "Empty timing")
