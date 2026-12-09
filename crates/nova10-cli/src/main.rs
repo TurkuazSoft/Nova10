@@ -17,6 +17,7 @@ const HELP: &str = concat!(
     "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "  nova10 chat --interactive --provider ollama --profile ABSOLUTE_PATH --python ABSOLUTE_PATH\n",
     "Chat reads one UTF-8 line by default. Interactive: /reset, /exit.\n",
+    "  Machine interface: chat --interactive --framed --provider ...\n",
     "Fixture is not an AI model."
 );
 
@@ -108,10 +109,20 @@ fn main() -> ExitCode {
             if interactive {
                 args.next();
             }
+            let framed = interactive && args.peek().is_some_and(|arg| arg == "--framed");
+            if framed {
+                args.next();
+            }
             let Some(provider) = parse_provider(args) else {
                 eprintln!("{HELP}");
                 return ExitCode::from(2);
             };
+            if framed {
+                return match chat::framed::run(provider, io::stdin().lock(), io::stdout().lock()) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(_) => ExitCode::from(2),
+                };
+            }
             if interactive {
                 eprintln!("Sohbet modu: /reset veya /exit. Geçmiş yalnızca bellekte.");
                 return match chat::interactive(provider, io::stdin().lock(), io::stdout().lock()) {
