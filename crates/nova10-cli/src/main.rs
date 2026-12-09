@@ -13,7 +13,7 @@ mod gui;
 const HELP: &str = concat!(
     "NOVA10\nUsage: nova10 [--help | --version]\n",
     "  nova10 models --provider ollama --python ABSOLUTE_PATH\n",
-    "  nova10 gui --python ABSOLUTE_PATH [--smoke]\n",
+    "  nova10 gui --python ABSOLUTE_PATH [--smoke | --preferences ABSOLUTE_PATH]\n",
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
@@ -67,17 +67,20 @@ fn parse_inventory_args(mut args: impl Iterator<Item = OsString>) -> Option<Path
     args.next().is_none().then_some(python)
 }
 
-fn parse_gui_args(mut args: impl Iterator<Item = OsString>) -> Option<(PathBuf, bool)> {
+fn parse_gui_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Option<(PathBuf, bool, Option<PathBuf>)> {
     if args.next()?.to_str()? != "--python" {
         return None;
     }
     let python = PathBuf::from(args.next()?);
-    let smoke = match args.next() {
-        None => false,
-        Some(arg) if arg == "--smoke" => true,
+    let (smoke, preferences) = match args.next() {
+        None => (false, None),
+        Some(arg) if arg == "--smoke" => (true, None),
+        Some(arg) if arg == "--preferences" => (false, Some(PathBuf::from(args.next()?))),
         _ => return None,
     };
-    args.next().is_none().then_some((python, smoke))
+    args.next().is_none().then_some((python, smoke, preferences))
 }
 
 fn main() -> ExitCode {
@@ -97,11 +100,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("gui") => {
-            let Some((python, smoke)) = parse_gui_args(args) else {
+            let Some((python, smoke, preferences)) = parse_gui_args(args) else {
                 eprintln!("{HELP}");
                 return ExitCode::from(2);
             };
-            match gui::launch(&python, smoke) {
+            match gui::launch(&python, smoke, preferences.as_deref()) {
                 Ok(()) => {
                     if smoke {
                         println!("[PASS] Windows Tk fixture window, reply and reset");
@@ -201,15 +204,25 @@ mod tests {
         let parse = |args: &[&str]| parse_gui_args(args.iter().map(OsString::from));
         assert_eq!(
             parse(&["--python", "path"]),
-            Some((PathBuf::from("path"), false))
+            Some((PathBuf::from("path"), false, None))
         );
         assert_eq!(
             parse(&["--python", "path", "--smoke"]),
-            Some((PathBuf::from("path"), true))
+            Some((PathBuf::from("path"), true, None))
+        );
+        assert_eq!(
+            parse(&["--python", "path", "--preferences", "appearance.conf"]),
+            Some((
+                PathBuf::from("path"),
+                false,
+                Some(PathBuf::from("appearance.conf"))
+            ))
         );
         for args in [
             &[][..],
             &["--python"][..],
+            &["--python", "path", "--preferences"][..],
+            &["--python", "path", "--preferences", "file", "--smoke"][..],
             &["--python", "path", "--unknown"][..],
             &["--python", "path", "--smoke", "extra"][..],
         ] {
