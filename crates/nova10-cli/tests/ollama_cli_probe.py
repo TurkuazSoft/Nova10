@@ -10,6 +10,8 @@
 import argparse
 import http.server
 import json
+import queue
+import runpy
 import subprocess
 import sys
 import threading
@@ -36,8 +38,31 @@ def probe(binary):
     require(binary.is_absolute() and binary.is_file(), "Absolute trusted binary required")
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
+    gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
+    parse_inventory = gui["parse_inventory"]
+    prefix = "Ollama: bağlantı başarılı.\n"
+    require(parse_inventory((prefix + MODEL + "\n" + OTHER_MODEL + "\n").encode())
+            == (MODEL, OTHER_MODEL), "GUI inventory parse mismatch")
+    require(parse_inventory((prefix + "Desteklenen model etiketi bulunamadı.\n").encode())
+            == (), "GUI empty inventory mismatch")
+    for invalid in [
+        b"", b"\xff", b"x" * 16513,
+        (prefix + MODEL).encode(),
+        (prefix + MODEL + "\n" + MODEL + "\n").encode(),
+        (prefix + OTHER_MODEL + "\n" + MODEL + "\n").encode(),
+        (prefix + "remote:cloud\n").encode(),
+        (prefix + "https://invalid:1\n").encode(),
+        ("Unexpected status\n" + MODEL + "\n").encode(),
+    ]:
+        try:
+            parse_inventory(invalid)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("GUI accepted invalid inventory")
     requests = []
     bad_response = False
+    inventory_failure = False
     framed_reply = False
     multiline = "Birinci satır\n/exit\nİkinci satır"
 
@@ -56,7 +81,7 @@ def probe(binary):
 
         def do_GET(self):
             requests.append(("GET", self.path, None))
-            if self.path != "/api/tags":
+            if inventory_failure or self.path != "/api/tags":
                 self.send_json(404, {})
                 return
             self.send_json(200, {"models": [
@@ -114,6 +139,20 @@ def probe(binary):
             require(lines == ["Ollama: bağlantı başarılı.", MODEL, OTHER_MODEL], "Inventory mismatch")
             require(requests == [("GET", "/api/tags", None)], "Unexpected inventory traffic")
             requests.clear()
+
+            events = queue.Queue(maxsize=1)
+            gui["inventory"](str(binary), str(python), events)
+            require(events.get_nowait() == ("inventory", (MODEL, OTHER_MODEL)),
+                    "GUI worker did not return exact model inventory")
+            require(requests == [("GET", "/api/tags", None)], "Unexpected GUI inventory traffic")
+            requests.clear()
+            inventory_failure = True
+            gui["inventory"](str(binary), str(python), events)
+            require(events.get_nowait()[0] == "inventory_failed",
+                    "GUI worker did not distinguish failed inventory")
+            require(requests == [("GET", "/api/tags", None)], "GUI inventory failure retried")
+            requests.clear()
+            inventory_failure = False
 
             arguments = ["chat", "--interactive", "--provider", "ollama", "--model", MODEL]
             lines = run(arguments, "\n".join([PROMPTS[0], PROMPTS[1], "/reset", PROMPTS[2], "/exit", "ignored", ""]))
