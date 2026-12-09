@@ -56,10 +56,38 @@ def probe(binary):
     parse_preferences = gui["parse_preferences"]
     save_preferences = gui["save_preferences"]
     load_preferences = gui["load_preferences"]
-    require(parse_preferences(encode_preferences("Açık", 15)) == ("Açık", 15),
-            "Appearance codec round trip")
+    resolve_theme = gui["resolve_theme"]
+    auto = gui["AUTO_THEME"]
+    for minute, expected in [(0, "Koyu"), (419, "Koyu"), (420, "Açık"),
+                             (1139, "Açık"), (1140, "Koyu"), (1439, "Koyu")]:
+        require(resolve_theme(auto, minute, "07:00", "19:00") == expected,
+                "Default automatic boundary")
+    for minute, expected in [(0, "Açık"), (359, "Açık"), (360, "Koyu"),
+                             (1199, "Koyu"), (1200, "Açık")]:
+        require(resolve_theme(auto, minute, "20:00", "06:00") == expected,
+                "Overnight automatic boundary")
+    for selection in ("Açık", "Koyu", "Turkuaz"):
+        for minute in (0, 420, 1140):
+            require(resolve_theme(selection, minute, "07:00", "19:00") == selection,
+                    "Manual selection changed by clock")
+    for selection in (auto, "Açık", "Koyu", "Turkuaz"):
+        for size in (11, 13, 15, 17):
+            require(parse_preferences(encode_preferences(selection, size, "08:30", "21:45"))
+                    == (selection, size, "08:30", "21:45"), "Appearance v2 round trip")
+    for light, dark in [("07:00", "07:00"), ("24:00", "19:00"),
+                        ("7:00", "19:00"), ("07:00", "19:60")]:
+        try:
+            resolve_theme(auto, 0, light, dark)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Invalid transition time accepted")
+    require(gui["DEFAULT_APPEARANCE"] == (auto, 11, "07:00", "19:00"),
+            "Default automatic appearance")
+    require(parse_preferences(b"NOVA10-APPEARANCE/1\ntheme=light\nfont=15\n")
+            == ("Açık", 15, "07:00", "19:00"), "Legacy light preference migration")
     require(parse_preferences(b"NOVA10-APPEARANCE/1\r\ntheme=dark\r\nfont=11\r\n")
-            == ("Koyu", 11), "Appearance CRLF")
+            == ("Koyu", 11, "07:00", "19:00"), "Appearance CRLF")
     for bad in [
         b"", b"x" * 129, b"\xff",
         b"NOVA10-APPEARANCE/2\ntheme=dark\nfont=11\n",
@@ -79,9 +107,12 @@ def probe(binary):
         folder.mkdir()
         path = folder / "appearance.conf"
         save_preferences(path, "Açık", 15)
-        require(load_preferences(path) == ("Açık", 15), "Saved appearance")
+        require(load_preferences(path) == ("Açık", 15, "07:00", "19:00"), "Saved appearance")
         save_preferences(path, "Koyu", 17)
-        require(load_preferences(path) == ("Koyu", 17), "Updated appearance")
+        require(load_preferences(path) == ("Koyu", 17, "07:00", "19:00"), "Updated appearance")
+        save_preferences(path, auto, 17, "20:30", "05:45")
+        require(load_preferences(path) == (auto, 17, "20:30", "05:45"), "Saved automatic schedule")
+        save_preferences(path, "Koyu", 17)
         invalid = folder / "other.conf"
         invalid.write_bytes(b"unrelated user file")
         for rejected in [invalid, folder / "wrong.txt", Path("relative.conf")]:
@@ -103,7 +134,7 @@ def probe(binary):
                 pass
             else:
                 raise RuntimeError("Linked appearance destination accepted")
-            require(load_preferences(path) == ("Koyu", 17), "Linked target changed")
+            require(load_preferences(path) == ("Koyu", 17, "07:00", "19:00"), "Linked target changed")
     live_answer_ok = gui["live_answer_ok"]
     for valid in ["Ankara", " ANKARA ", "ankara.", "Ankara!"]:
         require(live_answer_ok(valid), "Expected Turkish live answer rejected")
