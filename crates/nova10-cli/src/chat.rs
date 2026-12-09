@@ -172,5 +172,4 @@ mod tests {
         assert_eq!(text.matches("[FIXTURE").count(), 2);
         assert!(text.contains("Sohbet geçmişi temizlendi."));
     }
-
 }
