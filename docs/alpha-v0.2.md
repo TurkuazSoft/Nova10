@@ -654,3 +654,57 @@ retention. New CI and real model performance remain unverified. No new
 dependency, model download, runner configuration, production release or
 merge. A real test requires a separately trusted local-only Ollama host
 with a selected installed model.
+
+## Goal runtime parity - first persistent draft slice
+
+The previous chat-only Alpha is a diagnostic surface, not the product goal.
+The target is a continuous, authority-safe task orchestration runtime. The
+existing canonical nova10 executable and provider/GUI paths are preserved.
+No private source, database, credential or deployment configuration is
+included in this public repository; the implementation restores the
+reviewed behavioral contracts with independent code.
+
+The native runtime owns ten typed lifecycle states and their transition
+shape, separate from admission and execution authority. The canonical CLI
+now links nova10-runtime. The first durable slice deliberately allows only
+CREATED revision-1 drafts. An operator chooses an existing trusted local
+directory and trusted absolute Python executable. Python's standard-library
+SQLite adapter owns persistence only; it receives a fixed host-selected
+operation and bounded title, not arbitrary SQL or model proposals. The
+native bridge validates returned IDs, state, revision, title and row count.
+New databases use a dedicated filename, application ID, schema version,
+WAL and synchronous FULL. Draft and creation event share one transaction.
+Existing unrelated databases and linked/reparse paths are rejected.
+This is a new draft schema, not a legacy database migration, a full goal
+registry, or a qualified production trust boundary.
+
+Example in PowerShell, using explicitly chosen absolute paths:
+
+```powershell
+$python = python -c "import sys; print(sys.executable)"
+$directory = (Resolve-Path ./my-existing-goal-directory).Path
+.\nova10.exe goals init --directory "$directory" --python "$python"
+"Review test results" | .\nova10.exe goals create --directory "$directory" --python "$python"
+.\nova10.exe goals list --directory "$directory" --python "$python"
+```
+
+The directory must already exist and be under the operator's exclusive
+control. No automatic directory creation or existing database adoption.
+List returns the latest 20 drafts, not a full paginated inventory.
+A storage timeout after commit can be ambiguous; no automatic retry is
+performed and the operator must inspect existing drafts before repeating.
+Do not use an untrusted or concurrently modified directory; path checks
+are not race-free hostile filesystem containment. The adapter can create
+SQLite auxiliary files even on read-only access. Failed initialization
+may leave a file that requires explicit inspection. No write to legacy
+data, no automatic admission, no execution, no authority grant.
+
+Required CI adds 100 lifecycle pair checks, native input/output rejection
+and actual separate-process SQLite draft init/create/list, Unicode path,
+atomic event, invalid input, unsupported operation and foreign database
+preservation checks. New CI is unverified at authoring. The desktop goal
+center, identity-bound admission, durable revision updates/checkpoints,
+recovery, action ledger, worker/resource scheduler, model proposal plane,
+plugin gateway and native distribution remain open. The new CLI subcommand
+is part of the existing executable, not a second launcher. No new external
+dependency, release or merge.
