@@ -97,11 +97,19 @@ def session(binary, python, version, provider, model, commands, events):
                 if outcome[0] == "closed" and code != 0:
                     outcome = ("failed", "Oturum düzgün kapatılamadı.")
             except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait(timeout=5)
                 outcome = ("failed", "Oturum zaman aşımı; tam temizlik doğrulanmadı.")
+                try:
+                    child.kill()
+                    child.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            except OSError:
+                outcome = ("failed", "Oturum kapatma doğrulanamadı.")
             finally:
-                child.stdout.close()
+                try:
+                    child.stdout.close()
+                except OSError:
+                    outcome = ("failed", "Oturum kapatma doğrulanamadı.")
         events.put(outcome)
 
 
@@ -235,6 +243,8 @@ def launch(binary, python, version, smoke=False):
             worker.join()
             state = "idle"
             status.set(text or "Oturum kapandı.")
+            if smoke and kind != "closed":
+                smoke_pass = False
             if closing or smoke:
                 root.destroy()
                 return
@@ -265,7 +275,9 @@ def launch(binary, python, version, smoke=False):
                     submit()
                 elif kind == "reply" and smoke_stage == 1:
                     expected = "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
-                    if text == expected and expected in transcript.get("1.0", "end"):
+                    if (text == expected and expected in transcript.get("1.0", "end")
+                            and root.winfo_ismapped()
+                            and title.cget("text") == "NOVA10  v" + version + "  |  Alpha"):
                         smoke_stage = 2
                         request(2)
                     else:
