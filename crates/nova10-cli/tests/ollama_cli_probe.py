@@ -44,6 +44,29 @@ def probe(binary):
         require(live_answer_ok(valid), "Expected Turkish live answer rejected")
     for invalid in ["", "İstanbul", "[FIXTURE] Ankara", "Ankara değil", "Ankara veya İzmir"]:
         require(not live_answer_ok(invalid), "Incorrect Turkish live answer accepted")
+    token = "NOVA0123ABCD"
+    smoke_type = gui["ModelSmoke"]
+    smoke = smoke_type(token)
+    require(smoke.advance("Ankara.") == ("next", smoke.prompts[1]), "Factual smoke step")
+    require(smoke.advance("TAMAM") == ("next", smoke.prompts[2]), "Acknowledgement smoke step")
+    require(smoke.advance(token) == ("pass", None), "Memory smoke step")
+    for replies in [("İstanbul",), ("Ankara", "Hayır"), ("Ankara", "TAMAM", "NOVA00000000")]:
+        failed = smoke_type(token)
+        for reply in replies:
+            result = failed.advance(reply)
+        require(result == ("fail", None), "Incorrect model smoke accepted")
+        try:
+            failed.advance("Ankara")
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Failed smoke was restarted")
+    try:
+        smoke_type("invalid")
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Invalid synthetic token accepted")
     parse_inventory = gui["parse_inventory"]
     prefix = "Ollama: bağlantı başarılı.\n"
     require(parse_inventory((prefix + MODEL + "\n" + OTHER_MODEL + "\n").encode())
@@ -69,6 +92,7 @@ def probe(binary):
     bad_response = False
     inventory_failure = False
     framed_reply = False
+    memory_smoke = False
     multiline = "Birinci satır\n/exit\nİkinci satır"
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -108,6 +132,10 @@ def probe(binary):
                            "tool_calls": [{"function": {"name": "execute"}}]}
             elif framed_reply:
                 message = {"role": "assistant", "content": multiline}
+            elif memory_smoke:
+                prompt = body["messages"][-1]["content"]
+                reply = ["Ankara", "TAMAM", token][smoke.prompts.index(prompt)]
+                message = {"role": "assistant", "content": reply}
             else:
                 prompt = body["messages"][-1]["content"]
                 message = {"role": "assistant", "content": ANSWERS[PROMPTS.index(prompt)]}
@@ -198,6 +226,36 @@ def probe(binary):
             require(len(requests) == 1, "Presentation controls must not send HTTP")
             requests.clear()
             framed_reply = False
+
+            memory_smoke = True
+            commands = queue.Queue(maxsize=4)
+            events = queue.Queue(maxsize=5)
+            for prompt in smoke.prompts:
+                commands.put_nowait((1, prompt))
+            commands.put_nowait((3, ""))
+            gui_worker = threading.Thread(
+                target=gui["session"],
+                args=(str(binary), str(python), version, "ollama", MODEL, commands, events),
+                daemon=True,
+            )
+            gui_worker.start()
+            gui_worker.join(30)
+            require(not gui_worker.is_alive(), "GUI memory smoke worker did not exit")
+            require([events.get_nowait() for _ in range(5)] == [
+                ("ready", ""), ("reply", "Ankara"), ("reply", "TAMAM"),
+                ("reply", token), ("closed", ""),
+            ], "GUI worker memory smoke events")
+            require(events.empty() and commands.empty(), "Unexpected GUI smoke event")
+            require(len(requests) == 3, "Unexpected model smoke HTTP count")
+            history = []
+            for index, (method, path, body) in enumerate(requests):
+                history.append({"role": "user", "content": smoke.prompts[index]})
+                require(method == "POST" and path == "/api/chat"
+                        and body["model"] == MODEL and body["messages"] == history,
+                        "GUI memory smoke lost ordered context")
+                history.append({"role": "assistant", "content": ["Ankara", "TAMAM", token][index]})
+            requests.clear()
+            memory_smoke = False
 
             bad_response = True
             lines = run(["chat", "--provider", "ollama", "--model", MODEL],
