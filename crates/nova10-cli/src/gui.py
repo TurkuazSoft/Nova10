@@ -22,6 +22,7 @@ MAX_MODELS = 120
 INVENTORY_TIMEOUT = 140
 INVENTORY_OK = "Ollama: bağlantı başarılı."
 INVENTORY_EMPTY = "Desteklenen model etiketi bulunamadı."
+LIVE_QUESTION = "Türkiye’nin başkenti hangi şehirdir? Sadece şehir adını yaz."
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
@@ -157,6 +158,10 @@ def inventory(binary, python, events):
         events.put(("inventory_failed", "Model listesi alınamadı. Ollama bağlantısını kontrol edin."))
 
 
+def live_answer_ok(text):
+    return bool(re.fullmatch(r"ankara[.!]?", text.strip().casefold()))
+
+
 def launch(binary, python, version, smoke=False):
     import tkinter as tk
     from tkinter import ttk
@@ -164,7 +169,7 @@ def launch(binary, python, version, smoke=False):
     root = tk.Tk()
     root.title("NOVA10 v" + version + " | Alpha")
     root.geometry("900x640")
-    root.minsize(900, 450)
+    root.minsize(900, 500)
     root.configure(bg="#101b2b")
 
     title = tk.Label(root, text="NOVA10  v" + version + "  |  Alpha",
@@ -179,6 +184,9 @@ def launch(binary, python, version, smoke=False):
     choice.pack(side="left", padx=4)
     model_entry = ttk.Combobox(bar, textvariable=model, width=24)
     model_entry.pack(side="left", padx=4)
+    session_label = tk.StringVar(value="Aktif oturum yok")
+    tk.Label(root, textvariable=session_label, bg="#101b2b", fg="#77d9cc",
+             font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24, pady=(6, 0))
     status = tk.StringVar(value="Sağlayıcı seçin. Fixture gerçek AI değildir.")
     ttk.Label(root, textvariable=status, foreground="#a9cedc",
               background="#101b2b").pack(anchor="w", padx=24, pady=8)
@@ -191,14 +199,20 @@ def launch(binary, python, version, smoke=False):
     transcript.tag_configure("assistant", foreground="#e9f5ff")
     bottom = ttk.Frame(root, padding=10)
     bottom.pack(fill="x", padx=16, pady=(0, 12))
-    prompt = ttk.Entry(bottom)
+    prompt_text = tk.StringVar()
+    prompt = ttk.Entry(bottom, textvariable=prompt_text)
     prompt.pack(side="left", fill="x", expand=True, padx=(0, 8))
+    counter = ttk.Label(bottom, text="0 / 4096 bayt")
+    counter.pack(side="left", padx=6)
+    prompt_text.trace_add("write", lambda *_: counter.configure(
+        text=f"{len(prompt_text.get().encode('utf-8'))} / {MAX_PROMPT} bayt"))
 
     commands = queue.Queue(maxsize=1)
     events = queue.Queue(maxsize=2)
     state = "idle"
     closing = False
     pending = ""
+    pending_live_test = False
     worker = None
     smoke_pass = False
     smoke_stage = 0
@@ -215,6 +229,7 @@ def launch(binary, python, version, smoke=False):
         prompt.configure(state="normal" if active else "disabled")
         send_button.configure(state="normal" if active else "disabled")
         reset_button.configure(state="normal" if active else "disabled")
+        test_button.configure(state="normal" if active and provider.get() == "ollama" else "disabled")
 
     def clear():
         transcript.configure(state="normal")
@@ -253,6 +268,8 @@ def launch(binary, python, version, smoke=False):
             status.set("Kurulu yerel modelin NAME:TAG etiketini girin.")
             return
         clear()
+        session_label.set("FIXTURE — GERÇEK AI DEĞİL" if selected == "fixture"
+                          else "Ollama | " + tag)
         state = "busy"
         status.set("Oturum başlatılıyor…")
         controls()
@@ -261,17 +278,20 @@ def launch(binary, python, version, smoke=False):
         ))
         worker.start()
 
-    def request(kind, text=""):
-        nonlocal state, pending
+    def request(kind, text="", live_test=False):
+        nonlocal state, pending, pending_live_test
         if state != "ready":
             return
         pending = text
+        pending_live_test = live_test
         state = "busy"
         controls()
         status.set("İşlem sürüyor…")
         commands.put_nowait((kind, text))
 
     def submit():
+        if state != "ready" or closing:
+            return
         text = prompt.get()
         if not text.strip() or len(text.encode("utf-8")) > MAX_PROMPT or any(
             unicodedata.category(ch) == "Cc" for ch in text
@@ -279,6 +299,10 @@ def launch(binary, python, version, smoke=False):
             status.set("Geçerli, en fazla 4096 UTF-8 bayt tek satır yazın.")
             return
         request(1, text)
+
+    def test_model():
+        if state == "ready" and not closing and provider.get() == "ollama":
+            request(1, LIVE_QUESTION, live_test=True)
 
     def close():
         nonlocal closing
@@ -292,7 +316,7 @@ def launch(binary, python, version, smoke=False):
             controls()
 
     def poll():
-        nonlocal state, pending, smoke_stage, smoke_pass
+        nonlocal state, pending, pending_live_test, smoke_stage, smoke_pass
         try:
             kind, text = events.get_nowait()
         except queue.Empty:
@@ -314,13 +338,16 @@ def launch(binary, python, version, smoke=False):
         elif kind in ("closed", "failed"):
             worker.join()
             state = "idle"
+            session_label.set("Aktif oturum yok")
+            pending_live_test = False
             status.set(text or "Oturum kapandı.")
             if smoke:
                 controls()
                 smoke_pass = (smoke_pass and kind == "closed" and smoke_stage == 2
                               and str(start_button.cget("state")) == "normal"
                               and str(choice.cget("state")) == "readonly"
-                              and str(stop_button.cget("state")) == "disabled")
+                              and str(stop_button.cget("state")) == "disabled"
+                              and session_label.get() == "Aktif oturum yok")
             if closing or smoke:
                 root.destroy()
                 return
@@ -332,15 +359,21 @@ def launch(binary, python, version, smoke=False):
             elif kind == "reply":
                 append("Siz", pending, "user")
                 append("NOVA10", text, "assistant")
-                status.set("Yanıt alındı.")
+                if pending_live_test:
+                    status.set("Türkçe yanıt testi: PASS (Ankara)." if live_answer_ok(text)
+                               else "Türkçe yanıt testi: FAIL (beklenen yanıt Ankara).")
+                else:
+                    status.set("Yanıt alındı.")
             elif kind == "reset":
                 clear()
                 status.set("Sohbet geçmişi temizlendi.")
             elif kind == "context":
                 status.set(text)
+            was_live_test = pending_live_test
             pending = ""
+            pending_live_test = False
             controls()
-            if kind == "reply":
+            if kind == "reply" and not was_live_test:
                 prompt.delete(0, "end")
             if closing:
                 request(3)
@@ -353,6 +386,9 @@ def launch(binary, python, version, smoke=False):
                     expected = "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
                     if (text == expected and expected in transcript.get("1.0", "end")
                             and root.winfo_ismapped()
+                            and session_label.get() == "FIXTURE — GERÇEK AI DEĞİL"
+                            and str(test_button.cget("state")) == "disabled"
+                            and counter.cget("text") == "0 / 4096 bayt"
                             and title.cget("text") == "NOVA10  v" + version + "  |  Alpha"):
                         smoke_stage = 2
                         request(2)
@@ -372,6 +408,8 @@ def launch(binary, python, version, smoke=False):
     stop_button.pack(side="right", padx=4)
     reset_button = ttk.Button(bar, text="Yeni sohbet", command=lambda: request(2))
     reset_button.pack(side="right", padx=4)
+    test_button = ttk.Button(bottom, text="Modeli test et", command=test_model)
+    test_button.pack(side="right", padx=4)
     send_button = ttk.Button(bottom, text="Gönder", command=submit)
     send_button.pack(side="right")
     choice.bind("<<ComboboxSelected>>", lambda _: controls())
