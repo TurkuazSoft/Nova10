@@ -300,3 +300,33 @@ that command succeeds; missing Tk/display or timeout fails artifact
 creation. Actual Windows GUI rendering, new Rust protocol tests and the
 new artifact remain NOT RUN until CI evidence exists. Live model testing,
 model selection from GUI inventory and in-flight cancellation remain open.
+
+## GUI model selector and session switching
+
+At 99aa3ed, CI 48277668391 passed the Windows and Linux platform jobs.
+Dependency review and desktop packaging were not yet verified at the start
+of this slice. Do not treat platform build/test PASS as a window smoke PASS.
+
+The existing desktop window now exposes an explicit read-only refresh for
+Ollama models. A worker invokes the same canonical models command through
+an absolute trusted binary and interpreter. It parses the bounded existing
+CLI output, validates exact sorted unique compatible tags and distinguishes
+empty inventory from failure. No direct network client in Tk, automatic
+refresh, automatic model selection, pull, deletion or fallback. Refresh
+clears the previous selection; the user selects a listed tag or enters a
+supported tag manually. Refresh is available only with Ollama selected and
+no active session. While inventory is pending, controls remain disabled;
+closing waits for the request to finish. The command uses the existing
+Rust adapter deadline and an outer 140-second guard; descendant containment
+and active cancellation remain unqualified.
+
+An explicit session stop sends the typed exit event and waits for the CLI
+child to exit. The window remains open and provider/model controls become
+available again. New sessions clear the displayed transcript; no persistence.
+The GUI fixture smoke now also requires restoration of the idle controls
+following session stop. The existing synthetic HTTP integration probe
+checks the GUI inventory parser (valid, empty and malformed cases), then
+invokes the actual canonical CLI refresh worker against its exclusive
+loopback server for success and failure. No live model is involved.
+New CI, actual model-selector rendering/interaction and real inference
+remain unverified. No production release or additional runtime dependency.
