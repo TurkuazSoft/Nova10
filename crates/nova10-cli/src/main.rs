@@ -8,10 +8,12 @@
 use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 
 mod chat;
+mod gui;
 
 const HELP: &str = concat!(
     "NOVA10\nUsage: nova10 [--help | --version]\n",
     "  nova10 models --provider ollama --python ABSOLUTE_PATH\n",
+    "  nova10 gui --python ABSOLUTE_PATH [--smoke]\n",
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
@@ -65,6 +67,19 @@ fn parse_inventory_args(mut args: impl Iterator<Item = OsString>) -> Option<Path
     args.next().is_none().then_some(python)
 }
 
+fn parse_gui_args(mut args: impl Iterator<Item = OsString>) -> Option<(PathBuf, bool)> {
+    if args.next()?.to_str()? != "--python" {
+        return None;
+    }
+    let python = PathBuf::from(args.next()?);
+    let smoke = match args.next() {
+        None => false,
+        Some(arg) if arg == "--smoke" => true,
+        _ => return None,
+    };
+    args.next().is_none().then_some((python, smoke))
+}
+
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let arg = args.next();
@@ -80,6 +95,24 @@ fn main() -> ExitCode {
         None if arg.is_none() => {
             println!("{HELP}");
             ExitCode::SUCCESS
+        }
+        Some("gui") => {
+            let Some((python, smoke)) = parse_gui_args(args) else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            };
+            match gui::launch(&python, smoke) {
+                Ok(()) => {
+                    if smoke {
+                        println!("[PASS] Windows Tk fixture window, reply and reset");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Masaüstü arayüzü başlatılamadı: {error:?}");
+                    ExitCode::from(2)
+                }
+            }
         }
         Some("models") => {
             let Some(python) = parse_inventory_args(args) else {
@@ -162,6 +195,27 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_requires_explicit_python_and_optional_smoke() {
+        let parse = |args: &[&str]| parse_gui_args(args.iter().map(OsString::from));
+        assert_eq!(
+            parse(&["--python", "path"]),
+            Some((PathBuf::from("path"), false))
+        );
+        assert_eq!(
+            parse(&["--python", "path", "--smoke"]),
+            Some((PathBuf::from("path"), true))
+        );
+        for args in [
+            &[][..],
+            &["--python"][..],
+            &["--python", "path", "--unknown"][..],
+            &["--python", "path", "--smoke", "extra"][..],
+        ] {
+            assert!(parse(args).is_none());
+        }
+    }
 
     #[test]
     fn inventory_requires_explicit_ollama_and_python_arguments() {
