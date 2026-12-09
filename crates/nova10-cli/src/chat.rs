@@ -28,6 +28,12 @@ pub enum ChatError {
     Ollama(ollama::OllamaError),
 }
 
+// @dev-id NOVA10-CLI-008
+// @purpose Read-only compatible model inventory from explicitly selected provider.
+pub fn list_models(python: &std::path::Path) -> Result<Vec<String>, ChatError> {
+    ollama::list_models(python).map_err(ChatError::Ollama)
+}
+
 pub enum Provider {
     Fixture,
     Ollama { python: PathBuf, model: String },
