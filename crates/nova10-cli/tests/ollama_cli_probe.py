@@ -8,6 +8,7 @@
 """Synthetic HTTP provider, not an inference test. Requires unused port 11434."""
 
 import argparse
+from contextlib import closing
 import http.server
 import json
 import queue
@@ -75,7 +76,7 @@ def probe(binary):
             goal("create", invalid, code=2)
         goal("run", code=2)
         require(goal("list") == created, "Rejected operation modified draft")
-        with sqlite3.connect(db) as connection:
+        with closing(sqlite3.connect(db)) as connection:
             require(connection.execute("PRAGMA journal_mode").fetchone() == ("wal",),
                     "Goal database is not WAL")
             require(connection.execute("SELECT goal_id,event_type FROM goal_events").fetchall()
@@ -83,7 +84,7 @@ def probe(binary):
         foreign = Path(temporary).resolve() / "foreign"
         foreign.mkdir()
         foreign_db = foreign / "nova10-goals.sqlite3"
-        with sqlite3.connect(foreign_db) as connection:
+        with closing(sqlite3.connect(foreign_db)) as connection, connection:
             connection.execute("CREATE TABLE unrelated (value TEXT)")
             connection.execute("INSERT INTO unrelated VALUES ('unchanged')")
         before = foreign_db.read_bytes()
