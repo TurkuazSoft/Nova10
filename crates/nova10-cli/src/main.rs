@@ -100,7 +100,14 @@ mod tests {
             Some(chat::Provider::Fixture)
         ));
         assert!(matches!(
-            parse(&["--provider", "ollama", "--model", "qwen2.5:3b", "--python", "path"]),
+            parse(&[
+                "--provider",
+                "ollama",
+                "--model",
+                "qwen2.5:3b",
+                "--python",
+                "path"
+            ]),
             Some(chat::Provider::Ollama { .. })
         ));
         for args in [
