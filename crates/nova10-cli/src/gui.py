@@ -366,16 +366,19 @@ def launch(binary, python, version, smoke=False, preferences=None):
     size_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
     apply_appearance()
 
+    def restore_appearance(path):
+        theme, size = load_preferences(path)
+        palette.set(theme)
+        font_size.set(str(size))
+        apply_appearance()
+
     def load_appearance():
         selected = filedialog.askopenfilename(parent=root, title="Görünüm ayarlarını aç",
                                               filetypes=[("Nova10 ayarları", "*.conf")])
         if not selected:
             return
         try:
-            theme, size = load_preferences(selected)
-            palette.set(theme)
-            font_size.set(str(size))
-            apply_appearance()
+            restore_appearance(selected)
             status.set("Görünüm ayarları yüklendi.")
         except (OSError, ValueError):
             status.set("Görünüm dosyası geçersiz veya okunamadı.")
@@ -618,6 +621,20 @@ def launch(binary, python, version, smoke=False, preferences=None):
                     appearance_ok = (transcript.cget("bg") == CHAT_PALETTES["Açık"][0]
                                      and int(root.tk.call("font", "actual",
                                          transcript.cget("font"), "-size")) == 15)
+                    try:
+                        with tempfile.TemporaryDirectory(prefix="nova10-ui-prefs-") as temporary:
+                            path = Path(temporary).resolve() / "görünüm.conf"
+                            save_preferences(path, palette.get(), int(font_size.get()))
+                            palette.set("Koyu")
+                            font_size.set("11")
+                            apply_appearance()
+                            restore_appearance(path)
+                            appearance_ok = (appearance_ok
+                                             and palette.get() == "Açık"
+                                             and font_size.get() == "15"
+                                             and transcript.cget("bg") == CHAT_PALETTES["Açık"][0])
+                    except (OSError, ValueError):
+                        appearance_ok = False
                     palette.set("Koyu")
                     font_size.set("11")
                     apply_appearance()
