@@ -12,6 +12,7 @@ mod gui;
 
 const HELP: &str = concat!(
     "NOVA10\nUsage: nova10 [--help | --version]\n",
+    "  nova10 goals init|create|list --directory ABSOLUTE_PATH --python ABSOLUTE_PATH\n",
     "  nova10 models --provider ollama --python ABSOLUTE_PATH\n",
     "  nova10 gui --python ABSOLUTE_PATH [--smoke | --preferences ABSOLUTE_PATH]\n",
     "  nova10 chat --provider fixture\n",
@@ -85,6 +86,56 @@ fn parse_gui_args(
         .then_some((python, smoke, preferences))
 }
 
+fn goals(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    use nova10_runtime::goal_store::{self, Operation};
+
+    let result = (|| {
+        let verb = args.next()?;
+        if args.next()?.to_str()? != "--directory" {
+            return None;
+        }
+        let directory = PathBuf::from(args.next()?);
+        if args.next()?.to_str()? != "--python" {
+            return None;
+        }
+        let python = PathBuf::from(args.next()?);
+        if args.next().is_some() {
+            return None;
+        }
+        let title;
+        let operation = match verb.to_str()? {
+            "init" => Operation::Init,
+            "list" => Operation::List,
+            "create" => {
+                title = match goal_store::read_title(io::stdin().lock()) {
+                    Ok(title) => title,
+                    Err(error) => return Some(Err(error)),
+                };
+                Operation::Create(&title)
+            }
+            _ => return None,
+        };
+        Some(goal_store::operate(&python, &directory, operation))
+    })();
+    match result {
+        Some(Ok(drafts)) => {
+            println!("NOVA10-GOALS/1");
+            for draft in drafts {
+                println!("{}\tCREATED\t1\t{}", draft.id, draft.title);
+            }
+            ExitCode::SUCCESS
+        }
+        Some(Err(error)) => {
+            eprintln!("Görev taslağı işlemi başarısız: {error:?}");
+            ExitCode::from(2)
+        }
+        None => {
+            eprintln!("{HELP}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let arg = args.next();
@@ -132,6 +183,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("goals") => goals(args),
         Some("models") => {
             let Some(python) = parse_inventory_args(args) else {
                 eprintln!("{HELP}");
