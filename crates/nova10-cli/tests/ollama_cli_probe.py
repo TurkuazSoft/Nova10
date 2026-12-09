@@ -42,6 +42,18 @@ def probe(binary):
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
     gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
+    duration_label = gui["duration_label"]
+    require(duration_label([]) == "Test yanıt süreleri: ölçülmedi", "Empty timing")
+    require(duration_label([1_000_000_000, 250_000_000, 750_000_000])
+            == "Test yanıt süreleri: 1.000 sn / 0.250 sn / 0.750 sn | Toplam: 2.000 sn",
+            "Duration formatting mismatch")
+    for invalid in ([-1], [True], [1.5], [1, 2, 3, 4]):
+        try:
+            duration_label(invalid)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Invalid timing accepted")
     supported = gui["runtime_supported"]
     require(not supported((3, 9, 99)), "Old Python accepted")
     require(supported((3, 10, 0)) and supported((3, 14, 1)),
@@ -398,7 +410,8 @@ def probe(binary):
             # synthetic server; no model inference or external network.
             live = runpy.run_path(str(Path(__file__).resolve().with_name("ollama_live_probe.py")))
             require(live["prompts_for"](token) == smoke.prompts, "GUI and CLI smoke prompts diverged")
-            live["probe"](binary, python, MODEL, token)
+            elapsed_ns = live["probe"](binary, python, MODEL, token)
+            require(type(elapsed_ns) is int and elapsed_ns > 0, "Missing CLI session duration")
             require(len(requests) == 3, "Live probe must send exactly three model turns")
             history = []
             for index, (method, path, body) in enumerate(requests):
@@ -437,13 +450,15 @@ def probe(binary):
                 def drive(root, w):
                     stage = 0
                     deadline = time.monotonic() + 30
+                    successful_timing = None
+                    failed_timing = None
                     draft = "Gönderilmemiş Türkçe taslak"
 
                     def enabled(name):
                         return str(w[name].cget("state")) == "normal"
 
                     def tick():
-                        nonlocal stage, ui_wrong_first
+                        nonlocal stage, ui_wrong_first, successful_timing, failed_timing
                         try:
                             require(time.monotonic() < deadline, f"Tk model smoke timeout: {stage}")
                             if stage == 0 and root.winfo_ismapped():
@@ -470,6 +485,9 @@ def probe(binary):
                             elif stage == 3 and enabled("test"):
                                 require(w["result"].get() == "Model testi: PASS (3/3) — " + MODEL,
                                         "Rendered model test did not pass")
+                                successful_timing = w["timing"].get()
+                                require(re.fullmatch(r"Test yanıt süreleri: \d+\.\d{3} sn / \d+\.\d{3} sn / \d+\.\d{3} sn \| Toplam: \d+\.\d{3} sn", successful_timing) is not None,
+                                        "Missing three measured UI response durations")
                                 require(w["prompt"].get() == draft, "Model test changed draft")
                                 require(len(requests) == 4, "Unexpected Tk smoke HTTP count")
                                 actual = requests[1:]
@@ -493,6 +511,7 @@ def probe(binary):
                                         "Rendered reset failed")
                                 require(w["result"].get() == "Model testi: PASS (3/3) — " + MODEL,
                                         "Reset lost latest test result")
+                                require(w["timing"].get() == successful_timing, "Reset lost timings")
                                 ui_wrong_first = True
                                 w["test"].invoke()
                                 stage = 5
@@ -502,6 +521,9 @@ def probe(binary):
                                 require(len(requests) == 5 and requests[-1][2]["messages"]
                                         == [{"role": "user", "content": smoke.prompts[0]}],
                                         "Failed test retried or continued")
+                                failed_timing = w["timing"].get()
+                                require(re.fullmatch(r"Test yanıt süreleri: \d+\.\d{3} sn \| Toplam: \d+\.\d{3} sn", failed_timing) is not None,
+                                        "Failed test did not retain one observed duration")
                                 require(w["prompt"].get() == draft, "Failed test changed draft")
                                 w["stop"].invoke()
                                 stage = 6
@@ -510,6 +532,7 @@ def probe(binary):
                                         "Rendered stop failed")
                                 require(w["result"].get() == "Model testi: FAIL (1/3) — " + MODEL,
                                         "Stop lost latest test result")
+                                require(w["timing"].get() == failed_timing, "Stop lost timings")
                                 ui_outcome.append("PASS")
                                 w["close"]()
                                 return
