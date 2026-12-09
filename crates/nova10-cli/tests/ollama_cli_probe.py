@@ -39,6 +39,11 @@ def probe(binary):
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
     gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
+    live_answer_ok = gui["live_answer_ok"]
+    for valid in ["Ankara", " ANKARA ", "ankara.", "Ankara!"]:
+        require(live_answer_ok(valid), "Expected Turkish live answer rejected")
+    for invalid in ["", "İstanbul", "[FIXTURE] Ankara", "Ankara değil", "Ankara veya İzmir"]:
+        require(not live_answer_ok(invalid), "Incorrect Turkish live answer accepted")
     parse_inventory = gui["parse_inventory"]
     prefix = "Ollama: bağlantı başarılı.\n"
     require(parse_inventory((prefix + MODEL + "\n" + OTHER_MODEL + "\n").encode())
