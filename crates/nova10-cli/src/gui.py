@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 HEADER = b"NOVA10-UI/1\n"
@@ -23,14 +24,26 @@ MAX_REPLY = 16385
 POLL_MS = 50
 MAX_INVENTORY_BYTES = 16_512
 MAX_MODELS = 120
+# Semantic tokens: surface, text, user, assistant, background, muted,
+# control, border, selected, on-selected, disabled-text.
 CHAT_PALETTES = {
-    "Koyu": ("#17283b", "#eff6ff", "#77d9cc", "#e9f5ff"),
-    "Açık": ("#f6f8fa", "#192b3a", "#146c64", "#24394d"),
+    "Koyu": ("#17283b", "#eff6ff", "#77d9cc", "#e9f5ff", "#101b2b",
+             "#a9cedc", "#24394d", "#64869d", "#146c64", "#ffffff", "#b1c2cf"),
+    "Açık": ("#f6f8fa", "#192b3a", "#146c64", "#24394d", "#ffffff",
+             "#475569", "#e5edf2", "#526778", "#146c64", "#ffffff", "#475569"),
+    "Turkuaz": ("#FFFFFF", "#115E59", "#0F766E", "#115E59", "#E9FBF9",
+                "#475569", "#CCFBF1", "#0F766E", "#0F766E", "#FFFFFF", "#475569"),
 }
+AUTO_THEME = "Otomatik (Varsayılan)"
+THEME_KEYS = {AUTO_THEME: "auto", "Açık": "light", "Koyu": "dark", "Turkuaz": "turkuaz"}
+DEFAULT_LIGHT = "07:00"
+DEFAULT_DARK = "19:00"
+THEME_POLL_MS = 15000
 CHAT_FONT_SIZES = (11, 13, 15, 17)
-PREFERENCES_HEADER = "NOVA10-APPEARANCE/1"
+PREFERENCES_HEADER = "NOVA10-APPEARANCE/2"
+LEGACY_PREFERENCES_HEADER = "NOVA10-APPEARANCE/1"
 MAX_PREFERENCES_BYTES = 128
-DEFAULT_APPEARANCE = ("Koyu", 11)
+DEFAULT_APPEARANCE = (AUTO_THEME, 11, DEFAULT_LIGHT, DEFAULT_DARK)
 INVENTORY_TIMEOUT = 140
 INVENTORY_OK = "Ollama: bağlantı başarılı."
 INVENTORY_EMPTY = "Desteklenen model etiketi bulunamadı."
@@ -208,25 +221,53 @@ class ModelSmoke:
         return "next", self.prompts[self.stage]
 
 
-def encode_preferences(palette, size):
-    if palette not in CHAT_PALETTES or type(size) is not int or size not in CHAT_FONT_SIZES:
+def minute_of_day(text):
+    if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", text):
+        raise ValueError("invalid transition time")
+    hour, minute = map(int, text.split(":"))
+    return hour * 60 + minute
+
+
+def resolve_theme(selection, minute, light, dark):
+    if selection not in THEME_KEYS or not 0 <= minute < 1440:
+        raise ValueError("invalid theme selection")
+    start, end = minute_of_day(light), minute_of_day(dark)
+    if start == end:
+        raise ValueError("equal transition times")
+    if selection != AUTO_THEME:
+        return selection
+    daytime = start <= minute < end if start < end else minute >= start or minute < end
+    return "Açık" if daytime else "Koyu"
+
+
+def encode_preferences(palette, size, light=DEFAULT_LIGHT, dark=DEFAULT_DARK):
+    if palette not in THEME_KEYS or type(size) is not int or size not in CHAT_FONT_SIZES:
         raise ValueError("unsupported appearance")
-    theme = "dark" if palette == "Koyu" else "light"
-    return f"{PREFERENCES_HEADER}\ntheme={theme}\nfont={size}\n".encode("ascii")
+    resolve_theme(palette, 0, light, dark)
+    return (f"{PREFERENCES_HEADER}\ntheme={THEME_KEYS[palette]}\nfont={size}\n"
+            f"method=time\nlight={light}\ndark={dark}\n").encode("ascii")
 
 
 def parse_preferences(raw):
     if len(raw) > MAX_PREFERENCES_BYTES:
         raise ValueError("oversized appearance")
-    text = raw.decode("ascii").replace("\r\n", "\n")
-    lines = text.split("\n")
-    if len(lines) != 4 or lines[0] != PREFERENCES_HEADER or lines[3]:
+    lines = raw.decode("ascii").replace("\r\n", "\n").split("\n")
+    if len(lines) == 4 and lines[0] == LEGACY_PREFERENCES_HEADER and not lines[3]:
+        palettes = {"theme=dark": "Koyu", "theme=light": "Açık"}
+        light, dark = DEFAULT_LIGHT, DEFAULT_DARK
+    elif (len(lines) == 7 and lines[0] == PREFERENCES_HEADER and not lines[6]
+          and lines[3] == "method=time" and lines[4].startswith("light=")
+          and lines[5].startswith("dark=")):
+        palettes = {"theme=" + key: label for label, key in THEME_KEYS.items()}
+        light, dark = lines[4][6:], lines[5][5:]
+    else:
         raise ValueError("invalid appearance format")
-    palettes = {"theme=dark": "Koyu", "theme=light": "Açık"}
     sizes = {f"font={size}": size for size in CHAT_FONT_SIZES}
     if lines[1] not in palettes or lines[2] not in sizes:
         raise ValueError("invalid appearance values")
-    return palettes[lines[1]], sizes[lines[2]]
+    selection = palettes[lines[1]]
+    resolve_theme(selection, 0, light, dark)
+    return selection, sizes[lines[2]], light, dark
 
 
 def reparse(info):
@@ -274,8 +315,8 @@ def load_preferences(path):
 # @purpose Explicitly save appearance data atomically in the selected directory.
 # @reason Preserve the old settings on failed writes; never save model or chat data.
 # @contract Trusted directory; replace only a validated appearance file.
-def save_preferences(path, palette, size):
-    data = encode_preferences(palette, size)
+def save_preferences(path, palette, size, light=DEFAULT_LIGHT, dark=DEFAULT_DARK):
+    data = encode_preferences(palette, size, light, dark)
     path = preference_path(path, allow_new=True)
     if path.exists():
         load_preferences(path)
@@ -360,25 +401,39 @@ def launch(binary, python, version, smoke=False, preferences=None):
     model_entry = ttk.Combobox(bar, textvariable=model, width=24)
     model_entry.pack(side="left", padx=4)
     session_label = tk.StringVar(value="Aktif oturum yok")
-    tk.Label(root, textvariable=session_label, bg="#101b2b", fg="#77d9cc",
-             font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24, pady=(6, 0))
+    identity_label = tk.Label(root, textvariable=session_label, bg="#101b2b", fg="#77d9cc",
+                              font=("Segoe UI", 10, "bold"))
+    identity_label.pack(anchor="w", padx=24, pady=(6, 0))
     status = tk.StringVar(value="Görünüm dosyası okunamadı; varsayılan görünüm kullanılıyor."
                           if startup_error else "Sağlayıcı seçin. Fixture gerçek AI değildir.")
-    ttk.Label(root, textvariable=status, foreground="#a9cedc",
-              background="#101b2b").pack(anchor="w", padx=24, pady=8)
+    status_label = tk.Label(root, textvariable=status, fg="#a9cedc", bg="#101b2b")
+    status_label.pack(anchor="w", padx=24, pady=8)
 
     appearance = ttk.Frame(root, padding=(8, 2))
     appearance.pack(fill="x", padx=16)
-    ttk.Label(appearance, text="Sohbet görünümü").pack(side="left", padx=4)
+    ttk.Label(appearance, text="Tema").pack(side="left", padx=4)
     palette = tk.StringVar(value=initial_appearance[0])
     theme_choice = ttk.Combobox(appearance, textvariable=palette,
-                                values=tuple(CHAT_PALETTES), state="readonly", width=8)
+                                values=tuple(THEME_KEYS), state="readonly", width=22)
     theme_choice.pack(side="left", padx=4)
     ttk.Label(appearance, text="Yazı boyutu").pack(side="left", padx=4)
     font_size = tk.StringVar(value=str(initial_appearance[1]))
     size_choice = ttk.Combobox(appearance, textvariable=font_size,
                                values=CHAT_FONT_SIZES, state="readonly", width=4)
     size_choice.pack(side="left", padx=4)
+    schedule = ttk.Frame(root, padding=(8, 2))
+    schedule.pack(fill="x", padx=16)
+    ttk.Label(schedule, text="Açık başlangıç").pack(side="left", padx=4)
+    light_time = tk.StringVar(value=initial_appearance[2])
+    ttk.Entry(schedule, textvariable=light_time, width=6).pack(side="left")
+    ttk.Label(schedule, text="Koyu başlangıç").pack(side="left", padx=4)
+    dark_time = tk.StringVar(value=initial_appearance[3])
+    ttk.Entry(schedule, textvariable=dark_time, width=6).pack(side="left")
+    applied_times = initial_appearance[2:]
+    effective_label = tk.StringVar()
+    ttk.Label(schedule, textvariable=effective_label).pack(side="right", padx=4)
+    style = ttk.Style(root)
+    style.theme_use("clam")
     transcript = tk.Text(root, wrap="word", state="disabled", bg="#17283b",
                          fg="#eff6ff", font=("Segoe UI", 11), padx=15, pady=12,
                          relief="flat")
@@ -386,23 +441,96 @@ def launch(binary, python, version, smoke=False, preferences=None):
     transcript.tag_configure("user", foreground="#77d9cc")
     transcript.tag_configure("assistant", foreground="#e9f5ff")
 
-    def apply_appearance():
-        colors = CHAT_PALETTES[palette.get()]
+    last_appearance = None
+
+    # @dev-id NOVA10-GUI-007
+    # @purpose One theme resolver and semantic palette for the existing window.
+    # @reason Manual selections must not change on local clock events.
+    # @contract Time mode only; native title bar and OS dialogs remain native.
+    def apply_appearance(minute=None):
+        nonlocal last_appearance
+        if minute is None:
+            now = datetime.now()
+            minute = now.hour * 60 + now.minute
+        effective = resolve_theme(palette.get(), minute, *applied_times)
         size = int(font_size.get())
         if size not in CHAT_FONT_SIZES:
             return
-        transcript.configure(bg=colors[0], fg=colors[1], font=("Segoe UI", size))
-        transcript.tag_configure("user", foreground=colors[2])
-        transcript.tag_configure("assistant", foreground=colors[3])
+        effective_label.set("Etkin tema: " + effective)
+        if last_appearance == (effective, size):
+            return
+        last_appearance = (effective, size)
+        surface, text, user, assistant, bg, muted, control, border, selected, on_selected, disabled = CHAT_PALETTES[effective]
+        root.configure(bg=bg)
+        title.configure(bg=bg, fg=text)
+        identity_label.configure(bg=bg, fg=user)
+        status_label.configure(bg=bg, fg=muted)
+        style.configure(".", background=bg, foreground=text)
+        for name in ("TFrame", "TLabel", "TLabelframe", "TLabelframe.Label"):
+            style.configure(name, background=bg, foreground=text)
+        for name in ("TButton", "TEntry", "TCombobox"):
+            style.configure(name, background=control, foreground=text,
+                            fieldbackground=surface, bordercolor=border,
+                            lightcolor=border, darkcolor=border, arrowcolor=text,
+                            selectbackground=selected, selectforeground=on_selected)
+            style.map(name, foreground=[("disabled", disabled)],
+                      background=[("active", control), ("disabled", bg)],
+                      fieldbackground=[("readonly", surface), ("disabled", bg)],
+                      bordercolor=[("focus", user)])
+        root.option_add("*TCombobox*Listbox.background", surface)
+        root.option_add("*TCombobox*Listbox.foreground", text)
+        root.option_add("*TCombobox*Listbox.selectBackground", selected)
+        root.option_add("*TCombobox*Listbox.selectForeground", on_selected)
+        transcript.configure(bg=surface, fg=text, font=("Segoe UI", size),
+                             selectbackground=selected, selectforeground=on_selected,
+                             insertbackground=text)
+        transcript.tag_configure("user", foreground=user)
+        transcript.tag_configure("assistant", foreground=assistant)
+
+    def update_schedule():
+        nonlocal applied_times
+        proposed = light_time.get(), dark_time.get()
+        try:
+            resolve_theme(palette.get(), 0, *proposed)
+        except ValueError:
+            light_time.set(applied_times[0])
+            dark_time.set(applied_times[1])
+            status.set("Geçersiz veya aynı geçiş saati; önceki ayar korundu.")
+            return
+        applied_times = proposed
+        apply_appearance()
+        status.set("Tema saatleri güncellendi.")
+
+    def reset_appearance():
+        nonlocal applied_times
+        selection, size, light, dark = DEFAULT_APPEARANCE
+        palette.set(selection)
+        font_size.set(str(size))
+        light_time.set(light)
+        dark_time.set(dark)
+        applied_times = light, dark
+        apply_appearance()
+        status.set("Varsayılan görünüm geri yüklendi.")
+
+    def theme_tick():
+        apply_appearance()
+        root.after(THEME_POLL_MS, theme_tick)
+
+    ttk.Button(schedule, text="Saatleri uygula", command=update_schedule).pack(side="left", padx=4)
+    ttk.Button(schedule, text="Varsayılan", command=reset_appearance).pack(side="left", padx=4)
 
     theme_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
     size_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
     apply_appearance()
 
     def restore_appearance(path):
-        theme, size = load_preferences(path)
+        nonlocal applied_times
+        theme, size, light, dark = load_preferences(path)
         palette.set(theme)
         font_size.set(str(size))
+        light_time.set(light)
+        dark_time.set(dark)
+        applied_times = light, dark
         apply_appearance()
 
     def load_appearance():
@@ -424,7 +552,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
         if not selected:
             return
         try:
-            save_preferences(selected, palette.get(), int(font_size.get()))
+            save_preferences(selected, palette.get(), int(font_size.get()), *applied_times)
             status.set("Görünüm ayarları kaydedildi.")
         except (OSError, ValueError):
             status.set("Görünüm ayarları kaydedilemedi; mevcut dosya korunuyor.")
@@ -674,6 +802,16 @@ def launch(binary, python, version, smoke=False, preferences=None):
                                              and transcript.cget("bg") == CHAT_PALETTES["Açık"][0])
                     except (OSError, ValueError):
                         appearance_ok = False
+                    palette.set("Turkuaz")
+                    apply_appearance()
+                    appearance_ok = (appearance_ok
+                                     and transcript.cget("bg") == CHAT_PALETTES["Turkuaz"][0]
+                                     and root.cget("bg") == CHAT_PALETTES["Turkuaz"][4])
+                    palette.set(AUTO_THEME)
+                    apply_appearance(420)
+                    appearance_ok = appearance_ok and transcript.cget("bg") == CHAT_PALETTES["Açık"][0]
+                    apply_appearance(1140)
+                    appearance_ok = appearance_ok and transcript.cget("bg") == CHAT_PALETTES["Koyu"][0]
                     palette.set("Koyu")
                     font_size.set("11")
                     apply_appearance()
@@ -722,6 +860,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
     root.protocol("WM_DELETE_WINDOW", close)
     controls()
     root.after(POLL_MS, poll)
+    root.after(THEME_POLL_MS, theme_tick)
     if smoke:
         provider.set("fixture")
         root.after(100, start)
