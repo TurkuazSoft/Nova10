@@ -36,6 +36,18 @@ jobs:
             ./scripts/verify-foundation.ps1
           }
 
+      - name: Canonical CLI and embedded adapter HTTP contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = $metadata | Out-String | ConvertFrom-Json
+          $name = if ($IsWindows) { 'nova10.exe' } else { 'nova10' }
+          $binary = Join-Path $metadata.target_directory "debug/$name"
+          python -I -S crates/nova10-cli/tests/ollama_cli_probe.py --binary "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   dependency-review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
