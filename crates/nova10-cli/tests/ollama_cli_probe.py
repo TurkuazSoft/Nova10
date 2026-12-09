@@ -38,6 +38,8 @@ def probe(binary):
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
     requests = []
     bad_response = False
+    framed_reply = False
+    multiline = "Birinci satır\n/exit\nİkinci satır"
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def setup(self):
@@ -74,6 +76,8 @@ def probe(binary):
             if bad_response:
                 message = {"role": "assistant", "content": "Do not print",
                            "tool_calls": [{"function": {"name": "execute"}}]}
+            elif framed_reply:
+                message = {"role": "assistant", "content": multiline}
             else:
                 prompt = body["messages"][-1]["content"]
                 message = {"role": "assistant", "content": ANSWERS[PROMPTS.index(prompt)]}
@@ -129,6 +133,28 @@ def probe(binary):
                                  "options": {"num_predict": 512}}, "Conversation contract mismatch")
             requests.clear()
 
+            def frame(kind, text=""):
+                payload = bytes([kind]) + text.encode("utf-8")
+                return len(payload).to_bytes(4, "big") + payload
+
+            framed_reply = True
+            completed = subprocess.run(
+                [str(binary), "chat", "--interactive", "--framed", "--provider",
+                 "ollama", "--model", MODEL, "--python", str(python)],
+                input=frame(1, PROMPTS[0]) + frame(2) + frame(3),
+                capture_output=True, timeout=25, check=False,
+            )
+            version = subprocess.run(
+                [str(binary), "--version"], capture_output=True, timeout=5, check=True,
+            ).stdout.decode("utf-8").strip().removeprefix("NOVA10 ")
+            expected = (b"NOVA10-UI/1\n" + frame(5, version + "\nollama")
+                        + frame(1, multiline) + frame(2) + frame(3))
+            require(completed.returncode == 0 and completed.stdout == expected,
+                    "Multiline presentation frame mismatch")
+            require(len(requests) == 1, "Presentation controls must not send HTTP")
+            requests.clear()
+            framed_reply = False
+
             bad_response = True
             lines = run(["chat", "--provider", "ollama", "--model", MODEL],
                         PROMPTS[0] + "\n", expected_code=2)
@@ -137,7 +163,7 @@ def probe(binary):
             server.shutdown()
             thread.join(5)
             require(not thread.is_alive(), "Fixture thread did not stop")
-    print("[PASS] Actual CLI -> embedded Python -> synthetic Ollama HTTP; inventory, history, reset, tool rejection")
+    print("[PASS] Actual CLI -> embedded Python -> synthetic Ollama HTTP; inventory, history, reset, multiline frames, tool rejection")
 
 
 def main():
