@@ -330,3 +330,31 @@ invokes the actual canonical CLI refresh worker against its exclusive
 loopback server for success and failure. No live model is involved.
 New CI, actual model-selector rendering/interaction and real inference
 remain unverified. No production release or additional runtime dependency.
+
+## GUI usability and explicit model smoke
+
+At bf1f83c, CI 48278517933 passed Windows and Linux verification, including
+GUI model inventory worker contract tests. Packaging and dependency review
+were not yet verified at the initial inspection. Earlier GUI artifact
+16269414176 at 99aa3ed passed actual Windows window smoke and packaging.
+
+The desktop window now retains a separate active provider/model identity
+label (including permanent FIXTURE - not AI indication during fixture
+sessions), a UTF-8 prompt byte counter and an explicit Modeli test et action.
+Only an active Ollama session enables that action. It submits one fixed
+Turkish question through the same framed conversation path, displays the
+actual reply and labels the answer check PASS only for Ankara (case and
+surrounding whitespace ignored, optional final period/exclamation mark).
+This is an answer smoke, not model authenticity or broad language-quality
+proof. It consumes a normal conversation turn, remains in the current
+in-memory transcript and never automatically runs or switches providers.
+Use a fresh session for a clean test; the local model must be configured
+and installed separately. The longer two-turn live memory probe remains
+available in the QA package. No live-model PASS is claimed.
+
+Fixture window smoke additionally checks the permanent non-AI label,
+disabled live-test button, cleared input byte counter and idle identity
+restoration. The existing synthetic integration probe checks strict answer
+classification, including rejection of fixture-marked and incorrect replies.
+New GUI CI and real inference: NOT RUN at documentation time. No production
+release or dependency change.
