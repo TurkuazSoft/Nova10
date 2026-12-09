@@ -22,6 +22,7 @@ ARCH = "x86_64-pc-windows-msvc"
 EXE = "nova10.exe"
 MANIFEST = "manifest.json"
 GUIDE = "TEST-README.txt"
+LIVE_PROBE = "ollama_live_probe.py"
 
 
 def require(condition, message):
@@ -78,8 +79,16 @@ def package(args):
         "Fixture is not AI. Real inference requires separately configured\n"
         "trusted Python 3.10+ and a local-only Ollama server with an installed model.\n"
         "Neither dependency nor a model is bundled. Real model test: NOT RUN.\n"
+        "Optional live test: start your trusted local-only Ollama and then run\n"
+        "python -I -S ollama_live_probe.py --binary ABSOLUTE_EXE --model NAME:TAG\n"
+        "The probe sends synthetic Turkish questions and checks two-turn memory.\n"
     ).encode("utf-8")
-    members = {EXE: binary, GUIDE: guide}
+    probe_path = Path(__file__).resolve().parents[1] / "crates" / "nova10-cli" / "tests" / LIVE_PROBE
+    with probe_path.open("rb") as stream:
+        live_probe = stream.read(65537)
+    require(len(live_probe) <= 65536, "Oversized live probe")
+    compile(live_probe, LIVE_PROBE, "exec")
+    members = {EXE: binary, GUIDE: guide, LIVE_PROBE: live_probe}
     manifest = {
         "schema": 1, "product": "NOVA10", "version": args.version,
         "channel": CHANNEL, "architecture": ARCH, "source_commit": args.commit,
