@@ -218,3 +218,45 @@ child cleanup is verified. Test genuine window rendering on Windows,
 including Unicode, model selection, error states and close behavior.
 GUI technology choice and implementation remain pending; the CLI test
 artifact and current authority boundaries are unchanged.
+
+## Presentation protocol v1 (implemented, CI pending)
+
+CI 48234414592 at 42846a8 passed the Windows and Linux platform checks,
+actual CLI synthetic HTTP test, dependency review and Windows QA packaging.
+Artifact 16252361799 is the verified prior baseline (171556 bytes,
+outer SHA-256 547fe12322b0730da809fd4f9aaf4de15917578c078ce971c50c99b8456ae619).
+
+The existing canonical chat command now supports explicit presentation mode:
+
+```text
+nova10 chat --interactive --framed --provider fixture
+nova10 chat --interactive --framed --provider ollama --model NAME:TAG --python ABSOLUTE_PATH
+```
+
+This is a machine interface, not a second chat engine. Standard output starts
+with the exact ASCII NOVA10-UI/1 followed by LF, then frames. Both directions
+use a big-endian u32 body length (including one-byte kind), followed by the
+kind and UTF-8 content. Input frame length 1..4097; output length 1..16385.
+Input kinds 1=prompt (nonempty, single-line, no controls), 2=reset (empty),
+3=exit (empty). Output kinds 1=complete reply, 2=reset acknowledged, 3=end,
+4=stable error code, 5=ready (actual package version, LF, provider name).
+READY means a local session was created, not that the server is reachable.
+Clean EOF at a frame boundary produces end; truncated/oversized/unknown
+frames produce INVALID_REQUEST and terminate with exit code 2. Provider
+errors produce PROVIDER_FAILURE and terminate. CONTEXT_LIMIT is recoverable
+with reset or exit. Output I/O failure terminates. No error includes prompt
+or provider diagnostics. Controls are not recognized in message text;
+multiline replies remain one frame even if they contain /exit. The existing
+human-readable mode remains unchanged. No in-flight cancellation or window
+render qualification is claimed.
+
+Four Rust regression tests and a new actual CLI synthetic HTTP scenario
+cover frame length, malformed inputs, typed controls, exact byte output and
+multiline model responses. New CI: NOT RUN at documentation time. Real model
+inference and actual GUI implementation/render remain open.
+
+Next GUI slice: evaluate a thin desktop presentation client (e.g. standard
+library Tk where available) against this protocol, with a single request in
+flight, explicit model and interpreter selection and orderly session close.
+No extra executable, inference path, new package channel or unreviewed
+runtime dependency is approved by this document.
