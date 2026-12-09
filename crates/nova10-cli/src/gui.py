@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -181,6 +182,18 @@ def inventory(binary, python, events):
         events.put(("inventory", parse_inventory(result.stdout)))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         events.put(("inventory_failed", "Model listesi alınamadı. Ollama bağlantısını kontrol edin."))
+
+
+# @dev-id NOVA10-GUI-011
+# @purpose Show observed end-to-end response durations, not model token speed.
+# @reason Separate local UI/IPC/HTTP timing from inference-only measurements.
+def duration_label(samples):
+    if len(samples) > 3 or any(type(value) is not int or value < 0 for value in samples):
+        raise ValueError("invalid elapsed samples")
+    if not samples:
+        return "Test yanıt süreleri: ölçülmedi"
+    parts = " / ".join(f"{value / 1_000_000_000:.3f} sn" for value in samples)
+    return f"Test yanıt süreleri: {parts} | Toplam: {sum(samples) / 1_000_000_000:.3f} sn"
 
 
 def live_answer_ok(text):
@@ -391,6 +404,8 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
     ttk.Label(readiness, textvariable=connection).pack(anchor="w")
     test_result = tk.StringVar(value="Model testi: yapılmadı")
     ttk.Label(readiness, textvariable=test_result).pack(anchor="w")
+    test_timing = tk.StringVar(value=duration_label([]))
+    ttk.Label(readiness, textvariable=test_timing, wraplength=820).pack(anchor="w")
     ttk.Label(readiness, text="Deneme: Fixture  •  Gerçek AI: yerel Ollama ve kurulu model gerekir.",
               wraplength=820).pack(anchor="w")
     bar = ttk.Frame(root, padding=12)
@@ -590,6 +605,8 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
     closing = False
     pending = ""
     pending_live_test = False
+    pending_started = None
+    test_samples = []
     live_check = None
     worker = None
     smoke_pass = False
@@ -652,6 +669,8 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
         clear()
         live_check = None
         test_result.set("Model testi: yapılmadı")
+        test_samples.clear()
+        test_timing.set(duration_label(test_samples))
         session_label.set("FIXTURE — GERÇEK AI DEĞİL" if selected == "fixture"
                           else "Ollama | " + tag)
         state = "busy"
@@ -663,7 +682,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
         worker.start()
 
     def request(kind, text="", live_test=False):
-        nonlocal state, pending, pending_live_test
+        nonlocal state, pending, pending_live_test, pending_started
         if state != "ready":
             return
         pending = text
@@ -671,6 +690,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
         state = "busy"
         controls()
         status.set("İşlem sürüyor…")
+        pending_started = time.monotonic_ns() if live_test and kind == 1 else None
         commands.put_nowait((kind, text))
 
     def submit():
@@ -692,6 +712,8 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
             status.set("Test için önce Yeni sohbet düğmesiyle geçmişi temizleyin.")
             return
         live_check = ModelSmoke("NOVA" + secrets.token_hex(4).upper())
+        test_samples.clear()
+        test_timing.set(duration_label(test_samples))
         request(1, live_check.prompts[0], live_test=True)
         status.set("Model testi 1/3: Türkçe yanıt…")
         test_result.set("Model testi: 0/3 — " + model.get())
@@ -708,7 +730,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
             controls()
 
     def poll():
-        nonlocal state, pending, pending_live_test, live_check, smoke_stage, smoke_pass
+        nonlocal state, pending, pending_live_test, pending_started, live_check, smoke_stage, smoke_pass
         try:
             kind, text = events.get_nowait()
         except queue.Empty:
@@ -737,6 +759,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
             if live_check is not None:
                 test_result.set("Model testi: tamamlanamadı — " + model.get())
             pending_live_test = False
+            pending_started = None
             live_check = None
             status.set(text or "Oturum kapandı.")
             if smoke:
@@ -761,6 +784,9 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
                 append("Siz", pending, "user")
                 append("NOVA10", text, "assistant")
                 if pending_live_test and live_check is not None:
+                    if pending_started is not None:
+                        test_samples.append(time.monotonic_ns() - pending_started)
+                        test_timing.set(duration_label(test_samples))
                     step = live_check.stage + 1
                     result, next_test_prompt = live_check.advance(text)
                     if result == "fail":
@@ -788,6 +814,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
             was_live_test = pending_live_test
             pending = ""
             pending_live_test = False
+            pending_started = None
             controls()
             if kind == "reply" and not was_live_test:
                 prompt.delete(0, "end")
@@ -915,7 +942,7 @@ def launch(binary, python, version, smoke=False, preferences=None, test_driver=N
             "provider": choice, "model": model_entry, "inventory": inventory_button,
             "start": start_button, "test": test_button, "prompt": prompt,
             "transcript": transcript, "reset": reset_button, "stop": stop_button,
-            "result": test_result, "status": status, "identity": session_label,
+            "result": test_result, "timing": test_timing, "status": status, "identity": session_label,
             "connection": connection, "close": close,
         })
     root.mainloop()
