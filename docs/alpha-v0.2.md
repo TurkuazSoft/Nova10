@@ -174,3 +174,47 @@ mode requires no Python or Ollama; actual inference requires separately
 configured trusted dependencies. Windows package build, extraction smoke,
 upload and real inference remain unverified until actual CI or local evidence
 is available. Do not publish a download link until the artifact exists.
+
+## Verified portable baseline and end-to-end acceptance
+
+CI 48230881554 at 01cf7fb passed Windows, Linux, dependency review and
+Windows artifact generation. Artifact 16250426345 was uploaded with size
+169679 bytes and SHA-256 outer ZIP digest
+c51b94658599e57c96494966fa461dcdb5f5308b0cb27ea5008d14692b734c4f.
+This is the previous verified baseline, not evidence for later commits.
+
+New required CI contract test invokes the actual built nova10 binary on
+both platforms against an exclusive synthetic loopback HTTP listener on
+port 11434. An occupied port is a failure, never permission to contact an
+existing Ollama server. It checks exact GET inventory and POST history,
+reset, exit, tool-response rejection, and no retries. This tests the actual
+Rust/Python process and transport chain, not real model inference.
+
+The opt-in live model probe now checks a Turkish factual answer and an
+unpredictable synthetic token remembered across two turns. The probe is
+included in the next unsigned Windows QA ZIP, with integrity metadata.
+It requires a trusted local-only Ollama server and separately installed
+model and Python. No automatic model download, no external traffic by
+Nova10, and no hidden fallback. A failed or noncompliant model answer is
+not a transport PASS; these smoke prompts do not establish general quality.
+New CI and actual inference: NOT RUN at documentation time.
+
+## GUI design gate (not implemented)
+
+GOAL: expose the already established text-only conversation flow in a
+Windows desktop UI. The canonical nova10 CLI remains the single authority
+boundary. A future explicit GUI mode may use a thin trusted presentation
+adapter; it must not implement a separate inference path, start arbitrary
+commands, bypass provider selection or duplicate execution policy. No new
+standalone launcher, external GUI dependency or second ZIP in this slice.
+
+Before implementation, qualify a bounded machine-readable reply contract
+that preserves complete multiline replies and distinguishes errors,
+resets and end-of-session. Keep user input/model replies as text only;
+no model-controlled UI actions. Show actual CLI version in the header,
+explicit provider/model, connection state and request progress. Keep
+GUI responsive while a request is active; do not claim cancellation until
+child cleanup is verified. Test genuine window rendering on Windows,
+including Unicode, model selection, error states and close behavior.
+GUI technology choice and implementation remain pending; the CLI test
+artifact and current authority boundaries are unchanged.
