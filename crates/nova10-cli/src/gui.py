@@ -296,9 +296,29 @@ def save_preferences(path, palette, size):
             temporary.unlink(missing_ok=True)
 
 
+def runtime_supported(version):
+    return tuple(version[:2]) >= (3, 10)
+
+
+def inventory_status(kind, value=()):
+    if kind == "pending":
+        return "Ollama: kontrol ediliyor…"
+    if kind == "inventory":
+        return (f"Ollama: erişilebilir | {len(value)} uyumlu model"
+                if value else "Ollama: erişilebilir | uyumlu model yok")
+    if kind == "inventory_failed":
+        return "Ollama: liste alınamadı | yerel sunucuyu kontrol edin"
+    return "Ollama: henüz kontrol edilmedi"
+
+
 def launch(binary, python, version, smoke=False, preferences=None):
-    import tkinter as tk
-    from tkinter import filedialog, ttk
+    if not runtime_supported(sys.version_info):
+        return 3
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, ttk
+    except (ImportError, OSError):
+        return 4
 
     initial_appearance = DEFAULT_APPEARANCE
     startup_error = False
@@ -308,15 +328,28 @@ def launch(binary, python, version, smoke=False, preferences=None):
         except (OSError, ValueError):
             startup_error = True
 
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        return 4
     root.title("NOVA10 v" + version + " | Alpha")
     root.geometry("900x640")
-    root.minsize(900, 500)
+    root.minsize(900, 580)
     root.configure(bg="#101b2b")
 
     title = tk.Label(root, text="NOVA10  v" + version + "  |  Alpha",
                      bg="#101b2b", fg="#e9f5ff", font=("Segoe UI", 19, "bold"))
     title.pack(anchor="w", padx=24, pady=(18, 8))
+    readiness = ttk.LabelFrame(root, text="Başlangıç ve bağlantı", padding=(10, 5))
+    readiness.pack(fill="x", padx=16, pady=(0, 4))
+    python_version = ".".join(str(part) for part in sys.version_info[:3])
+    tk_version = str(root.tk.call("package", "provide", "Tk"))
+    runtime_label = ttk.Label(readiness, text=f"Python {python_version} | Tk {tk_version} | Hazır")
+    runtime_label.pack(anchor="w")
+    connection = tk.StringVar(value=inventory_status("unchecked"))
+    ttk.Label(readiness, textvariable=connection).pack(anchor="w")
+    ttk.Label(readiness, text="Deneme: Fixture  •  Gerçek AI: yerel Ollama ve kurulu model gerekir.",
+              wraplength=820).pack(anchor="w")
     bar = ttk.Frame(root, padding=12)
     bar.pack(fill="x", padx=16)
     provider = tk.StringVar(value="")
@@ -457,6 +490,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
         model_entry.configure(values=())
         model.set("")
         state = "inventory"
+        connection.set(inventory_status("pending"))
         status.set("Kurulu modeller sorgulanıyor…")
         controls()
         worker = threading.Thread(target=inventory, args=(binary, python, events))
@@ -540,6 +574,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
         if kind in ("inventory", "inventory_failed"):
             worker.join()
             state = "idle"
+            connection.set(inventory_status(kind, text))
             if kind == "inventory":
                 model_entry.configure(values=text)
                 status.set(f"{len(text)} desteklenen model bulundu. Model seçin."
@@ -551,6 +586,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
                 root.destroy()
                 return
         elif kind in ("closed", "failed"):
+            if kind == "failed" and provider.get() == "ollama":
+                connection.set("Ollama: oturum hatası | yeniden kontrol edin")
             worker.join()
             state = "idle"
             session_label.set("Aktif oturum yok")
@@ -574,6 +611,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
                 status.set("Deneme modu — AI değil." if provider.get() == "fixture"
                            else "Oturum hazır; model bağlantısı henüz sınanmadı.")
             elif kind == "reply":
+                if provider.get() == "ollama":
+                    connection.set("Ollama: sohbet yanıtı alındı | " + model.get())
                 append("Siz", pending, "user")
                 append("NOVA10", text, "assistant")
                 if pending_live_test and live_check is not None:
@@ -641,6 +680,10 @@ def launch(binary, python, version, smoke=False, preferences=None):
                     appearance_ok = appearance_ok and transcript.cget("bg") == CHAT_PALETTES["Koyu"][0]
                     if (appearance_ok and text == expected and expected in transcript.get("1.0", "end")
                             and root.winfo_ismapped()
+                            and runtime_label.winfo_ismapped()
+                            and "Python " + python_version in runtime_label.cget("text")
+                            and "Tk " + tk_version in runtime_label.cget("text")
+                            and connection.get() == inventory_status("unchecked")
                             and session_label.get() == "FIXTURE — GERÇEK AI DEĞİL"
                             and str(test_button.cget("state")) == "disabled"
                             and counter.cget("text") == "0 / 4096 bayt"
@@ -667,7 +710,14 @@ def launch(binary, python, version, smoke=False, preferences=None):
     test_button.pack(side="right", padx=4)
     send_button = ttk.Button(bottom, text="Gönder", command=submit)
     send_button.pack(side="right")
-    choice.bind("<<ComboboxSelected>>", lambda _: controls())
+    def select_provider():
+        controls()
+        if provider.get() == "ollama":
+            status.set("Modelleri listele ile bağlantıyı kontrol edin ve bir model seçin.")
+        elif provider.get() == "fixture":
+            status.set("Başlat ile AI olmayan deneme oturumu açılır.")
+
+    choice.bind("<<ComboboxSelected>>", lambda _: select_provider())
     prompt.bind("<Return>", lambda _: submit())
     root.protocol("WM_DELETE_WINDOW", close)
     controls()
