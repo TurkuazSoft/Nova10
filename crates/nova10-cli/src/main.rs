@@ -13,7 +13,9 @@ const HELP: &str = concat!(
     "NOVA10\nUsage: nova10 [--help | --version]\n",
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
-    "Chat reads one UTF-8 line from stdin. Fixture is not an AI model."
+    "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
+    "Chat reads one UTF-8 line by default. Interactive: /reset, /exit.\n",
+    "Fixture is not an AI model."
 );
 
 fn parse_provider(mut args: impl Iterator<Item = OsString>) -> Option<chat::Provider> {
@@ -57,10 +59,25 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("chat") => {
+            let mut args = args.peekable();
+            let interactive = args.peek().is_some_and(|arg| arg == "--interactive");
+            if interactive {
+                args.next();
+            }
             let Some(provider) = parse_provider(args) else {
                 eprintln!("{HELP}");
                 return ExitCode::from(2);
             };
+            if interactive {
+                eprintln!("Sohbet modu: /reset veya /exit. Geçmiş yalnızca bellekte.");
+                return match chat::interactive(provider, io::stdin().lock(), io::stdout().lock()) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("Chat rejected: {error:?}");
+                        ExitCode::from(2)
+                    }
+                };
+            }
             match &provider {
                 chat::Provider::Fixture => {
                     eprintln!("Deneme modu: bir satır yazın. Gerçek model kullanılmıyor.");
