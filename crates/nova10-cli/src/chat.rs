@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
 };
 
+pub mod framed;
 mod ollama;
 pub mod profile;
 mod session;
