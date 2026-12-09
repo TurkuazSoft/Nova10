@@ -17,6 +17,7 @@ const GUI: &str = include_str!("gui.py");
 pub enum GuiError {
     UnsupportedPlatform,
     InvalidPython,
+    InvalidPreferences,
     CurrentExecutable,
     Launch,
     ChildFailure,
@@ -26,12 +27,15 @@ pub enum GuiError {
 // @purpose Explicit interpreter ile sabit gomulu Tk sunumunu baslatir.
 // @reason Tek kanonik executable ve kullanici secimli guvenilir runtime korunur.
 // @contract Windows alpha only; no automatic interpreter discovery or shell.
-pub fn launch(python: &Path, smoke: bool) -> Result<(), GuiError> {
+pub fn launch(python: &Path, smoke: bool, preferences: Option<&Path>) -> Result<(), GuiError> {
     if !cfg!(windows) {
         return Err(GuiError::UnsupportedPlatform);
     }
     if !python.is_absolute() || !python.is_file() {
         return Err(GuiError::InvalidPython);
+    }
+    if preferences.is_some_and(|path| smoke || !path.is_absolute()) {
+        return Err(GuiError::InvalidPreferences);
     }
     let binary = env::current_exe().map_err(|_| GuiError::CurrentExecutable)?;
     let mode = if smoke { "smoke" } else { "normal" };
@@ -44,6 +48,9 @@ pub fn launch(python: &Path, smoke: bool) -> Result<(), GuiError> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(path) = preferences {
+        command.arg(path);
+    }
     if let Some(root) = env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }
