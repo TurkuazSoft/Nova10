@@ -555,3 +555,37 @@ reset and close checks remain. New CI is not yet verified. OS theme
 tracking, native dialog/high-contrast qualification, actual display
 scaling and real inference remain open. No dependencies, alternative
 entry point, release or merge.
+
+## Verified readability checkpoint and strict local model probe
+
+CI 48366424590 at 0147a92 passed Windows, Linux, dependency review and
+relocated Windows Tk smoke with the transcript scrollbar and draft,
+selection, caret, focus-reference and transcript preservation checks.
+Artifact 16315372534, 189345 bytes, outer SHA-256
+28e413e99fc8102a64c0ef90768b3aa984454d4102fcdc46ba9f7c1e18571eb5.
+Retention until 2026-12-16T17:53:38Z; unsigned QA only.
+
+The existing opt-in ollama_live_probe.py now uses the canonical framed
+session and the same three Turkish prompts and exact answer criteria as
+the GUI model test. It verifies the CLI version, protocol header, exact
+provider READY, three separate reply frames, terminal EXIT and absence
+of trailing data. Each reply is evaluated independently: Ankara with
+optional terminal period/exclamation, TAMAM case-insensitive and exact
+fresh synthetic token after trimming outer whitespace. Incorrect
+answers, extra lines, wrong provider, error events, malformed/truncated
+frames and trailing data fail. The total process timeout is 405 seconds.
+This offline-batched probe submits all three prompts before validating
+the returned transcript, unlike the interactive GUI which stops on its
+first incorrect answer. There is no retry, download or provider fallback.
+Output capture assumes the trusted canonical binary and its output bounds;
+this is not hostile executable containment.
+
+The existing required synthetic HTTP probe now executes this packaged
+script's probe function against its own exclusive loopback fixture,
+asserts the three ordered model requests, compares the GUI/CLI prompts,
+and exercises eight negative framed transcript cases. The existing GUI
+smoke and packaging gates remain unchanged; the package guide describes
+the strict three-step test. Latest commit CI is not yet verified.
+No live model inference, authentication, general Turkish-language quality
+or production qualification is claimed. No new dependency, entry point,
+release or merge.
