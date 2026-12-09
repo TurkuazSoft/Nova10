@@ -61,3 +61,54 @@ fn fixture_chat_round_trips_turkish_through_canonical_cli() {
         "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
     );
 }
+
+fn frame(kind: u8, text: &str) -> Vec<u8> {
+    let mut result = ((text.len() + 1) as u32).to_be_bytes().to_vec();
+    result.push(kind);
+    result.extend_from_slice(text.as_bytes());
+    result
+}
+
+#[test]
+fn presentation_stream_preserves_controls_and_terminates() {
+    let mut child = Command::new(BIN)
+        .args(["chat", "--interactive", "--framed", "--provider", "fixture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = frame(1, "/reset");
+    input.extend(frame(2, ""));
+    input.extend(frame(3, ""));
+    child.stdin.take().unwrap().write_all(&input).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let mut expected = b"NOVA10-UI/1\n".to_vec();
+    expected.extend(frame(5, concat!(env!("CARGO_PKG_VERSION"), "\nfixture")));
+    expected.extend(frame(
+        1,
+        "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 6 UTF-8 bayt.",
+    ));
+    expected.extend(frame(2, ""));
+    expected.extend(frame(3, ""));
+    assert_eq!(result.stdout, expected);
+}
+
+#[test]
+fn presentation_stream_rejects_unknown_request_without_fallback() {
+    let mut child = Command::new(BIN)
+        .args(["chat", "--interactive", "--framed", "--provider", "fixture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&frame(99, "")).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let mut expected = b"NOVA10-UI/1\n".to_vec();
+    expected.extend(frame(5, concat!(env!("CARGO_PKG_VERSION"), "\nfixture")));
+    expected.extend(frame(4, "INVALID_REQUEST"));
+    assert_eq!(result.stdout, expected);
+}
