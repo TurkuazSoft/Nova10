@@ -2,7 +2,7 @@
 # Amac: Sabit loopback Ollama sohbet adaptoru
 # Modul - Python
 # Version: 0.1.0
-# Aciklama: Bounded single-turn JSON; no tools, redirects or auto downloads
+# Aciklama: Bounded conversation JSON; no tools, redirects or auto downloads
 # Bagimli Oldugu Katman: Intelligence | Provider
 
 """Embedded, trusted adapter; the configured Ollama server must be local-only."""
@@ -15,6 +15,10 @@ import sys
 HOST = "127.0.0.1"
 PORT = 11434
 MAX_PROMPT = 4096
+MAX_CONTEXT = 32768
+MAX_MESSAGES = 15
+FRAME_HEADER = b"NOVA10-CHAT/1\n"
+MAX_FRAME = len(FRAME_HEADER) + 1 + 4 * MAX_MESSAGES + MAX_CONTEXT
 MAX_HTTP_BODY = 262144
 MAX_RESPONSE = 16384
 MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -33,14 +37,59 @@ def unique_object(pairs):
 # @purpose Explicit local model ile tek metin sohbeti.
 # @contract No tools, shell, proxy, redirect, pull or model selection by peer.
 def chat(model, prompt, port=PORT):
+    return chat_messages(model, [{"role": "user", "content": prompt}], port)
+
+
+def decode_frame(raw):
+    if len(raw) > MAX_FRAME or not raw.startswith(FRAME_HEADER):
+        raise ValueError("invalid conversation frame")
+    pos = len(FRAME_HEADER)
+    if pos >= len(raw):
+        raise ValueError("missing count")
+    count = raw[pos]
+    pos += 1
+    if count < 1 or count > MAX_MESSAGES or count % 2 != 1:
+        raise ValueError("invalid message count")
+    messages = []
+    total = 0
+    for index in range(count):
+        if pos + 4 > len(raw):
+            raise ValueError("truncated length")
+        size = int.from_bytes(raw[pos:pos + 4], "big")
+        pos += 4
+        role = "user" if index % 2 == 0 else "assistant"
+        limit = MAX_PROMPT if role == "user" else MAX_RESPONSE
+        total += size
+        if not 1 <= size <= limit or total > MAX_CONTEXT or pos + size > len(raw):
+            raise ValueError("invalid message length")
+        content = raw[pos:pos + size].decode("utf-8")
+        pos += size
+        if not content.strip():
+            raise ValueError("empty message")
+        messages.append({"role": role, "content": content})
+    if pos != len(raw):
+        raise ValueError("trailing bytes")
+    return messages
+
+
+def chat_messages(model, messages, port=PORT):
     if not MODEL_PATTERN.fullmatch(model) or "cloud" in model.lower():
         raise ValueError("unsupported model tag")
-    if not prompt.strip() or len(prompt.encode("utf-8")) > MAX_PROMPT:
-        raise ValueError("invalid prompt")
+    if not 1 <= len(messages) <= MAX_MESSAGES or len(messages) % 2 != 1:
+        raise ValueError("invalid conversation")
+    total = 0
+    for index, message in enumerate(messages):
+        role = "user" if index % 2 == 0 else "assistant"
+        content = message["content"]
+        size = len(content.encode("utf-8"))
+        limit = MAX_PROMPT if role == "user" else MAX_RESPONSE
+        total += size
+        if message["role"] != role or not content.strip() or size > limit or total > MAX_CONTEXT:
+            raise ValueError("invalid message")
     request = json.dumps(
         {
             "model": model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "stream": False,
             "options": {"num_predict": 512},
         },
@@ -84,10 +133,8 @@ def main():
     if len(sys.argv) != 2:
         return 2
     try:
-        raw = sys.stdin.buffer.read(MAX_PROMPT + 1)
-        if len(raw) > MAX_PROMPT:
-            return 2
-        answer = chat(sys.argv[1], raw.decode("utf-8"))
+        raw = sys.stdin.buffer.read(MAX_FRAME + 1)
+        answer = chat_messages(sys.argv[1], decode_frame(raw))
         sys.stdout.buffer.write(answer)
         sys.stdout.buffer.flush()
         return 0
