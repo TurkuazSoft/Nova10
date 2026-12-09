@@ -11,6 +11,7 @@ import argparse
 import http.server
 import json
 import queue
+import re
 import runpy
 import subprocess
 import sys
@@ -56,6 +57,30 @@ def probe(binary):
     parse_preferences = gui["parse_preferences"]
     save_preferences = gui["save_preferences"]
     load_preferences = gui["load_preferences"]
+    # @dev-id NOVA10-GUI-009
+    # @purpose Keep palette contrast regressions in the required platform checks.
+    # @contract Source-token contrast only; not a full accessibility audit.
+    def luminance(color):
+        require(re.fullmatch(r"#[0-9a-fA-F]{6}", color) is not None,
+                "Invalid palette color")
+        channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+                  for v in channels]
+        return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+    palettes = gui["CHAT_PALETTES"]
+    require(set(palettes) == {"Açık", "Koyu", "Turkuaz"}, "Unexpected palette inventory")
+    contrast_pairs = (
+        (1, 0, 4.5), (2, 0, 4.5), (3, 0, 4.5), (1, 4, 4.5),
+        (5, 4, 4.5), (1, 6, 4.5), (9, 8, 4.5),
+        (7, 6, 3.0), (7, 0, 3.0), (2, 0, 3.0),
+    )
+    for theme, palette in palettes.items():
+        require(len(palette) == 11, "Unexpected palette token count")
+        for foreground, background, minimum in contrast_pairs:
+            low, high = sorted((luminance(palette[foreground]), luminance(palette[background])))
+            require((high + 0.05) / (low + 0.05) >= minimum,
+                    f"Palette contrast failed: {theme} {foreground}/{background}")
     resolve_theme = gui["resolve_theme"]
     auto = gui["AUTO_THEME"]
     for minute, expected in [(0, "Koyu"), (419, "Koyu"), (420, "Açık"),
