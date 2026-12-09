@@ -170,6 +170,49 @@ mod tests {
     }
 
     #[test]
+    fn profile_selection_reads_model_from_explicit_file() {
+        use std::{
+            fs::{self, OpenOptions},
+            io::Write,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "nova10-profile-{}-{stamp}.conf",
+            std::process::id()
+        ));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"NOVA10-PROFILE/1\nmodel=qwen2.5:3b\n")
+            .unwrap();
+        drop(file);
+        let parsed = parse_provider(
+            [
+                OsString::from("--provider"),
+                OsString::from("ollama"),
+                OsString::from("--profile"),
+                path.clone().into_os_string(),
+                OsString::from("--python"),
+                OsString::from("trusted-python"),
+            ]
+            .into_iter(),
+        );
+        fs::remove_file(path).unwrap();
+        assert!(matches!(
+            parsed,
+            Some(chat::Provider::Ollama { python, model })
+                if model == "qwen2.5:3b" && python == PathBuf::from("trusted-python")
+        ));
+    }
+
+    #[test]
     fn provider_requires_explicit_exact_arguments() {
         let parse = |args: &[&str]| parse_provider(args.iter().map(OsString::from));
         assert!(matches!(
