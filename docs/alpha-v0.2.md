@@ -358,3 +358,34 @@ restoration. The existing synthetic integration probe checks strict answer
 classification, including rejection of fixture-marked and incorrect replies.
 New GUI CI and real inference: NOT RUN at documentation time. No production
 release or dependency change.
+
+## GUI conversation-memory smoke and appearance
+
+CI 48279151166 at 990fabb passed Windows, Linux, dependency review and
+the relocated Windows desktop fixture smoke. Verified previous artifact
+16270753802 (181665 bytes), outer artifact SHA-256
+c1e12a5653e6a43ae8e245dda8ad7a190ed97002d78803723a47ae89ad49ffe7.
+This is not evidence for later commits or real inference.
+
+The existing Modeli test et action now requires a fresh Ollama conversation
+and explicitly initiates three normal turns: Turkish capital question,
+acknowledgement of a fresh synthetic random token, then recall of that token.
+The strict answer checks stop on the first mismatch, context failure or
+provider failure. No automatic retry, provider change, model download or
+second inference path. A window close prevents subsequent test turns after
+the current request returns. A PASS indicates only these three answers,
+not general intelligence or authenticity. Test content is displayed in the
+normal in-memory transcript; the test consumes three of the eight turns.
+The synthetic integration probe checks success, failure at each step,
+invalid token rejection, and the actual GUI session worker with exact
+ordered HTTP context and clean exit. Synthetic results are not live AI.
+
+The existing window adds light/dark chat appearance and 11/13/15/17 point
+chat font controls. Choices affect only the transcript presentation and
+last only for the current window; no filesystem writes. The existing
+Windows smoke checks the actual transcript background and font after
+switching appearance and then restoring defaults. No new dependencies.
+Latest build, regression tests, window smoke and packaging remain pending
+verification. Real local model test NOT RUN: requires an independently
+configured local-only Ollama and installed model. Do not merge or release
+without approval.
