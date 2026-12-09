@@ -10,8 +10,7 @@ use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 mod chat;
 
 const HELP: &str = concat!(
-    "NOVA10\nUsage:\n",
-    "  nova10 [--help | --version]\n",
+    "NOVA10\nUsage: nova10 [--help | --version]\n",
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "Chat reads one UTF-8 line from stdin. Fixture is not an AI model."
