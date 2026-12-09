@@ -315,8 +315,12 @@ def launch(binary, python, version, smoke=False):
             worker.join()
             state = "idle"
             status.set(text or "Oturum kapandı.")
-            if smoke and kind != "closed":
-                smoke_pass = False
+            if smoke:
+                controls()
+                smoke_pass = (smoke_pass and kind == "closed" and smoke_stage == 2
+                              and str(start_button.cget("state")) == "normal"
+                              and str(choice.cget("state")) == "readonly"
+                              and str(stop_button.cget("state")) == "disabled")
             if closing or smoke:
                 root.destroy()
                 return
@@ -356,7 +360,7 @@ def launch(binary, python, version, smoke=False):
                         close()
                 elif kind == "reset" and smoke_stage == 2:
                     smoke_pass = transcript.get("1.0", "end-1c") == ""
-                    close()
+                    request(3)
         controls()
         root.after(POLL_MS, poll)
 
