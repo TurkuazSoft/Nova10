@@ -45,9 +45,7 @@ pub enum Operation<'a> {
 }
 
 fn parse_rows(text: &str) -> Result<Vec<GoalDraft>, StoreError> {
-    let body = text
-        .strip_prefix(HEADER)
-        .ok_or(StoreError::InvalidResponse)?;
+    let body = text.strip_prefix(HEADER).ok_or(StoreError::InvalidResponse)?;
     let mut drafts: Vec<GoalDraft> = Vec::new();
     if body.is_empty() {
         return Ok(drafts);
