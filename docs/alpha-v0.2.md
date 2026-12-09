@@ -149,3 +149,28 @@ metadata checks are not race-free hostile path protection. The existing
 --model selection remains supported. Three new tests cover LF/CRLF, invalid
 profiles and actual file selection. New profile CI not yet verified; real
 model smoke remains NOT RUN. No production release or version bump.
+
+## Windows portable Alpha QA artifact
+
+CI 48230437421 at a21cc08 failed on rustfmt before the functional checks;
+9619667 applies the reported formatting correction without relaxing tests.
+The existing CI workflow now has an Alpha-branch-only Windows x64 packaging
+job after both platform verification and dependency review succeed.
+
+The job builds the locked release-profile canonical CLI (not a GitHub
+Release), creates a ZIP with nova10.exe, TEST-README.txt and manifest.json,
+and verifies the exact inventory, SHA-256 hashes and PE machine type.
+It extracts and executes the binary from a path with spaces and Turkish
+Unicode characters using a different working directory. Version, help,
+Turkish fixture output and rejected execution command are checked.
+The manifest records the actual checked-out source SHA (which can be a PR
+merge commit), PR head SHA, CI run, version, architecture and Rust toolchain.
+The outer verification record includes ZIP size and SHA-256. The artifact
+upload is pinned and retained for seven days.
+
+This is an unsigned test-only artifact, not an installer or a production
+release. No Python, Ollama, models, GUI or credentials are bundled. Fixture
+mode requires no Python or Ollama; actual inference requires separately
+configured trusted dependencies. Windows package build, extraction smoke,
+upload and real inference remain unverified until actual CI or local evidence
+is available. Do not publish a download link until the artifact exists.
