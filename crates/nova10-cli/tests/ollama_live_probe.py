@@ -9,12 +9,14 @@
 
 import argparse
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
 
 PROMPT = "Türkiye'nin başkenti hangi şehirdir? Sadece şehir adını yaz."
 EXPECTED = "ankara"
+MEMORY_TIMEOUT = 270
 MAX_RESPONSE = 16384
 TIMEOUT = 135
 
@@ -54,13 +56,44 @@ def main():
         if not response or "[FIXTURE" in response:
             print("[FAIL] Empty or fixture response")
             return 1
-        if not re.search(r"\bankara\b", response.casefold()):
+        if not re.search(rf"\b{EXPECTED}\b", response.casefold()):
             print("[FAIL] Expected Turkish smoke-test answer not found")
             return 1
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
         print("[FAIL] Local CLI communication or timeout")
         return 1
     print("[PASS] CLI Turkish response smoke test (not model authenticity proof)")
+    # A fresh unpredictable token prevents a fixed answer from accidentally
+    # satisfying the conversation-memory check.
+    token = "NOVA" + secrets.token_hex(4).upper()
+    prompts = (
+        f"Bu oturumdaki doğrulama kodum {token}. Sadece TAMAM yaz.\n"
+        "Doğrulama kodum neydi? Yalnızca kodu yaz.\n"
+        "/exit\n"
+    )
+    try:
+        completed = subprocess.run(
+            [
+                str(binary), "chat", "--interactive", "--provider", "ollama",
+                "--model", args.model, "--python", str(python),
+            ],
+            input=prompts.encode("utf-8"), capture_output=True,
+            check=False, timeout=MEMORY_TIMEOUT,
+        )
+        if completed.returncode != 0 or len(completed.stdout) > 2 * (MAX_RESPONSE + 2):
+            print("[FAIL] Interactive CLI request failed")
+            return 1
+        lines = completed.stdout.decode("utf-8").strip().splitlines()
+        if len(lines) < 2 or lines[0].strip().casefold() != "tamam":
+            print("[FAIL] First interactive reply did not follow the prompt")
+            return 1
+        if lines[-1].strip() != token or any("[FIXTURE" in line for line in lines):
+            print("[FAIL] Conversation memory answer not verified")
+            return 1
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        print("[FAIL] Interactive local model communication or timeout")
+        return 1
+    print("[PASS] Two-turn Turkish conversation memory smoke (not general language quality proof)")
     return 0
 
 
