@@ -376,6 +376,38 @@ def probe(binary):
                         "GUI memory smoke lost ordered context")
                 history.append({"role": "assistant", "content": ["Ankara", "TAMAM", token][index]})
             requests.clear()
+            # Test the packaged live-check script against the same exclusive
+            # synthetic server; no model inference or external network.
+            live = runpy.run_path(str(Path(__file__).resolve().with_name("ollama_live_probe.py")))
+            require(live["prompts_for"](token) == smoke.prompts, "GUI and CLI smoke prompts diverged")
+            live["probe"](binary, python, MODEL, token)
+            require(len(requests) == 3, "Live probe must send exactly three model turns")
+            history = []
+            for index, (method, path, body) in enumerate(requests):
+                history.append({"role": "user", "content": smoke.prompts[index]})
+                require(method == "POST" and path == "/api/chat"
+                        and body["model"] == MODEL and body["messages"] == history,
+                        "Live probe lost ordered context")
+                history.append({"role": "assistant", "content": ["Ankara", "TAMAM", token][index]})
+            requests.clear()
+            prefix = b"NOVA10-UI/1\n" + frame(5, version + "\nollama")
+            valid = prefix + frame(1, "Ankara.") + frame(1, "TAMAM") + frame(1, token) + frame(3)
+            live["verify_transcript"](valid, version, token)
+            for invalid in (
+                prefix + frame(1, "Ankara değil") + frame(1, "TAMAM") + frame(1, token) + frame(3),
+                prefix + frame(1, "Ankara") + frame(1, "TAMAM\n" + token) + frame(1, token) + frame(3),
+                prefix + frame(1, "Ankara") + frame(1, "TAMAM") + frame(1, "NOVAFFFFFFFF") + frame(3),
+                prefix + frame(1, "Ankara") + frame(4, "CONTEXT_LIMIT") + frame(3),
+                valid[:-1], valid + b"x",
+                b"NOVA10-UI/1\n" + frame(5, version + "\nfixture") + valid[len(prefix):],
+                prefix + (16386).to_bytes(4, "big"),
+            ):
+                try:
+                    live["verify_transcript"](invalid, version, token)
+                except ValueError:
+                    pass
+                else:
+                    raise RuntimeError("Invalid live-check transcript accepted")
             memory_smoke = False
 
             bad_response = True
