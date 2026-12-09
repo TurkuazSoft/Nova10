@@ -375,7 +375,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
         return 4
     root.title("NOVA10 v" + version + " | Alpha")
     root.geometry("900x640")
-    root.minsize(900, 580)
+    root.minsize(900, 620)
     root.configure(bg="#101b2b")
 
     title = tk.Label(root, text="NOVA10  v" + version + "  |  Alpha",
@@ -393,6 +393,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
               wraplength=820).pack(anchor="w")
     bar = ttk.Frame(root, padding=12)
     bar.pack(fill="x", padx=16)
+    session_actions = ttk.Frame(root, padding=(12, 0))
+    session_actions.pack(fill="x", padx=16)
     provider = tk.StringVar(value="")
     model = tk.StringVar(value="")
     choice = ttk.Combobox(bar, values=("fixture", "ollama"), textvariable=provider,
@@ -434,10 +436,15 @@ def launch(binary, python, version, smoke=False, preferences=None):
     ttk.Label(schedule, textvariable=effective_label).pack(side="right", padx=4)
     style = ttk.Style(root)
     style.theme_use("clam")
-    transcript = tk.Text(root, wrap="word", state="disabled", bg="#17283b",
+    chat_area = ttk.Frame(root)
+    chat_area.pack(fill="both", expand=True, padx=24, pady=8)
+    transcript = tk.Text(chat_area, wrap="word", state="disabled", bg="#17283b",
                          fg="#eff6ff", font=("Segoe UI", 11), padx=15, pady=12,
                          relief="flat")
-    transcript.pack(fill="both", expand=True, padx=24, pady=8)
+    scrollbar = ttk.Scrollbar(chat_area, orient="vertical", command=transcript.yview)
+    scrollbar.pack(side="right", fill="y")
+    transcript.configure(yscrollcommand=scrollbar.set)
+    transcript.pack(side="left", fill="both", expand=True)
     transcript.tag_configure("user", foreground="#77d9cc")
     transcript.tag_configure("assistant", foreground="#e9f5ff")
 
@@ -477,6 +484,10 @@ def launch(binary, python, version, smoke=False, preferences=None):
                       background=[("active", control), ("disabled", bg)],
                       fieldbackground=[("readonly", surface), ("disabled", bg)],
                       bordercolor=[("focus", user)])
+        style.configure("Vertical.TScrollbar", background=control, troughcolor=surface,
+                        bordercolor=border, lightcolor=border, darkcolor=border,
+                        arrowcolor=text)
+        style.map("Vertical.TScrollbar", background=[("pressed", border), ("active", control)])
         root.option_add("*TCombobox*Listbox.background", surface)
         root.option_add("*TCombobox*Listbox.foreground", text)
         root.option_add("*TCombobox*Listbox.selectBackground", selected)
@@ -782,6 +793,12 @@ def launch(binary, python, version, smoke=False, preferences=None):
                     submit()
                 elif kind == "reply" and smoke_stage == 1:
                     expected = "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
+                    draft = "Kaydedilmemiş Türkçe mesaj"
+                    prompt.insert(0, draft)
+                    prompt.icursor(5)
+                    prompt.selection_range(0, 5)
+                    before_theme_text = transcript.get("1.0", "end-1c")
+                    before_focus = root.focus_get()
                     palette.set("Açık")
                     font_size.set("15")
                     apply_appearance()
@@ -816,6 +833,18 @@ def launch(binary, python, version, smoke=False, preferences=None):
                     font_size.set("11")
                     apply_appearance()
                     appearance_ok = appearance_ok and transcript.cget("bg") == CHAT_PALETTES["Koyu"][0]
+                    # Theme changes must not modify the conversation or pending draft.
+                    appearance_ok = (appearance_ok
+                                     and prompt.get() == draft
+                                     and prompt.index("insert") == 5
+                                     and prompt.selection_present()
+                                     and prompt.index("sel.first") == 0
+                                     and prompt.index("sel.last") == 5
+                                     and transcript.get("1.0", "end-1c") == before_theme_text
+                                     and root.focus_get() == before_focus
+                                     and scrollbar.winfo_ismapped()
+                                     and bool(transcript.cget("yscrollcommand")))
+                    prompt.delete(0, "end")
                     if (appearance_ok and text == expected and expected in transcript.get("1.0", "end")
                             and root.winfo_ismapped()
                             and runtime_label.winfo_ismapped()
@@ -840,9 +869,9 @@ def launch(binary, python, version, smoke=False, preferences=None):
     start_button.pack(side="left", padx=4)
     inventory_button = ttk.Button(bar, text="Modelleri listele", command=refresh)
     inventory_button.pack(side="left", padx=4)
-    stop_button = ttk.Button(bar, text="Oturumu kapat", command=lambda: request(3))
+    stop_button = ttk.Button(session_actions, text="Oturumu kapat", command=lambda: request(3))
     stop_button.pack(side="right", padx=4)
-    reset_button = ttk.Button(bar, text="Yeni sohbet", command=lambda: request(2))
+    reset_button = ttk.Button(session_actions, text="Yeni sohbet", command=lambda: request(2))
     reset_button.pack(side="right", padx=4)
     test_button = ttk.Button(bottom, text="Modeli test et", command=test_model)
     test_button.pack(side="right", padx=4)
