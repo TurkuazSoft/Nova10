@@ -11,6 +11,7 @@ import json
 import os
 import re
 import struct
+import sys
 import subprocess
 import tempfile
 import zipfile
@@ -43,10 +44,10 @@ def verify_pe(data):
 
 
 def smoke(binary, version, cwd):
-    def run(args, input_data=b"", code=0):
+    def run(args, input_data=b"", code=0, timeout=15):
         result = subprocess.run(
             [str(binary), *args], cwd=cwd, input=input_data,
-            capture_output=True, timeout=15, check=False,
+            capture_output=True, timeout=timeout, check=False,
         )
         require(result.returncode == code, "Unexpected CLI exit code")
         return result.stdout.decode("utf-8").strip()
@@ -56,6 +57,8 @@ def smoke(binary, version, cwd):
     result = run(["chat", "--provider", "fixture"], "Merhaba Türkiye\n".encode())
     require(result == "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt.", "Fixture mismatch")
     run(["execute"], code=2)
+    require(run(["gui", "--python", sys.executable, "--smoke"], timeout=40)
+            == "[PASS] Windows Tk fixture window, reply and reset", "GUI smoke mismatch")
 
 
 # @dev-id NOVA10-TOOL-002
@@ -76,6 +79,8 @@ def package(args):
         "NOVA10 unsigned Alpha QA test artifact. Not a production release.\n"
         "Extract nova10.exe; no installation is performed.\n"
         "Run nova10.exe --help or nova10.exe chat --provider fixture.\n"
+        "Desktop: nova10.exe gui --python ABSOLUTE_TRUSTED_PYTHON\n"
+        "Desktop requires Python with Tk installed; select fixture or Ollama.\n"
         "Fixture is not AI. Real inference requires separately configured\n"
         "trusted Python 3.10+ and a local-only Ollama server with an installed model.\n"
         "Neither dependency nor a model is bundled. Real model test: NOT RUN.\n"
@@ -124,11 +129,11 @@ def package(args):
     archive_bytes = archive.read_bytes()
     record = {"file": archive.name, "bytes": len(archive_bytes),
               "sha256": sha256(archive_bytes), "source_commit": args.commit,
-              "pr_head": args.head, "ci_run": args.run, "smoke": "PASS"}
+              "pr_head": args.head, "ci_run": args.run, "smoke": "PASS", "gui_fixture_smoke": "PASS"}
     (args.output / "artifact-verification.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8",
     )
-    print("[PASS] Windows x64 ZIP inventory, SHA-256 and relocated CLI smoke")
+    print("[PASS] Windows x64 ZIP inventory, SHA-256 and relocated CLI and Tk GUI fixture smoke")
 
 
 def main():
