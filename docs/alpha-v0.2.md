@@ -436,3 +436,28 @@ fixture window smoke additionally exercises saved appearance restoration
 in a temporary directory. Startup argument parser has regression coverage.
 New CI, startup restoration across separate processes and live model
 inference are not yet verified. No dependency or release change.
+
+## Desktop startup readiness
+
+CI 48342833042 at fb6e768 failed Windows/Linux rustfmt before functional
+verification; dependency review passed and the packaging job was skipped.
+The exact reported formatting difference was corrected at bd12714 without
+changing test gates. The preceding verified artifact remains 16298051661.
+
+The existing GUI now shows actual Python and Tk versions in a startup
+readiness panel. Python 3.10+ is required. Missing Tk or an inaccessible
+desktop is reported separately from unsupported Python and invalid paths.
+The Ollama status starts unchecked; explicitly refreshing the model list
+distinguishes pending, a successful compatible-model inventory, an empty
+inventory and a failed inventory. A successful chat response updates
+the observed connection state; a session failure reports an error. These
+are last-observed states, not continuous monitoring or proof of local-only
+model authenticity. Fixture is explicitly identified as non-AI. No auto
+install, discovery, download, provider selection or network request on
+startup. No second executable, launcher or package channel.
+
+Acceptance: existing Windows fixture smoke must verify mapped runtime
+version label and untouched Ollama status; synthetic integration tests
+cover runtime version threshold and distinct inventory statuses. The
+canonical CLI and appearance persistence checks remain mandatory.
+New CI and real model inference are not yet verified. No release or merge.
