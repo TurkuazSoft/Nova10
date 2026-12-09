@@ -7,11 +7,17 @@
 
 use std::{
     env,
+    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
 
 const GUI: &str = include_str!("gui.py");
+const MAX_GUI_BYTES: usize = 256 * 1024;
+const BOOTSTRAP: &str = concat!(
+    "import sys; ",
+    "exec(compile(sys.stdin.buffer.read(262145), '<nova10-gui>', 'exec'))"
+);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum GuiError {
@@ -22,6 +28,7 @@ pub enum GuiError {
     InvalidPreferences,
     CurrentExecutable,
     Launch,
+    SourceDelivery,
     ChildFailure,
 }
 
@@ -39,15 +46,18 @@ pub fn launch(python: &Path, smoke: bool, preferences: Option<&Path>) -> Result<
     if preferences.is_some_and(|path| smoke || !path.is_absolute()) {
         return Err(GuiError::InvalidPreferences);
     }
+    if GUI.len() > MAX_GUI_BYTES {
+        return Err(GuiError::SourceDelivery);
+    }
     let binary = env::current_exe().map_err(|_| GuiError::CurrentExecutable)?;
     let mode = if smoke { "smoke" } else { "normal" };
     let mut command = Command::new(python);
     command
         .env_clear()
-        .args(["-I", "-S", "-c", GUI])
+        .args(["-I", "-S", "-c", BOOTSTRAP])
         .arg(binary)
         .args([env!("CARGO_PKG_VERSION"), mode])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if let Some(path) = preferences {
@@ -56,11 +66,37 @@ pub fn launch(python: &Path, smoke: bool, preferences: Option<&Path>) -> Result<
     if let Some(root) = env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }
-    let status = command.status().map_err(|_| GuiError::Launch)?;
+    // @dev-id NOVA10-GUI-008
+    // @purpose Transfer trusted embedded UTF-8 source outside command-line limits.
+    // @contract Fixed bootstrap; no user/model code; close the pipe before wait.
+    let mut child = command.spawn().map_err(|_| GuiError::Launch)?;
+    let delivered = child
+        .stdin
+        .take()
+        .is_some_and(|mut input| input.write_all(GUI.as_bytes()).is_ok());
+    if !delivered {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(GuiError::SourceDelivery);
+    }
+    let status = child.wait().map_err(|_| GuiError::ChildFailure)?;
     match status.code() {
         Some(0) => Ok(()),
         Some(3) => Err(GuiError::UnsupportedPythonVersion),
         Some(4) => Err(GuiError::TkUnavailable),
         _ => Err(GuiError::ChildFailure),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_gui_fits_source_budget_not_command_line_budget() {
+        assert!(GUI.len() <= MAX_GUI_BYTES);
+        assert!(BOOTSTRAP.len() < 256);
+        assert!(!BOOTSTRAP.contains(GUI));
     }
 }
