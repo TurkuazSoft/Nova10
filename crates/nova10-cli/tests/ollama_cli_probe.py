@@ -40,6 +40,18 @@ def probe(binary):
     python = Path(sys.executable)
     require(python.is_absolute() and python.is_file(), "Trusted Python required")
     gui = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src" / "gui.py"))
+    supported = gui["runtime_supported"]
+    require(not supported((3, 9, 99)), "Old Python accepted")
+    require(supported((3, 10, 0)) and supported((3, 14, 1)),
+            "Supported Python rejected")
+    status = gui["inventory_status"]
+    require("henüz kontrol edilmedi" in status("unchecked"), "Unchecked readiness")
+    require("kontrol ediliyor" in status("pending"), "Pending readiness")
+    require("2 uyumlu model" in status("inventory", (MODEL, OTHER_MODEL)),
+            "Nonempty inventory readiness")
+    require("uyumlu model yok" in status("inventory", ()), "Empty inventory readiness")
+    require("liste alınamadı" in status("inventory_failed", "error"),
+            "Failed inventory readiness")
     encode_preferences = gui["encode_preferences"]
     parse_preferences = gui["parse_preferences"]
     save_preferences = gui["save_preferences"]
