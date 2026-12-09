@@ -13,7 +13,11 @@ import unittest
 from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parents[1] / "src" / "chat" / "ollama.py"
-CHAT = runpy.run_path(str(ADAPTER))["chat"]
+MODULE = runpy.run_path(str(ADAPTER))
+CHAT = MODULE["chat"]
+CHAT_MESSAGES = MODULE["chat_messages"]
+DECODE = MODULE["decode_frame"]
+HEADER = MODULE["FRAME_HEADER"]
 MODEL = "qwen2.5:3b"
 PROMPT = "Merhaba Türkiye"
 
@@ -28,7 +32,7 @@ def answer(**fields):
 
 
 class AdapterTests(unittest.TestCase):
-    def exchange(self, payload, status=200):
+    def exchange(self, payload, status=200, messages=None):
         requests = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -49,7 +53,11 @@ class AdapterTests(unittest.TestCase):
             worker = threading.Thread(target=server.handle_request)
             worker.start()
             try:
-                return CHAT(MODEL, PROMPT, port=server.server_port), requests
+                if messages is None:
+                    raw = CHAT(MODEL, PROMPT, port=server.server_port)
+                else:
+                    raw = CHAT_MESSAGES(MODEL, messages, port=server.server_port)
+                return raw, requests
             finally:
                 worker.join(6)
                 if worker.is_alive():
@@ -65,6 +73,38 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(body["messages"], [{"role": "user", "content": PROMPT}])
         self.assertIs(body["stream"], False)
         self.assertNotIn("tools", body)
+
+    def test_history_round_trip_and_implicit_roles(self):
+        texts = ["Merhaba Türkiye", "Merhaba!", "Nasılsın?"]
+        encoded = [value.encode("utf-8") for value in texts]
+        frame = HEADER + bytes([3]) + b"".join(
+            len(value).to_bytes(4, "big") + value for value in encoded
+        )
+        messages = DECODE(frame)
+        self.assertEqual(
+            messages,
+            [
+                {"role": "user", "content": texts[0]},
+                {"role": "assistant", "content": texts[1]},
+                {"role": "user", "content": texts[2]},
+            ],
+        )
+        raw, requests = self.exchange(
+            json.dumps(answer()).encode("utf-8"), messages=messages
+        )
+        self.assertEqual(raw.decode("utf-8"), "Merhaba!")
+        self.assertEqual(requests[0][1]["messages"], messages)
+
+    def test_invalid_conversation_frames_are_rejected(self):
+        valid = HEADER + b"\x01\x00\x00\x00\x01a"
+        for raw in [
+            valid[:-1], valid + b"x", HEADER + b"\x00",
+            HEADER + b"\x02", HEADER + b"\x10",
+            HEADER + b"\x01\x00\x00\x00\x01\xff",
+            HEADER + b"\x01\x00\x00\x10\x01" + b"a" * 4097,
+        ]:
+            with self.subTest(raw=raw[:32]), self.assertRaises(ValueError):
+                DECODE(raw)
 
     def test_rejects_unfinished_wrong_model_and_tool_call(self):
         for payload in [
