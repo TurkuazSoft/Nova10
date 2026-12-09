@@ -352,7 +352,7 @@ def inventory_status(kind, value=()):
     return "Ollama: henüz kontrol edilmedi"
 
 
-def launch(binary, python, version, smoke=False, preferences=None):
+def launch(binary, python, version, smoke=False, preferences=None, test_driver=None):
     if not runtime_supported(sys.version_info):
         return 3
     try:
@@ -389,6 +389,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
     runtime_label.pack(anchor="w")
     connection = tk.StringVar(value=inventory_status("unchecked"))
     ttk.Label(readiness, textvariable=connection).pack(anchor="w")
+    test_result = tk.StringVar(value="Model testi: yapılmadı")
+    ttk.Label(readiness, textvariable=test_result).pack(anchor="w")
     ttk.Label(readiness, text="Deneme: Fixture  •  Gerçek AI: yerel Ollama ve kurulu model gerekir.",
               wraplength=820).pack(anchor="w")
     bar = ttk.Frame(root, padding=12)
@@ -649,6 +651,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
             return
         clear()
         live_check = None
+        test_result.set("Model testi: yapılmadı")
         session_label.set("FIXTURE — GERÇEK AI DEĞİL" if selected == "fixture"
                           else "Ollama | " + tag)
         state = "busy"
@@ -691,6 +694,7 @@ def launch(binary, python, version, smoke=False, preferences=None):
         live_check = ModelSmoke("NOVA" + secrets.token_hex(4).upper())
         request(1, live_check.prompts[0], live_test=True)
         status.set("Model testi 1/3: Türkçe yanıt…")
+        test_result.set("Model testi: 0/3 — " + model.get())
 
     def close():
         nonlocal closing
@@ -730,6 +734,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
             worker.join()
             state = "idle"
             session_label.set("Aktif oturum yok")
+            if live_check is not None:
+                test_result.set("Model testi: tamamlanamadı — " + model.get())
             pending_live_test = False
             live_check = None
             status.set(text or "Oturum kapandı.")
@@ -759,12 +765,15 @@ def launch(binary, python, version, smoke=False, preferences=None):
                     result, next_test_prompt = live_check.advance(text)
                     if result == "fail":
                         status.set(f"Model testi: FAIL ({step}/3).")
+                        test_result.set(f"Model testi: FAIL ({step}/3) — {model.get()}")
                         live_check = None
                     elif result == "pass":
                         status.set("Model testi: PASS (3/3). Türkçe yanıt ve sohbet hafızası.")
+                        test_result.set("Model testi: PASS (3/3) — " + model.get())
                         live_check = None
                     else:
                         status.set(f"Model testi {step}/3 başarılı.")
+                        test_result.set(f"Model testi: {step}/3 — {model.get()}")
                 else:
                     status.set("Yanıt alındı.")
             elif kind == "reset":
@@ -773,6 +782,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
                 status.set("Sohbet geçmişi temizlendi.")
             elif kind == "context":
                 live_check = None
+                if pending_live_test:
+                    test_result.set("Model testi: FAIL (bağlam sınırı) — " + model.get())
                 status.set("Model testi: FAIL (bağlam sınırı)." if pending_live_test else text)
             was_live_test = pending_live_test
             pending = ""
@@ -781,6 +792,8 @@ def launch(binary, python, version, smoke=False, preferences=None):
             if kind == "reply" and not was_live_test:
                 prompt.delete(0, "end")
             if closing:
+                if live_check is not None:
+                    test_result.set("Model testi: tamamlanamadı — " + model.get())
                 live_check = None
                 request(3)
             elif next_test_prompt is not None:
@@ -894,6 +907,17 @@ def launch(binary, python, version, smoke=False, preferences=None):
         provider.set("fixture")
         root.after(100, start)
         root.after(15000, close)
+    # @dev-id NOVA10-GUI-010
+    # @purpose Real Tk integration test can operate the existing controls.
+    # @contract Trusted in-process test seam; never exposed via CLI or config.
+    if test_driver is not None:
+        test_driver(root, {
+            "provider": choice, "model": model_entry, "inventory": inventory_button,
+            "start": start_button, "test": test_button, "prompt": prompt,
+            "transcript": transcript, "reset": reset_button, "stop": stop_button,
+            "result": test_result, "status": status, "identity": session_label,
+            "connection": connection, "close": close,
+        })
     root.mainloop()
     if smoke:
         return 0 if smoke_pass else 2
