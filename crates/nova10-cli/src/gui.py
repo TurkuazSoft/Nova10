@@ -7,6 +7,7 @@
 
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -162,6 +163,40 @@ def live_answer_ok(text):
     return bool(re.fullmatch(r"ankara[.!]?", text.strip().casefold()))
 
 
+# @dev-id NOVA10-GUI-004
+# @purpose Uc adimli kullanici baslatmali Turkce yanit ve hafiza smoke testi.
+# @reason Tek dogru cevap sohbet baglaminin korundugunu kanitlamaz.
+# @contract Fresh session only; synthetic token; no retry or fallback.
+class ModelSmoke:
+    def __init__(self, token):
+        if not re.fullmatch(r"NOVA[0-9A-F]{8}", token):
+            raise ValueError("invalid test token")
+        self.token = token
+        self.stage = 0
+        self.prompts = (
+            LIVE_QUESTION,
+            f"Bu oturumdaki doğrulama kodum {token}. Sadece TAMAM yaz.",
+            "Doğrulama kodum neydi? Yalnızca kodu yaz.",
+        )
+
+    def advance(self, text):
+        if not 0 <= self.stage < len(self.prompts):
+            raise ValueError("test already finished")
+        if self.stage == 0:
+            valid = live_answer_ok(text)
+        elif self.stage == 1:
+            valid = text.strip().casefold() == "tamam"
+        else:
+            valid = text.strip() == self.token
+        if not valid:
+            self.stage = -1
+            return "fail", None
+        self.stage += 1
+        if self.stage == len(self.prompts):
+            return "pass", None
+        return "next", self.prompts[self.stage]
+
+
 def launch(binary, python, version, smoke=False):
     import tkinter as tk
     from tkinter import ttk
@@ -213,6 +248,7 @@ def launch(binary, python, version, smoke=False):
     closing = False
     pending = ""
     pending_live_test = False
+    live_check = None
     worker = None
     smoke_pass = False
     smoke_stage = 0
@@ -229,7 +265,8 @@ def launch(binary, python, version, smoke=False):
         prompt.configure(state="normal" if active else "disabled")
         send_button.configure(state="normal" if active else "disabled")
         reset_button.configure(state="normal" if active else "disabled")
-        test_button.configure(state="normal" if active and provider.get() == "ollama" else "disabled")
+        test_button.configure(state="normal" if active and provider.get() == "ollama"
+                              and live_check is None else "disabled")
 
     def clear():
         transcript.configure(state="normal")
@@ -256,7 +293,7 @@ def launch(binary, python, version, smoke=False):
         worker.start()
 
     def start():
-        nonlocal state, worker
+        nonlocal state, worker, live_check
         selected = provider.get()
         tag = model.get()
         if state != "idle" or closing:
@@ -268,6 +305,7 @@ def launch(binary, python, version, smoke=False):
             status.set("Kurulu yerel modelin NAME:TAG etiketini girin.")
             return
         clear()
+        live_check = None
         session_label.set("FIXTURE — GERÇEK AI DEĞİL" if selected == "fixture"
                           else "Ollama | " + tag)
         state = "busy"
@@ -301,8 +339,15 @@ def launch(binary, python, version, smoke=False):
         request(1, text)
 
     def test_model():
-        if state == "ready" and not closing and provider.get() == "ollama":
-            request(1, LIVE_QUESTION, live_test=True)
+        nonlocal live_check
+        if state != "ready" or closing or provider.get() != "ollama" or live_check is not None:
+            return
+        if transcript.get("1.0", "end-1c"):
+            status.set("Test için önce Yeni sohbet düğmesiyle geçmişi temizleyin.")
+            return
+        live_check = ModelSmoke("NOVA" + secrets.token_hex(4).upper())
+        request(1, live_check.prompts[0], live_test=True)
+        status.set("Model testi 1/3: Türkçe yanıt…")
 
     def close():
         nonlocal closing
@@ -316,7 +361,7 @@ def launch(binary, python, version, smoke=False):
             controls()
 
     def poll():
-        nonlocal state, pending, pending_live_test, smoke_stage, smoke_pass
+        nonlocal state, pending, pending_live_test, live_check, smoke_stage, smoke_pass
         try:
             kind, text = events.get_nowait()
         except queue.Empty:
@@ -340,6 +385,7 @@ def launch(binary, python, version, smoke=False):
             state = "idle"
             session_label.set("Aktif oturum yok")
             pending_live_test = False
+            live_check = None
             status.set(text or "Oturum kapandı.")
             if smoke:
                 controls()
@@ -353,22 +399,33 @@ def launch(binary, python, version, smoke=False):
                 return
         else:
             state = "ready"
+            next_test_prompt = None
             if kind == "ready":
                 status.set("Deneme modu — AI değil." if provider.get() == "fixture"
                            else "Oturum hazır; model bağlantısı henüz sınanmadı.")
             elif kind == "reply":
                 append("Siz", pending, "user")
                 append("NOVA10", text, "assistant")
-                if pending_live_test:
-                    status.set("Türkçe yanıt testi: PASS (Ankara)." if live_answer_ok(text)
-                               else "Türkçe yanıt testi: FAIL (beklenen yanıt Ankara).")
+                if pending_live_test and live_check is not None:
+                    step = live_check.stage + 1
+                    result, next_test_prompt = live_check.advance(text)
+                    if result == "fail":
+                        status.set(f"Model testi: FAIL ({step}/3).")
+                        live_check = None
+                    elif result == "pass":
+                        status.set("Model testi: PASS (3/3). Türkçe yanıt ve sohbet hafızası.")
+                        live_check = None
+                    else:
+                        status.set(f"Model testi {step}/3 başarılı.")
                 else:
                     status.set("Yanıt alındı.")
             elif kind == "reset":
+                live_check = None
                 clear()
                 status.set("Sohbet geçmişi temizlendi.")
             elif kind == "context":
-                status.set(text)
+                live_check = None
+                status.set("Model testi: FAIL (bağlam sınırı)." if pending_live_test else text)
             was_live_test = pending_live_test
             pending = ""
             pending_live_test = False
@@ -376,7 +433,11 @@ def launch(binary, python, version, smoke=False):
             if kind == "reply" and not was_live_test:
                 prompt.delete(0, "end")
             if closing:
+                live_check = None
                 request(3)
+            elif next_test_prompt is not None:
+                request(1, next_test_prompt, live_test=True)
+                status.set(f"Model testi {live_check.stage + 1}/3: sohbet hafızası…")
             elif smoke:
                 if kind == "ready" and smoke_stage == 0:
                     smoke_stage = 1
