@@ -96,3 +96,29 @@ provider fallback. Existing single-turn CLI syntax remains supported.
 New tests cover history framing, exact ordered HTTP messages, malformed
 frames, context limits and local reset/exit controls. Actual model memory
 quality and the new cross-platform CI have not yet been verified.
+
+## Read-only model inventory
+
+At 6db89ce CI 48229576007 passed Windows and Linux platform verification;
+dependency review was pending at inspection. The new inventory slice uses
+Ollama GET /api/tags on the existing fixed loopback endpoint. The canonical
+CLI explicitly selects the trusted Python executable and Ollama provider:
+
+```powershell
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+cargo run --locked -p nova10-cli -- models --provider ollama --python "$python"
+```
+
+A successful response indicates a reachable compatible inventory API, not
+authentication or inference readiness. Only supported explicit NAME:TAG
+entries are displayed, in deterministic order, up to 120; unsupported names
+(including cloud-like names and namespaces) are omitted. An empty compatible
+list is distinct from an error. Malformed records, duplicate supported tags,
+oversized lists and non-200 responses are rejected. Rust validates the exact
+bounded NOVA10-MODELS/1 adapter output before displaying tags. Select a tag
+explicitly with the existing chat --model argument; no automatic fallback,
+pull, deletion or model loading occurs. The server must independently be
+configured for local-only operation. Model names alone do not establish this.
+Four new Rust/Python tests cover argument parsing, inventory framing, exact GET
+and filtering, and rejection cases. New CI and live server tests are NOT RUN.
+API reference: https://docs.ollama.com/api/tags
