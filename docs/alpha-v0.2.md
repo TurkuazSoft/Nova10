@@ -589,3 +589,37 @@ the strict three-step test. Latest commit CI is not yet verified.
 No live model inference, authentication, general Turkish-language quality
 or production qualification is claimed. No new dependency, entry point,
 release or merge.
+
+## Verified strict model probe and Windows Tk model workflow
+
+CI 48367688986 at b096f18 passed all four required jobs. The Windows
+artifact 16314754668 (189690 bytes) includes the strict framed model
+probe. Outer SHA-256:
+4c13462cb00b8b8de435df151abcbc3951eb018abcf6ab949703b37791f126e0.
+Retention until 2026-12-16T18:01:17Z; unsigned QA only. Synthetic provider
+tests do not establish real inference.
+
+The readiness panel now retains the latest model-test result with the
+tested model tag and completed step count. It distinguishes incomplete,
+wrong-answer, context-limit and successful outcomes. Reset/stop preserve
+the latest result; a new session clears it. It is window-local and
+does not persist prompts, answers or results. Existing model selection,
+inference and protocol boundaries remain unchanged.
+
+The mandatory Windows synthetic HTTP probe now opens the actual Tk
+window from the checked-in GUI source using the real built CLI and the
+exclusive loopback fixture. A trusted in-process test driver operates
+the existing controls; it is not reachable via CLI flags or preferences.
+The test exercises explicit inventory refresh, no automatic selection,
+chosen model start, random-token three-turn test, exact ordered HTTP
+history, draft preservation, reset, wrong first reply with no further
+requests, stop, idle recovery and retained test result. The driver has
+a 30-second decision deadline; existing session cleanup and CI job
+timeouts still apply. This is a real widget integration test against
+synthetic inference, not a real model run. The separate relocated
+embedded-GUI fixture package smoke remains mandatory.
+
+New Windows/Linux CI and packaging are NOT RUN/UNVERIFIED at authoring.
+Real local inference still requires an independently configured trusted
+Ollama and installed model. No download, alternative entry point,
+dependency, release or merge.
