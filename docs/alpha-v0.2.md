@@ -389,3 +389,50 @@ Latest build, regression tests, window smoke and packaging remain pending
 verification. Real local model test NOT RUN: requires an independently
 configured local-only Ollama and installed model. Do not merge or release
 without approval.
+
+## Explicit persistent appearance preferences
+
+At 64ccead, CI 48329481194 passed Windows, Linux, dependency review and
+relocated desktop smoke. Artifact 16298051661 (182958 bytes), outer artifact
+SHA-256 40f760de01c78c9b4ad7a3ee95e4764da99165755d8eff2cff6d4d55e2c47720.
+These are previous baseline results, not proof of later commits.
+
+The existing desktop appearance bar offers explicit Open/Save settings
+dialogs, available only when no session/request is active. The user selects
+a trusted local .conf path. The exact versioned ASCII format is:
+
+```text
+NOVA10-APPEARANCE/1
+theme=dark
+font=11
+```
+
+Theme is dark or light, font is 11, 13, 15 or 17. LF and CRLF are accepted.
+Other versions, extra fields, invalid values and files larger than 128 bytes
+are rejected. No chat history, provider, model, executable, endpoint or
+credential is saved. Existing unrelated or malformed files are not replaced.
+An existing valid appearance file requires the Save dialog overwrite
+confirmation. The writer stages and flushes a temporary file in the same
+directory before replacement. Absolute local paths are required; parent
+and final link/reparse metadata checks reject known redirections. This is
+not race-free hostile directory protection, not concurrent update locking
+and not power-loss durability qualification. Select a trusted writable
+configuration directory outside the read-only application installation.
+There is no automatic config discovery or automatic write.
+
+An explicit startup path can restore a previously saved appearance file:
+
+```powershell
+.\nova10.exe gui --python "$python" --preferences "$preferencesPath"
+```
+
+Both paths must be absolute. Invalid/missing appearance files produce a
+visible warning and safe default presentation; no provider automatically
+starts. The default GUI invocation remains unchanged. CI smoke mode does
+not use an external user preference path. The synthetic integration probe
+checks codec, real save/load/update under Unicode paths, malformed and
+unrelated-file protection and Linux symlink rejection. The real Windows
+fixture window smoke additionally exercises saved appearance restoration
+in a temporary directory. Startup argument parser has regression coverage.
+New CI, startup restoration across separate processes and live model
+inference are not yet verified. No dependency or release change.
