@@ -13,6 +13,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HEADER = b"NOVA10-UI/1\n"
@@ -91,14 +92,17 @@ def probe(binary, python, model, token):
     if version_result.returncode or not re.fullmatch(r"NOVA10 [0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("invalid CLI version")
     payload = b"".join(frame(1, prompt) for prompt in prompts_for(token)) + frame(3)
+    started = time.monotonic_ns()
     completed = subprocess.run(
         [str(binary), "chat", "--interactive", "--framed", "--provider", "ollama",
          "--model", model, "--python", str(python)],
         input=payload, capture_output=True, timeout=TIMEOUT, check=False,
     )
+    elapsed_ns = time.monotonic_ns() - started
     if completed.returncode:
         raise ValueError("CLI or local provider error")
     verify_transcript(completed.stdout, version.removeprefix("NOVA10 "), token)
+    return elapsed_ns
 
 
 def main():
@@ -107,11 +111,13 @@ def main():
     parser.add_argument("--model", required=True)
     args = parser.parse_args()
     try:
-        probe(args.binary, Path(sys.executable), args.model, "NOVA" + secrets.token_hex(4).upper())
+        elapsed_ns = probe(args.binary, Path(sys.executable), args.model,
+                           "NOVA" + secrets.token_hex(4).upper())
     except (ValueError, OSError, subprocess.TimeoutExpired):
         print("[FAIL] Three-step local model smoke; answer, protocol, provider or timeout")
         return 1
     print("[PASS] Three-step Turkish and conversation memory smoke (not model authenticity proof)")
+    print(f"Observed CLI session duration: {elapsed_ns / 1_000_000_000:.3f} s (not inference-only)")
     return 0
 
 
