@@ -260,3 +260,43 @@ library Tk where available) against this protocol, with a single request in
 flight, explicit model and interpreter selection and orderly session close.
 No extra executable, inference path, new package channel or unreviewed
 runtime dependency is approved by this document.
+
+## Windows desktop Alpha implementation
+
+At 9200ab1, CI 48276694652 failed rustfmt on framed.rs and tests/cli.rs.
+The reported differences were corrected at f47cd8e and 81bec6e. This does
+not establish that the new protocol tests passed.
+
+The canonical nova10 executable now embeds a trusted Python standard-library
+Tk presentation client. Windows-only for this Alpha slice. No separate GUI
+executable, additional package channel or dependency lock change. Start with
+an explicitly trusted Python installation containing Tk:
+
+```powershell
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+.\nova10.exe gui --python "$python"
+```
+
+The window reads the version from the canonical build metadata, permits
+explicit fixture or Ollama selection and an installed NAME:TAG entry, and
+shows a text-only conversation and request status. Fixture is visibly
+labeled as non-AI. A worker owns the actual framed CLI child; only one request
+is outstanding. GUI actions use typed reset/exit; model replies are text.
+No new inference path or direct network calls in the GUI. No automatic
+model discovery or pull in this GUI slice; the existing CLI inventory command
+remains available. Provider errors close the session; user may restart.
+Window close during an active request waits for completion and then requests
+orderly exit. No in-flight cancellation, hostile-process containment or
+server-side erasure guarantee. The GUI requires Python/Tk even in fixture
+mode; the existing CLI fixture remains standalone. External trusted Python
+is not bundled; real inference still requires local-only Ollama and model.
+
+The portable package smoke gate now invokes the real relocated executable
+with gui --python ABSOLUTE_PATH --smoke. It requires a mapped Tk window,
+actual version header, exact Turkish fixture reply in the text widget,
+reset to empty transcript and successful session close. The smoke mode
+never contacts Ollama. The outer package test records GUI PASS only after
+that command succeeds; missing Tk/display or timeout fails artifact
+creation. Actual Windows GUI rendering, new Rust protocol tests and the
+new artifact remain NOT RUN until CI evidence exists. Live model testing,
+model selection from GUI inventory and in-flight cancellation remain open.
