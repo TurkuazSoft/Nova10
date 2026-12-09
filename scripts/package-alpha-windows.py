@@ -96,7 +96,8 @@ def package(args):
         "Neither dependency nor a model is bundled. Real model test: NOT RUN.\n"
         "Optional live test: start your trusted local-only Ollama and then run\n"
         "python -I -S ollama_live_probe.py --binary ABSOLUTE_EXE --model NAME:TAG\n"
-        "The probe sends synthetic Turkish questions and checks two-turn memory.\n"
+        "The probe checks three exact Turkish and memory answers in one session.\n"
+        "No model is downloaded; a PASS is not general quality or authenticity proof.\n"
     ).encode("utf-8")
     probe_path = Path(__file__).resolve().parents[1] / "crates" / "nova10-cli" / "tests" / LIVE_PROBE
     with probe_path.open("rb") as stream:
