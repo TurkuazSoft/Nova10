@@ -114,7 +114,16 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
+                    let hint = match error {
+                        gui::GuiError::InvalidPython => "Geçerli mutlak Python yolunu seçin.",
+                        gui::GuiError::UnsupportedPythonVersion => "Python 3.10 veya üstü gerekir.",
+                        gui::GuiError::TkUnavailable => "Tk kurulu ve masaüstü erişilebilir olmalı.",
+                        gui::GuiError::InvalidPreferences => "Mutlak görünüm dosyası yolu gerekir.",
+                        gui::GuiError::UnsupportedPlatform => "Alpha arayüzü yalnızca Windows içindir.",
+                        _ => "Nova10 ve güvenilir Python kurulumunu kontrol edin.",
+                    };
                     eprintln!("Masaüstü arayüzü başlatılamadı: {error:?}");
+                    eprintln!("{hint}");
                     ExitCode::from(2)
                 }
             }
