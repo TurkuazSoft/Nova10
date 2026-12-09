@@ -17,6 +17,11 @@ HEADER = b"NOVA10-UI/1\n"
 MAX_PROMPT = 4096
 MAX_REPLY = 16385
 POLL_MS = 50
+MAX_INVENTORY_BYTES = 16_512
+MAX_MODELS = 120
+INVENTORY_TIMEOUT = 140
+INVENTORY_OK = "Ollama: bağlantı başarılı."
+INVENTORY_EMPTY = "Desteklenen model etiketi bulunamadı."
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
@@ -113,6 +118,45 @@ def session(binary, python, version, provider, model, commands, events):
         events.put(outcome)
 
 
+def parse_inventory(raw):
+    if not raw or len(raw) > MAX_INVENTORY_BYTES:
+        raise ValueError("invalid inventory size")
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    if not text.endswith("\n"):
+        raise ValueError("incomplete inventory")
+    lines = text[:-1].split("\n")
+    if lines[0] != INVENTORY_OK:
+        raise ValueError("invalid inventory header")
+    tags = lines[1:]
+    if tags == [INVENTORY_EMPTY]:
+        return ()
+    if not 1 <= len(tags) <= MAX_MODELS or tags != sorted(set(tags)):
+        raise ValueError("invalid inventory order or count")
+    if any(not MODEL.fullmatch(tag) or "cloud" in tag.lower() for tag in tags):
+        raise ValueError("invalid inventory tag")
+    return tuple(tags)
+
+
+# @dev-id NOVA10-GUI-003
+# @purpose Model listesini kanonik salt okunur CLI komutundan alir.
+# @reason GUI ayri bir network adaptorune veya inference yoluna sahip olmamali.
+# @contract Only explicit refresh; no auto-selection, download or retry.
+def inventory(binary, python, events):
+    try:
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        result = subprocess.run(
+            [binary, "models", "--provider", "ollama", "--python", python],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=flags,
+            timeout=INVENTORY_TIMEOUT, check=False,
+        )
+        if result.returncode != 0:
+            raise ValueError("inventory command failed")
+        events.put(("inventory", parse_inventory(result.stdout)))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        events.put(("inventory_failed", "Model listesi alınamadı. Ollama bağlantısını kontrol edin."))
+
+
 def launch(binary, python, version, smoke=False):
     import tkinter as tk
     from tkinter import ttk
@@ -120,7 +164,7 @@ def launch(binary, python, version, smoke=False):
     root = tk.Tk()
     root.title("NOVA10 v" + version + " | Alpha")
     root.geometry("900x640")
-    root.minsize(650, 450)
+    root.minsize(900, 450)
     root.configure(bg="#101b2b")
 
     title = tk.Label(root, text="NOVA10  v" + version + "  |  Alpha",
@@ -133,7 +177,7 @@ def launch(binary, python, version, smoke=False):
     choice = ttk.Combobox(bar, values=("fixture", "ollama"), textvariable=provider,
                           state="readonly", width=12)
     choice.pack(side="left", padx=4)
-    model_entry = ttk.Entry(bar, textvariable=model, width=24)
+    model_entry = ttk.Combobox(bar, textvariable=model, width=24)
     model_entry.pack(side="left", padx=4)
     status = tk.StringVar(value="Sağlayıcı seçin. Fixture gerçek AI değildir.")
     ttk.Label(root, textvariable=status, foreground="#a9cedc",
@@ -164,7 +208,10 @@ def launch(binary, python, version, smoke=False):
         active = state == "ready" and not closing
         start_button.configure(state="normal" if idle else "disabled")
         choice.configure(state="readonly" if idle else "disabled")
-        model_entry.configure(state="normal" if idle else "disabled")
+        ollama_idle = idle and provider.get() == "ollama"
+        model_entry.configure(state="normal" if ollama_idle else "disabled")
+        inventory_button.configure(state="normal" if ollama_idle else "disabled")
+        stop_button.configure(state="normal" if active else "disabled")
         prompt.configure(state="normal" if active else "disabled")
         send_button.configure(state="normal" if active else "disabled")
         reset_button.configure(state="normal" if active else "disabled")
@@ -180,6 +227,18 @@ def launch(binary, python, version, smoke=False):
         transcript.insert("end", text + "\n\n")
         transcript.configure(state="disabled")
         transcript.see("end")
+
+    def refresh():
+        nonlocal state, worker
+        if state != "idle" or closing or provider.get() != "ollama":
+            return
+        model_entry.configure(values=())
+        model.set("")
+        state = "inventory"
+        status.set("Kurulu modeller sorgulanıyor…")
+        controls()
+        worker = threading.Thread(target=inventory, args=(binary, python, events))
+        worker.start()
 
     def start():
         nonlocal state, worker
@@ -239,7 +298,20 @@ def launch(binary, python, version, smoke=False):
         except queue.Empty:
             root.after(POLL_MS, poll)
             return
-        if kind in ("closed", "failed"):
+        if kind in ("inventory", "inventory_failed"):
+            worker.join()
+            state = "idle"
+            if kind == "inventory":
+                model_entry.configure(values=text)
+                status.set(f"{len(text)} desteklenen model bulundu. Model seçin."
+                           if text else "Desteklenen yerel model bulunamadı.")
+            else:
+                model_entry.configure(values=())
+                status.set(text)
+            if closing:
+                root.destroy()
+                return
+        elif kind in ("closed", "failed"):
             worker.join()
             state = "idle"
             status.set(text or "Oturum kapandı.")
@@ -290,10 +362,15 @@ def launch(binary, python, version, smoke=False):
 
     start_button = ttk.Button(bar, text="Başlat", command=start)
     start_button.pack(side="left", padx=4)
+    inventory_button = ttk.Button(bar, text="Modelleri listele", command=refresh)
+    inventory_button.pack(side="left", padx=4)
+    stop_button = ttk.Button(bar, text="Oturumu kapat", command=lambda: request(3))
+    stop_button.pack(side="right", padx=4)
     reset_button = ttk.Button(bar, text="Yeni sohbet", command=lambda: request(2))
     reset_button.pack(side="right", padx=4)
     send_button = ttk.Button(bottom, text="Gönder", command=submit)
     send_button.pack(side="right")
+    choice.bind("<<ComboboxSelected>>", lambda _: controls())
     prompt.bind("<Return>", lambda _: submit())
     root.protocol("WM_DELETE_WINDOW", close)
     controls()
