@@ -1,0 +1,150 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/ollama_cli_probe.py
+# Amac: Gercek CLI ve gomulu Python adaptoru icin uctan uca HTTP testi
+# Modul - Python
+# Version: 0.1.0
+# Aciklama: Dedicated loopback fixture; never connects to an existing server
+# Bagimli Oldugu Katman: Test | CLI | Intelligence
+
+"""Synthetic HTTP provider, not an inference test. Requires unused port 11434."""
+
+import argparse
+import http.server
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+HOST = "127.0.0.1"
+PORT = 11434
+MODEL = "nova10-fixture:1"
+OTHER_MODEL = "nova10-fixture:2"
+PROMPTS = ["Merhaba Türkiye", "Beni hatırlıyor musun?", "Yeni sohbet"]
+ANSWERS = ["Merhaba!", "Önceki mesajını hatırlıyorum.", "Yeni oturum."]
+MAX_BODY = 262144
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+# @dev-id NOVA10-PY-ALPHA-004
+# @purpose Actual binary, child interpreter, frame, HTTP and reset chain.
+# @contract Synthetic exclusive loopback listener; no external traffic.
+def probe(binary):
+    require(binary.is_absolute() and binary.is_file(), "Absolute trusted binary required")
+    python = Path(sys.executable)
+    require(python.is_absolute() and python.is_file(), "Trusted Python required")
+    requests = []
+    bad_response = False
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def send_json(self, status, data):
+            raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            requests.append(("GET", self.path, None))
+            if self.path != "/api/tags":
+                self.send_json(404, {})
+                return
+            self.send_json(200, {"models": [
+                {"name": OTHER_MODEL}, {"name": MODEL}, {"name": "remote:cloud"},
+            ]})
+
+        def do_POST(self):
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= size <= MAX_BODY:
+                self.send_json(400, {})
+                return
+            body = json.loads(self.rfile.read(size).decode("utf-8"))
+            requests.append(("POST", self.path, body))
+            if self.path != "/api/chat":
+                self.send_json(404, {})
+                return
+            if bad_response:
+                message = {"role": "assistant", "content": "Do not print",
+                           "tool_calls": [{"function": {"name": "execute"}}]}
+            else:
+                prompt = body["messages"][-1]["content"]
+                message = {"role": "assistant", "content": ANSWERS[PROMPTS.index(prompt)]}
+            self.send_json(200, {"model": MODEL, "done": True, "message": message})
+
+        def log_message(self, *_):
+            pass
+
+    class ExclusiveServer(http.server.HTTPServer):
+        allow_reuse_address = False
+        allow_reuse_port = False
+
+        def server_bind(self):
+            if sys.platform == "win32":
+                import socket
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
+    def run(arguments, input_text="", expected_code=0):
+        completed = subprocess.run(
+            [str(binary), *arguments, "--python", str(python)],
+            input=input_text.encode("utf-8"), capture_output=True,
+            timeout=25, check=False,
+        )
+        require(completed.returncode == expected_code, "Unexpected canonical CLI exit code")
+        return completed.stdout.decode("utf-8").splitlines()
+
+    # Bind before invoking CLI; an occupied port is failure, not fallback.
+    with ExclusiveServer((HOST, PORT), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            lines = run(["models", "--provider", "ollama"])
+            require(lines == ["Ollama: bağlantı başarılı.", MODEL, OTHER_MODEL], "Inventory mismatch")
+            require(requests == [("GET", "/api/tags", None)], "Unexpected inventory traffic")
+            requests.clear()
+
+            arguments = ["chat", "--interactive", "--provider", "ollama", "--model", MODEL]
+            lines = run(arguments, "\n".join([PROMPTS[0], PROMPTS[1], "/reset", PROMPTS[2], "/exit", "ignored", ""]))
+            require(lines == [ANSWERS[0], ANSWERS[1], "Sohbet geçmişi temizlendi.", ANSWERS[2]],
+                    "Interactive output mismatch")
+            expected = [
+                [{"role": "user", "content": PROMPTS[0]}],
+                [{"role": "user", "content": PROMPTS[0]},
+                 {"role": "assistant", "content": ANSWERS[0]},
+                 {"role": "user", "content": PROMPTS[1]}],
+                [{"role": "user", "content": PROMPTS[2]}],
+            ]
+            require(len(requests) == len(expected), "Wrong number of chat requests")
+            for (method, path, body), messages in zip(requests, expected):
+                require(method == "POST" and path == "/api/chat", "Unexpected route")
+                require(body == {"model": MODEL, "messages": messages, "stream": False,
+                                 "options": {"num_predict": 512}}, "Conversation contract mismatch")
+            requests.clear()
+
+            bad_response = True
+            lines = run(["chat", "--provider", "ollama", "--model", MODEL],
+                        PROMPTS[0] + "\n", expected_code=2)
+            require(not lines and len(requests) == 1, "Tool response must fail without retry")
+        finally:
+            server.shutdown()
+            thread.join(5)
+            require(not thread.is_alive(), "Fixture thread did not stop")
+    print("[PASS] Actual CLI -> embedded Python -> synthetic Ollama HTTP; inventory, history, reset, tool rejection")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, required=True)
+    probe(parser.parse_args().binary)
+
+
+if __name__ == "__main__":
+    main()
