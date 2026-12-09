@@ -1,0 +1,312 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/gui.py
+# Amac: Kanonik Nova10 sohbet motoru icin masaustu sunum katmani
+# Modul - Python
+# Version: 0.1.0
+# Aciklama: Trusted Tk client; bounded framed text; no independent inference
+# Bagimli Oldugu Katman: Presentation | CLI
+
+import queue
+import re
+import subprocess
+import sys
+import threading
+import unicodedata
+from pathlib import Path
+
+HEADER = b"NOVA10-UI/1\n"
+MAX_PROMPT = 4096
+MAX_REPLY = 16385
+POLL_MS = 50
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+
+def exact(stream, count):
+    data = bytearray()
+    while len(data) < count:
+        part = stream.read(count - len(data))
+        if not part:
+            raise ValueError("truncated response")
+        data.extend(part)
+    return bytes(data)
+
+
+def receive(stream):
+    size = int.from_bytes(exact(stream, 4), "big")
+    if not 1 <= size <= MAX_REPLY:
+        raise ValueError("invalid response size")
+    body = exact(stream, size)
+    return body[0], body[1:].decode("utf-8")
+
+
+def send(stream, kind, text):
+    body = bytes([kind]) + text.encode("utf-8")
+    if len(body) > MAX_PROMPT + 1:
+        raise ValueError("oversized prompt")
+    stream.write(len(body).to_bytes(4, "big") + body)
+    stream.flush()
+
+
+# @dev-id NOVA10-GUI-001
+# @purpose Kanonik CLI oturumunu tek worker uzerinden yonetir.
+# @reason Tk event loop ve model yanitlari birbirini bloklamamali.
+# @contract Fixed child executable; one outstanding request; no active cancellation.
+def session(binary, python, version, provider, model, commands, events):
+    child = None
+    outcome = ("failed", "Oturum başlatılamadı veya bağlantı kesildi.")
+    try:
+        args = [binary, "chat", "--interactive", "--framed", "--provider", provider]
+        if provider == "ollama":
+            args.extend(["--model", model, "--python", python])
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        child = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=flags,
+        )
+        if exact(child.stdout, len(HEADER)) != HEADER:
+            raise ValueError("protocol header")
+        if receive(child.stdout) != (5, version + "\n" + provider):
+            raise ValueError("session identity")
+        events.put(("ready", ""))
+        while True:
+            kind, prompt = commands.get()
+            send(child.stdin, kind, prompt)
+            response, text = receive(child.stdout)
+            if kind == 1 and response == 1:
+                if not text.strip():
+                    raise ValueError("empty reply")
+                events.put(("reply", text))
+            elif kind == 1 and response == 4 and text == "CONTEXT_LIMIT":
+                events.put(("context", "Sohbet sınırı doldu. Yeni sohbet başlatın."))
+            elif kind == 2 and (response, text) == (2, ""):
+                events.put(("reset", ""))
+            elif kind == 3 and (response, text) == (3, ""):
+                outcome = ("closed", "")
+                break
+            else:
+                raise ValueError("unexpected response")
+    except (OSError, ValueError, UnicodeError):
+        pass
+    finally:
+        if child is not None:
+            try:
+                child.stdin.close()
+            except OSError:
+                pass
+            try:
+                code = child.wait(timeout=130)
+                if outcome[0] == "closed" and code != 0:
+                    outcome = ("failed", "Oturum düzgün kapatılamadı.")
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=5)
+                outcome = ("failed", "Oturum zaman aşımı; tam temizlik doğrulanmadı.")
+            finally:
+                child.stdout.close()
+        events.put(outcome)
+
+
+def launch(binary, python, version, smoke=False):
+    import tkinter as tk
+    from tkinter import ttk
+
+    root = tk.Tk()
+    root.title("NOVA10 v" + version + " | Alpha")
+    root.geometry("900x640")
+    root.minsize(650, 450)
+    root.configure(bg="#101b2b")
+
+    title = tk.Label(root, text="NOVA10  v" + version + "  |  Alpha",
+                     bg="#101b2b", fg="#e9f5ff", font=("Segoe UI", 19, "bold"))
+    title.pack(anchor="w", padx=24, pady=(18, 8))
+    bar = ttk.Frame(root, padding=12)
+    bar.pack(fill="x", padx=16)
+    provider = tk.StringVar(value="")
+    model = tk.StringVar(value="")
+    choice = ttk.Combobox(bar, values=("fixture", "ollama"), textvariable=provider,
+                          state="readonly", width=12)
+    choice.pack(side="left", padx=4)
+    model_entry = ttk.Entry(bar, textvariable=model, width=24)
+    model_entry.pack(side="left", padx=4)
+    status = tk.StringVar(value="Sağlayıcı seçin. Fixture gerçek AI değildir.")
+    ttk.Label(root, textvariable=status, foreground="#a9cedc",
+              background="#101b2b").pack(anchor="w", padx=24, pady=8)
+
+    transcript = tk.Text(root, wrap="word", state="disabled", bg="#17283b",
+                         fg="#eff6ff", font=("Segoe UI", 11), padx=15, pady=12,
+                         relief="flat")
+    transcript.pack(fill="both", expand=True, padx=24, pady=8)
+    transcript.tag_configure("user", foreground="#77d9cc")
+    transcript.tag_configure("assistant", foreground="#e9f5ff")
+    bottom = ttk.Frame(root, padding=10)
+    bottom.pack(fill="x", padx=16, pady=(0, 12))
+    prompt = ttk.Entry(bottom)
+    prompt.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+    commands = queue.Queue(maxsize=1)
+    events = queue.Queue(maxsize=2)
+    state = "idle"
+    closing = False
+    pending = ""
+    worker = None
+    smoke_pass = False
+    smoke_stage = 0
+
+    def controls():
+        idle = state == "idle" and not closing
+        active = state == "ready" and not closing
+        start_button.configure(state="normal" if idle else "disabled")
+        choice.configure(state="readonly" if idle else "disabled")
+        model_entry.configure(state="normal" if idle else "disabled")
+        prompt.configure(state="normal" if active else "disabled")
+        send_button.configure(state="normal" if active else "disabled")
+        reset_button.configure(state="normal" if active else "disabled")
+
+    def clear():
+        transcript.configure(state="normal")
+        transcript.delete("1.0", "end")
+        transcript.configure(state="disabled")
+
+    def append(label, text, tag):
+        transcript.configure(state="normal")
+        transcript.insert("end", label + "\n", tag)
+        transcript.insert("end", text + "\n\n")
+        transcript.configure(state="disabled")
+        transcript.see("end")
+
+    def start():
+        nonlocal state, worker
+        selected = provider.get()
+        tag = model.get()
+        if state != "idle" or closing:
+            return
+        if selected not in ("fixture", "ollama"):
+            status.set("Sağlayıcı seçin.")
+            return
+        if selected == "ollama" and (not MODEL.fullmatch(tag) or "cloud" in tag.lower()):
+            status.set("Kurulu yerel modelin NAME:TAG etiketini girin.")
+            return
+        clear()
+        state = "busy"
+        status.set("Oturum başlatılıyor…")
+        controls()
+        worker = threading.Thread(target=session, args=(
+            binary, python, version, selected, tag, commands, events,
+        ))
+        worker.start()
+
+    def request(kind, text=""):
+        nonlocal state, pending
+        if state != "ready":
+            return
+        pending = text
+        state = "busy"
+        controls()
+        status.set("İşlem sürüyor…")
+        commands.put_nowait((kind, text))
+
+    def submit():
+        text = prompt.get()
+        if not text.strip() or len(text.encode("utf-8")) > MAX_PROMPT or any(
+            unicodedata.category(ch) == "Cc" for ch in text
+        ):
+            status.set("Geçerli, en fazla 4096 UTF-8 bayt tek satır yazın.")
+            return
+        request(1, text)
+
+    def close():
+        nonlocal closing
+        closing = True
+        if state == "idle":
+            root.destroy()
+        elif state == "ready":
+            request(3)
+        else:
+            status.set("İşlem tamamlandığında kapatılacak.")
+            controls()
+
+    def poll():
+        nonlocal state, pending, smoke_stage, smoke_pass
+        try:
+            kind, text = events.get_nowait()
+        except queue.Empty:
+            root.after(POLL_MS, poll)
+            return
+        if kind in ("closed", "failed"):
+            worker.join()
+            state = "idle"
+            status.set(text or "Oturum kapandı.")
+            if closing or smoke:
+                root.destroy()
+                return
+        else:
+            state = "ready"
+            if kind == "ready":
+                status.set("Deneme modu — AI değil." if provider.get() == "fixture"
+                           else "Oturum hazır; model bağlantısı henüz sınanmadı.")
+            elif kind == "reply":
+                append("Siz", pending, "user")
+                append("NOVA10", text, "assistant")
+                status.set("Yanıt alındı.")
+            elif kind == "reset":
+                clear()
+                status.set("Sohbet geçmişi temizlendi.")
+            elif kind == "context":
+                status.set(text)
+            pending = ""
+            controls()
+            if kind == "reply":
+                prompt.delete(0, "end")
+            if closing:
+                request(3)
+            elif smoke:
+                if kind == "ready" and smoke_stage == 0:
+                    smoke_stage = 1
+                    prompt.insert(0, "Merhaba Türkiye")
+                    submit()
+                elif kind == "reply" and smoke_stage == 1:
+                    expected = "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
+                    if text == expected and expected in transcript.get("1.0", "end"):
+                        smoke_stage = 2
+                        request(2)
+                    else:
+                        close()
+                elif kind == "reset" and smoke_stage == 2:
+                    smoke_pass = transcript.get("1.0", "end-1c") == ""
+                    close()
+        controls()
+        root.after(POLL_MS, poll)
+
+    start_button = ttk.Button(bar, text="Başlat", command=start)
+    start_button.pack(side="left", padx=4)
+    reset_button = ttk.Button(bar, text="Yeni sohbet", command=lambda: request(2))
+    reset_button.pack(side="right", padx=4)
+    send_button = ttk.Button(bottom, text="Gönder", command=submit)
+    send_button.pack(side="right")
+    prompt.bind("<Return>", lambda _: submit())
+    root.protocol("WM_DELETE_WINDOW", close)
+    controls()
+    root.after(POLL_MS, poll)
+    if smoke:
+        provider.set("fixture")
+        root.after(100, start)
+        root.after(15000, close)
+    root.mainloop()
+    if smoke:
+        return 0 if smoke_pass else 2
+    return 0
+
+
+def main():
+    if len(sys.argv) != 4:
+        return 2
+    binary, version, mode = sys.argv[1:]
+    python = str(Path(sys.executable))
+    if not Path(binary).is_absolute() or not Path(binary).is_file():
+        return 2
+    if not Path(python).is_absolute() or mode not in ("normal", "smoke"):
+        return 2
+    return launch(binary, python, version, smoke=mode == "smoke")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
