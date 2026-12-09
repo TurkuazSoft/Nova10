@@ -5,11 +5,14 @@
 # Aciklama: Trusted Tk client; bounded framed text; no independent inference
 # Bagimli Oldugu Katman: Presentation | CLI
 
+import os
 import queue
 import re
 import secrets
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import unicodedata
 from pathlib import Path
@@ -25,6 +28,9 @@ CHAT_PALETTES = {
     "Açık": ("#f6f8fa", "#192b3a", "#146c64", "#24394d"),
 }
 CHAT_FONT_SIZES = (11, 13, 15, 17)
+PREFERENCES_HEADER = "NOVA10-APPEARANCE/1"
+MAX_PREFERENCES_BYTES = 128
+DEFAULT_APPEARANCE = ("Koyu", 11)
 INVENTORY_TIMEOUT = 140
 INVENTORY_OK = "Ollama: bağlantı başarılı."
 INVENTORY_EMPTY = "Desteklenen model etiketi bulunamadı."
@@ -202,9 +208,105 @@ class ModelSmoke:
         return "next", self.prompts[self.stage]
 
 
-def launch(binary, python, version, smoke=False):
+def encode_preferences(palette, size):
+    if palette not in CHAT_PALETTES or type(size) is not int or size not in CHAT_FONT_SIZES:
+        raise ValueError("unsupported appearance")
+    theme = "dark" if palette == "Koyu" else "light"
+    return f"{PREFERENCES_HEADER}\ntheme={theme}\nfont={size}\n".encode("ascii")
+
+
+def parse_preferences(raw):
+    if len(raw) > MAX_PREFERENCES_BYTES:
+        raise ValueError("oversized appearance")
+    text = raw.decode("ascii").replace("\r\n", "\n")
+    lines = text.split("\n")
+    if len(lines) != 4 or lines[0] != PREFERENCES_HEADER or lines[3]:
+        raise ValueError("invalid appearance format")
+    palettes = {"theme=dark": "Koyu", "theme=light": "Açık"}
+    sizes = {f"font={size}": size for size in CHAT_FONT_SIZES}
+    if lines[1] not in palettes or lines[2] not in sizes:
+        raise ValueError("invalid appearance values")
+    return palettes[lines[1]], sizes[lines[2]]
+
+
+def reparse(info):
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & 0x400
+    )
+
+
+# @dev-id NOVA10-GUI-005
+# @purpose Explicit trusted local appearance-file path validation.
+# @reason No implicit installation directory writes or link traversal.
+# @contract Best-effort metadata checks; not race-free hostile-directory protection.
+def preference_path(path, allow_new=False):
+    path = Path(path)
+    if not path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".conf":
+        raise ValueError("invalid appearance path")
+    if sys.platform == "win32" and (
+        len(path.drive) != 2 or path.drive[1] != ":" or ":" in path.name
+    ):
+        raise ValueError("local drive required")
+    for parent in path.parents:
+        info = parent.lstat()
+        if reparse(info) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("invalid appearance directory")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if allow_new:
+            return path
+        raise
+    if reparse(info) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("invalid appearance file")
+    return path
+
+
+def load_preferences(path):
+    path = preference_path(path)
+    with path.open("rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("invalid appearance file")
+        return parse_preferences(stream.read(MAX_PREFERENCES_BYTES + 1))
+
+
+# @dev-id NOVA10-GUI-006
+# @purpose Explicitly save appearance data atomically in the selected directory.
+# @reason Preserve the old settings on failed writes; never save model or chat data.
+# @contract Trusted directory; replace only a validated appearance file.
+def save_preferences(path, palette, size):
+    data = encode_preferences(palette, size)
+    path = preference_path(path, allow_new=True)
+    if path.exists():
+        load_preferences(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".nova10-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            load_preferences(path)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def launch(binary, python, version, smoke=False, preferences=None):
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
+
+    initial_appearance = DEFAULT_APPEARANCE
+    startup_error = False
+    if preferences is not None:
+        try:
+            initial_appearance = load_preferences(preferences)
+        except (OSError, ValueError):
+            startup_error = True
 
     root = tk.Tk()
     root.title("NOVA10 v" + version + " | Alpha")
@@ -227,19 +329,20 @@ def launch(binary, python, version, smoke=False):
     session_label = tk.StringVar(value="Aktif oturum yok")
     tk.Label(root, textvariable=session_label, bg="#101b2b", fg="#77d9cc",
              font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=24, pady=(6, 0))
-    status = tk.StringVar(value="Sağlayıcı seçin. Fixture gerçek AI değildir.")
+    status = tk.StringVar(value="Görünüm dosyası okunamadı; varsayılan görünüm kullanılıyor."
+                          if startup_error else "Sağlayıcı seçin. Fixture gerçek AI değildir.")
     ttk.Label(root, textvariable=status, foreground="#a9cedc",
               background="#101b2b").pack(anchor="w", padx=24, pady=8)
 
     appearance = ttk.Frame(root, padding=(8, 2))
     appearance.pack(fill="x", padx=16)
     ttk.Label(appearance, text="Sohbet görünümü").pack(side="left", padx=4)
-    palette = tk.StringVar(value="Koyu")
+    palette = tk.StringVar(value=initial_appearance[0])
     theme_choice = ttk.Combobox(appearance, textvariable=palette,
                                 values=tuple(CHAT_PALETTES), state="readonly", width=8)
     theme_choice.pack(side="left", padx=4)
     ttk.Label(appearance, text="Yazı boyutu").pack(side="left", padx=4)
-    font_size = tk.StringVar(value=str(CHAT_FONT_SIZES[0]))
+    font_size = tk.StringVar(value=str(initial_appearance[1]))
     size_choice = ttk.Combobox(appearance, textvariable=font_size,
                                values=CHAT_FONT_SIZES, state="readonly", width=4)
     size_choice.pack(side="left", padx=4)
@@ -262,6 +365,38 @@ def launch(binary, python, version, smoke=False):
     theme_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
     size_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
     apply_appearance()
+
+    def load_appearance():
+        selected = filedialog.askopenfilename(parent=root, title="Görünüm ayarlarını aç",
+                                              filetypes=[("Nova10 ayarları", "*.conf")])
+        if not selected:
+            return
+        try:
+            theme, size = load_preferences(selected)
+            palette.set(theme)
+            font_size.set(str(size))
+            apply_appearance()
+            status.set("Görünüm ayarları yüklendi.")
+        except (OSError, ValueError):
+            status.set("Görünüm dosyası geçersiz veya okunamadı.")
+
+    def save_appearance():
+        selected = filedialog.asksaveasfilename(parent=root, title="Görünüm ayarlarını kaydet",
+                                                defaultextension=".conf",
+                                                filetypes=[("Nova10 ayarları", "*.conf")],
+                                                confirmoverwrite=True)
+        if not selected:
+            return
+        try:
+            save_preferences(selected, palette.get(), int(font_size.get()))
+            status.set("Görünüm ayarları kaydedildi.")
+        except (OSError, ValueError):
+            status.set("Görünüm ayarları kaydedilemedi; mevcut dosya korunuyor.")
+
+    load_button = ttk.Button(appearance, text="Ayarları aç", command=load_appearance)
+    load_button.pack(side="left", padx=4)
+    save_button = ttk.Button(appearance, text="Ayarları kaydet", command=save_appearance)
+    save_button.pack(side="left", padx=4)
     bottom = ttk.Frame(root, padding=10)
     bottom.pack(fill="x", padx=16, pady=(0, 12))
     prompt_text = tk.StringVar()
@@ -295,6 +430,8 @@ def launch(binary, python, version, smoke=False):
         prompt.configure(state="normal" if active else "disabled")
         send_button.configure(state="normal" if active else "disabled")
         reset_button.configure(state="normal" if active else "disabled")
+        load_button.configure(state="normal" if idle else "disabled")
+        save_button.configure(state="normal" if idle else "disabled")
         test_button.configure(state="normal" if active and provider.get() == "ollama"
                               and live_check is None else "disabled")
 
@@ -529,15 +666,18 @@ def launch(binary, python, version, smoke=False):
 
 
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         return 2
-    binary, version, mode = sys.argv[1:]
+    binary, version, mode = sys.argv[1:4]
+    preferences = sys.argv[4] if len(sys.argv) == 5 else None
     python = str(Path(sys.executable))
     if not Path(binary).is_absolute() or not Path(binary).is_file():
         return 2
     if not Path(python).is_absolute() or mode not in ("normal", "smoke"):
         return 2
-    return launch(binary, python, version, smoke=mode == "smoke")
+    if preferences is not None and (mode == "smoke" or not Path(preferences).is_absolute()):
+        return 2
+    return launch(binary, python, version, smoke=mode == "smoke", preferences=preferences)
 
 
 if __name__ == "__main__":
