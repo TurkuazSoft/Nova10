@@ -17,6 +17,8 @@ const GUI: &str = include_str!("gui.py");
 pub enum GuiError {
     UnsupportedPlatform,
     InvalidPython,
+    UnsupportedPythonVersion,
+    TkUnavailable,
     InvalidPreferences,
     CurrentExecutable,
     Launch,
@@ -55,8 +57,10 @@ pub fn launch(python: &Path, smoke: bool, preferences: Option<&Path>) -> Result<
         command.env("SystemRoot", root);
     }
     let status = command.status().map_err(|_| GuiError::Launch)?;
-    if !status.success() {
-        return Err(GuiError::ChildFailure);
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(3) => Err(GuiError::UnsupportedPythonVersion),
+        Some(4) => Err(GuiError::TkUnavailable),
+        _ => Err(GuiError::ChildFailure),
     }
-    Ok(())
 }
