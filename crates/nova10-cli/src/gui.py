@@ -20,6 +20,11 @@ MAX_REPLY = 16385
 POLL_MS = 50
 MAX_INVENTORY_BYTES = 16_512
 MAX_MODELS = 120
+CHAT_PALETTES = {
+    "Koyu": ("#17283b", "#eff6ff", "#77d9cc", "#e9f5ff"),
+    "Açık": ("#f6f8fa", "#192b3a", "#146c64", "#24394d"),
+}
+CHAT_FONT_SIZES = (11, 13, 15, 17)
 INVENTORY_TIMEOUT = 140
 INVENTORY_OK = "Ollama: bağlantı başarılı."
 INVENTORY_EMPTY = "Desteklenen model etiketi bulunamadı."
@@ -226,12 +231,37 @@ def launch(binary, python, version, smoke=False):
     ttk.Label(root, textvariable=status, foreground="#a9cedc",
               background="#101b2b").pack(anchor="w", padx=24, pady=8)
 
+    appearance = ttk.Frame(root, padding=(8, 2))
+    appearance.pack(fill="x", padx=16)
+    ttk.Label(appearance, text="Sohbet görünümü").pack(side="left", padx=4)
+    palette = tk.StringVar(value="Koyu")
+    theme_choice = ttk.Combobox(appearance, textvariable=palette,
+                                values=tuple(CHAT_PALETTES), state="readonly", width=8)
+    theme_choice.pack(side="left", padx=4)
+    ttk.Label(appearance, text="Yazı boyutu").pack(side="left", padx=4)
+    font_size = tk.StringVar(value=str(CHAT_FONT_SIZES[0]))
+    size_choice = ttk.Combobox(appearance, textvariable=font_size,
+                               values=CHAT_FONT_SIZES, state="readonly", width=4)
+    size_choice.pack(side="left", padx=4)
     transcript = tk.Text(root, wrap="word", state="disabled", bg="#17283b",
                          fg="#eff6ff", font=("Segoe UI", 11), padx=15, pady=12,
                          relief="flat")
     transcript.pack(fill="both", expand=True, padx=24, pady=8)
     transcript.tag_configure("user", foreground="#77d9cc")
     transcript.tag_configure("assistant", foreground="#e9f5ff")
+
+    def apply_appearance():
+        colors = CHAT_PALETTES[palette.get()]
+        size = int(font_size.get())
+        if size not in CHAT_FONT_SIZES:
+            return
+        transcript.configure(bg=colors[0], fg=colors[1], font=("Segoe UI", size))
+        transcript.tag_configure("user", foreground=colors[2])
+        transcript.tag_configure("assistant", foreground=colors[3])
+
+    theme_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
+    size_choice.bind("<<ComboboxSelected>>", lambda _: apply_appearance())
+    apply_appearance()
     bottom = ttk.Frame(root, padding=10)
     bottom.pack(fill="x", padx=16, pady=(0, 12))
     prompt_text = tk.StringVar()
@@ -445,7 +475,17 @@ def launch(binary, python, version, smoke=False):
                     submit()
                 elif kind == "reply" and smoke_stage == 1:
                     expected = "[FIXTURE - AI MODELİ DEĞİL] Girdi alındı: 16 UTF-8 bayt."
-                    if (text == expected and expected in transcript.get("1.0", "end")
+                    palette.set("Açık")
+                    font_size.set("15")
+                    apply_appearance()
+                    appearance_ok = (transcript.cget("bg") == CHAT_PALETTES["Açık"][0]
+                                     and int(root.tk.call("font", "actual",
+                                         transcript.cget("font"), "-size")) == 15)
+                    palette.set("Koyu")
+                    font_size.set("11")
+                    apply_appearance()
+                    appearance_ok = appearance_ok and transcript.cget("bg") == CHAT_PALETTES["Koyu"][0]
+                    if (appearance_ok and text == expected and expected in transcript.get("1.0", "end")
                             and root.winfo_ismapped()
                             and session_label.get() == "FIXTURE — GERÇEK AI DEĞİL"
                             and str(test_button.cget("state")) == "disabled"
