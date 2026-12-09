@@ -30,4 +30,39 @@ Foundation and BILGE branches remain independent. No security gate is relaxed.
 - Production task execution remains blocked pending sandbox, identity, capability and durable admission qualification, including the separate TPM work.
 - No release/version bump or merge without approval.
 
-The first slice is a deterministic offline CLI fixture and boundary tests. The next slice adds real inference; do not describe the fixture as a chatbot model.
+## Current evidence
+
+The offline CLI fixture and local Ollama adapter are implemented. The adapter
+uses the trusted host-selected Python executable, fixed embedded script and
+127.0.0.1:11434 only. It does not grant execution authority.
+
+CI 48158732249 at 08b6452 failed rustfmt; dependency review passed. Formatting
+was corrected at be44daa and c54032b. CI 48225701105 at c54032b reached the
+existing CLI help regression and failed; 86d830a restores the original usage
+contract rather than relaxing the test. The Python HTTP contract fixture was
+run locally on Linux using source copies whose git blob hashes matched
+241ee0320c0d5cf93c52343919f3d97e6f1c8809 and
+f6edd108cf08583bea8ded36a0ccbb8fa9aa2fa7: 3/3 tests passed. New full Rust CI
+is not yet verified. No local Rust toolchain or reachable Ollama endpoint
+was available for actual inference verification.
+
+## Explicit live model smoke test
+
+After separately starting a trusted local-only Ollama server with a model
+already installed, build the canonical CLI. Example on Windows PowerShell:
+
+```powershell
+cargo build --locked -p nova10-cli
+$python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$binary = (Resolve-Path ./target/debug/nova10.exe).Path
+& $python -I -S crates/nova10-cli/tests/ollama_live_probe.py --binary "$binary" --model qwen2.5:3b
+```
+
+On Linux select the built nova10 executable without .exe. For custom Cargo
+target directories supply the actual trusted absolute binary path. Select a
+model already available on the configured local-only server. The opt-in
+probe sends a fixed Turkish question via the actual CLI and checks a
+non-fixture reply containing Ankara. It performs no model download or retry,
+and does not certify inference authenticity or Turkish language quality.
+It is not part of mandatory hosted CI because no actual model is assumed.
+Real model smoke: NOT RUN. Multi-turn conversation remains pending.
