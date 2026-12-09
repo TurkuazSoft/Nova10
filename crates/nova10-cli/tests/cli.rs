@@ -104,7 +104,12 @@ fn presentation_stream_rejects_unknown_request_without_fallback() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(&frame(99, "")).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&frame(99, ""))
+        .unwrap();
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(2));
     let mut expected = b"NOVA10-UI/1\n".to_vec();
