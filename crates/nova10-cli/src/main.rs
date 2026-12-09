@@ -11,6 +11,7 @@ mod chat;
 
 const HELP: &str = concat!(
     "NOVA10\nUsage: nova10 [--help | --version]\n",
+    "  nova10 models --provider ollama --python ABSOLUTE_PATH\n",
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
@@ -42,6 +43,17 @@ fn parse_provider(mut args: impl Iterator<Item = OsString>) -> Option<chat::Prov
     }
 }
 
+fn parse_inventory_args(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
+    if args.next()?.to_str()? != "--provider"
+        || args.next()?.to_str()? != "ollama"
+        || args.next()?.to_str()? != "--python"
+    {
+        return None;
+    }
+    let python = PathBuf::from(args.next()?);
+    args.next().is_none().then_some(python)
+}
+
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     let arg = args.next();
@@ -57,6 +69,28 @@ fn main() -> ExitCode {
         None if arg.is_none() => {
             println!("{HELP}");
             ExitCode::SUCCESS
+        }
+        Some("models") => {
+            let Some(python) = parse_inventory_args(args) else {
+                eprintln!("{HELP}");
+                return ExitCode::from(2);
+            };
+            match chat::list_models(&python) {
+                Ok(models) => {
+                    println!("Ollama: bağlantı başarılı.");
+                    if models.is_empty() {
+                        println!("Desteklenen model etiketi bulunamadı.");
+                    }
+                    for model in models {
+                        println!("{model}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Model listesi alınamadı: {error:?}");
+                    ExitCode::from(2)
+                }
+            }
         }
         Some("chat") => {
             let mut args = args.peekable();
@@ -107,6 +141,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_requires_explicit_ollama_and_python_arguments() {
+        let parse = |args: &[&str]| parse_inventory_args(args.iter().map(OsString::from));
+        assert_eq!(
+            parse(&["--provider", "ollama", "--python", "path"]),
+            Some(PathBuf::from("path"))
+        );
+        for args in [
+            &[][..],
+            &["--provider", "fixture", "--python", "path"][..],
+            &["--provider", "ollama", "--python"][..],
+            &["--provider", "ollama", "--python", "path", "extra"][..],
+        ] {
+            assert!(parse(args).is_none());
+        }
+    }
 
     #[test]
     fn provider_requires_explicit_exact_arguments() {
