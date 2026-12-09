@@ -41,9 +41,7 @@ fn read_request(reader: &mut impl Read) -> Result<Option<Request>, ChatError> {
         return Err(ChatError::Oversized);
     }
     let mut body = vec![0; size];
-    reader
-        .read_exact(&mut body)
-        .map_err(|_| ChatError::Input)?;
+    reader.read_exact(&mut body).map_err(|_| ChatError::Input)?;
     match body[0] {
         PROMPT if size > 1 => {
             let prompt =
