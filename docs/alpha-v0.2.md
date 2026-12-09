@@ -623,3 +623,34 @@ New Windows/Linux CI and packaging are NOT RUN/UNVERIFIED at authoring.
 Real local inference still requires an independently configured trusted
 Ollama and installed model. No download, alternative entry point,
 dependency, release or merge.
+
+## Verified Tk model workflow and observed response timing
+
+CI 48378523208 at c5828ce passed all four required jobs. Windows job
+148569896061 explicitly reported PASS for the real Tk inventory, model
+selection, three-turn test and first-failure stop against the synthetic
+HTTP fixture. Windows QA artifact 16323412611 (190000 bytes), outer
+SHA-256 e33e350606ef12078757be4477f90439e040d5521fa51be853e66e9cf05dd2f0.
+Retention until 2026-12-16T18:53:46Z. No real model inference.
+
+The existing model test panel adds observed monotonic elapsed durations
+for each completed reply (up to three samples) and their sum. Measurement
+starts before enqueue and ends when the UI handles the reply; it includes
+queue, IPC, HTTP, model processing and UI polling delay, not inference-only
+speed or first-token latency. A wrong answer still records the completed
+reply duration; an unanswered/error turn does not fabricate a sample.
+Reset/stop preserve the latest result and measurements, and a new session
+or new test clears them. Window-local only; no telemetry or saved prompts.
+
+The existing packaged live-check script measures full framed CLI session
+wall duration on PASS, including process setup and teardown but excluding
+the separate version check. This differs from the GUI sum of completed
+response durations. Neither metric is tokens/second, peak RAM/VRAM or a
+general benchmark. No resource budget or performance threshold is inferred.
+The existing required probe checks deterministic formatting, rejects invalid
+sample inputs, checks positive observed CLI duration and tests the actual
+Tk labels for three successful replies, one wrong reply, reset and stop
+retention. New CI and real model performance remain unverified. No new
+dependency, model download, runner configuration, production release or
+merge. A real test requires a separately trusted local-only Ollama host
+with a selected installed model.
