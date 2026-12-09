@@ -80,7 +80,9 @@ fn parse_gui_args(
         Some(arg) if arg == "--preferences" => (false, Some(PathBuf::from(args.next()?))),
         _ => return None,
     };
-    args.next().is_none().then_some((python, smoke, preferences))
+    args.next()
+        .is_none()
+        .then_some((python, smoke, preferences))
 }
 
 fn main() -> ExitCode {
