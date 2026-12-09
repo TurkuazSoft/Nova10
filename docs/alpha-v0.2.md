@@ -122,3 +122,30 @@ configured for local-only operation. Model names alone do not establish this.
 Four new Rust/Python tests cover argument parsing, inventory framing, exact GET
 and filtering, and rejection cases. New CI and live server tests are NOT RUN.
 API reference: https://docs.ollama.com/api/tags
+
+## Explicit model preference profile
+
+A trusted user may keep a reusable model selection in a small local text
+file (UTF-8, LF or CRLF, at most 256 bytes):
+
+```text
+NOVA10-PROFILE/1
+model=qwen2.5:3b
+```
+
+Use an existing file selected explicitly by its absolute path:
+
+```powershell
+$profilePath = (Resolve-Path ./model.conf).Path
+cargo run --locked -p nova10-cli -- chat --interactive --provider ollama --profile "$profilePath" --python "$python"
+```
+
+No automatic discovery, write, update or fallback. The model is validated
+by the same Rust tag validator as direct selection. The profile cannot
+configure an executable, endpoint, credential or authority. Python remains
+an explicit trusted argument. Relative paths, non-regular files and malformed
+or additional fields are rejected. A trusted directory is required; file
+metadata checks are not race-free hostile path protection. The existing
+--model selection remains supported. Three new tests cover LF/CRLF, invalid
+profiles and actual file selection. New profile CI not yet verified; real
+model smoke remains NOT RUN. No production release or version bump.
