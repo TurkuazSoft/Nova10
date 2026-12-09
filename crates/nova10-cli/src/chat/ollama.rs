@@ -16,6 +16,8 @@ use std::{
 
 const ADAPTER: &str = include_str!("ollama.py");
 const MAX_RESPONSE_BYTES: usize = 16_384;
+const MAX_SUPPORTED_MODELS: usize = 120;
+const MODELS_HEADER: &str = "NOVA10-MODELS/1\n";
 const TIMEOUT: Duration = Duration::from_secs(120);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -98,13 +100,51 @@ fn cleanup(child: &mut Child) -> Result<(), OllamaError> {
 // @contract Trusted interpreter and local-only server; not sandbox qualification.
 // No model-directed command, environment secrets, shell or dynamic adapter.
 pub fn chat(python: &Path, model: &str, frame: Vec<u8>) -> Result<String, OllamaError> {
-    if !python.is_absolute() || !python.is_file() || !valid_model(model) {
+    if !valid_model(model) {
+        return Err(OllamaError::InvalidConfiguration);
+    }
+    run_adapter(python, model, frame)
+}
+
+// @dev-id NOVA10-CLI-007
+// @purpose Host-selected read-only model inventory.
+// @contract Only compatible tags; no inference, download or fallback.
+pub fn list_models(python: &Path) -> Result<Vec<String>, OllamaError> {
+    let text = run_adapter(python, "--list-models", Vec::new())?;
+    parse_inventory(&text)
+}
+
+fn parse_inventory(text: &str) -> Result<Vec<String>, OllamaError> {
+    let body = text
+        .strip_prefix(MODELS_HEADER)
+        .ok_or(OllamaError::InvalidResponse)?;
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = body.strip_suffix('\n').ok_or(OllamaError::InvalidResponse)?;
+    let mut models = Vec::new();
+    for tag in body.split('\n') {
+        if !valid_model(tag)
+            || models.len() >= MAX_SUPPORTED_MODELS
+            || models
+                .last()
+                .is_some_and(|last: &String| last.as_str() >= tag)
+        {
+            return Err(OllamaError::InvalidResponse);
+        }
+        models.push(tag.to_owned());
+    }
+    Ok(models)
+}
+
+fn run_adapter(python: &Path, operation: &str, frame: Vec<u8>) -> Result<String, OllamaError> {
+    if !python.is_absolute() || !python.is_file() {
         return Err(OllamaError::InvalidConfiguration);
     }
     let mut command = Command::new(python);
     command
         .env_clear()
-        .args(["-I", "-S", "-c", ADAPTER, model])
+        .args(["-I", "-S", "-c", ADAPTER, operation])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -192,6 +232,19 @@ mod tests {
             vec![b'a'; MAX_RESPONSE_BYTES + 1],
         ] {
             assert_eq!(response_text(bytes), Err(OllamaError::InvalidResponse));
+        }
+    }
+
+    #[test]
+    fn inventory_requires_exact_sorted_supported_tags() {
+        assert!(parse_inventory(MODELS_HEADER).unwrap().is_empty());
+        let valid = format!("{MODELS_HEADER}a:1\nb:2\n");
+        assert_eq!(parse_inventory(&valid).unwrap(), ["a:1", "b:2"]);
+        for invalid in ["a:1", "b:2\na:1\n", "a:1\na:1\n", "a:cloud\n", "\n"] {
+            assert_eq!(
+                parse_inventory(&format!("{MODELS_HEADER}{invalid}")),
+                Err(OllamaError::InvalidResponse)
+            );
         }
     }
 
