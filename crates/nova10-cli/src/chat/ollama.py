@@ -21,6 +21,9 @@ FRAME_HEADER = b"NOVA10-CHAT/1\n"
 MAX_FRAME = len(FRAME_HEADER) + 1 + 4 * MAX_MESSAGES + MAX_CONTEXT
 MAX_HTTP_BODY = 262144
 MAX_RESPONSE = 16384
+MAX_MODEL_RECORDS = 512
+MAX_SUPPORTED_MODELS = 120
+MODELS_HEADER = b"NOVA10-MODELS/1\n"
 MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
@@ -129,12 +132,58 @@ def chat_messages(model, messages, port=PORT):
         connection.close()
 
 
+# @dev-id NOVA10-PY-ALPHA-003
+# @purpose Salt okunur kurulu model envanteri ve desteklenen tag filtresi.
+# @contract No pull, delete, load, redirect or external network.
+def list_models(port=PORT):
+    connection = http.client.HTTPConnection(HOST, port, timeout=10)
+    try:
+        connection.request("GET", "/api/tags", headers={
+            "Accept": "application/json",
+            "Connection": "close",
+        })
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError("inventory unavailable")
+        raw = response.read(MAX_HTTP_BODY + 1)
+        if len(raw) > MAX_HTTP_BODY:
+            raise ValueError("oversized inventory")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        if not isinstance(data, dict) or "error" in data:
+            raise ValueError("invalid inventory")
+        models = data.get("models")
+        if not isinstance(models, list) or len(models) > MAX_MODEL_RECORDS:
+            raise ValueError("invalid model list")
+        names = set()
+        for record in models:
+            if not isinstance(record, dict) or not isinstance(record.get("name"), str):
+                raise ValueError("invalid model record")
+            name = record["name"]
+            if not MODEL_PATTERN.fullmatch(name) or "cloud" in name.lower():
+                continue
+            if name in names:
+                raise ValueError("duplicate model tag")
+            names.add(name)
+        if len(names) > MAX_SUPPORTED_MODELS:
+            raise ValueError("inventory limit exceeded")
+        return MODELS_HEADER + b"".join(
+            name.encode("ascii") + b"\n" for name in sorted(names)
+        )
+    finally:
+        connection.close()
+
+
 def main():
     if len(sys.argv) != 2:
         return 2
     try:
-        raw = sys.stdin.buffer.read(MAX_FRAME + 1)
-        answer = chat_messages(sys.argv[1], decode_frame(raw))
+        if sys.argv[1] == "--list-models":
+            if sys.stdin.buffer.read(1):
+                return 2
+            answer = list_models()
+        else:
+            raw = sys.stdin.buffer.read(MAX_FRAME + 1)
+            answer = chat_messages(sys.argv[1], decode_frame(raw))
         sys.stdout.buffer.write(answer)
         sys.stdout.buffer.flush()
         return 0
