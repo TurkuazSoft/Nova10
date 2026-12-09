@@ -97,7 +97,7 @@ fn cleanup(child: &mut Child) -> Result<(), OllamaError> {
 // @purpose Explicit host-trusted Python ve sabit gomulu adaptor ile sohbet.
 // @contract Trusted interpreter and local-only server; not sandbox qualification.
 // No model-directed command, environment secrets, shell or dynamic adapter.
-pub fn chat(python: &Path, model: &str, prompt: String) -> Result<String, OllamaError> {
+pub fn chat(python: &Path, model: &str, frame: Vec<u8>) -> Result<String, OllamaError> {
     if !python.is_absolute() || !python.is_file() || !valid_model(model) {
         return Err(OllamaError::InvalidConfiguration);
     }
@@ -121,7 +121,7 @@ pub fn chat(python: &Path, model: &str, prompt: String) -> Result<String, Ollama
         let worker = thread::Builder::new()
             .spawn(move || {
                 let result = (|| {
-                    input.write_all(prompt.as_bytes())?;
+                    input.write_all(&frame)?;
                     drop(input);
                     let mut bytes = Vec::new();
                     output
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn relative_interpreter_is_rejected_before_spawn() {
         assert_eq!(
-            chat(Path::new("python"), "qwen2.5:3b", String::from("Merhaba")),
+            chat(Path::new("python"), "qwen2.5:3b", b"Merhaba".to_vec()),
             Err(OllamaError::InvalidConfiguration)
         );
     }
