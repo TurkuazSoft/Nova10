@@ -88,7 +88,6 @@ pub fn launch(python: &Path, smoke: bool, preferences: Option<&Path>) -> Result<
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
