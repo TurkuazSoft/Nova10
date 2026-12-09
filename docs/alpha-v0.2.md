@@ -526,3 +526,32 @@ identifier without dumping raw child output. A Rust regression checks
 the source budget and short bootstrap contract. The exact Windows
 root-cause resolution, real GUI smoke and new ZIP remain pending CI.
 No release or merge. No additional dependency or executable.
+
+## Verified three-theme Windows package and readability regression
+
+CI 48364932131 at 808c2b6 completed all four required jobs successfully.
+The Windows release binary was built and tested after relocation into a
+Unicode directory with unrelated CWD. Actual Tk fixture window smoke,
+appearance persistence, three manual palettes and injected automatic
+day/night transition passed. Artifact 16314784210, 188961 bytes, outer
+SHA-256 0fe262d50e4df66c0c7ca2e6ab4622e9a0bf416e634b009ec318c9224cb5f1df.
+This verifies the source-delivery correction on the existing GUI path.
+Artifact retention until 2026-12-16T17:46:03Z; unsigned QA only.
+Real local model inference remains NOT RUN.
+
+The next slice adds a themed vertical transcript scrollbar and moves the
+existing session actions to a separate row to reduce horizontal crowding.
+The minimum window height increases to 620; high-DPI and small-screen
+layout are not fully qualified. The required platform probe calculates
+sRGB relative luminance and checks ten semantic foreground/background
+pairs in each of the three palettes (30 thresholds; normal text 4.5:1,
+control/focus boundary 3:1). It rejects palette regressions, not a
+substitute for a platform accessibility audit.
+
+The Windows fixture smoke extends the existing theme and preference
+round trip to check unchanged transcript, unsent UTF-8 draft, caret,
+selection, current focus reference and mapped scrollbar. The existing
+reset and close checks remain. New CI is not yet verified. OS theme
+tracking, native dialog/high-contrast qualification, actual display
+scaling and real inference remain open. No dependencies, alternative
+entry point, release or merge.
