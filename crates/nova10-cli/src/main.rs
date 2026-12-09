@@ -15,6 +15,7 @@ const HELP: &str = concat!(
     "  nova10 chat --provider fixture\n",
     "  nova10 chat --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
     "  nova10 chat --interactive --provider ollama --model NAME:TAG --python ABSOLUTE_PATH\n",
+    "  nova10 chat --interactive --provider ollama --profile ABSOLUTE_PATH --python ABSOLUTE_PATH\n",
     "Chat reads one UTF-8 line by default. Interactive: /reset, /exit.\n",
     "Fixture is not an AI model."
 );
@@ -26,10 +27,8 @@ fn parse_provider(mut args: impl Iterator<Item = OsString>) -> Option<chat::Prov
     match args.next()?.to_str()? {
         "fixture" if args.next().is_none() => Some(chat::Provider::Fixture),
         "ollama" => {
-            if args.next()?.to_str()? != "--model" {
-                return None;
-            }
-            let model = args.next()?.into_string().ok()?;
+            let selection = args.next()?;
+            let value = args.next()?;
             if args.next()?.to_str()? != "--python" {
                 return None;
             }
@@ -37,6 +36,17 @@ fn parse_provider(mut args: impl Iterator<Item = OsString>) -> Option<chat::Prov
             if args.next().is_some() {
                 return None;
             }
+            let model = match selection.to_str()? {
+                "--model" => value.into_string().ok()?,
+                "--profile" => match chat::profile::load_model(&PathBuf::from(value)) {
+                    Ok(model) => model,
+                    Err(error) => {
+                        eprintln!("Model profili okunamadı: {error:?}");
+                        return None;
+                    }
+                },
+                _ => return None,
+            };
             Some(chat::Provider::Ollama { python, model })
         }
         _ => None,
