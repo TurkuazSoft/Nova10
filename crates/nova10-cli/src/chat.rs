@@ -11,6 +11,7 @@ use std::{
 };
 
 mod ollama;
+pub mod profile;
 mod session;
 
 use session::Session;
