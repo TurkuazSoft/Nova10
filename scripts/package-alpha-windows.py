@@ -49,7 +49,17 @@ def smoke(binary, version, cwd):
             [str(binary), *args], cwd=cwd, input=input_data,
             capture_output=True, timeout=timeout, check=False,
         )
-        require(result.returncode == code, "Unexpected CLI exit code")
+        if result.returncode != code:
+            # Only known diagnostic identifiers, never raw child output.
+            reasons = ("UnsupportedPlatform", "InvalidPython", "UnsupportedPythonVersion",
+                       "TkUnavailable", "InvalidPreferences", "CurrentExecutable",
+                       "Launch", "SourceDelivery", "ChildFailure")
+            reason = next((item for item in reasons
+                           if ("başlatılamadı: " + item + "\n").encode("utf-8")
+                           in result.stderr.replace(b"\r\n", b"\n")), "UNKNOWN")
+            raise RuntimeError(
+                f"CLI {args[0]} returned {result.returncode}; expected {code}; reason={reason}"
+            )
         return result.stdout.decode("utf-8").strip()
 
     require(run(["--version"]) == f"NOVA10 {version}", "Version mismatch")
