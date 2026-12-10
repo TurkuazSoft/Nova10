@@ -74,7 +74,10 @@ impl GoalState {
             ),
             Waiting => matches!(target, Ready | Running | Paused | Cancelled),
             Paused | BlockedAuthority => matches!(target, Ready | Cancelled),
-            Recovering => matches!(target, Running | Waiting | BlockedAuthority | Failed | Cancelled),
+            Recovering => matches!(
+                target,
+                Running | Waiting | BlockedAuthority | Failed | Cancelled
+            ),
             Completed | Failed | Cancelled => false,
         }
     }
