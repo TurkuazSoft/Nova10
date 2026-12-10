@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 nova10-core = { path = "../nova10-core" }
+nova10-runtime = { path = "../nova10-runtime" }
 
 [lints]
 workspace = true
