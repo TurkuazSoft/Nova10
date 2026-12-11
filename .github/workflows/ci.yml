@@ -1,0 +1,67 @@
+# Dosya Yolu: REPO_ROOT/.github/workflows/ci.yml
+# Amac: Windows Linux foundation dogrulamasi
+# Modul - YAML
+# Version: 0.1.0
+# Aciklama: Windows Linux foundation dogrulamasi
+# Bagimli Oldugu Katman: Tool
+
+name: Foundation CI
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: foundation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Foundation platform verification
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            ./scripts/verify-foundation.ps1 -RequireWindowsAppContainer
+          }
+          else {
+            ./scripts/verify-foundation.ps1
+          }
+
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Locked dependency license inventory
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = ($metadata | Out-String | ConvertFrom-Json).packages
+          $external = @($packages | Where-Object { $_.source })
+          if ($external.Count -eq 0) { throw "Expected crypto dependency graph" }
+          foreach ($package in ($external | Sort-Object name, version)) {
+            if (-not $package.license -and -not $package.license_file) {
+              throw "Missing license metadata: $($package.name)"
+            }
+            Write-Output "$($package.name) $($package.version) | $($package.license) | $($package.license_file)"
+          }
+      - name: Install isolated audit toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal
+      - name: Install pinned RustSec audit tool
+        run: cargo +1.100.0 install cargo-audit --version 0.23.0 --locked --no-default-features
+      - name: Audit locked dependency graph
+        run: |
+          cargo +1.100.0 audit --version
+          cargo +1.100.0 audit --deny warnings --file Cargo.lock

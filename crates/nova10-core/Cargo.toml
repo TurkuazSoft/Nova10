@@ -1,0 +1,15 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-core/Cargo.toml
+# Amac: Core crate manifesti
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Core crate manifesti
+# Bagimli Oldugu Katman: Core
+
+[package]
+name = "nova10-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

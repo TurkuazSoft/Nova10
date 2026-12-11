@@ -1,0 +1,31 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-ipc/Cargo.toml
+# Amac: IPC crate manifesti
+# Modul - TOML
+# Version: 0.1.0
+# Aciklama: Frame codec; opt-in crypto proof prototipi
+# Bagimli Oldugu Katman: Core
+
+[package]
+name = "nova10-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+experimental-auth = ["dep:getrandom", "dep:hmac", "dep:sha2", "dep:zeroize"]
+
+[dependencies]
+nova10-core = { path = "../nova10-core" }
+getrandom = { version = "=0.3.4", optional = true }
+hmac = { version = "=0.12.1", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+getrandom = "=0.3.4"
+hmac = "=0.12.1"
+sha2 = "=0.10.9"
+
+[lints]
+workspace = true
