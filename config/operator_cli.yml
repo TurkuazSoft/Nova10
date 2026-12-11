@@ -1,0 +1,11 @@
+# 📄 Dosya Yolu: /nova9/config/operator_cli.yml
+# 📌 Amac: Operator CLI HTTP client timeout ve response bound ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.12.0
+# Aciklama: Local Control Plane client request timeout ve maksimum response byte limitini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+operator_cli:
+  request_timeout_seconds: 10
+  max_response_bytes: 1048576

@@ -1,0 +1,173 @@
+# 📄 Dosya Yolu: /nova9/tools/worker_ipc_client.py
+# 📌 Amac: Control-plane tarafindan authenticated worker IPC request gondermek
+# 📌 Tool - Python
+# Version: 1.17.0
+# Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
+
+# Bagimli Oldugu Katman: Tool
+
+import json
+import socket
+from pathlib import Path
+from uuid import uuid4
+
+from services.worker_ipc_contracts import (
+    WORKER_IPC_LOOPBACK_HOSTS,
+    WorkerIpcField,
+    WorkerIpcRegistration,
+)
+from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
+from tools.worker_ipc_wire import WorkerIpcWire
+
+
+class WorkerIpcClient:
+    ERROR_REGISTRATION_MISSING = "WORKER_IPC_REGISTRATION_MISSING"
+    ERROR_REGISTRATION_INVALID = "WORKER_IPC_REGISTRATION_INVALID"
+    ERROR_PROCESS_IDENTITY = "WORKER_IPC_PROCESS_IDENTITY_MISMATCH"
+    ERROR_RESPONSE = "WORKER_IPC_RESPONSE_INVALID"
+    ERROR_REMOTE = "WORKER_IPC_REMOTE_ERROR"
+    def __init__(
+        self,
+        credential_store: WorkerIpcCredentialStore,
+        protocol_version: int,
+        connect_timeout_seconds: int,
+        request_timeout_seconds: int,
+        max_payload_bytes: int,
+    ) -> None:
+        self._credential_store = credential_store
+        self._protocol_version = protocol_version
+        self._connect_timeout_seconds = connect_timeout_seconds
+        self._request_timeout_seconds = request_timeout_seconds
+        self._wire = WorkerIpcWire(max_payload_bytes)
+
+    def request(
+        self,
+        worker_id: str,
+        operation: str,
+        payload: dict,
+        expected_process_token: str | None = None,
+    ) -> dict:
+        credential = self._credential_store.get(
+            worker_id
+        )
+        registration = self._registration(
+            credential.registration_path,
+            worker_id,
+        )
+
+        if (
+            expected_process_token is not None
+            and registration.process_token
+            != expected_process_token
+        ):
+            detail = ValueError(
+                "expected="
+                + expected_process_token
+                + ";registered="
+                + registration.process_token
+            )
+            raise RuntimeError(
+                self.ERROR_PROCESS_IDENTITY
+            ) from detail
+
+        request_id = str(uuid4())
+        request = {
+            WorkerIpcField.PROTOCOL_VERSION: self._protocol_version,
+            WorkerIpcField.REQUEST_ID: request_id,
+            WorkerIpcField.WORKER_ID: worker_id,
+            WorkerIpcField.AUTH_TOKEN: credential.auth_token,
+            WorkerIpcField.OPERATION: operation,
+            WorkerIpcField.PAYLOAD: payload,
+        }
+
+        with socket.create_connection(
+            (
+                registration.host,
+                registration.port,
+            ),
+            timeout=self._connect_timeout_seconds,
+        ) as connection:
+            connection.settimeout(
+                self._request_timeout_seconds
+            )
+            self._wire.send(
+                connection,
+                request,
+            )
+            response = self._wire.receive(
+                connection
+            )
+
+        if (
+            response.get(WorkerIpcField.PROTOCOL_VERSION)
+            != self._protocol_version
+            or response.get(WorkerIpcField.REQUEST_ID)
+            != request_id
+            or not isinstance(response.get(WorkerIpcField.OK), bool)
+            or not isinstance(response.get(WorkerIpcField.RESULT), dict)
+        ):
+            raise RuntimeError(self.ERROR_RESPONSE)
+
+        if not response[WorkerIpcField.OK]:
+            error_code = response.get(WorkerIpcField.ERROR_CODE)
+            if not isinstance(error_code, str) or not error_code:
+                error_code = self.ERROR_REMOTE
+            raise RuntimeError(error_code)
+
+        return response[WorkerIpcField.RESULT]
+
+    def _registration(
+        self,
+        path: str,
+        worker_id: str,
+    ) -> WorkerIpcRegistration:
+        registration_path = Path(path)
+        if not registration_path.is_file():
+            raise RuntimeError(
+                self.ERROR_REGISTRATION_MISSING
+            )
+
+        try:
+            payload = json.loads(
+                registration_path.read_text(
+                    encoding="utf-8"
+                )
+            )
+        except (json.JSONDecodeError, OSError) as exc:
+            raise RuntimeError(
+                self.ERROR_REGISTRATION_INVALID
+            ) from exc
+
+        try:
+            registration = WorkerIpcRegistration(
+                worker_id=payload[WorkerIpcField.WORKER_ID],
+                host=payload[WorkerIpcField.HOST],
+                port=payload[WorkerIpcField.PORT],
+                process_token=payload[WorkerIpcField.PROCESS_TOKEN],
+                protocol_version=payload[WorkerIpcField.PROTOCOL_VERSION],
+            )
+        except (KeyError, TypeError) as exc:
+            raise RuntimeError(
+                self.ERROR_REGISTRATION_INVALID
+            ) from exc
+
+        if (
+            registration.worker_id != worker_id
+            or registration.host
+            not in WORKER_IPC_LOOPBACK_HOSTS
+            or not isinstance(registration.port, int)
+            or registration.port <= 0
+            or registration.port > 65535
+            or not isinstance(
+                registration.process_token,
+                str,
+            )
+            or not registration.process_token
+            or registration.protocol_version
+            != self._protocol_version
+        ):
+            raise RuntimeError(
+                self.ERROR_REGISTRATION_INVALID
+            )
+
+        return registration

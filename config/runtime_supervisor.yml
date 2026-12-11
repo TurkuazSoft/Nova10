@@ -1,0 +1,38 @@
+# 📄 Dosya Yolu: /nova9/config/runtime_supervisor.yml
+# 📌 Amac: Runtime Supervisor worker, restart, shutdown ve resource inventory policy ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.7.0
+# Aciklama: Worker lifecycle, resource lease, heterogeneous CPU/GPU inventory ve scheduler-aware startup recovery davranisini merkezi olarak tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+runtime_supervisor:
+  sqlite:
+    database_path: data/nova9_goal_registry.db
+    busy_timeout_ms: 5000
+  worker:
+    default_heartbeat_interval_seconds: 15
+    default_stale_after_seconds: 60
+    shutdown_grace_seconds: 20
+  restart:
+    default_policy: ON_FAILURE
+    max_restarts: 5
+    window_seconds: 600
+    backoff_base_seconds: 5
+    backoff_max_seconds: 120
+  resources:
+    inventory_enabled: true
+    allow_heterogeneous_gpu: true
+    require_stable_device_id: true
+    exclusive_device_lease: true
+    lease_ttl_seconds: 90
+  startup_recovery:
+    action_reconciliation_first: true
+    goal_recovery_second: true
+    worker_reconciliation_third: true
+    scheduler_recovery_fourth: true
+  launcher_profiles:
+    goal_worker:
+      entrypoint_ref: NOVA9_GOAL_WORKER
+    plugin_worker:
+      entrypoint_ref: NOVA9_PLUGIN_WORKER

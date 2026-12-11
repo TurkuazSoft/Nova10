@@ -1,0 +1,302 @@
+# 📄 Dosya Yolu: /nova9/repositories/sqlite_action_ledger_repository.py
+# 📌 Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
+# 📌 Repo - Python
+# Version: 1.20.0
+# Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
+
+# Bagimli Oldugu Katman: Repo
+
+from contextlib import closing
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Sequence
+
+from repositories.action_ledger_repository import ActionLedgerRepository
+from services.action_contracts import ActionRecord, ActionState, DeliveryMode
+
+
+class SqliteActionLedgerRepository(ActionLedgerRepository):
+    def __init__(self, database_path: str, busy_timeout_ms: int) -> None:
+        self._database_path = database_path
+        self._busy_timeout_ms = busy_timeout_ms
+
+    def _connect(self) -> sqlite3.Connection:
+        path = Path(self._database_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = FULL")
+        connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
+        return connection
+
+    def initialize(self) -> None:
+        schema = """
+        CREATE TABLE IF NOT EXISTS action_ledger (
+            action_id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            authority_envelope_id TEXT NOT NULL,
+            capability TEXT NOT NULL,
+            resource TEXT NOT NULL,
+            risk_level INTEGER NOT NULL,
+            plugin_id TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL UNIQUE,
+            delivery_mode TEXT NOT NULL,
+            state TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL,
+            max_attempts INTEGER NOT NULL,
+            next_attempt_at TEXT NULL,
+            lease_owner TEXT NULL,
+            lease_expires_at TEXT NULL,
+            external_reference TEXT NULL,
+            result_json TEXT NULL,
+            last_error_code TEXT NULL,
+            compensation_operation TEXT NULL,
+            compensation_payload_json TEXT NULL,
+            compensation_idempotency_key TEXT NULL UNIQUE,
+            compensation_attempt_count INTEGER NOT NULL,
+            compensation_max_attempts INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            UNIQUE(goal_id, sequence)
+        );
+        CREATE INDEX IF NOT EXISTS idx_action_ledger_due
+            ON action_ledger(state, next_attempt_at);
+        CREATE INDEX IF NOT EXISTS idx_action_ledger_lease
+            ON action_ledger(state, lease_expires_at);
+        """
+        with closing(self._connect()) as connection, connection:
+            connection.executescript(schema)
+
+    def insert_action(self, action: ActionRecord) -> None:
+        sql = """
+        INSERT INTO action_ledger (
+            action_id, goal_id, sequence, authority_envelope_id, capability,
+            resource, risk_level, plugin_id, operation, payload_json,
+            idempotency_key, delivery_mode, state, attempt_count, max_attempts,
+            next_attempt_at, lease_owner, lease_expires_at, external_reference,
+            result_json, last_error_code, compensation_operation,
+            compensation_payload_json, compensation_idempotency_key,
+            compensation_attempt_count, compensation_max_attempts,
+            created_at, updated_at, revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        with closing(self._connect()) as connection, connection:
+            connection.execute(sql, self._values(action))
+
+    def get_action(self, action_id: str) -> Optional[ActionRecord]:
+        return self._one("SELECT * FROM action_ledger WHERE action_id = ?", (action_id,))
+
+    def get_by_goal_sequence(self, goal_id: str, sequence: int) -> Optional[ActionRecord]:
+        return self._one(
+            "SELECT * FROM action_ledger WHERE goal_id = ? AND sequence = ?",
+            (goal_id, sequence),
+        )
+
+    def list_by_goal(
+        self,
+        goal_id: str,
+    ) -> Sequence[ActionRecord]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT *
+                FROM action_ledger
+                WHERE goal_id = ?
+                ORDER BY sequence, action_id
+                """,
+                (goal_id,),
+            ).fetchall()
+        return tuple(
+            self._map(row)
+            for row in rows
+        )
+
+    def list_recent(
+        self,
+        limit: int,
+    ) -> Sequence[ActionRecord]:
+        if limit <= 0:
+            return ()
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT *
+                FROM action_ledger
+                ORDER BY created_at DESC, action_id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return tuple(
+            self._map(row)
+            for row in rows
+        )
+
+    def get_by_idempotency_key(self, idempotency_key: str) -> Optional[ActionRecord]:
+        return self._one(
+            "SELECT * FROM action_ledger WHERE idempotency_key = ?",
+            (idempotency_key,),
+        )
+
+    def update_action(self, action: ActionRecord, expected_revision: int) -> bool:
+        sql = """
+        UPDATE action_ledger
+        SET state = ?, attempt_count = ?, max_attempts = ?, next_attempt_at = ?,
+            lease_owner = ?, lease_expires_at = ?, external_reference = ?,
+            result_json = ?, last_error_code = ?, compensation_operation = ?,
+            compensation_payload_json = ?, compensation_idempotency_key = ?,
+            compensation_attempt_count = ?, compensation_max_attempts = ?,
+            updated_at = ?, revision = ?
+        WHERE action_id = ? AND revision = ?
+        """
+        values = (
+            action.state.value,
+            action.attempt_count,
+            action.max_attempts,
+            self._iso(action.next_attempt_at),
+            action.lease_owner,
+            self._iso(action.lease_expires_at),
+            action.external_reference,
+            action.result_json,
+            action.last_error_code,
+            action.compensation_operation,
+            action.compensation_payload_json,
+            action.compensation_idempotency_key,
+            action.compensation_attempt_count,
+            action.compensation_max_attempts,
+            action.updated_at.isoformat(),
+            action.revision,
+            action.action_id,
+            expected_revision,
+        )
+        with closing(self._connect()) as connection, connection:
+            cursor = connection.execute(sql, values)
+            return cursor.rowcount == 1
+
+    def list_due(self, due_at: datetime, limit: int) -> Sequence[ActionRecord]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM action_ledger
+                WHERE state IN (?, ?, ?)
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+                ORDER BY created_at ASC
+                LIMIT ?
+                """,
+                (
+                    ActionState.PLANNED.value,
+                    ActionState.RETRY_WAIT.value,
+                    ActionState.COMPENSATION_REQUIRED.value,
+                    due_at.isoformat(),
+                    limit,
+                ),
+            ).fetchall()
+        return [self._map(row) for row in rows]
+
+    def list_stale_leased(self, stale_before: datetime, limit: int) -> Sequence[ActionRecord]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM action_ledger
+                WHERE state IN (?, ?, ?)
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at <= ?
+                ORDER BY updated_at ASC
+                LIMIT ?
+                """,
+                (
+                    ActionState.CLAIMED.value,
+                    ActionState.IN_FLIGHT.value,
+                    ActionState.COMPENSATING.value,
+                    stale_before.isoformat(),
+                    limit,
+                ),
+            ).fetchall()
+        return [self._map(row) for row in rows]
+
+    def _one(self, sql: str, params: tuple) -> Optional[ActionRecord]:
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(sql, params).fetchone()
+        return self._map(row) if row else None
+
+    @staticmethod
+    def _iso(value: Optional[datetime]) -> Optional[str]:
+        return value.isoformat() if value else None
+
+    @staticmethod
+    def _parse(value: Optional[str]) -> Optional[datetime]:
+        return datetime.fromisoformat(value) if value else None
+
+    @classmethod
+    def _map(cls, row: sqlite3.Row) -> ActionRecord:
+        return ActionRecord(
+            action_id=row["action_id"],
+            goal_id=row["goal_id"],
+            sequence=row["sequence"],
+            authority_envelope_id=row["authority_envelope_id"],
+            capability=row["capability"],
+            resource=row["resource"],
+            risk_level=row["risk_level"],
+            plugin_id=row["plugin_id"],
+            operation=row["operation"],
+            payload_json=row["payload_json"],
+            idempotency_key=row["idempotency_key"],
+            delivery_mode=DeliveryMode(row["delivery_mode"]),
+            state=ActionState(row["state"]),
+            attempt_count=row["attempt_count"],
+            max_attempts=row["max_attempts"],
+            next_attempt_at=cls._parse(row["next_attempt_at"]),
+            lease_owner=row["lease_owner"],
+            lease_expires_at=cls._parse(row["lease_expires_at"]),
+            external_reference=row["external_reference"],
+            result_json=row["result_json"],
+            last_error_code=row["last_error_code"],
+            compensation_operation=row["compensation_operation"],
+            compensation_payload_json=row["compensation_payload_json"],
+            compensation_idempotency_key=row["compensation_idempotency_key"],
+            compensation_attempt_count=row["compensation_attempt_count"],
+            compensation_max_attempts=row["compensation_max_attempts"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            revision=row["revision"],
+        )
+
+    @staticmethod
+    def _values(action: ActionRecord) -> tuple:
+        return (
+            action.action_id,
+            action.goal_id,
+            action.sequence,
+            action.authority_envelope_id,
+            action.capability,
+            action.resource,
+            action.risk_level,
+            action.plugin_id,
+            action.operation,
+            action.payload_json,
+            action.idempotency_key,
+            action.delivery_mode.value,
+            action.state.value,
+            action.attempt_count,
+            action.max_attempts,
+            SqliteActionLedgerRepository._iso(action.next_attempt_at),
+            action.lease_owner,
+            SqliteActionLedgerRepository._iso(action.lease_expires_at),
+            action.external_reference,
+            action.result_json,
+            action.last_error_code,
+            action.compensation_operation,
+            action.compensation_payload_json,
+            action.compensation_idempotency_key,
+            action.compensation_attempt_count,
+            action.compensation_max_attempts,
+            action.created_at.isoformat(),
+            action.updated_at.isoformat(),
+            action.revision,
+        )

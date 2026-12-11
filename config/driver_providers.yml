@@ -1,0 +1,75 @@
+# 📄 Dosya Yolu: /nova9/config/driver_providers.yml
+# 📌 Amac: Trusted Nova9 driver provider secimi ve opak config referanslarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.32.0
+# Aciklama: Concrete driver provider secimini koddan ayirir; secret/model path degerlerini dosyada tutmadan config_ref ile dis kaynaga yonlendirir.
+
+# Bagimli Oldugu Katman: Service
+
+driver_providers:
+  providers:
+    - driver_id: nova9.secret-store.environment
+      kind: SECRET_STORE
+      enabled: true
+      provider_type: environment
+      config_ref: null
+
+    - driver_id: nova9.secret-store.windows-credential-manager
+      kind: SECRET_STORE
+      enabled: false
+      provider_type: windows-credential-manager
+      config_ref: null
+
+    - driver_id: nova9.secret-store.libsecret
+      kind: SECRET_STORE
+      enabled: false
+      provider_type: libsecret
+      config_ref: null
+
+    - driver_id: nova9.secret-store.vault
+      kind: SECRET_STORE
+      enabled: false
+      provider_type: vault-kv-v2
+      config_ref: null
+
+    - driver_id: nova9.sandbox-runtime.bubblewrap
+      kind: SANDBOX_RUNTIME
+      enabled: false
+      provider_type: bubblewrap
+      config_ref: null
+
+    - driver_id: nova9.sandbox-runtime.nsjail
+      kind: SANDBOX_RUNTIME
+      enabled: false
+      provider_type: nsjail
+      config_ref: null
+
+    - driver_id: nova9.sandbox-runtime.container
+      kind: SANDBOX_RUNTIME
+      enabled: false
+      provider_type: container
+      config_ref: null
+
+    - driver_id: nova9.face.identity.primary
+      kind: FACE_IDENTITY
+      enabled: false
+      provider_type: null
+      config_ref: null
+
+    - driver_id: nova9.virtual-display.xvfb
+      kind: VIRTUAL_DISPLAY
+      enabled: true
+      provider_type: xvfb
+      config_ref: null
+
+    - driver_id: nova9.virtual-display.weston
+      kind: VIRTUAL_DISPLAY
+      enabled: false
+      provider_type: weston-headless
+      config_ref: null
+
+    - driver_id: nova9.virtual-display.xpra
+      kind: VIRTUAL_DISPLAY
+      enabled: false
+      provider_type: xpra
+      config_ref: null

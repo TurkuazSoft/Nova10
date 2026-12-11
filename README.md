@@ -8,7 +8,11 @@ Bagimli Oldugu Katman: Documentation
 -->
 # NOVA10
 
-Native AI runtime: Rust core, Python intelligence plane. Experimental, unreleased foundation draft.
+Nova9 tabanli Nova10 urun revizyonu: mevcut Python uygulama kaynaklari ve Rust Foundation birlikte korunur. Bu dal taslaktir; calisan veya kurulabilir Nova10 surumu henuz dogrulanmamistir.
+
+[Kaynak aktarimi, kapsam ve Rust donusum plani](docs/nova9-revision.md)
+
+Asagidaki komutlar mevcut Rust Foundation'i ifade eder; aktarilan Python giris dosyalari henuz kanonik Nova10 akisi ile birlestirilmemistir.
 
 From repository root with Rust 1.85.1:
 

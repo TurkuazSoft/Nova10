@@ -1,0 +1,39 @@
+# 📄 Dosya Yolu: /nova9/config/plugins/git.yml
+# 📌 Amac: Git referans plugin manifestini tanimlamak
+# 📌 Service - YAML
+# Version: 1.15.0
+# Aciklama: Local repository status/head/commit capabilitylerini worker sandbox ve local_vcs permission profili ile tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+plugin:
+  id: nova9.reference.git
+  name: Git Reference Adapter
+  version: 1.0.0
+  api_version: "1"
+  runtime_mode: WORKER
+  adapter_type: git
+  launcher_profile_id: plugin_worker
+  sandbox_profile_id: local_vcs
+  permissions:
+    - filesystem.read
+    - filesystem.write
+    - process.spawn
+  capabilities:
+    - capability_id: git.status
+      operation: git.status
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "git:repository:*"
+    - capability_id: git.head
+      operation: git.head
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "git:repository:*"
+    - capability_id: git.commit
+      operation: git.commit
+      effect: MUTATING
+      delivery_mode: PROBE_REQUIRED
+      risk_level: 3
+      resource_pattern: "git:repository:*"
+  dependencies: []

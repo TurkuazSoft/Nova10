@@ -1,0 +1,70 @@
+# 📄 Dosya Yolu: /nova9/language/operator_cli_tr.yml
+# 📌 Amac: Operator CLI Turkce label, komut ve hata metinlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.15.3
+# Aciklama: Runtime, goal admission, execution plan, assignment operator komutlari ve hata kodlarini tanimlar.
+
+# Bagimli Oldugu Katman: Language
+
+operator_cli:
+  title: Nova9 Operator CLI
+  commands:
+    status: Runtime durumu
+    health: Runtime saglik grafigi
+    resources: Runtime kaynaklari
+    workers: Worker listesi
+    worker: Worker detayi
+    worker-start: Worker baslat
+    worker-stop: Worker durdur
+    scheduler: Aktif scheduler request listesi
+    scheduler-request: Scheduler request detayi
+    scheduler-cancel: Scheduler request iptal et
+    goals: Son goal kayitlari
+    goal-create: Authority-safe yeni goal olustur
+    goal-plan: Aktif goal execution plan detayi
+    goal-plan-submit: Goal execution plan gonder
+    goal: Goal detayi
+    goal-transition: Goal state degistir
+    assignments: Son goal assignment kayitlari
+    assignment: Goal assignment detayi
+  errors:
+    OPERATOR_CLI_COMMAND_UNSUPPORTED: Operator CLI komutu desteklenmiyor
+    OPERATOR_CLI_IDENTIFIER_REQUIRED: Komut identifier gerektiriyor
+    OPERATOR_CLI_IDENTIFIER_INVALID: Komut identifier gecersiz
+    OPERATOR_CLI_TARGET_STATE_REQUIRED: Goal transition hedef state gerektiriyor
+    OPERATOR_CLI_REQUEST_SHAPE_INVALID: Operator CLI komut argumanlari gecersiz
+    OPERATOR_CLI_GOAL_CREATE_FIELDS_REQUIRED: Goal create principal, title, capability, resource ve risk ceiling alanlarini gerektiriyor
+    OPERATOR_CLI_GOAL_PLAN_STEPS_REQUIRED: Goal plan submit en az bir gecerli --step JSON objesi gerektiriyor
+    OPERATOR_CLI_CONTROL_PLANE_HOST_INVALID: Control Plane host loopback olmali
+    OPERATOR_CLI_CONTROL_PLANE_PATH_INVALID: Control Plane route gecersiz
+    OPERATOR_CLI_RESPONSE_TOO_LARGE: Control Plane response limiti asti
+    OPERATOR_CLI_RESPONSE_INVALID: Control Plane response gecersiz
+    OPERATOR_CLI_TRANSPORT_FAILED: Control Plane baglantisi basarisiz
+    OPERATOR_CLI_BODY_INVALID: Operator CLI request body gecersiz
+    CONTROL_PLANE_TOKEN_MISSING: Control Plane token dosyasi bulunamadi
+    GOAL_ASSIGNMENT_NOT_FOUND: Goal assignment bulunamadi
+    GOAL_LIST_LIMIT_INVALID: Goal liste limiti gecersiz
+    GOAL_ASSIGNMENT_LIST_LIMIT_INVALID: Assignment liste limiti gecersiz
+    PRINCIPAL_NOT_FOUND: Principal bulunamadi
+    PRINCIPAL_NOT_ACTIVE: Principal aktif degil
+    PRESENCE_REQUIRED: Yeni goal icin aktif presence gerekiyor
+    GOAL_AUTHORITY_PROFILE_UNKNOWN: Principal authority profili tanimli degil
+    GOAL_AUTHORITY_CAPABILITY_DENIED: Capability authority profili disinda
+    GOAL_AUTHORITY_RESOURCE_DENIED: Resource authority profili disinda
+    GOAL_AUTHORITY_RISK_DENIED: Risk ceiling authority profili tavanini asiyor
+    GOAL_ADMISSION_REQUEST_INVALID: Goal admission istegi gecersiz
+    GOAL_ADMISSION_TITLE_TOO_LARGE: Goal title byte limitini asiyor
+    GOAL_ADMISSION_CAPABILITY_SCOPE_INVALID: Goal capability scope gecersiz
+    GOAL_ADMISSION_RESOURCE_SCOPE_INVALID: Goal resource scope gecersiz
+    GOAL_ADMISSION_RISK_CEILING_INVALID: Goal risk ceiling global policy disinda
+    GOAL_ADMISSION_CONFLICT: Goal admission reserved identity ile cakisti
+    GOAL_PLAN_NOT_FOUND: Aktif goal execution plan bulunamadi
+    GOAL_PLAN_GOAL_STATE_INVALID: Goal execution plan icin goal READY olmali
+    GOAL_PLAN_AUTHORITY_MISSING: Goal execution plan authority envelope baglantisi eksik
+    GOAL_PLAN_AUTHORITY_BLOCKED: Goal execution plan step authority disinda
+    GOAL_PLAN_PROVIDER_NOT_FOUND: Goal execution plan capability provider bulunamadi
+    GOAL_PLAN_PROVIDER_AMBIGUOUS: Goal execution plan capability provider belirsiz
+    GOAL_PLAN_STEP_LIMIT_EXCEEDED: Goal execution plan step limiti asildi
+    GOAL_PLAN_STEP_PAYLOAD_LIMIT_EXCEEDED: Goal execution plan step payload limiti asildi
+    GOAL_PLAN_TOTAL_PAYLOAD_LIMIT_EXCEEDED: Goal execution plan toplam payload limiti asildi
+    GOAL_PLAN_CONFLICT: Goal icin farkli aktif execution plan zaten var

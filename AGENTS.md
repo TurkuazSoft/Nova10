@@ -12,7 +12,7 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
 
 - Tek kanonik CLI: nova10.
 - Rust enforcement; Python proposals only. Default deny.
-- Public repo: private kaynaklar, kimlik bilgileri ve ic ortam ayrintilari yasak.
+- Public repo: kullanicinin acikca onayladigi Nova9 uygulama kaynagi aktarilabilir. Diger private kaynaklar, kimlik bilgileri, gercek kullanici verileri ve ic ortam ayrintilari yasak.
 - Anlamli paketler; CI PENDING taslak ilerlemeyi engellemez. Main merge/release ayri onay ister.
 - [Foundation kontrati](docs/foundation.md) ve [mimari karar](docs/architecture.md) takip edilir.
 
@@ -39,3 +39,11 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
   gecmeden main merge/release yok; kullanici onayi ayrica gerekli.
 - Bu gecici gelistirme fazi yalniz Nova10 icindir. Merkezi standart
   v3.1.0 BURAK-FLOW-001 ve zorunlu teslim kapilari gecerlidir.
+
+## Nova9 kaynak aktarimi ve urun revizyonu
+
+- Aktif revizyon dali: feat/nova9-revision. Nova9'un kaynak deposu salt okunur kalir.
+- [Aktarim envanteri ve plan](docs/nova9-revision.md) gecerli urun hedefidir. Foundation kontrati Rust modullerine uygulanmaya devam eder.
+- Aktarilan nova9.py, nova9ctl.py ve worker dosyalari tarihsel kaynak tabanidir; yeni alternatif urun giris noktasi degildir. Kanonik nova10 akisi tamamlanmadan bu dal production olarak sunulmaz.
+- Python'dan Rust'a gecis, mevcut islevi ve veri/IPC sozlesmesini koruyarak modul bazinda yapilir. Tumden yeniden yazim ve sahte esdegerlik yoktur. Gercek Nova9 kullanici verisine veya runtime dizinine baglanma; ayri Nova10 veri ve kimlik alanlari kullan.
+- Tam CI ve kapsamli guvenlik testleri kullanici karariyla Rust urun isleri tamamlanana kadar ertelenir. Mevcut yetki kontrolleri korunur; zorunlu teslim kapilari kaldirilmaz.
