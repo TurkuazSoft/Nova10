@@ -26,6 +26,21 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: BILGE development corpus and synthetic contracts
+        shell: pwsh
+        run: |
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/validate_bilge_dataset.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location scripts
+          try {
+            python -B -m unittest -v test_evaluate_bilge test_model_provider_contract test_bilge_artifact_contract
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          finally {
+            Pop-Location
+          }
       - name: Foundation platform verification
         shell: pwsh
         run: |
