@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/config/runtime_supervisor.yml
-# 📌 Amac: Runtime Supervisor worker, restart, shutdown ve resource inventory policy ayarlarini tanimlamak
-# 📌 Service - YAML
+# Dosya Yolu: REPO_ROOT/config/runtime_supervisor.yml
+# Amac: Runtime Supervisor worker, restart, shutdown ve resource inventory policy ayarlarini tanimlamak
+# Service - YAML
 # Version: 1.7.0
 # Aciklama: Worker lifecycle, resource lease, heterogeneous CPU/GPU inventory ve scheduler-aware startup recovery davranisini merkezi olarak tanimlar.
 
@@ -8,7 +8,7 @@
 
 runtime_supervisor:
   sqlite:
-    database_path: data/nova9_goal_registry.db
+    database_path: data/nova10_goal_registry.db
     busy_timeout_ms: 5000
   worker:
     default_heartbeat_interval_seconds: 15
@@ -33,6 +33,6 @@ runtime_supervisor:
     scheduler_recovery_fourth: true
   launcher_profiles:
     goal_worker:
-      entrypoint_ref: NOVA9_GOAL_WORKER
+      entrypoint_ref: NOVA10_GOAL_WORKER
     plugin_worker:
-      entrypoint_ref: NOVA9_PLUGIN_WORKER
+      entrypoint_ref: NOVA10_PLUGIN_WORKER

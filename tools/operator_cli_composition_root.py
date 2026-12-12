@@ -1,13 +1,13 @@
-# 📄 Dosya Yolu: /nova9/tools/operator_cli_composition_root.py
-# 📌 Amac: Operator CLI Controller, Service, Tool ve View dependency graph'ini kurmak
-# 📌 Tool - Python
+# Dosya Yolu: REPO_ROOT/tools/operator_cli_composition_root.py
+# Amac: Operator CLI Controller, Service, Tool ve View dependency graph'ini kurmak
+# Tool - Python
 # Version: 1.12.1
 # Aciklama: Typed CLI config, read-only token discovery ve loopback Control Plane client composition uygular.
 
 # Bagimli Oldugu Katman: Tool
 
 from dataclasses import dataclass
-from pathlib import Path
+from tools.application_paths import resolve_runtime_path
 
 from controllers.operator_cli_controller import (
     OperatorCliController,
@@ -78,12 +78,4 @@ class OperatorCliCompositionRoot:
         config_directory: str,
         configured_path: str,
     ) -> str:
-        path = Path(configured_path)
-        if path.is_absolute():
-            return str(path)
-        project_root = (
-            Path(config_directory).resolve().parent
-        )
-        return str(
-            (project_root / path).resolve()
-        )
+        return resolve_runtime_path(config_directory, configured_path)

@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/nova9ctl.py
-# 📌 Amac: Nova9 Operator CLI icin executable komut satiri entrypoint'ini saglamak
-# 📌 Controller - Python
+# Dosya Yolu: REPO_ROOT/nova9ctl.py
+# Amac: Nova9 Operator CLI icin executable komut satiri entrypoint'ini saglamak
+# Controller - Python
 # Version: 1.27.0
 # Aciklama: Runtime, driver/provider availability, authority-safe goal-create, execution plan, action/assignment/milestone/completion observability ve durable milestone mutation argumanlarini typed request'e cevirir.
 
@@ -17,6 +17,7 @@ from services.operator_cli_contracts import (
     OperatorCliCommand,
     OperatorCliRequest,
 )
+from tools.application_paths import default_config_directory
 from tools.operator_cli_composition_root import (
     OperatorCliCompositionRoot,
 )
@@ -24,7 +25,7 @@ from views.operator_cli_view import OperatorCliView
 
 
 PROGRAM_NAME = "nova9ctl"
-DEFAULT_CONFIG_DIRECTORY = "config"
+DEFAULT_CONFIG_DIRECTORY = default_config_directory()
 
 ARG_CONFIG_DIRECTORY = "--config-dir"
 ARG_REQUEST_ID = "--request-id"

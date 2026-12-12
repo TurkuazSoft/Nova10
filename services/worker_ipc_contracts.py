@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/services/worker_ipc_contracts.py
-# 📌 Amac: Worker Runtime IPC protocol, credential ve registration kontratlarini tanimlamak
-# 📌 Service - Python
+# Dosya Yolu: REPO_ROOT/services/worker_ipc_contracts.py
+# Amac: Worker Runtime IPC protocol, credential ve registration kontratlarini tanimlamak
+# Service - Python
 # Version: 1.11.3
 # Aciklama: Control-plane ile goal/plugin worker arasindaki authenticated local request/response ve goal assignment mesaj tiplerini tanimlar.
 
@@ -69,12 +69,12 @@ class GoalWorkerIpcError:
 
 
 class WorkerRuntimeEnvironment:
-    WORKER_ID = "NOVA9_WORKER_ID"
-    DEVICE_IDS = "NOVA9_DEVICE_IDS"
-    EXECUTION_CONTEXT = "NOVA9_EXECUTION_CONTEXT_REF"
-    IPC_AUTH_TOKEN = "NOVA9_IPC_AUTH_TOKEN"
-    IPC_REGISTRATION = "NOVA9_IPC_REGISTRATION_PATH"
-    CONFIG_DIRECTORY = "NOVA9_CONFIG_DIR"
+    WORKER_ID = "NOVA10_WORKER_ID"
+    DEVICE_IDS = "NOVA10_DEVICE_IDS"
+    EXECUTION_CONTEXT = "NOVA10_EXECUTION_CONTEXT_REF"
+    IPC_AUTH_TOKEN = "NOVA10_IPC_AUTH_TOKEN"
+    IPC_REGISTRATION = "NOVA10_IPC_REGISTRATION_PATH"
+    CONFIG_DIRECTORY = "NOVA10_CONFIG_DIR"
     DEFAULT_CONFIG_DIRECTORY = "config"
 
 

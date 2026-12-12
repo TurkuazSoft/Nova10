@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/config/virtual_display.yml
-# 📌 Amac: Xvfb virtual display driver runtime ayarlarini typed config olarak tanimlamak
-# 📌 Service - YAML
+# Dosya Yolu: REPO_ROOT/config/virtual_display.yml
+# Amac: Xvfb virtual display driver runtime ayarlarini typed config olarak tanimlamak
+# Service - YAML
 # Version: 1.30.0
 # Aciklama: Executable, display numarasi, ekran geometrisi ve startup timeout ayarlarini merkezi tutar.
 
@@ -10,9 +10,9 @@ virtual_display:
   executable: Xvfb
   weston_executable: weston
   xpra_executable: xpra
-  wayland_socket_name: wayland-nova9
+  wayland_socket_name: wayland-nova10
   runtime_directory: data/runtime/wayland
-  display_number: 99
+  display_number: 100
   screen_index: 0
   width: 1920
   height: 1080

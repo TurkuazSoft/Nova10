@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/nova9.py
-# 📌 Amac: Nova9 Runtime Bootstrap icin tek executable Python entrypoint saglamak
-# 📌 Controller - Python
+# Dosya Yolu: REPO_ROOT/nova9.py
+# Amac: Nova9 Runtime Bootstrap icin tek executable Python entrypoint saglamak
+# Controller - Python
 # Version: 1.10.6
 # Aciklama: Composition root'u kurar, runtime host ve Local Control Plane server'i baslatir, tick loop calistirir ve SIGINT/SIGTERM ile graceful shutdown yapar.
 
@@ -11,11 +11,12 @@ import json
 import signal
 import threading
 
+from tools.application_paths import default_config_directory
 from tools.runtime_composition_root import RuntimeCompositionRoot
 from views.runtime_host_view import RuntimeHostView
 
 
-DEFAULT_CONFIG_DIRECTORY = "config"
+DEFAULT_CONFIG_DIRECTORY = default_config_directory()
 ARG_CONFIG_DIRECTORY = "--config-dir"
 ARG_ONCE = "--once"
 EXIT_OK = 0

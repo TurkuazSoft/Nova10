@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/tools/runtime_composition_root.py
-# 📌 Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
-# 📌 Tool - Python
+# Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
+# Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
+# Tool - Python
 # Version: 1.33.0
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
@@ -8,6 +8,8 @@
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+
+from tools.application_paths import resolve_runtime_path
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -1176,8 +1178,4 @@ class RuntimeCompositionRoot:
         config_directory: str,
         configured_path: str,
     ) -> str:
-        path = Path(configured_path)
-        if path.is_absolute():
-            return str(path)
-        project_root = Path(config_directory).resolve().parent
-        return str((project_root / path).resolve())
+        return resolve_runtime_path(config_directory, configured_path)

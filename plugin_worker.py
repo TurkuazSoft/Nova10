@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/plugin_worker.py
-# 📌 Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 plugin worker process entrypoint'ini saglamak
-# 📌 Controller - Python
+# Dosya Yolu: REPO_ROOT/plugin_worker.py
+# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 plugin worker process entrypoint'ini saglamak
+# Controller - Python
 # Version: 1.31.0
 # Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
 
@@ -21,6 +21,7 @@ from services.worker_ipc_contracts import (
     WorkerRuntimeEnvironment,
     WorkerRuntimeError,
 )
+from tools.application_paths import default_config_directory
 from tools.plugin_config_resolver import (
     CompositePluginConfigResolver,
     EnvironmentPluginConfigResolver,
@@ -58,7 +59,7 @@ def main() -> int:
     )
     config_directory = os.environ.get(
         WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
-        WorkerRuntimeEnvironment.DEFAULT_CONFIG_DIRECTORY,
+        default_config_directory(),
     )
 
     runtime_config = WorkerRuntimeConfigService(

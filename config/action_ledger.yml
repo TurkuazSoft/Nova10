@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/config/action_ledger.yml
-# 📌 Amac: Action Ledger execution, lease, retry ve recovery policy ayarlarini tanimlamak
-# 📌 Service - YAML
+# Dosya Yolu: REPO_ROOT/config/action_ledger.yml
+# Amac: Action Ledger execution, lease, retry ve recovery policy ayarlarini tanimlamak
+# Service - YAML
 # Version: 1.4.0
 # Aciklama: Intent-before-effect journal, idempotency ve crash recovery davranisini merkezi olarak tanimlar.
 
@@ -9,7 +9,7 @@
 action_ledger:
   backend: SQLITE
   sqlite:
-    database_path: data/nova9_goal_registry.db
+    database_path: data/nova10_goal_registry.db
     journal_mode: WAL
     synchronous: FULL
     busy_timeout_ms: 5000

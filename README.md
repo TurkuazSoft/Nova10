@@ -8,7 +8,7 @@ Bagimli Oldugu Katman: Documentation
 -->
 # NOVA10
 
-Nova9 tabanli Nova10 urun revizyonu: mevcut Python uygulama kaynaklari ve Rust Foundation birlikte korunur. Bu dal taslaktir; calisan veya kurulabilir Nova10 surumu henuz dogrulanmamistir.
+Nova9 tabanli Nova10 urun revizyonu: mevcut Python uygulama kaynaklari ve Rust Foundation birlikte korunur. Rust yalniz somut ihtiyac oldugunda kullanilir. Bu dal taslaktir; calisan veya kurulabilir Nova10 surumu henuz dogrulanmamistir.
 
 [Kaynak aktarimi, kapsam ve Rust donusum plani](docs/nova9-revision.md)
 

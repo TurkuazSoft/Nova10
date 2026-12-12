@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/goal_worker.py
-# 📌 Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 goal worker process entrypoint'ini saglamak
-# 📌 Controller - Python
+# Dosya Yolu: REPO_ROOT/goal_worker.py
+# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 goal worker process entrypoint'ini saglamak
+# Controller - Python
 # Version: 1.16.2
 # Aciklama: Authenticated local IPC uzerinden durable Action Ledger tabanli goal assignment execution start/status/terminal/release operasyonlarini sunar.
 
@@ -16,6 +16,7 @@ from services.worker_ipc_contracts import (
     WorkerRuntimeEnvironment,
     WorkerRuntimeError,
 )
+from tools.application_paths import default_config_directory
 from tools.goal_worker_execution_composition_root import (
     GoalWorkerExecutionCompositionRoot,
 )
@@ -40,7 +41,7 @@ def main() -> int:
     )
     config_directory = os.environ.get(
         WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
-        WorkerRuntimeEnvironment.DEFAULT_CONFIG_DIRECTORY,
+        default_config_directory(),
     )
 
     config = WorkerRuntimeConfigService(

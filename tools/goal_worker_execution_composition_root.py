@@ -1,12 +1,12 @@
-# 📄 Dosya Yolu: /nova9/tools/goal_worker_execution_composition_root.py
-# 📌 Amac: Goal worker process icin Action Ledger execution handler dependency graph'ini kurmak
-# 📌 Tool - Python
+# Dosya Yolu: REPO_ROOT/tools/goal_worker_execution_composition_root.py
+# Amac: Goal worker process icin Action Ledger execution handler dependency graph'ini kurmak
+# Tool - Python
 # Version: 1.16.1
 # Aciklama: Shared SQLite ledger/authority/plan storage, durable plugin registry ve authenticated plugin-worker IPC adapterlerini goal execution handler'a baglar.
 
 # Bagimli Oldugu Katman: Tool
 
-from pathlib import Path
+from tools.application_paths import resolve_runtime_path
 
 from repositories.sqlite_action_ledger_repository import (
     SqliteActionLedgerRepository,
@@ -228,14 +228,4 @@ class GoalWorkerExecutionCompositionRoot:
         config_directory: str,
         configured_path: str,
     ) -> str:
-        path = Path(configured_path)
-        if path.is_absolute():
-            return str(path)
-        project_root = (
-            Path(config_directory)
-            .resolve()
-            .parent
-        )
-        return str(
-            (project_root / path).resolve()
-        )
+        return resolve_runtime_path(config_directory, configured_path)

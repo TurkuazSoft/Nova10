@@ -18,7 +18,7 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
 
 ## Gecici Rust urun gelistirme fazi (kullanici karari)
 
-- GOAL: Nova9'un kullanilabilir islevlerini koruyan, Rust agirlikli Nova10
+- GOAL: Nova9'un kullanilabilir islevlerini koruyan, gerektiginde Rust kullanan Nova10
   urunu. Nova9 salt okunur referanstir; Nova9 deposuna yazma.
 - Oncelik: gercek urun modulleri ve kanonik nova10 uygulama akisinin
   tamamlanmasi. Rust Foundation mevcut calismasi korunur ve gerektigi
@@ -45,5 +45,21 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
 - Aktif revizyon dali: feat/nova9-revision. Nova9'un kaynak deposu salt okunur kalir.
 - [Aktarim envanteri ve plan](docs/nova9-revision.md) gecerli urun hedefidir. Foundation kontrati Rust modullerine uygulanmaya devam eder.
 - Aktarilan nova9.py, nova9ctl.py ve worker dosyalari tarihsel kaynak tabanidir; yeni alternatif urun giris noktasi degildir. Kanonik nova10 akisi tamamlanmadan bu dal production olarak sunulmaz.
-- Python'dan Rust'a gecis, mevcut islevi ve veri/IPC sozlesmesini koruyarak modul bazinda yapilir. Tumden yeniden yazim ve sahte esdegerlik yoktur. Gercek Nova9 kullanici verisine veya runtime dizinine baglanma; ayri Nova10 veri ve kimlik alanlari kullan.
+- Python'dan Rust'a gecis ancak olculebilir performans, kaynak kullanimi, native platform entegrasyonu veya mevcut Rust authority siniri icin somut ihtiyac varsa yapilir. Calisan Python modulleri ve veri/IPC sozlesmeleri korunur. Tumden yeniden yazim ve sahte esdegerlik yoktur. Gercek Nova9 kullanici verisine veya runtime dizinine baglanma; ayri Nova10 veri ve kimlik alanlari kullan.
 - Tam CI ve kapsamli guvenlik testleri kullanici karariyla Rust urun isleri tamamlanana kadar ertelenir. Mevcut yetki kontrolleri korunur; zorunlu teslim kapilari kaldirilmaz.
+
+## Secici Rust kullanimi (kullanici karari, 2026-12-12)
+
+- Hedef Rust oranini artirmak degil, Nova9 islevlerini koruyarak Nova10'u
+  tamamlamaktir. GUI, orkestrasyon, is kurallari, SQLite ve model/adapter
+  katmanlarini yalniz dil degistirmek icin yeniden yazma.
+- Rust Foundation'daki mevcut authority, native process ve izolasyon
+  sinirlarini gevsetme. Yeni Rust modulu ancak somut ihtiyac, mevcut
+  kontrat, beklenen yarar ve etkilenen uygulama akisiyla gerekcelendirilir.
+- Calisan Python kodunu tekrar yazmak yerine kullan. Performans
+  iddialari daha sonra gercek olcumlerle dogrulanir. Rust ve Python
+  arasinda gereksiz IPC/FFI katmani veya ikinci urun akisi ekleme.
+- Varsayilan urun config yolu dosya konumundan, veri yolu OS uygulama
+  dizininden cozulur. Nova9'a ait state/credential/import yok. Acikca
+  secilen harici config'lerin veri hedefleri ayrica incelenmelidir.
+- Gecici gelistirme fazi ve toplu test politikasi degismez.

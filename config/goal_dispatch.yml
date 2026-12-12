@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/config/goal_dispatch.yml
-# 📌 Amac: Goal Dispatch assignment lease, acknowledgement, heartbeat ve payload policy ayarlarini tanimlamak
-# 📌 Service - YAML
+# Dosya Yolu: REPO_ROOT/config/goal_dispatch.yml
+# Amac: Goal Dispatch assignment lease, acknowledgement, heartbeat ve payload policy ayarlarini tanimlamak
+# Service - YAML
 # Version: 1.11.1
 # Aciklama: READY/RECOVERING goal tarama, goal worker profili, tek-owner assignment lease ve worker execution timeout limitlerini merkezi tutar.
 
@@ -8,7 +8,7 @@
 
 goal_dispatch:
   sqlite:
-    database_path: data/nova9_goal_registry.db
+    database_path: data/nova10_goal_registry.db
     busy_timeout_ms: 5000
   scan:
     limit: 32
