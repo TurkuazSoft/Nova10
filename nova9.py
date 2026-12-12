@@ -12,27 +12,25 @@ import signal
 import threading
 
 from tools.application_paths import default_config_directory
-from tools.runtime_composition_root import RuntimeCompositionRoot
-from views.runtime_host_view import RuntimeHostView
 
 
 DEFAULT_CONFIG_DIRECTORY = default_config_directory()
 ARG_CONFIG_DIRECTORY = "--config-dir"
 ARG_ONCE = "--once"
+ARG_CHECK_CONFIG = "--check-config"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="nova9")
+    parser = argparse.ArgumentParser(prog="nova10")
     parser.add_argument(
         ARG_CONFIG_DIRECTORY,
         default=DEFAULT_CONFIG_DIRECTORY,
     )
-    parser.add_argument(
-        ARG_ONCE,
-        action="store_true",
-    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(ARG_ONCE, action="store_true")
+    mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
     return parser
 
 
@@ -50,6 +48,19 @@ def emit(payload: dict) -> None:
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.check_config:
+        try:
+            from tools.runtime_preflight import check_configuration
+
+            emit(check_configuration(args.config_dir))
+            return EXIT_OK
+        except Exception:
+            emit({"application": "Nova10", "configuration": "INVALID",
+                  "error": "NOVA10_CONFIG_CHECK_FAILED", "runtime": "NOT_STARTED"})
+            return EXIT_STARTUP_FAILED
+
+    from tools.runtime_composition_root import RuntimeCompositionRoot
+    from views.runtime_host_view import RuntimeHostView
 
     try:
         composition = RuntimeCompositionRoot().build(

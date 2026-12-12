@@ -12,7 +12,7 @@ Nova9 tabanli Nova10 urun revizyonu: mevcut Python uygulama kaynaklari ve Rust F
 
 [Kaynak aktarimi, kapsam ve Rust donusum plani](docs/nova9-revision.md)
 
-Asagidaki komutlar mevcut Rust Foundation'i ifade eder; aktarilan Python giris dosyalari henuz kanonik Nova10 akisi ile birlestirilmemistir.
+Kanonik Rust CLI, mevcut Python config servislerine salt okunur baglanti saglar. Tam runtime baslatma henuz entegre degildir. Guvenilir yerel Python 3.12 ve requirements.txt bagimliliklari ile, mutlak uygulama ve Python executable yollarini operator secmelidir.
 
 From repository root with Rust 1.85.1:
 
@@ -67,6 +67,17 @@ No privilege elevation is attempted. The default foundation run explicitly
 reports unselected strict qualifications as NOT RUN. These fixtures do not
 grant full sandbox admission.
 
-CLI currently exposes version and help only. No worker execution or security enforcement is available yet.
+## Application configuration check
+
+`nova10 check-config --app-root PATH --python PATH`
+
+Both paths must be absolute. Use the Nova10 source/installation directory
+and a trusted Python interpreter with the project's dependencies installed.
+The command invokes the existing Python bootstrap entrypoint in read-only
+config-check mode. It validates the bundled startup config and resolves
+data targets without creating them or starting services. It does not test
+runtime availability, port availability, external config, worker launch,
+or security qualification. The legacy runtime is not launched through
+the canonical CLI yet. Full verification is deferred.
 
 [Architecture](docs/architecture.md) | [Foundation acceptance](docs/foundation.md)

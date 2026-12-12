@@ -86,8 +86,38 @@ Mevcut Rust Foundation korunur; bu kesitte Rust kodu degistirilmedi.
   b0e471bdb99abea4d40748ff1c6fe156b50cefe8. Tum composition graph,
   Windows, uygulama baslatma, full CI ve guvenlik testleri NOT RUN.
 
-Siradaki paket: mevcut Python runtime'in kanonik nova10 giris akisi ile
-kontrollu birlestirilmesi. Eski launcher/env varsayimlari, fixture config
+Bu checkpoint'te siradaki paket: mevcut Python runtime'in kanonik nova10 giris akisi ile
+kontrollu birlestirilmesiydi. Eski launcher/env varsayimlari, fixture config
 ve test araclari uyarlanacak; Rust authority kontrati gevsetilmeyecek.
 Gerekmedikce yeni Rust kodu veya ikinci CLI yazilmayacak. Bu dal henuz
 production veya Nova9 ile islevsel esdeger surum degildir.
+
+## Kanonik baslangic baglantisi - config kontrolu
+
+Kanonik nova10 CLI'ya `check-config --app-root PATH --python PATH`
+eklendi. Yerel operator guvenilir mutlak kaynak/paket ve Python executable
+yollarini secer. PATH'ten otomatik interpreter secimi, shell, serbest
+Python argumani veya model girdisi yok. Rust sadece sabit Python girisine
+`--check-config` ile baglanir; var olan Python servisleri korunur.
+
+Python bootstrap'te config kontrolu normal runtime composition'dan once
+ayrilir. tools/runtime_preflight.py mevcut typed config servislerini
+kullanarak bootstrap, operator, worker, driver ve diger etkin startup
+config'lerini okur. Ortak worker ve control-plane config eslesmesini
+kontrol eder; bes runtime veri hedefini mevcut path cozumleyicisine verir.
+Harici config bu ilk komutta desteklenmez. Cikti sadece sinirli durum
+bilgisi, control-plane portu ve worker protokol surumudur. Basarili
+config kontrolu runtime baslatma veya authority kabul kaniti degildir.
+DB/credential olusturma, token okuma, recovery, socket bind ve worker
+launch bu komutun kapsamina girmez. Python bagimliliklari operator
+ortaminda kurulu olmalidir.
+
+Rust Foundation'in worker execution/admission sinirlari degistirilmedi.
+Kanonik CLI henuz normal runtime'i baslatmaz; bu is icin startup lifecycle,
+guvenilir worker launcher ve mevcut authority akisi birlestirilmeli.
+Import edilen legacy test araclarinin yeni config/entrypoint beklentileri
+henuz uyarlanmadi. Tam build, Python config komutunun gercek uygulama
+uzerinde calistirilmasi, Windows/Linux CI ve guvenlik testleri NOT RUN.
+Yerel container'da Rust toolchain yok ve GitHub checkout DNS nedeniyle
+erisilemiyor. Kapsamli dogrulama kullanici karariyla ertelendi; PASS
+iddiasi yok.
