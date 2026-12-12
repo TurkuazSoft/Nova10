@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/application_paths.py
 # Amac: Nova10 varsayilan config ve runtime veri yollarini cozumlemek
 # Modul - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Kurulum kokunden bagimsiz uygulama veri dizini
 # Bagimli Oldugu Katman: Tool
 
@@ -56,3 +56,29 @@ def resolve_runtime_path(config_directory: str, configured_path: str) -> str:
     if target == root or not target.is_relative_to(root):
         raise ValueError("NOVA10_DEFAULT_DATA_PATH_OUTSIDE_ROOT")
     return str(target)
+
+
+def require_bundled_config_directory(config_directory: str) -> str:
+    expected = Path(default_config_directory())
+    if Path(config_directory).resolve() != expected:
+        raise ValueError("NOVA10_WORKER_EXTERNAL_CONFIG_UNSUPPORTED")
+    return str(expected)
+
+
+def require_runtime_child_path(
+    config_directory: str,
+    configured_directory: str,
+    supplied_path: str,
+    expected_name: str | None = None,
+) -> str:
+    directory = Path(resolve_runtime_path(config_directory, configured_directory))
+    path = Path(supplied_path)
+    if (
+        not path.is_absolute()
+        or ".." in path.parts
+        or path.parent != directory
+        or path.resolve() != path
+        or (expected_name is not None and path.name != expected_name)
+    ):
+        raise ValueError("NOVA10_WORKER_RUNTIME_PATH_INVALID")
+    return str(path)

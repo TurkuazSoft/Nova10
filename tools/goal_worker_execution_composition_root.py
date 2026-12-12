@@ -1,10 +1,12 @@
 # Dosya Yolu: REPO_ROOT/tools/goal_worker_execution_composition_root.py
 # Amac: Goal worker process icin Action Ledger execution handler dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.16.1
+# Version: 1.16.2
 # Aciklama: Shared SQLite ledger/authority/plan storage, durable plugin registry ve authenticated plugin-worker IPC adapterlerini goal execution handler'a baglar.
 
 # Bagimli Oldugu Katman: Tool
+
+from functools import cache
 
 from tools.application_paths import resolve_runtime_path
 
@@ -56,8 +58,11 @@ from tools.idempotency_key_tool import (
     IdempotencyKeyTool,
 )
 from tools.plugin_config_resolver import (
+    CompositePluginConfigResolver,
     EnvironmentPluginConfigResolver,
+    SecretStorePluginConfigResolver,
 )
+from tools.secret_store_runtime_resolver import SecretStoreRuntimeResolver
 from tools.plugin_manifest_loader import (
     PluginManifestLoader,
 )
@@ -159,10 +164,19 @@ class GoalWorkerExecutionCompositionRoot:
             ipc_client=ipc_client,
         )
         manifest_loader = PluginManifestLoader()
+        @cache
+        def resolve_secret_store():
+            return SecretStoreRuntimeResolver(loader).build(config_directory)
+
         adapter_factory = CompositePluginAdapterFactory(
             remote_factory=ReferencePluginAdapterFactory(
                 config_resolver=(
-                    EnvironmentPluginConfigResolver()
+                    CompositePluginConfigResolver(
+                        environment_resolver=EnvironmentPluginConfigResolver(),
+                        secret_resolver=SecretStorePluginConfigResolver(
+                            resolve_secret_store
+                        ),
+                    )
                 ),
                 http_transport=HttpJsonTransport(),
             ),

@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/plugin_worker_context_store.py
-# 📌 Amac: WORKER plugin manifest/config/sandbox execution context descriptorlarini private local storage'da yonetmek
-# 📌 Tool - Python
-# Version: 1.9.7
+# Dosya Yolu: REPO_ROOT/tools/plugin_worker_context_store.py
+# Amac: WORKER plugin manifest/config/sandbox execution context descriptorlarini private local storage'da yonetmek
+# Tool - Python
+# Version: 1.9.8
 # Aciklama: Secret degeri saklamadan manifest YAML, opaque config_ref ve sandbox_ref alanlarini 0600 descriptor dosyasina yazar.
 
 # Bagimli Oldugu Katman: Tool
@@ -15,6 +15,8 @@ from services.worker_ipc_contracts import WorkerIpcField
 
 
 class PluginWorkerContextStore:
+    CONTEXT_SUFFIX = ".context.json"
+
     def __init__(self, directory: str) -> None:
         self._directory = Path(directory)
         self._directory.mkdir(
@@ -77,4 +79,4 @@ class PluginWorkerContextStore:
                 "utf-8"
             )
         ).hexdigest()
-        return self._directory / f"{key}.context.json"
+        return self._directory / (key + self.CONTEXT_SUFFIX)

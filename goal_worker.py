@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
-# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 goal worker process entrypoint'ini saglamak
+# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.2
+# Version: 1.16.3
 # Aciklama: Authenticated local IPC uzerinden durable Action Ledger tabanli goal assignment execution start/status/terminal/release operasyonlarini sunar.
 
 # Bagimli Oldugu Katman: Controller
@@ -16,7 +16,12 @@ from services.worker_ipc_contracts import (
     WorkerRuntimeEnvironment,
     WorkerRuntimeError,
 )
-from tools.application_paths import default_config_directory
+from tools.application_paths import (
+    default_config_directory,
+    require_bundled_config_directory,
+    require_runtime_child_path,
+)
+from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.goal_worker_execution_composition_root import (
     GoalWorkerExecutionCompositionRoot,
 )
@@ -39,14 +44,22 @@ def main() -> int:
     registration_path = required_environment(
         WorkerRuntimeEnvironment.IPC_REGISTRATION
     )
-    config_directory = os.environ.get(
-        WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
-        default_config_directory(),
+    config_directory = require_bundled_config_directory(
+        os.environ.get(
+            WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
+            default_config_directory(),
+        )
     )
 
     config = WorkerRuntimeConfigService(
         YamlConfigLoader()
     ).load(config_directory)
+    registration_path = require_runtime_child_path(
+        config_directory,
+        config.credential_directory,
+        registration_path,
+        WorkerIpcCredentialStore.registration_file_name(worker_id),
+    )
     execution_handler = (
         GoalWorkerExecutionCompositionRoot()
         .build(

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
-# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 plugin worker process entrypoint'ini saglamak
+# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.0
+# Version: 1.31.1
 # Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
 
 # Bagimli Oldugu Katman: Controller
@@ -21,7 +21,13 @@ from services.worker_ipc_contracts import (
     WorkerRuntimeEnvironment,
     WorkerRuntimeError,
 )
-from tools.application_paths import default_config_directory
+from tools.application_paths import (
+    default_config_directory,
+    require_bundled_config_directory,
+    require_runtime_child_path,
+)
+from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
+from tools.plugin_worker_context_store import PluginWorkerContextStore
 from tools.plugin_config_resolver import (
     CompositePluginConfigResolver,
     EnvironmentPluginConfigResolver,
@@ -57,14 +63,29 @@ def main() -> int:
     execution_context_ref = required_environment(
         WorkerRuntimeEnvironment.EXECUTION_CONTEXT
     )
-    config_directory = os.environ.get(
-        WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
-        default_config_directory(),
+    config_directory = require_bundled_config_directory(
+        os.environ.get(
+            WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
+            default_config_directory(),
+        )
     )
 
     runtime_config = WorkerRuntimeConfigService(
         YamlConfigLoader()
     ).load(config_directory)
+    registration_path = require_runtime_child_path(
+        config_directory,
+        runtime_config.credential_directory,
+        registration_path,
+        WorkerIpcCredentialStore.registration_file_name(worker_id),
+    )
+    execution_context_ref = require_runtime_child_path(
+        config_directory,
+        runtime_config.execution_context_directory,
+        execution_context_ref,
+    )
+    if not execution_context_ref.endswith(PluginWorkerContextStore.CONTEXT_SUFFIX):
+        raise ValueError(WorkerRuntimeError.ENVIRONMENT_INVALID)
     context = PluginWorkerContextService().load(
         execution_context_ref
     )

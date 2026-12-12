@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/worker_ipc_credential_store.py
-# 📌 Amac: Worker IPC auth token ve registration file yollarini guvenli local storage'da yonetmek
-# 📌 Tool - Python
-# Version: 1.9.11
+# Dosya Yolu: REPO_ROOT/tools/worker_ipc_credential_store.py
+# Amac: Worker IPC auth token ve registration file yollarini guvenli local storage'da yonetmek
+# Tool - Python
+# Version: 1.9.12
 # Aciklama: Worker baslatma oncesi 256-bit token uretir, credential dosyasini 0600 modunda saklar ve restart sonrasi tekrar okuyabilir.
 
 # Bagimli Oldugu Katman: Tool
@@ -129,6 +129,10 @@ class WorkerIpcCredentialStore:
                 return worker_id
         return None
 
+    @classmethod
+    def registration_file_name(cls, worker_id: str) -> str:
+        return sha256(worker_id.encode("utf-8")).hexdigest() + cls.REGISTRATION_SUFFIX
+
     def _paths(self, worker_id: str):
         key = sha256(
             worker_id.encode("utf-8")
@@ -138,7 +142,7 @@ class WorkerIpcCredentialStore:
                 key + self.CREDENTIAL_SUFFIX
             ),
             self._directory / (
-                key + self.REGISTRATION_SUFFIX
+                self.registration_file_name(worker_id)
             ),
         )
 

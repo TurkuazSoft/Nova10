@@ -234,3 +234,36 @@ yoktur. Python service ve repository davranislari korunur.
 Siradaki hedef degismedi: gercek uygulama startup dogrulamasi ve
 mevcut gorev/worker akisinin Rust authority sinirina entegrasyonu.
 Sorgu komutlarinin eklenmesi execution qualification degildir.
+
+## Worker config ve plugin adapter uyumlulugu
+
+- Goal ve plugin worker executable'lari paketle gelen config kokunu
+  kullanir. Harici config dizini worker startup'ta reddedilir.
+  Kayit dosyasi Nova10 worker-ipc dizininde, worker ID'sinin mevcut
+  SHA-256 tabanli dosya adi ile eslesmelidir. Plugin context dosyasi
+  Nova10 worker-context dizininin dogrudan altinda ve mevcut suffix ile
+  bulunmalidir. Dosya adi ve config/data kokleri merkezi helper ve store
+  siniflarindan gelir. Bu path kontrolleri OS sandbox, TOCTOU korumasi
+  veya worker admission kaniti degildir.
+- Goal worker remote plugin factory daha once yalniz env: config ref
+  cozerken ana runtime env: ve secret: destekliyordu. Mevcut
+  CompositePluginConfigResolver ve SecretStoreRuntimeResolver yeniden
+  kullanilarak bu fark giderildi. Secret provider yalniz gerektiginde
+  cozulur ve worker composition omru boyunca cache edilir. Yeni provider,
+  izin, Rust modulu, IPC protokolu veya secret format eklenmedi.
+- Yerel Python 3.13.5: Git blob
+  851bbd9afee9e022f4a2f386954d744ff9d3f938 ile birebir eslesen
+  application_paths.py, gecici Unicode olmayan kurulum/veri kokunde
+  paket config, worker registration path ve plugin context path
+  kontrollerinden gecti (3/3). Helper veri dizini olusturmadi.
+  Gercek worker executable, plugin/secret provider entegrasyonu,
+  Windows yollar, dis config fixture uyumu, Rust build, full startup
+  ve HTTP NOT RUN. GitHub checkout DNS engeli ve yerel Cargo eksikligi
+  devam ediyor.
+- Kanonik Nova10 run OBSERVING modunda kalir. Foundation production
+  worker admission saglamadigi icin otomatik execution acilmadi.
+  Yeni CI veya genis guvenlik testi calistirilmadi.
+
+Sonraki hedef gercek runtime ve worker composition dogrulamasi, ardindan
+mevcut Rust sinirina kontrollu execution baglantisidir. Nova9 deposu,
+main, Foundation ve BILGE dallari degistirilmedi.
