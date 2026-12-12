@@ -1,0 +1,26 @@
+# Dosya Yolu: REPO_ROOT/config/plugins/aura_windows.yml
+# Amac: AURA Windows salt-okunur tool capability'sini Nova9 worker registry'ye tanimlar
+# Modul - YAML Config
+# Version: 1.34.0-preview
+# Aciklama: Varsayilan olarak kurulmus/aktif degildir; sadece izinli local CLI
+# Bagimli Oldugu Katman: Service
+
+plugin:
+  id: nova9.reference.aura-windows
+  name: AURA Windows Read-Only
+  version: 1.0.0
+  api_version: "1"
+  runtime_mode: WORKER
+  adapter_type: aura-windows
+  launcher_profile_id: plugin_worker
+  sandbox_profile_id: local_aura_readonly
+  permissions:
+    - filesystem.read
+    - process.spawn
+  capabilities:
+    - capability_id: windows.list
+      operation: windows.list
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "aura:desktop:local"
+  dependencies: []

@@ -1,0 +1,16 @@
+# Dosya Yolu: REPO_ROOT/config/control_plane.yml
+# Amac: Local Control Plane HTTP bind, auth storage ve request limit policy ayarlarini tanimlamak
+# Service - YAML
+# Version: 1.13.0
+# Aciklama: Loopback-only HTTP endpoint, kalici local bearer token storage, bounded request ve query list limitlerini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+control_plane:
+  bind_host: 127.0.0.1
+  port: 8766
+  credential_directory: data/control-plane
+  request_timeout_seconds: 10
+  max_body_bytes: 1048576
+  max_path_bytes: 4096
+  list_limit: 100

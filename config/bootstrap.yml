@@ -1,0 +1,13 @@
+# 📄 Dosya Yolu: /nova9/config/bootstrap.yml
+# 📌 Amac: Nova9 executable runtime host tick ve lifecycle ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.11.0
+# Aciklama: Scheduler, goal dispatch, worker reconcile tick ve idle sleep interval degerlerini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+runtime_host:
+  scheduler_tick_seconds: 1
+  goal_dispatch_tick_seconds: 1
+  worker_reconcile_seconds: 5
+  idle_sleep_seconds: 1

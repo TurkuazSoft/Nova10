@@ -1,0 +1,236 @@
+# 📄 Dosya Yolu: /nova9/repositories/sqlite_worker_repository.py
+# 📌 Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
+# 📌 Repo - Python
+# Version: 1.17.0
+# Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
+
+# Bagimli Oldugu Katman: Repo
+
+import json
+from contextlib import closing
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Sequence
+
+from repositories.worker_repository import WorkerRepository
+from services.runtime_contracts import (
+    DesiredWorkerState,
+    RestartPolicy,
+    WorkerRecord,
+    WorkerState,
+)
+
+
+class SqliteWorkerRepository(WorkerRepository):
+    def __init__(self, database_path: str, busy_timeout_ms: int) -> None:
+        self._database_path = database_path
+        self._busy_timeout_ms = busy_timeout_ms
+
+    def _connect(self) -> sqlite3.Connection:
+        path = Path(self._database_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = FULL")
+        connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
+        return connection
+
+    def initialize(self) -> None:
+        schema = """
+        CREATE TABLE IF NOT EXISTS runtime_workers (
+            worker_id TEXT PRIMARY KEY,
+            worker_type TEXT NOT NULL,
+            launcher_profile_id TEXT NOT NULL,
+            restart_policy TEXT NOT NULL,
+            desired_state TEXT NOT NULL,
+            state TEXT NOT NULL,
+            assigned_device_ids_json TEXT NOT NULL,
+            execution_context_ref TEXT NULL,
+            current_resource_lease_id TEXT NULL,
+            heartbeat_interval_seconds INTEGER NOT NULL,
+            stale_after_seconds INTEGER NOT NULL,
+            pid INTEGER NULL,
+            process_token TEXT NULL,
+            heartbeat_at TEXT NULL,
+            restart_window_started_at TEXT NOT NULL,
+            restart_count INTEGER NOT NULL,
+            max_restarts INTEGER NOT NULL,
+            restart_window_seconds INTEGER NOT NULL,
+            restart_backoff_seconds INTEGER NOT NULL,
+            next_restart_at TEXT NULL,
+            last_exit_code INTEGER NULL,
+            last_error_code TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            revision INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_runtime_workers_state
+            ON runtime_workers(state);
+        """
+        with closing(self._connect()) as connection, connection:
+            connection.executescript(schema)
+            columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(runtime_workers)"
+                ).fetchall()
+            }
+            if "execution_context_ref" not in columns:
+                connection.execute(
+                    "ALTER TABLE runtime_workers "
+                    "ADD COLUMN execution_context_ref TEXT NULL"
+                )
+
+    def insert_worker(self, worker: WorkerRecord) -> None:
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                """
+                INSERT INTO runtime_workers (
+                    worker_id, worker_type, launcher_profile_id, restart_policy,
+                    desired_state, state, assigned_device_ids_json,
+                    execution_context_ref, current_resource_lease_id,
+                    heartbeat_interval_seconds,
+                    stale_after_seconds, pid, process_token, heartbeat_at,
+                    restart_window_started_at, restart_count, max_restarts,
+                    restart_window_seconds, restart_backoff_seconds,
+                    next_restart_at, last_exit_code, last_error_code,
+                    created_at, updated_at, revision
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                self._values(worker),
+            )
+
+    def get_worker(self, worker_id: str) -> Optional[WorkerRecord]:
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?",
+                (worker_id,),
+            ).fetchone()
+        return self._map(row) if row else None
+
+    def update_worker(self, worker: WorkerRecord, expected_revision: int) -> bool:
+        with closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE runtime_workers
+                SET desired_state = ?, state = ?, assigned_device_ids_json = ?,
+                    execution_context_ref = ?, current_resource_lease_id = ?,
+                    heartbeat_interval_seconds = ?,
+                    stale_after_seconds = ?, pid = ?, process_token = ?,
+                    heartbeat_at = ?, restart_window_started_at = ?,
+                    restart_count = ?, max_restarts = ?,
+                    restart_window_seconds = ?, restart_backoff_seconds = ?,
+                    next_restart_at = ?, last_exit_code = ?,
+                    last_error_code = ?, updated_at = ?, revision = ?
+                WHERE worker_id = ? AND revision = ?
+                """,
+                (
+                    worker.desired_state.value,
+                    worker.state.value,
+                    json.dumps(worker.assigned_device_ids),
+                    worker.execution_context_ref,
+                    worker.current_resource_lease_id,
+                    worker.heartbeat_interval_seconds,
+                    worker.stale_after_seconds,
+                    worker.pid,
+                    worker.process_token,
+                    self._iso(worker.heartbeat_at),
+                    worker.restart_window_started_at.isoformat(),
+                    worker.restart_count,
+                    worker.max_restarts,
+                    worker.restart_window_seconds,
+                    worker.restart_backoff_seconds,
+                    self._iso(worker.next_restart_at),
+                    worker.last_exit_code,
+                    worker.last_error_code,
+                    worker.updated_at.isoformat(),
+                    worker.revision,
+                    worker.worker_id,
+                    expected_revision,
+                ),
+            )
+            return cursor.rowcount == 1
+
+    def list_by_states(self, states: Sequence[WorkerState]) -> Sequence[WorkerRecord]:
+        if not states:
+            return []
+        placeholders = ",".join("?" for _ in states)
+        sql = f"SELECT * FROM runtime_workers WHERE state IN ({placeholders}) ORDER BY created_at"
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                sql,
+                tuple(state.value for state in states),
+            ).fetchall()
+        return [self._map(row) for row in rows]
+
+    @staticmethod
+    def _iso(value: Optional[datetime]) -> Optional[str]:
+        return value.isoformat() if value else None
+
+    @staticmethod
+    def _parse(value: Optional[str]) -> Optional[datetime]:
+        return datetime.fromisoformat(value) if value else None
+
+    @classmethod
+    def _map(cls, row: sqlite3.Row) -> WorkerRecord:
+        return WorkerRecord(
+            worker_id=row["worker_id"],
+            worker_type=row["worker_type"],
+            launcher_profile_id=row["launcher_profile_id"],
+            restart_policy=RestartPolicy(row["restart_policy"]),
+            desired_state=DesiredWorkerState(row["desired_state"]),
+            state=WorkerState(row["state"]),
+            assigned_device_ids=tuple(json.loads(row["assigned_device_ids_json"])),
+            execution_context_ref=row["execution_context_ref"],
+            current_resource_lease_id=row["current_resource_lease_id"],
+            heartbeat_interval_seconds=row["heartbeat_interval_seconds"],
+            stale_after_seconds=row["stale_after_seconds"],
+            pid=row["pid"],
+            process_token=row["process_token"],
+            heartbeat_at=cls._parse(row["heartbeat_at"]),
+            restart_window_started_at=datetime.fromisoformat(
+                row["restart_window_started_at"]
+            ),
+            restart_count=row["restart_count"],
+            max_restarts=row["max_restarts"],
+            restart_window_seconds=row["restart_window_seconds"],
+            restart_backoff_seconds=row["restart_backoff_seconds"],
+            next_restart_at=cls._parse(row["next_restart_at"]),
+            last_exit_code=row["last_exit_code"],
+            last_error_code=row["last_error_code"],
+            created_at=datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.fromisoformat(row["updated_at"]),
+            revision=row["revision"],
+        )
+
+    @staticmethod
+    def _values(worker: WorkerRecord) -> tuple:
+        return (
+            worker.worker_id,
+            worker.worker_type,
+            worker.launcher_profile_id,
+            worker.restart_policy.value,
+            worker.desired_state.value,
+            worker.state.value,
+            json.dumps(worker.assigned_device_ids),
+            worker.execution_context_ref,
+            worker.current_resource_lease_id,
+            worker.heartbeat_interval_seconds,
+            worker.stale_after_seconds,
+            worker.pid,
+            worker.process_token,
+            SqliteWorkerRepository._iso(worker.heartbeat_at),
+            worker.restart_window_started_at.isoformat(),
+            worker.restart_count,
+            worker.max_restarts,
+            worker.restart_window_seconds,
+            worker.restart_backoff_seconds,
+            SqliteWorkerRepository._iso(worker.next_restart_at),
+            worker.last_exit_code,
+            worker.last_error_code,
+            worker.created_at.isoformat(),
+            worker.updated_at.isoformat(),
+            worker.revision,
+        )

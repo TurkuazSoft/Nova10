@@ -1,0 +1,494 @@
+# 📄 Dosya Yolu: /nova9/services/runtime_supervisor_service.py
+# 📌 Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
+# 📌 Service - Python
+# Version: 1.10.0
+# Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
+
+# Bagimli Oldugu Katman: Service
+
+from dataclasses import replace
+from datetime import timedelta
+from typing import Sequence
+
+from repositories.worker_repository import WorkerRepository
+from services.resource_lease_service import ResourceLeaseService
+from services.runtime_contracts import (
+    DesiredWorkerState,
+    ResourceSnapshot,
+    RestartPolicy,
+    WorkerRecord,
+    WorkerState,
+)
+from tools.process_adapter import ProcessAdapter
+from tools.resource_inventory_adapter import ResourceInventoryAdapter
+from tools.system_clock import SystemClock
+
+
+class RuntimeSupervisorService:
+    ERROR_WORKER_NOT_FOUND = "WORKER_NOT_FOUND"
+    ERROR_WORKER_EXISTS = "WORKER_EXISTS"
+    ERROR_INVALID_WORKER_STATE = "INVALID_WORKER_STATE"
+    ERROR_RESTART_BACKOFF = "RESTART_BACKOFF"
+    ERROR_WORKER_QUARANTINED = "WORKER_QUARANTINED"
+    ERROR_CONCURRENT_UPDATE = "WORKER_CONCURRENT_UPDATE"
+    ERROR_HEARTBEAT_STALE = "WORKER_HEARTBEAT_STALE"
+    ERROR_PROCESS_MISSING = "WORKER_PROCESS_MISSING"
+    ERROR_PROCESS_LAUNCH_FAILED = "WORKER_PROCESS_LAUNCH_FAILED"
+    ERROR_RESOURCE_LEASE_LOST = "RESOURCE_LEASE_LOST"
+
+    def __init__(
+        self,
+        repository: WorkerRepository,
+        process_adapter: ProcessAdapter,
+        resource_adapter: ResourceInventoryAdapter,
+        resource_lease_service: ResourceLeaseService,
+        clock: SystemClock,
+        shutdown_grace_seconds: int,
+        backoff_max_seconds: int,
+    ) -> None:
+        self._repository = repository
+        self._process_adapter = process_adapter
+        self._resource_adapter = resource_adapter
+        self._resource_lease_service = resource_lease_service
+        self._clock = clock
+        self._shutdown_grace_seconds = shutdown_grace_seconds
+        self._backoff_max_seconds = backoff_max_seconds
+
+    def register_worker(
+        self,
+        worker_id: str,
+        worker_type: str,
+        launcher_profile_id: str,
+        restart_policy: RestartPolicy,
+        assigned_device_ids: Sequence[str],
+        heartbeat_interval_seconds: int,
+        stale_after_seconds: int,
+        max_restarts: int,
+        restart_window_seconds: int,
+        restart_backoff_seconds: int,
+        execution_context_ref: str | None = None,
+    ) -> WorkerRecord:
+        if self._repository.get_worker(worker_id) is not None:
+            raise ValueError(self.ERROR_WORKER_EXISTS)
+
+        now = self._clock.now()
+        worker = WorkerRecord(
+            worker_id=worker_id,
+            worker_type=worker_type,
+            launcher_profile_id=launcher_profile_id,
+            restart_policy=restart_policy,
+            desired_state=DesiredWorkerState.STOPPED,
+            state=WorkerState.REGISTERED,
+            assigned_device_ids=tuple(assigned_device_ids),
+            execution_context_ref=execution_context_ref,
+            current_resource_lease_id=None,
+            heartbeat_interval_seconds=heartbeat_interval_seconds,
+            stale_after_seconds=stale_after_seconds,
+            pid=None,
+            process_token=None,
+            heartbeat_at=None,
+            restart_window_started_at=now,
+            restart_count=0,
+            max_restarts=max_restarts,
+            restart_window_seconds=restart_window_seconds,
+            restart_backoff_seconds=restart_backoff_seconds,
+            next_restart_at=None,
+            last_exit_code=None,
+            last_error_code=None,
+            created_at=now,
+            updated_at=now,
+            revision=1,
+        )
+        self._repository.insert_worker(worker)
+        return worker
+
+    def get_worker(self, worker_id: str) -> WorkerRecord:
+        worker = self._repository.get_worker(worker_id)
+        if worker is None:
+            raise ValueError(self.ERROR_WORKER_NOT_FOUND)
+        return worker
+
+    def list_workers(self) -> Sequence[WorkerRecord]:
+        return self._repository.list_by_states(
+            list(WorkerState)
+        )
+
+    def ensure_running(self, worker_id: str) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        now = self._clock.now()
+
+        if worker.state is WorkerState.QUARANTINED:
+            raise ValueError(self.ERROR_WORKER_QUARANTINED)
+        if worker.state is WorkerState.RUNNING:
+            if worker.assigned_device_ids and (
+                worker.current_resource_lease_id is None
+                or not self._resource_lease_service.validate(
+                    worker.worker_id,
+                    worker.current_resource_lease_id,
+                )
+            ):
+                return self._handle_lost_resource_lease(worker)
+            return worker
+        if worker.next_restart_at is not None and worker.next_restart_at > now:
+            raise ValueError(self.ERROR_RESTART_BACKOFF)
+        if worker.state not in {
+            WorkerState.REGISTERED,
+            WorkerState.STOPPED,
+            WorkerState.CRASHED,
+            WorkerState.BACKOFF,
+        }:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+
+        lease = self._resource_lease_service.acquire(
+            worker.worker_id,
+            worker.assigned_device_ids,
+        )
+        starting = replace(
+            worker,
+            desired_state=DesiredWorkerState.RUNNING,
+            state=WorkerState.STARTING,
+            current_resource_lease_id=lease.lease_id if lease else None,
+            updated_at=now,
+            revision=worker.revision + 1,
+        )
+        self._save(starting, worker.revision)
+
+        try:
+            launch = self._process_adapter.launch(
+                starting.launcher_profile_id,
+                starting.worker_id,
+                starting.assigned_device_ids,
+                starting.execution_context_ref,
+            )
+        except Exception:
+            self._after_exit(
+                starting,
+                -1,
+                self.ERROR_PROCESS_LAUNCH_FAILED,
+            )
+            raise
+
+        running = replace(
+            starting,
+            state=WorkerState.RUNNING,
+            pid=launch.pid,
+            process_token=launch.process_token,
+            heartbeat_at=now,
+            next_restart_at=None,
+            last_error_code=None,
+            updated_at=now,
+            revision=starting.revision + 1,
+        )
+        self._save(running, starting.revision)
+        return running
+
+    def set_assigned_devices(
+        self,
+        worker_id: str,
+        assigned_device_ids: Sequence[str],
+    ) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        if worker.state not in {
+            WorkerState.REGISTERED,
+            WorkerState.STOPPED,
+            WorkerState.CRASHED,
+            WorkerState.BACKOFF,
+        }:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+        if worker.current_resource_lease_id is not None:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+
+        normalized = tuple(sorted(set(assigned_device_ids)))
+        updated = replace(
+            worker,
+            assigned_device_ids=normalized,
+            updated_at=self._clock.now(),
+            revision=worker.revision + 1,
+        )
+        self._save(updated, worker.revision)
+        return updated
+
+    def set_execution_context(
+        self,
+        worker_id: str,
+        execution_context_ref: str | None,
+    ) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        if worker.state not in {
+            WorkerState.REGISTERED,
+            WorkerState.STOPPED,
+        }:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+
+        updated = replace(
+            worker,
+            execution_context_ref=execution_context_ref,
+            updated_at=self._clock.now(),
+            revision=worker.revision + 1,
+        )
+        self._save(updated, worker.revision)
+        return updated
+
+    def heartbeat(self, worker_id: str) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        if worker.state is not WorkerState.RUNNING:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+
+        if (
+            worker.assigned_device_ids
+            and worker.current_resource_lease_id is None
+        ):
+            return self._handle_lost_resource_lease(worker)
+
+        if worker.current_resource_lease_id is not None:
+            try:
+                lease = self._resource_lease_service.renew(worker.worker_id)
+            except RuntimeError:
+                return self._handle_lost_resource_lease(worker)
+
+            if lease.lease_id != worker.current_resource_lease_id:
+                return self._handle_lost_resource_lease(worker)
+
+        now = self._clock.now()
+        updated = replace(
+            worker,
+            heartbeat_at=now,
+            updated_at=now,
+            revision=worker.revision + 1,
+        )
+        self._save(updated, worker.revision)
+        return updated
+
+    def report_exit(
+        self,
+        worker_id: str,
+        exit_code: int,
+        error_code: str | None = None,
+    ) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        return self._after_exit(worker, exit_code, error_code)
+
+    def reconcile_all(self) -> Sequence[WorkerRecord]:
+        self._resource_lease_service.purge_expired()
+        workers = self._repository.list_by_states(
+            [WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING]
+        )
+        reconciled: list[WorkerRecord] = []
+        now = self._clock.now()
+
+        for worker in workers:
+            if worker.assigned_device_ids:
+                if (
+                    worker.current_resource_lease_id is None
+                    or not self._resource_lease_service.validate(
+                        worker.worker_id,
+                        worker.current_resource_lease_id,
+                    )
+                ):
+                    reconciled.append(
+                        self._handle_lost_resource_lease(worker)
+                    )
+                    continue
+
+            if worker.pid is None or worker.process_token is None:
+                reconciled.append(
+                    self._after_exit(worker, -1, self.ERROR_PROCESS_MISSING)
+                )
+                continue
+
+            process = self._process_adapter.status(
+                worker.pid,
+                worker.process_token,
+            )
+            if not process.running:
+                reconciled.append(
+                    self._after_exit(
+                        worker,
+                        process.exit_code if process.exit_code is not None else -1,
+                        self.ERROR_PROCESS_MISSING,
+                    )
+                )
+                continue
+
+            if worker.state is WorkerState.STARTING:
+                running = replace(
+                    worker,
+                    state=WorkerState.RUNNING,
+                    heartbeat_at=now,
+                    updated_at=now,
+                    revision=worker.revision + 1,
+                )
+                self._save(running, worker.revision)
+                reconciled.append(running)
+                continue
+
+            if worker.state is WorkerState.STOPPING:
+                reconciled.append(self.graceful_stop(worker.worker_id))
+                continue
+
+            stale_at = (
+                worker.heartbeat_at + timedelta(seconds=worker.stale_after_seconds)
+                if worker.heartbeat_at
+                else now
+            )
+            if stale_at <= now:
+                self._process_adapter.terminate(
+                    worker.pid,
+                    worker.process_token,
+                    self._shutdown_grace_seconds,
+                )
+                reconciled.append(
+                    self._after_exit(worker, -1, self.ERROR_HEARTBEAT_STALE)
+                )
+
+        return reconciled
+
+    def graceful_stop(self, worker_id: str) -> WorkerRecord:
+        worker = self.get_worker(worker_id)
+        now = self._clock.now()
+
+        if worker.state in {WorkerState.STOPPED, WorkerState.REGISTERED}:
+            self._resource_lease_service.release(worker.worker_id)
+            stopped = replace(
+                worker,
+                desired_state=DesiredWorkerState.STOPPED,
+                state=WorkerState.STOPPED,
+                current_resource_lease_id=None,
+                pid=None,
+                process_token=None,
+                heartbeat_at=None,
+                next_restart_at=None,
+                updated_at=now,
+                revision=worker.revision + 1,
+            )
+            self._save(stopped, worker.revision)
+            return stopped
+
+        stopping = replace(
+            worker,
+            desired_state=DesiredWorkerState.STOPPED,
+            state=WorkerState.STOPPING,
+            updated_at=now,
+            revision=worker.revision + 1,
+        )
+        self._save(stopping, worker.revision)
+
+        if stopping.pid is not None and stopping.process_token is not None:
+            self._process_adapter.terminate(
+                stopping.pid,
+                stopping.process_token,
+                self._shutdown_grace_seconds,
+            )
+
+        self._resource_lease_service.release(stopping.worker_id)
+        stopped = replace(
+            stopping,
+            state=WorkerState.STOPPED,
+            current_resource_lease_id=None,
+            pid=None,
+            process_token=None,
+            heartbeat_at=None,
+            next_restart_at=None,
+            updated_at=self._clock.now(),
+            revision=stopping.revision + 1,
+        )
+        self._save(stopped, stopping.revision)
+        return stopped
+
+    def graceful_shutdown(self) -> Sequence[WorkerRecord]:
+        workers = self._repository.list_by_states(
+            [
+                WorkerState.RUNNING,
+                WorkerState.STARTING,
+                WorkerState.BACKOFF,
+                WorkerState.CRASHED,
+            ]
+        )
+        return [self.graceful_stop(worker.worker_id) for worker in workers]
+
+    def capture_resources(self) -> ResourceSnapshot:
+        return self._resource_adapter.capture()
+
+    def _handle_lost_resource_lease(self, worker: WorkerRecord) -> WorkerRecord:
+        if worker.pid is not None and worker.process_token is not None:
+            self._process_adapter.terminate(
+                worker.pid,
+                worker.process_token,
+                self._shutdown_grace_seconds,
+            )
+        return self._after_exit(
+            worker,
+            -1,
+            self.ERROR_RESOURCE_LEASE_LOST,
+        )
+
+    def _after_exit(
+        self,
+        worker: WorkerRecord,
+        exit_code: int,
+        error_code: str | None,
+    ) -> WorkerRecord:
+        now = self._clock.now()
+        self._resource_lease_service.release(worker.worker_id)
+
+        if worker.desired_state is DesiredWorkerState.STOPPED:
+            target = WorkerState.STOPPED
+            restart_count = worker.restart_count
+            next_restart_at = None
+        else:
+            should_restart = (
+                worker.restart_policy is RestartPolicy.ALWAYS
+                or (
+                    worker.restart_policy is RestartPolicy.ON_FAILURE
+                    and exit_code != 0
+                )
+            )
+            if not should_restart:
+                target = WorkerState.STOPPED
+                restart_count = worker.restart_count
+                next_restart_at = None
+            else:
+                window_age = (now - worker.restart_window_started_at).total_seconds()
+                if window_age > worker.restart_window_seconds:
+                    window_started = now
+                    restart_count = 1
+                else:
+                    window_started = worker.restart_window_started_at
+                    restart_count = worker.restart_count + 1
+
+                if restart_count > worker.max_restarts:
+                    target = WorkerState.QUARANTINED
+                    next_restart_at = None
+                else:
+                    target = WorkerState.BACKOFF
+                    delay = min(
+                        self._backoff_max_seconds,
+                        worker.restart_backoff_seconds * (2 ** max(0, restart_count - 1)),
+                    )
+                    next_restart_at = now + timedelta(seconds=delay)
+
+                worker = replace(
+                    worker,
+                    restart_window_started_at=window_started,
+                )
+
+        updated = replace(
+            worker,
+            state=target,
+            current_resource_lease_id=None,
+            pid=None,
+            process_token=None,
+            heartbeat_at=None,
+            restart_count=restart_count,
+            next_restart_at=next_restart_at,
+            last_exit_code=exit_code,
+            last_error_code=error_code,
+            updated_at=now,
+            revision=worker.revision + 1,
+        )
+        self._save(updated, worker.revision)
+        return updated
+
+    def _save(self, worker: WorkerRecord, expected_revision: int) -> None:
+        if not self._repository.update_worker(worker, expected_revision):
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)

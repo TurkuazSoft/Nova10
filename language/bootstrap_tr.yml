@@ -1,0 +1,20 @@
+# 📄 Dosya Yolu: /nova9/language/bootstrap_tr.yml
+# 📌 Amac: Runtime Bootstrap config, process, host ve composition hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.8.0
+# Aciklama: Fail-closed startup ve executable runtime reason code etiketlerini tanimlar.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  BOOTSTRAP_CONFIG_MISSING: "Bootstrap config dosyasi bulunamadi"
+  BOOTSTRAP_CONFIG_ROOT_INVALID: "Bootstrap config root yapisi gecersiz"
+  BOOTSTRAP_CONFIG_SECTION_INVALID: "Bootstrap config section gecersiz"
+  BOOTSTRAP_CONFIG_VALUE_INVALID: "Bootstrap config degeri gecersiz"
+  BOOTSTRAP_DATABASE_PATH_MISMATCH: "Runtime katmanlari ayni SQLite database path kullanmiyor"
+  PROCESS_LAUNCHER_PROFILE_UNKNOWN: "Worker launcher profile tanimsiz"
+  PROCESS_ENTRYPOINT_MISSING: "Worker entrypoint environment degeri bulunamadi"
+  PROCESS_ENTRYPOINT_EMPTY: "Worker entrypoint environment degeri bos"
+  PROCESS_IDENTITY_MISMATCH: "Worker process pid ve create-time identity eslesmedi"
+  RUNTIME_HOST_STATE_INVALID: "Runtime host state bu islem icin uygun degil"
+  RUNTIME_HOST_STARTUP_FAILED: "Nova9 runtime startup tamamlanamadi"

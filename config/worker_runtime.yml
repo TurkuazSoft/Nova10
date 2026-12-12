@@ -1,0 +1,17 @@
+# 📄 Dosya Yolu: /nova9/config/worker_runtime.yml
+# 📌 Amac: Worker Runtime IPC transport, credential ve payload policy ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.9.16
+# Aciklama: Loopback IPC, registration storage, timeout, payload limiti ve protocol version ayarlarini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+worker_runtime:
+  protocol_version: 1
+  bind_host: 127.0.0.1
+  credential_directory: data/worker-ipc
+  execution_context_directory: data/worker-context
+  startup_handshake_timeout_seconds: 10
+  connect_timeout_seconds: 2
+  request_timeout_seconds: 10
+  max_payload_bytes: 1048576

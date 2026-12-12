@@ -1,0 +1,35 @@
+# 📄 Dosya Yolu: /nova9/language/reference_plugin_tr.yml
+# 📌 Amac: Gitea, SearXNG, Qdrant ve Git referans adapter hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.6.1
+# Aciklama: Provider config, operation, payload, transport ve health reason code etiketlerini tanimlar.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  PLUGIN_CONFIG_REF_INVALID: "Plugin config reference gecersiz"
+  PLUGIN_CONFIG_MISSING: "Plugin config kaynagi bulunamadi"
+  PLUGIN_CONFIG_FORMAT_INVALID: "Plugin config JSON formati gecersiz"
+  PLUGIN_CONFIG_REF_REQUIRED: "Reference adapter icin config_ref zorunlu"
+  PLUGIN_ADAPTER_TYPE_UNSUPPORTED: "Plugin adapter type desteklenmiyor"
+  PLUGIN_SANDBOX_REF_REQUIRED: "Plugin adapter icin sandbox_ref zorunlu"
+  PLUGIN_WORKER_PROXY_REQUIRED: "WORKER plugin control-plane tarafinda worker proxy adapter kullanmak zorunda"
+  PLUGIN_WORKER_RUNTIME_MODE_REQUIRED: "Bu factory yalniz WORKER runtime mode kabul eder"
+  PLUGIN_WORKER_ADAPTER_TYPE_UNSUPPORTED: "Worker-local plugin adapter type desteklenmiyor"
+  HTTP_URL_SCHEME_INVALID: "HTTP adapter yalniz http veya https URL kabul eder"
+  HTTP_TRANSPORT_FAILED: "HTTP transport baglantisi basarisiz"
+  GITEA_CONFIG_INVALID: "Gitea config eksik veya gecersiz"
+  GITEA_OPERATION_UNSUPPORTED: "Gitea operation desteklenmiyor"
+  GITEA_PAYLOAD_INVALID: "Gitea payload gecersiz"
+  SEARXNG_CONFIG_INVALID: "SearXNG config eksik veya gecersiz"
+  SEARXNG_OPERATION_UNSUPPORTED: "SearXNG operation desteklenmiyor"
+  SEARXNG_PAYLOAD_INVALID: "SearXNG payload gecersiz"
+  QDRANT_CONFIG_INVALID: "Qdrant config eksik veya gecersiz"
+  QDRANT_OPERATION_UNSUPPORTED: "Qdrant operation desteklenmiyor"
+  QDRANT_PAYLOAD_INVALID: "Qdrant payload gecersiz"
+  QDRANT_POINT_ID_REQUIRED: "Idempotent Qdrant upsert icin her point explicit id tasimali"
+  GIT_PLUGIN_CONFIG_INVALID: "Git plugin config eksik veya gecersiz"
+  GIT_PLUGIN_OPERATION_UNSUPPORTED: "Git plugin operation desteklenmiyor"
+  GIT_PLUGIN_PAYLOAD_INVALID: "Git plugin payload gecersiz"
+  GIT_REPOSITORY_INVALID: "Git repository path gecersiz"
+  GIT_COMMAND_FAILED: "Guvenli Git komutu basarisiz"

@@ -1,0 +1,204 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
+Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
+Modul - Markdown
+Version: 0.1.0
+Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
+Bagimli Oldugu Katman: Documentation
+-->
+# Nova9 revision - Nova10
+
+## Gorev kontrati
+
+- GOAL: Nova9 islevlerini koruyan, gerektiginde Rust kullanan, kullanilabilir Nova10.
+- CANONICAL_ENTRYPOINT: nova10.
+- DELIVERABLE: Nova9 kaynak tabanindan baslayarak mevcut Rust Foundation ile birlesik uygulama.
+- ACCEPTANCE: islevsel esdegerlik, ayri uygulama verisi, gercek GUI/runtime ve platform dogrulamasi; son aday icin toplu CI ve guvenlik kapilari.
+- IN_SCOPE: aktarma, urun islevleri, Python-Rust modul donusumu, veri ve IPC uyumlulugu.
+- NON_GOALS: Nova9'a yazmak, yeni alternatif CLI, gercek kullanici verisi tasimak, onaysiz merge/release.
+- REPO_BRANCH: feat/nova9-revision, Foundation 6944a97 uzerine kurulmustur.
+- BLOCKERS: kanonik urun giris noktasi, veri/config izolasyonu, Python-Rust adaptasyon ve davranis esdegerligi henuz dogrulanmadi.
+
+## Kaynak tabani
+
+Kullanicinin Nova9 kaynak kodunu public Nova10 deposuna aktarma onayi uzerine, Nova9 main kaynak snapshot'i 1483bf96fb68d9ff7966849096907c9da58ed4ee sabitlendi. Ozel depo gecmisi, eski CI, eski yayin/kurulum dosyalari ve eski proje notlari kopyalanmadi. Nova9 deposuna yazilmadi.
+
+| Katman | Dosya |
+|---|---:|
+| Kok Python girisleri ve requirements | 5 |
+| Controller | 11 |
+| View | 17 |
+| Language | 11 |
+| Repository | 30 |
+| Service | 93 |
+| Tool ve test araclari | 145 |
+| Varsayilan config | 27 |
+| Toplam | 339 |
+
+Tum 339 dosyanin Git blob SHA degeri kaynak snapshot ile eslestirildi. Kaynak isimleri ve icerikleri ilk aktarimda korundu. Mevcut Rust Foundation kaynaklari, Cargo dosyalari ve CI workflow korunmustur; repo dokumanlari ve gitignore yeni kapsama gore guncellenmistir.
+
+Aktarim disi 92 takipli dosya: docs (72), release (15), eski .github (2), eski kok README/AGENTS/.gitignore (3). Gereken urun dokumanlari ve paketleme adimlari Nova10'a uygun sekilde daha sonra yeniden ele alinacak. Kaynak aktariminda sinirli anahtar ve ortam yolu kalibi kontrolu ile config anahtarlari kontrol edildi; bu kapsamli secret/guvenlik denetimi degildir. Gercek DB, kimlik dosyasi veya model agirligi aktarilmadi.
+
+## Siradaki uygulama paketleri
+
+1. Bootstrap/config ve uygulama kimligi: Nova10 adi, ayri veri kokleri, secret store namespace ve kanonik giris akisi. Mevcut Nova9 verisine dokunma.
+2. Python-Rust arayuz siniri ve mevcut IPC sozlesmeleri: eski girisleri yeni kanonik akis ile birlestir, alternatif urun giris noktasi uretme.
+3. Mevcut Python core, SQLite, gorev motoru, scheduler ve plugin davranisini koru; somut native/platform, authority veya olculmus performans ihtiyaci varsa ilgili modulu Rust'a tasi.
+4. Model yonetimi ve grafik arayuz; BILGE yalniz opsiyonel model olarak ayri kapsamda.
+5. Son adayda toplu Windows/Linux build, unit, integration, GUI/runtime smoke, guvenlik ve uyumluluk dogrulamasi. Ardindan paketleme, kullanici onayli merge/release.
+
+Aktarim checkpoint'i 9777f55: kaynak aktarimi SHA eslesmesi PASS. Derleme, runtime, Nova9 esdegerligi, CI ve guvenlik testleri NOT RUN. Bu dal kurulum paketi veya production surum degildir.
+
+## Varsayilan uygulama kimligi ve veri yollari (2026-12-12)
+
+Kullanici karari: Rust yalniz gerektigi yerde kullanilir. Aktarilan Python
+uygulamasinin calisan servisleri dil degistirme hedefiyle yeniden yazilmaz.
+Mevcut Rust Foundation korunur; bu kesitte Rust kodu degistirilmedi.
+
+- tools/application_paths.py: varsayilan config yolu kaynak/kurulum
+  konumundan cozulur, CWD'ye bagli degildir. Windows LOCALAPPDATA/Nova10,
+  Linux XDG_DATA_HOME/Nova10 veya ~/.local/share/Nova10 veri kokudur.
+  Varsayilan data/ goreli yollar bu koke eslenir. Helper kendi basina
+  klasor veya veri dosyasi olusturmaz.
+- Runtime, goal worker ve operator composition root ayni cozumleyiciyi
+  kullanir. Dort legacy Python girisinde varsayilan config yolu yenilendi.
+  Acikca secilen harici config icin aktarilan goreli/mutlak yol kontrati
+  korunur; harici config'in Nova9 verisine isaret etmedigi otomatik
+  garanti edilmez. Gercek calistirma oncesi bu sinir ve veri hedefleri
+  incelenmelidir. Bu bir sandbox veya race-free dosya erisimi degildir.
+- Bes SQLite config'i ortak data/nova10_goal_registry.db adini kullanir.
+  Control plane varsayilan loopback portu 8766; X11 display 100 ve
+  Wayland socket wayland-nova10 secildi. Bunlar bos port/display
+  garantisi degildir. Cakisma halinde sessiz fallback planlanmadi.
+- Secret store namespace'i NOVA10_SECRET_, Nova10/, nova10-key,
+  nova10 ve NOVA10_VAULT_TOKEN olarak ayrildi. Worker launcher ve
+  ortak IPC environment alanlari NOVA10_ namespace'ine tasindi.
+  Wire protokol surumu, islevsel plugin/driver ID'leri ve yetki
+  kurallari degismedi. Legacy smoke/verify araclarindaki sabit Nova9
+  env/port/path beklentileri henuz uyarlanip calistirilmadi.
+- Nova9'da veri/credential migration veya yeni runtime calistirma yok.
+  Varsayilan dizinler ayri olsa da eszamanli runtime davranisi,
+  harici config ve explicit tool/provider erisimleri NOT RUN.
+- Yerel Linux sentetik dizin deneyinde 4 odakli yol assert'i basarili:
+  CWD'den bagimsiz config, DB yolu, control-plane yolu, explicit
+  harici config'in onceki goreli yol semantigi. Ek olarak dosya
+  yaratilmadigi assert ile kontrol edildi. Test edilen helper blob:
+  b0e471bdb99abea4d40748ff1c6fe156b50cefe8. Tum composition graph,
+  Windows, uygulama baslatma, full CI ve guvenlik testleri NOT RUN.
+
+Bu checkpoint'te siradaki paket: mevcut Python runtime'in kanonik nova10 giris akisi ile
+kontrollu birlestirilmesiydi. Eski launcher/env varsayimlari, fixture config
+ve test araclari uyarlanacak; Rust authority kontrati gevsetilmeyecek.
+Gerekmedikce yeni Rust kodu veya ikinci CLI yazilmayacak. Bu dal henuz
+production veya Nova9 ile islevsel esdeger surum degildir.
+
+## Kanonik baslangic baglantisi - config kontrolu
+
+Kanonik nova10 CLI'ya `check-config --app-root PATH --python PATH`
+eklendi. Yerel operator guvenilir mutlak kaynak/paket ve Python executable
+yollarini secer. PATH'ten otomatik interpreter secimi, shell, serbest
+Python argumani veya model girdisi yok. Rust sadece sabit Python girisine
+`--check-config` ile baglanir; var olan Python servisleri korunur.
+
+Python bootstrap'te config kontrolu normal runtime composition'dan once
+ayrilir. tools/runtime_preflight.py mevcut typed config servislerini
+kullanarak bootstrap, operator, worker, driver ve diger etkin startup
+config'lerini okur. Ortak worker ve control-plane config eslesmesini
+kontrol eder; bes runtime veri hedefini mevcut path cozumleyicisine verir.
+Harici config bu ilk komutta desteklenmez. Cikti sadece sinirli durum
+bilgisi, control-plane portu ve worker protokol surumudur. Basarili
+config kontrolu runtime baslatma veya authority kabul kaniti degildir.
+DB/credential olusturma, token okuma, recovery, socket bind ve worker
+launch bu komutun kapsamina girmez. Python bagimliliklari operator
+ortaminda kurulu olmalidir.
+
+Rust Foundation'in worker execution/admission sinirlari degistirilmedi.
+Kanonik CLI henuz normal runtime'i baslatmaz; bu is icin startup lifecycle,
+guvenilir worker launcher ve mevcut authority akisi birlestirilmeli.
+Import edilen legacy test araclarinin yeni config/entrypoint beklentileri
+henuz uyarlanmadi. Tam build, Python config komutunun gercek uygulama
+uzerinde calistirilmasi, Windows/Linux CI ve guvenlik testleri NOT RUN.
+Yerel container'da Rust toolchain yok ve GitHub checkout DNS nedeniyle
+erisilemiyor. Kapsamli dogrulama kullanici karariyla ertelendi; PASS
+iddiasi yok.
+
+## Kanonik uygulama baslangici ve sorgular
+
+Kanonik nova10 CLI'da run, run --once ve mevcut on bir liste/durum
+sorgusu ayni giris noktasindan Python uygulamasina baglandi. Yeni crate,
+bagimlilik veya paralel uygulama motoru yok. Operator guvenilir mutlak
+uygulama ve Python executable yollarini secer. Serbest script/komut
+argumani aktarilmaz. Unix run mevcut prosesi exec ile Python'a devreder;
+Windows foreground child beklenir. Windows sinyal/kapanis davranisi
+ayrica dogrulanacak.
+
+- RuntimeCompositionRoot.build varsayilan observation_only=True ile
+  mevcut SQLite repository ve Control Plane composition'i kurar.
+  nova9.py kanonik run icin check_configuration sonrasinda bu modu
+  acikca secer; harici config bu baslangic akisinda desteklenmez.
+- RuntimeHostService OBSERVING durumunda startup recovery, scheduler,
+  goal dispatch ve worker reconciliation calistirmaz. Stop mevcut
+  worker'lari terminate etmez. Recovery sayaclarinin sifir olmasi
+  recovery basarisi degildir.
+- ControlPlaneRequestService mutation servisi olmadan mevcut query
+  servisine yonlendirir; query policy ve auth korunur. Mevcut query
+  servisindeki non-GET reddi kullanilir. Eski internal service davranisi
+  ve legacy fixture icin observation_only=False Python API'de kalir;
+  kanonik CLI'dan execution secimi yoktur. Bu bir OS sandbox degildir.
+- Nova10 SQLite ve local credential store olusturulabilir; API sorgulari
+  salt okunurdur, tum uygulama filesystem erisimi salt okunur degildir.
+  Host resources/health sorgulari mevcut CPU/RAM/GPU inventory'yi
+  kullanir. Port bind basarisi dogrulanmadan readiness iddiasi yok.
+- Control Plane HTTP thread start hatasinda socket kapatilir; baslamamis
+  thread icin shutdown bekleme hatasi onlenir. Server kimligi Nova10.
+- Local Linux Python 3.13.5: uc degisen Python dosyasinin Git blob SHA
+  eslesmesi ve syntax compile 3/3. Mock bagimliliklarla uc unittest
+  basarili: observation start/tick/stop, eski runtime lifecycle
+  servis cagrilari ve query/command dispatch. Test edilen blob'lar:
+  bbebfa57212b6459af5b7fa3148ebf26172e5b8e,
+  72dac1e728cd18f229a2972f1e99b255b5ebf7f6,
+  3e3e661e8ecc6c46f6f9918978e36a93c0675b97.
+  Gercek composition, DB schema initialization, HTTP, CLI build,
+  process/signal davranisi, legacy smoke, full CI ve guvenlik NOT RUN.
+  Yerel Rust toolchain yok, GitHub checkout DNS bloklu. Test harness
+  yerel sentetik kontroldur; repoya eklenen yeni test paketi degildir.
+
+Siradaki urun paketi: gercek uygulama startup/composition hatalarinin
+giderilmesi, mevcut worker launcher ve authority akisinin kontrollu
+baglanmasi. Islevsel Nova9 esdegerligi ve production execution henuz
+saglanmadi. Zorunlu toplu test ve yayin kapilari korunur.
+
+## Uygulama baslangic duzeltmeleri
+
+- Mevcut composition import envanterindeki 121 dogrudan yerel modulun
+  dosyalari kaynak agacinda mevcut. Bu, import/constructor execution
+  veya tam dependency graph dogrulamasi degildir.
+- nova9.py, config kontrolunu ortak startup adimi olarak kullanir.
+  ImportError, config component, SQLite initialization ve control-plane
+  bind asamalari ayri raporlanir. Port cakismasi ayri hata kodudur.
+  Bound endpoint, ancak server.start() dondukten sonra raporlanir;
+  execution_enabled=false ve mevcut OBSERVING durumu korunur.
+  Bu, client HTTP readiness testinin yerine gecmez.
+- Lifecycle finally blogunda socket ve baslatilmis host temizlenir.
+  Kapanis hatalari exit 1 uretir ve basari STOPPED kaydi bastirilmaz.
+  Python runtime'in ham exception metinleri startup JSON'a tasinmaz.
+- tools/runtime_preflight.py mevcut config servisleri ve bes data
+  path kontrolu icin component ve sabit hata kodu saglar; yeni config
+  parser veya alternatif runtime yoktur.
+- GoalCompletionService.finalize, durable completion kaydi yokken
+  tanimsiz ERROR_ASSIGNMENT_NOT_DURABLE sabitine basvuruyordu.
+  Sabit tanimlandi; mevcut reject davranisi korunur.
+- Local Python 3.13.5, nova9.py blob
+  9d686ae01130799685e212d69a6a701b0285d3ac ile birebir eslesen
+  kaynakta 5/5 mock-bagimlilikli odakli unittest PASS: once lifecycle,
+  config component failure, SQLite failure, port collision ve cleanup
+  failure. Gercek DB/socket veya task execution bu testte calismadi.
+  Yeni preflight servisleri ve completion duzeltmesi icin tam runtime
+  test NOT RUN. GitHub checkout DNS hatasi ile bloklu; yerel Rust
+  toolchain yok. PyYAML 6.0.3 ve psutil 7.2.2 yerelde mevcut.
+- Tam CI, guvenlik testi ve paketleme kullanici karariyla ertelendi.
+  Rust dosyalari, authority siniri, Nova9, Foundation ve BILGE degismedi.
+
+Sonraki hedef: gercek composition ve SQLite/HTTP baslangic dogrulamasi;
+ardindan mevcut gorev/worker fonksiyonlarinin yetki akisina baglanmasi.
+Bu checkpoint production-ready veya Nova9 esdegeri degildir.

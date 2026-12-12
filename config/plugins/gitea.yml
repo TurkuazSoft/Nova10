@@ -1,0 +1,31 @@
+# 📄 Dosya Yolu: /nova9/config/plugins/gitea.yml
+# 📌 Amac: Gitea referans plugin manifestini tanimlamak
+# 📌 Service - YAML
+# Version: 1.15.0
+# Aciklama: Gitea repo read ve issue create capability, permission, risk ve delivery mode kontratini tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+plugin:
+  id: nova9.reference.gitea
+  name: Gitea Reference Adapter
+  version: 1.0.0
+  api_version: "1"
+  runtime_mode: REMOTE
+  adapter_type: gitea
+  sandbox_profile_id: network_service
+  permissions:
+    - network.outbound
+  capabilities:
+    - capability_id: gitea.repo.read
+      operation: gitea.repo.get
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "gitea:repo:*"
+    - capability_id: gitea.issue.create
+      operation: gitea.issue.create
+      effect: MUTATING
+      delivery_mode: NON_IDEMPOTENT
+      risk_level: 3
+      resource_pattern: "gitea:repo:*:issues"
+  dependencies: []

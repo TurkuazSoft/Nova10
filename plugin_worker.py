@@ -1,0 +1,127 @@
+# Dosya Yolu: REPO_ROOT/plugin_worker.py
+# Amac: Runtime Supervisor tarafindan baslatilan concrete Nova9 plugin worker process entrypoint'ini saglamak
+# Controller - Python
+# Version: 1.31.0
+# Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
+
+# Bagimli Oldugu Katman: Controller
+
+import os
+
+from services.plugin_worker_context_service import (
+    PluginWorkerContextService,
+)
+from services.plugin_worker_rpc_service import (
+    PluginWorkerRpcService,
+)
+from services.worker_runtime_config_service import (
+    WorkerRuntimeConfigService,
+)
+from services.worker_ipc_contracts import (
+    WorkerRuntimeEnvironment,
+    WorkerRuntimeError,
+)
+from tools.application_paths import default_config_directory
+from tools.plugin_config_resolver import (
+    CompositePluginConfigResolver,
+    EnvironmentPluginConfigResolver,
+    SecretStorePluginConfigResolver,
+)
+from tools.plugin_manifest_loader import PluginManifestLoader
+from tools.reference_worker_local_adapter_factory import (
+    ReferenceWorkerLocalAdapterFactory,
+)
+from tools.safe_git_tool import SafeGitTool
+from tools.secret_store_runtime_resolver import (
+    SecretStoreRuntimeResolver,
+)
+from tools.worker_ipc_server import WorkerIpcServer
+from tools.yaml_config_loader import YamlConfigLoader
+
+
+def required_environment(name: str) -> str:
+    value = os.environ.get(name)
+    if not isinstance(value, str) or not value:
+        raise ValueError(WorkerRuntimeError.ENVIRONMENT_INVALID)
+    return value
+
+
+def main() -> int:
+    worker_id = required_environment(WorkerRuntimeEnvironment.WORKER_ID)
+    auth_token = required_environment(
+        WorkerRuntimeEnvironment.IPC_AUTH_TOKEN
+    )
+    registration_path = required_environment(
+        WorkerRuntimeEnvironment.IPC_REGISTRATION
+    )
+    execution_context_ref = required_environment(
+        WorkerRuntimeEnvironment.EXECUTION_CONTEXT
+    )
+    config_directory = os.environ.get(
+        WorkerRuntimeEnvironment.CONFIG_DIRECTORY,
+        default_config_directory(),
+    )
+
+    runtime_config = WorkerRuntimeConfigService(
+        YamlConfigLoader()
+    ).load(config_directory)
+    context = PluginWorkerContextService().load(
+        execution_context_ref
+    )
+    manifest = PluginManifestLoader().load(
+        context.manifest_yaml
+    )
+    config_resolver = (
+        EnvironmentPluginConfigResolver()
+    )
+    if context.config_ref.startswith(
+        SecretStorePluginConfigResolver.PREFIX
+    ):
+        secret_store = (
+            SecretStoreRuntimeResolver(
+                YamlConfigLoader()
+            ).build(config_directory)
+        )
+        config_resolver = (
+            CompositePluginConfigResolver(
+                environment_resolver=(
+                    EnvironmentPluginConfigResolver()
+                ),
+                secret_resolver=(
+                    SecretStorePluginConfigResolver(
+                        lambda: secret_store
+                    )
+                ),
+            )
+        )
+
+    adapter = ReferenceWorkerLocalAdapterFactory(
+        config_resolver=config_resolver,
+        git_tool=SafeGitTool(),
+    ).build(
+        manifest=manifest,
+        config_ref=context.config_ref,
+        sandbox_ref=context.sandbox_ref,
+    )
+    rpc = PluginWorkerRpcService(adapter)
+
+    server = WorkerIpcServer(
+        worker_id=worker_id,
+        auth_token=auth_token,
+        registration_path=registration_path,
+        bind_host=runtime_config.bind_host,
+        protocol_version=runtime_config.protocol_version,
+        request_timeout_seconds=(
+            runtime_config.request_timeout_seconds
+        ),
+        max_payload_bytes=(
+            runtime_config.max_payload_bytes
+        ),
+        operation_handler=rpc.handle,
+    )
+    server.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

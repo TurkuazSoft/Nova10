@@ -1,0 +1,13 @@
+# 📄 Dosya Yolu: /nova9/config/goal_execution_plan.yml
+# 📌 Amac: Durable goal execution plan boyut ve provider cozumleme policy ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.15.0
+# Aciklama: Plan step sayisi, payload byte limitleri ve unique capability provider zorunlulugunu merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+goal_execution_plan:
+  max_steps: 32
+  max_step_payload_bytes: 65536
+  max_total_payload_bytes: 262144
+  require_unique_provider: true
