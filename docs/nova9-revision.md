@@ -167,3 +167,38 @@ Siradaki urun paketi: gercek uygulama startup/composition hatalarinin
 giderilmesi, mevcut worker launcher ve authority akisinin kontrollu
 baglanmasi. Islevsel Nova9 esdegerligi ve production execution henuz
 saglanmadi. Zorunlu toplu test ve yayin kapilari korunur.
+
+## Uygulama baslangic duzeltmeleri
+
+- Mevcut composition import envanterindeki 121 dogrudan yerel modulun
+  dosyalari kaynak agacinda mevcut. Bu, import/constructor execution
+  veya tam dependency graph dogrulamasi degildir.
+- nova9.py, config kontrolunu ortak startup adimi olarak kullanir.
+  ImportError, config component, SQLite initialization ve control-plane
+  bind asamalari ayri raporlanir. Port cakismasi ayri hata kodudur.
+  Bound endpoint, ancak server.start() dondukten sonra raporlanir;
+  execution_enabled=false ve mevcut OBSERVING durumu korunur.
+  Bu, client HTTP readiness testinin yerine gecmez.
+- Lifecycle finally blogunda socket ve baslatilmis host temizlenir.
+  Kapanis hatalari exit 1 uretir ve basari STOPPED kaydi bastirilmaz.
+  Python runtime'in ham exception metinleri startup JSON'a tasinmaz.
+- tools/runtime_preflight.py mevcut config servisleri ve bes data
+  path kontrolu icin component ve sabit hata kodu saglar; yeni config
+  parser veya alternatif runtime yoktur.
+- GoalCompletionService.finalize, durable completion kaydi yokken
+  tanimsiz ERROR_ASSIGNMENT_NOT_DURABLE sabitine basvuruyordu.
+  Sabit tanimlandi; mevcut reject davranisi korunur.
+- Local Python 3.13.5, nova9.py blob
+  9d686ae01130799685e212d69a6a701b0285d3ac ile birebir eslesen
+  kaynakta 5/5 mock-bagimlilikli odakli unittest PASS: once lifecycle,
+  config component failure, SQLite failure, port collision ve cleanup
+  failure. Gercek DB/socket veya task execution bu testte calismadi.
+  Yeni preflight servisleri ve completion duzeltmesi icin tam runtime
+  test NOT RUN. GitHub checkout DNS hatasi ile bloklu; yerel Rust
+  toolchain yok. PyYAML 6.0.3 ve psutil 7.2.2 yerelde mevcut.
+- Tam CI, guvenlik testi ve paketleme kullanici karariyla ertelendi.
+  Rust dosyalari, authority siniri, Nova9, Foundation ve BILGE degismedi.
+
+Sonraki hedef: gercek composition ve SQLite/HTTP baslangic dogrulamasi;
+ardindan mevcut gorev/worker fonksiyonlarinin yetki akisina baglanmasi.
+Bu checkpoint production-ready veya Nova9 esdegeri degildir.

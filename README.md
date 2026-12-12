@@ -102,7 +102,12 @@ assignments. Resource queries may call the existing local GPU inventory
 tool. These are read-only API queries, not a read-only filesystem session.
 
 The foreground run waits until interrupted; --once starts, ticks and
-stops. Unix run replaces the Rust launcher with the Python process;
+stops. Startup JSON reports the actual bound host/port and execution_enabled=false.
+Failures identify their stage (dependencies, configuration, composition,
+control_plane_bind, runtime_tick or shutdown); configuration errors can
+identify the failing component. Port conflicts and SQLite initialization
+errors have distinct codes. Cleanup failures produce a nonzero exit.
+Raw exception contents are not printed by the bootstrap. Unix run replaces the Rust launcher with the Python process;
 Windows waits for the foreground child. Full Windows console shutdown,
 socket binding and application lifecycle have not been verified.
 Do not use this draft for production or point it at Nova9 data.

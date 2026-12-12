@@ -1,14 +1,15 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
-# Amac: Nova9 Runtime Bootstrap icin tek executable Python entrypoint saglamak
-# Controller - Python
-# Version: 1.10.6
-# Aciklama: Composition root'u kurar, runtime host ve Local Control Plane server'i baslatir, tick loop calistirir ve SIGINT/SIGTERM ile graceful shutdown yapar.
-
+# Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
+# Modul - Python
+# Version: 1.10.7
+# Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
 import argparse
+import errno
 import json
 import signal
+import sqlite3
 import threading
 
 from tools.application_paths import default_config_directory
@@ -24,10 +25,7 @@ EXIT_STARTUP_FAILED = 1
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nova10")
-    parser.add_argument(
-        ARG_CONFIG_DIRECTORY,
-        default=DEFAULT_CONFIG_DIRECTORY,
-    )
+    parser.add_argument(ARG_CONFIG_DIRECTORY, default=DEFAULT_CONFIG_DIRECTORY)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(ARG_ONCE, action="store_true")
     mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
@@ -36,44 +34,52 @@ def build_parser() -> argparse.ArgumentParser:
 
 def emit(payload: dict) -> None:
     print(
-        json.dumps(
-            payload,
-            ensure_ascii=True,
-            separators=(",", ":"),
-            sort_keys=True,
-        ),
+        json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True),
         flush=True,
     )
 
 
+def failure(stage: str, code: str, *, component: str | None = None,
+            check_only: bool = False) -> None:
+    payload = {"application": "Nova10", "stage": stage, "error": code}
+    if component is not None:
+        payload["component"] = component
+    if check_only:
+        payload.update(configuration="INVALID", runtime="NOT_STARTED")
+    else:
+        payload.update(state="FAILED")
+    emit(payload)
+
+
 def main() -> int:
     args = build_parser().parse_args()
-    if args.check_config:
-        try:
-            from tools.runtime_preflight import check_configuration
-
-            emit(check_configuration(args.config_dir))
-            return EXIT_OK
-        except Exception:
-            emit({"application": "Nova10", "configuration": "INVALID",
-                  "error": "NOVA10_CONFIG_CHECK_FAILED", "runtime": "NOT_STARTED"})
-            return EXIT_STARTUP_FAILED
-
     try:
-        from tools.runtime_preflight import check_configuration
-        from tools.runtime_composition_root import RuntimeCompositionRoot
-
-        check_configuration(args.config_dir)
-        composition = RuntimeCompositionRoot().build(
-            args.config_dir,
-            observation_only=True,
-        )
-    except Exception:
-        emit({"application": "Nova10", "state": "FAILED",
-              "error": "NOVA10_RUNTIME_STARTUP_FAILED"})
+        from tools.runtime_preflight import ConfigurationCheckError, check_configuration
+    except ImportError:
+        failure("dependencies", "NOVA10_DEPENDENCY_IMPORT_FAILED",
+                check_only=args.check_config)
         return EXIT_STARTUP_FAILED
 
-    from views.runtime_host_view import RuntimeHostView
+    try:
+        configuration = check_configuration(args.config_dir)
+    except ConfigurationCheckError as exc:
+        failure("configuration", exc.code, component=exc.component,
+                check_only=args.check_config)
+        return EXIT_STARTUP_FAILED
+    except Exception:
+        failure("configuration", "NOVA10_CONFIG_CHECK_FAILED",
+                check_only=args.check_config)
+        return EXIT_STARTUP_FAILED
+
+    if args.check_config:
+        emit(configuration)
+        return EXIT_OK
+
+    try:
+        from tools.runtime_composition_root import RuntimeCompositionRoot
+    except ImportError:
+        failure("dependencies", "NOVA10_DEPENDENCY_IMPORT_FAILED")
+        return EXIT_STARTUP_FAILED
 
     stop_event = threading.Event()
 
@@ -85,39 +91,66 @@ def main() -> int:
         signal.signal(signal.SIGTERM, request_stop)
 
     try:
-        started = composition.controller.start()
-        composition.control_plane_server.start()
-        emit(started)
-
-        if args.once:
-            emit(composition.controller.tick())
-            composition.control_plane_server.stop()
-            emit(composition.controller.stop())
-            return EXIT_OK
-
-        while not stop_event.wait(
-            composition.idle_sleep_seconds
-        ):
-            composition.controller.tick()
-
-        composition.control_plane_server.stop()
-        emit(composition.controller.stop())
-        return EXIT_OK
-    except Exception:
-        emit(
-            RuntimeHostView().render_failure(
-                "NOVA10_RUNTIME_LIFECYCLE_FAILED",
-            )
+        composition = RuntimeCompositionRoot().build(
+            args.config_dir, observation_only=True
         )
+    except sqlite3.Error:
+        failure("composition", "NOVA10_DATABASE_INITIALIZATION_FAILED")
+        return EXIT_STARTUP_FAILED
+    except Exception:
+        failure("composition", "NOVA10_RUNTIME_STARTUP_FAILED")
+        return EXIT_STARTUP_FAILED
+
+    stage = "host_start"
+    host_started = False
+    failed = False
+    try:
+        if not stop_event.is_set():
+            started = composition.controller.start()
+            host_started = True
+            stage = "control_plane_bind"
+            host, port = composition.control_plane_server.start()
+            emit({
+                **started,
+                "application": "Nova10",
+                "stage": "control_plane_bound",
+                "control_plane": {"host": host, "port": port},
+                "execution_enabled": False,
+            })
+            stage = "runtime_tick"
+            if args.once:
+                emit(composition.controller.tick())
+            else:
+                while not stop_event.wait(composition.idle_sleep_seconds):
+                    composition.controller.tick()
+    except OSError as exc:
+        failed = True
+        code = "NOVA10_RUNTIME_LIFECYCLE_FAILED"
+        if stage == "control_plane_bind":
+            if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
+                code = "NOVA10_CONTROL_PLANE_PORT_IN_USE"
+            else:
+                code = "NOVA10_CONTROL_PLANE_BIND_FAILED"
+        failure(stage, code)
+    except Exception:
+        failed = True
+        failure(stage, "NOVA10_RUNTIME_LIFECYCLE_FAILED")
+    finally:
         try:
             composition.control_plane_server.stop()
         except Exception:
-            pass
-        try:
-            emit(composition.controller.stop())
-        except Exception:
-            pass
-        return EXIT_STARTUP_FAILED
+            failed = True
+            failure("control_plane_stop", "NOVA10_CONTROL_PLANE_STOP_FAILED")
+        if host_started:
+            try:
+                stopped = composition.controller.stop()
+                if not failed:
+                    emit(stopped)
+            except Exception:
+                failed = True
+                failure("host_stop", "NOVA10_HOST_STOP_FAILED")
+
+    return EXIT_STARTUP_FAILED if failed else EXIT_OK
 
 
 if __name__ == "__main__":

@@ -25,15 +25,33 @@ from tools.application_paths import default_config_directory, resolve_runtime_pa
 from tools.yaml_config_loader import YamlConfigLoader
 
 
+class ConfigurationCheckError(ValueError):
+    def __init__(self, component: str, code: str) -> None:
+        self.component = component
+        self.code = code
+        super().__init__(code)
+
+
+def _load(service, loader, config_directory: str):
+    try:
+        return service(loader).load(config_directory)
+    except Exception as exc:
+        raise ConfigurationCheckError(
+            service.__name__, "NOVA10_CONFIG_COMPONENT_INVALID"
+        ) from exc
+
+
 def check_configuration(config_directory: str) -> dict:
     if Path(config_directory).resolve() != Path(default_config_directory()).resolve():
-        raise ValueError("NOVA10_PREFLIGHT_EXTERNAL_CONFIG_UNSUPPORTED")
+        raise ConfigurationCheckError(
+            "config_directory", "NOVA10_PREFLIGHT_EXTERNAL_CONFIG_UNSUPPORTED"
+        )
     loader = YamlConfigLoader()
-    config = BootstrapConfigService(loader).load(config_directory)
-    operator = OperatorCliConfigService(loader).load(config_directory)
-    worker = WorkerRuntimeConfigService(loader).load(config_directory)
-    display = VirtualDisplayConfigService(loader).load(config_directory)
-    providers = DriverProviderConfigService(loader).load(config_directory)
+    config = _load(BootstrapConfigService, loader, config_directory)
+    operator = _load(OperatorCliConfigService, loader, config_directory)
+    worker = _load(WorkerRuntimeConfigService, loader, config_directory)
+    display = _load(VirtualDisplayConfigService, loader, config_directory)
+    providers = _load(DriverProviderConfigService, loader, config_directory)
     for service in (
         BiometricConfigService,
         SecretStoreConfigService,
@@ -42,11 +60,11 @@ def check_configuration(config_directory: str) -> dict:
         SemanticMilestoneConfigService,
         PresenceConfigService,
     ):
-        service(loader).load(config_directory)
+        _load(service, loader, config_directory)
     if any(p.enabled and p.kind is DriverKind.SANDBOX_RUNTIME for p in providers):
-        SandboxRuntimeConfigService(loader).load(config_directory)
+        _load(SandboxRuntimeConfigService, loader, config_directory)
     if any(p.enabled and p.kind is DriverKind.FACE_IDENTITY for p in providers):
-        BiometricProvenanceConfigService(loader).load(config_directory)
+        _load(BiometricProvenanceConfigService, loader, config_directory)
 
     if (
         operator.host != config.control_plane.bind_host
@@ -54,16 +72,23 @@ def check_configuration(config_directory: str) -> dict:
         or operator.credential_directory != config.control_plane.credential_directory
         or worker != config.worker_runtime
     ):
-        raise ValueError("NOVA10_PREFLIGHT_CONFIG_MISMATCH")
+        raise ConfigurationCheckError(
+            "runtime_contract", "NOVA10_PREFLIGHT_CONFIG_MISMATCH"
+        )
 
-    for value in (
-        config.sqlite.database_path,
-        config.control_plane.credential_directory,
-        worker.credential_directory,
-        worker.execution_context_directory,
-        display.runtime_directory,
+    for component, value in (
+        ("database", config.sqlite.database_path),
+        ("control_plane_credentials", config.control_plane.credential_directory),
+        ("worker_credentials", worker.credential_directory),
+        ("worker_context", worker.execution_context_directory),
+        ("virtual_display", display.runtime_directory),
     ):
-        resolve_runtime_path(config_directory, value)
+        try:
+            resolve_runtime_path(config_directory, value)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ConfigurationCheckError(
+                component, "NOVA10_PREFLIGHT_DATA_PATH_INVALID"
+            ) from exc
 
     return {
         "application": "Nova10",

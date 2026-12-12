@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/goal_completion_service.py
-# 📌 Amac: Worker execution sonucu ile semantic milestone verification kanitini tek terminal completion authority altinda birlestirmek
-# 📌 Service - Python
-# Version: 1.23.0
+# Dosya Yolu: REPO_ROOT/services/goal_completion_service.py
+# Amac: Worker execution sonucu ile semantic milestone verification kanitini tek terminal completion authority altinda birlestirmek
+# Service - Python
+# Version: 1.23.1
 # Aciklama: Durable execution receipt, required milestone PASS gate, crash replay ve GoalState.COMPLETED finalization ownership'i uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -105,6 +105,7 @@ class ExecutionOnlyGoalCompletionService:
 
 
 class GoalCompletionService:
+    ERROR_ASSIGNMENT_NOT_DURABLE = "GOAL_COMPLETION_ASSIGNMENT_NOT_DURABLE"
     ERROR_PLAN_NOT_FOUND = (
         "GOAL_COMPLETION_PLAN_NOT_FOUND"
     )
