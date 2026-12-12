@@ -262,6 +262,8 @@ class RuntimeCompositionRoot:
     def build(
         self,
         config_directory: str,
+        *,
+        observation_only: bool = True,
     ) -> RuntimeComposition:
         config_loader = YamlConfigLoader()
         config_service = BootstrapConfigService(
@@ -1045,6 +1047,7 @@ class RuntimeCompositionRoot:
             worker_reconcile_seconds=(
                 config.host.worker_reconcile_seconds
             ),
+            observation_only=observation_only,
         )
         controller = RuntimeHostController(
             host_service=host_service,
@@ -1116,7 +1119,9 @@ class RuntimeCompositionRoot:
         )
         control_plane_request = ControlPlaneRequestService(
             query_service=control_plane_query,
-            command_service=control_plane_command,
+            command_service=(
+                None if observation_only else control_plane_command
+            ),
         )
         control_plane_controller = ControlPlaneController(
             request_service=control_plane_request,

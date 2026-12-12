@@ -121,3 +121,49 @@ uzerinde calistirilmasi, Windows/Linux CI ve guvenlik testleri NOT RUN.
 Yerel container'da Rust toolchain yok ve GitHub checkout DNS nedeniyle
 erisilemiyor. Kapsamli dogrulama kullanici karariyla ertelendi; PASS
 iddiasi yok.
+
+## Kanonik uygulama baslangici ve sorgular
+
+Kanonik nova10 CLI'da run, run --once ve mevcut on bir liste/durum
+sorgusu ayni giris noktasindan Python uygulamasina baglandi. Yeni crate,
+bagimlilik veya paralel uygulama motoru yok. Operator guvenilir mutlak
+uygulama ve Python executable yollarini secer. Serbest script/komut
+argumani aktarilmaz. Unix run mevcut prosesi exec ile Python'a devreder;
+Windows foreground child beklenir. Windows sinyal/kapanis davranisi
+ayrica dogrulanacak.
+
+- RuntimeCompositionRoot.build varsayilan observation_only=True ile
+  mevcut SQLite repository ve Control Plane composition'i kurar.
+  nova9.py kanonik run icin check_configuration sonrasinda bu modu
+  acikca secer; harici config bu baslangic akisinda desteklenmez.
+- RuntimeHostService OBSERVING durumunda startup recovery, scheduler,
+  goal dispatch ve worker reconciliation calistirmaz. Stop mevcut
+  worker'lari terminate etmez. Recovery sayaclarinin sifir olmasi
+  recovery basarisi degildir.
+- ControlPlaneRequestService mutation servisi olmadan mevcut query
+  servisine yonlendirir; query policy ve auth korunur. Mevcut query
+  servisindeki non-GET reddi kullanilir. Eski internal service davranisi
+  ve legacy fixture icin observation_only=False Python API'de kalir;
+  kanonik CLI'dan execution secimi yoktur. Bu bir OS sandbox degildir.
+- Nova10 SQLite ve local credential store olusturulabilir; API sorgulari
+  salt okunurdur, tum uygulama filesystem erisimi salt okunur degildir.
+  Host resources/health sorgulari mevcut CPU/RAM/GPU inventory'yi
+  kullanir. Port bind basarisi dogrulanmadan readiness iddiasi yok.
+- Control Plane HTTP thread start hatasinda socket kapatilir; baslamamis
+  thread icin shutdown bekleme hatasi onlenir. Server kimligi Nova10.
+- Local Linux Python 3.13.5: uc degisen Python dosyasinin Git blob SHA
+  eslesmesi ve syntax compile 3/3. Mock bagimliliklarla uc unittest
+  basarili: observation start/tick/stop, eski runtime lifecycle
+  servis cagrilari ve query/command dispatch. Test edilen blob'lar:
+  bbebfa57212b6459af5b7fa3148ebf26172e5b8e,
+  72dac1e728cd18f229a2972f1e99b255b5ebf7f6,
+  3e3e661e8ecc6c46f6f9918978e36a93c0675b97.
+  Gercek composition, DB schema initialization, HTTP, CLI build,
+  process/signal davranisi, legacy smoke, full CI ve guvenlik NOT RUN.
+  Yerel Rust toolchain yok, GitHub checkout DNS bloklu. Test harness
+  yerel sentetik kontroldur; repoya eklenen yeni test paketi degildir.
+
+Siradaki urun paketi: gercek uygulama startup/composition hatalarinin
+giderilmesi, mevcut worker launcher ve authority akisinin kontrollu
+baglanmasi. Islevsel Nova9 esdegerligi ve production execution henuz
+saglanmadi. Zorunlu toplu test ve yayin kapilari korunur.

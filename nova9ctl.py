@@ -24,7 +24,7 @@ from tools.operator_cli_composition_root import (
 from views.operator_cli_view import OperatorCliView
 
 
-PROGRAM_NAME = "nova9ctl"
+PROGRAM_NAME = "nova10"
 DEFAULT_CONFIG_DIRECTORY = default_config_directory()
 
 ARG_CONFIG_DIRECTORY = "--config-dir"

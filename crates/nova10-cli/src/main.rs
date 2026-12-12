@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
-// Amac: Kanonik CLI ve mevcut Python config servislerine baglanti
+// Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
 // Version: 0.1.0
-// Aciklama: Salt okunur config kontrolu; production worker launch yok
+// Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
 use std::{
@@ -12,46 +12,76 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version | check-config --app-root PATH --python PATH]";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments> --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
     ExitCode::from(2)
 }
 
-fn check_config(root: &Path, python: &Path) -> ExitCode {
+fn launch(
+    root: &Path,
+    python: &Path,
+    script_name: &str,
+    arguments: &[&str],
+    replace_process: bool,
+) -> ExitCode {
     if !root.is_absolute() || !python.is_absolute() || !python.is_file() {
-        eprintln!("NOVA10_CONFIG_PATH_INVALID");
+        eprintln!("NOVA10_APPLICATION_PATH_INVALID");
         return ExitCode::from(2);
     }
     let Ok(root) = root.canonicalize() else {
-        eprintln!("NOVA10_CONFIG_PATH_INVALID");
+        eprintln!("NOVA10_APPLICATION_PATH_INVALID");
         return ExitCode::from(2);
     };
-    let script = root.join("nova9.py");
-    if !root.is_dir()
-        || !script.is_file()
-        || script.canonicalize().ok().as_ref() != Some(&script)
+    let script = root.join(script_name);
+    if !root.is_dir() || !script.is_file() || script.canonicalize().ok().as_ref() != Some(&script)
     {
-        eprintln!("NOVA10_CONFIG_ENTRYPOINT_MISSING");
+        eprintln!("NOVA10_APPLICATION_ENTRYPOINT_MISSING");
         return ExitCode::from(2);
     }
 
-    // Both paths are explicitly selected by the local operator. No model
-    // input, shell, PATH interpreter lookup or arbitrary Python arguments.
-    match Command::new(python)
+    // Only fixed local application operations are mapped by dispatch.
+    // The operator selects both trusted absolute paths.
+    let mut command = Command::new(python);
+    command
         .args(["-E", "-s", "-B"])
         .arg(script)
-        .arg("--check-config")
-        .current_dir(root)
-        .status()
-    {
+        .args(arguments)
+        .current_dir(root);
+
+    // On Unix the long-running application replaces the launcher so
+    // terminal signals reach the actual Python lifecycle directly.
+    #[cfg(unix)]
+    if replace_process {
+        use std::os::unix::process::CommandExt;
+        let _error = command.exec();
+        eprintln!("NOVA10_APPLICATION_UNAVAILABLE");
+        return ExitCode::from(1);
+    }
+
+    #[cfg(not(unix))]
+    let _ = replace_process;
+
+    match command.status() {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(1),
         Err(_) => {
-            eprintln!("NOVA10_CONFIG_CHECK_UNAVAILABLE");
+            eprintln!("NOVA10_APPLICATION_UNAVAILABLE");
             ExitCode::from(1)
         }
+    }
+}
+
+fn dispatch(command: &OsString, root: &Path, python: &Path) -> ExitCode {
+    match command.to_str() {
+        Some("check-config") => launch(root, python, "nova9.py", &["--check-config"], false),
+        Some("run") => launch(root, python, "nova9.py", &[], true),
+        Some(
+            name @ ("status" | "health" | "resources" | "drivers" | "driver-providers" | "workers"
+            | "scheduler" | "goals" | "completions" | "actions" | "assignments"),
+        ) => launch(root, python, "nova9ctl.py", &[name], false),
+        _ => invalid_arguments(),
     }
 }
 
@@ -71,11 +101,17 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [command, root_flag, root, python_flag, python]
-            if command == "check-config"
-                && root_flag == "--app-root"
-                && python_flag == "--python" =>
+            if root_flag == "--app-root" && python_flag == "--python" =>
         {
-            check_config(Path::new(root), Path::new(python))
+            dispatch(command, Path::new(root), Path::new(python))
+        }
+        [command, root_flag, root, python_flag, python, once]
+            if command == "run"
+                && root_flag == "--app-root"
+                && python_flag == "--python"
+                && once == "--once" =>
+        {
+            launch(Path::new(root), Path::new(python), "nova9.py", &["--once"], true)
         }
         _ => invalid_arguments(),
     }

@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/tools/control_plane_http_server.py
-# 📌 Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
-# 📌 Tool - Python
+# Dosya Yolu: REPO_ROOT/tools/control_plane_http_server.py
+# Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
+# Tool - Python
 # Version: 1.10.14
 # Aciklama: HTTP parse, request-id, bounded body read, JSON response ve server lifecycle islemlerini uygular; business routing Controller/Service katmaninda kalir.
 
@@ -46,7 +46,7 @@ class ControlPlaneHttpServer:
     MAX_REQUEST_ID_BYTES = 128
     HEADER_CONNECTION = "Connection"
     CONNECTION_CLOSE = "close"
-    SERVER_NAME = "Nova9-ControlPlane"
+    SERVER_NAME = "Nova10-ControlPlane"
 
     def __init__(
         self,
@@ -121,17 +121,23 @@ class ControlPlaneHttpServer:
             if ":" in self._bind_host
             else _Ipv4ControlPlaneServer
         )
-        self._server = server_type(
+        server = server_type(
             (self._bind_host, self._port),
             Handler,
         )
-        self._thread = threading.Thread(
-            target=self._server.serve_forever,
+        thread = threading.Thread(
+            target=server.serve_forever,
             kwargs={"poll_interval": 0.2},
             daemon=True,
-            name="nova9-control-plane",
+            name="nova10-control-plane",
         )
-        self._thread.start()
+        try:
+            thread.start()
+        except Exception:
+            server.server_close()
+            raise
+        self._server = server
+        self._thread = thread
         return self.address
 
     def stop(self) -> None:

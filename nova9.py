@@ -59,20 +59,21 @@ def main() -> int:
                   "error": "NOVA10_CONFIG_CHECK_FAILED", "runtime": "NOT_STARTED"})
             return EXIT_STARTUP_FAILED
 
-    from tools.runtime_composition_root import RuntimeCompositionRoot
-    from views.runtime_host_view import RuntimeHostView
-
     try:
+        from tools.runtime_preflight import check_configuration
+        from tools.runtime_composition_root import RuntimeCompositionRoot
+
+        check_configuration(args.config_dir)
         composition = RuntimeCompositionRoot().build(
-            args.config_dir
+            args.config_dir,
+            observation_only=True,
         )
-    except Exception as exc:
-        emit(
-            RuntimeHostView().render_failure(
-                str(exc),
-            )
-        )
+    except Exception:
+        emit({"application": "Nova10", "state": "FAILED",
+              "error": "NOVA10_RUNTIME_STARTUP_FAILED"})
         return EXIT_STARTUP_FAILED
+
+    from views.runtime_host_view import RuntimeHostView
 
     stop_event = threading.Event()
 
@@ -102,10 +103,10 @@ def main() -> int:
         composition.control_plane_server.stop()
         emit(composition.controller.stop())
         return EXIT_OK
-    except Exception as exc:
+    except Exception:
         emit(
             RuntimeHostView().render_failure(
-                str(exc),
+                "NOVA10_RUNTIME_LIFECYCLE_FAILED",
             )
         )
         try:

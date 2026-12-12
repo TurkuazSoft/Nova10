@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/services/control_plane_request_service.py
-# 📌 Amac: Control Plane GET query ve POST command servislerini HTTP methoduna gore Service katmaninda yonlendirmek
-# 📌 Service - Python
+# Dosya Yolu: REPO_ROOT/services/control_plane_request_service.py
+# Amac: Control Plane GET query ve POST command servislerini HTTP methoduna gore Service katmaninda yonlendirmek
+# Service - Python
 # Version: 1.10.8
 # Aciklama: Controller logic eklemeden request'i read-only query veya durable command service'e aktarir.
 
@@ -23,7 +23,7 @@ class ControlPlaneRequestService:
     def __init__(
         self,
         query_service: ControlPlaneQueryService,
-        command_service: ControlPlaneCommandService,
+        command_service: ControlPlaneCommandService | None,
     ) -> None:
         self._query_service = query_service
         self._command_service = command_service
@@ -32,7 +32,10 @@ class ControlPlaneRequestService:
         self,
         request: ControlPlaneRequest,
     ) -> ControlPlaneResult:
-        if request.method == ControlPlaneHttp.METHOD_POST:
+        if (
+            self._command_service is not None
+            and request.method == ControlPlaneHttp.METHOD_POST
+        ):
             return self._command_service.handle(
                 request
             )

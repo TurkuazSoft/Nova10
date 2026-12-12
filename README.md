@@ -12,7 +12,7 @@ Nova9 tabanli Nova10 urun revizyonu: mevcut Python uygulama kaynaklari ve Rust F
 
 [Kaynak aktarimi, kapsam ve Rust donusum plani](docs/nova9-revision.md)
 
-Kanonik Rust CLI, mevcut Python config servislerine salt okunur baglanti saglar. Tam runtime baslatma henuz entegre degildir. Guvenilir yerel Python 3.12 ve requirements.txt bagimliliklari ile, mutlak uygulama ve Python executable yollarini operator secmelidir.
+Kanonik Rust CLI, mevcut Python config servislerine ve uygulamanin gozlem moduna baglanir. Otomatik gorev/worker execution henuz entegre degildir. Guvenilir yerel Python 3.12 ve requirements.txt bagimliliklari ile, mutlak uygulama ve Python executable yollarini operator secmelidir.
 
 From repository root with Rust 1.85.1:
 
@@ -77,7 +77,34 @@ The command invokes the existing Python bootstrap entrypoint in read-only
 config-check mode. It validates the bundled startup config and resolves
 data targets without creating them or starting services. It does not test
 runtime availability, port availability, external config, worker launch,
-or security qualification. The legacy runtime is not launched through
-the canonical CLI yet. Full verification is deferred.
+or security qualification. Full verification is deferred.
+
+## Application lifecycle and queries (development draft)
+
+```text
+nova10 run --app-root PATH --python PATH
+nova10 run --app-root PATH --python PATH --once
+nova10 status --app-root PATH --python PATH
+nova10 goals --app-root PATH --python PATH
+nova10 resources --app-root PATH --python PATH
+```
+
+Use trusted absolute paths as with check-config. Run the query command in
+another terminal while the application is running. The existing Python
+composition initializes Nova10-specific SQLite state and its local
+credential store and starts the authenticated loopback Control Plane.
+The host reports OBSERVING, not RUNNING. The default port is 8766.
+No automatic recovery, scheduling, dispatch, or worker shutdown runs in
+this state; command POST requests do not reach the mutation service.
+The existing query services expose status, health, resources, drivers,
+driver-providers, workers, scheduler, goals, completions, actions and
+assignments. Resource queries may call the existing local GPU inventory
+tool. These are read-only API queries, not a read-only filesystem session.
+
+The foreground run waits until interrupted; --once starts, ticks and
+stops. Unix run replaces the Rust launcher with the Python process;
+Windows waits for the foreground child. Full Windows console shutdown,
+socket binding and application lifecycle have not been verified.
+Do not use this draft for production or point it at Nova9 data.
 
 [Architecture](docs/architecture.md) | [Foundation acceptance](docs/foundation.md)

@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/services/runtime_host_service.py
-# 📌 Amac: Nova9 process startup, recovery, scheduler tick, worker reconciliation ve graceful shutdown lifecycle'ini yonetmek
-# 📌 Service - Python
+# Dosya Yolu: REPO_ROOT/services/runtime_host_service.py
+# Amac: Nova9 process startup, recovery, scheduler tick, worker reconciliation ve graceful shutdown lifecycle'ini yonetmek
+# Service - Python
 # Version: 1.11.0
 # Aciklama: Executable entrypoint icin scheduler, goal dispatch ve worker supervision ticklerini stateful olarak orkestre eder.
 
@@ -27,7 +27,10 @@ class RuntimeHostService:
         scheduler_tick_seconds: int,
         goal_dispatch_tick_seconds: int,
         worker_reconcile_seconds: int,
+        *,
+        observation_only: bool = False,
     ) -> None:
+        self._observation_only = observation_only
         self._services = services
         self._clock = clock
         self._scheduler_tick_seconds = scheduler_tick_seconds
@@ -52,6 +55,15 @@ class RuntimeHostService:
             RuntimeHostState.STOPPED,
         }:
             raise ValueError(self.ERROR_INVALID_STATE)
+
+        # Observation startup never resumes legacy actions or workers.
+        if self._observation_only:
+            self._status = replace(
+                self._status,
+                state=RuntimeHostState.OBSERVING,
+                last_error_code=None,
+            )
+            return self._status
 
         self._status = replace(
             self._status,
@@ -87,6 +99,8 @@ class RuntimeHostService:
         return self._status
 
     def tick(self) -> RuntimeHostStatus:
+        if self._status.state is RuntimeHostState.OBSERVING:
+            return self._status
         if self._status.state is not RuntimeHostState.RUNNING:
             raise ValueError(self.ERROR_INVALID_STATE)
 
@@ -121,6 +135,12 @@ class RuntimeHostService:
 
     def stop(self) -> RuntimeHostStatus:
         if self._status.state is RuntimeHostState.STOPPED:
+            return self._status
+        if self._status.state is RuntimeHostState.OBSERVING:
+            self._status = replace(
+                self._status,
+                state=RuntimeHostState.STOPPED,
+            )
             return self._status
         if self._status.state not in {
             RuntimeHostState.RUNNING,

@@ -1,6 +1,6 @@
-# 📄 Dosya Yolu: /nova9/services/bootstrap_contracts.py
-# 📌 Amac: Runtime Bootstrap typed config ve host lifecycle kontratlarini tanimlamak
-# 📌 Service - Python
+# Dosya Yolu: REPO_ROOT/services/bootstrap_contracts.py
+# Amac: Runtime Bootstrap typed config ve host lifecycle kontratlarini tanimlamak
+# Service - Python
 # Version: 1.13.0
 # Aciklama: SQLite, goal, action, supervisor, scheduler, dispatch, placement, control-plane query ve runtime host ayarlarini typed modellerde toplar.
 
@@ -15,6 +15,7 @@ class RuntimeHostState(str, Enum):
     CREATED = "CREATED"
     STARTING = "STARTING"
     RUNNING = "RUNNING"
+    OBSERVING = "OBSERVING"
     STOPPING = "STOPPING"
     STOPPED = "STOPPED"
     FAILED = "FAILED"
