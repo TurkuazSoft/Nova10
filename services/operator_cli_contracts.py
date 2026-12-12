@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/operator_cli_contracts.py
-# 📌 Amac: Operator CLI command, request, config ve result kontratlarini tanimlamak
-# 📌 Service - Python
-# Version: 1.27.0
+# Dosya Yolu: REPO_ROOT/services/operator_cli_contracts.py
+# Amac: Operator CLI command, request, config ve result kontratlarini tanimlamak
+# Service - Python
+# Version: 1.27.1
 # Aciklama: Runtime, driver, goal admission, execution plan, action/assignment/milestone/completion observability ve durable milestone mutation operator komutlari icin typed request, client config ve JSON result modellerini tanimlar.
 
 # Bagimli Oldugu Katman: Service
@@ -46,6 +46,9 @@ class OperatorCliCommand(str, Enum):
     MILESTONE_VERIFICATIONS = "milestone-verifications"
     ASSIGNMENTS = "assignments"
     ASSIGNMENT = "assignment"
+    PLUGINS = "plugins"
+    PLUGIN = "plugin"
+    PLUGIN_CAPABILITIES = "plugin-capabilities"
 
 
 @dataclass(frozen=True)

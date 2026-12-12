@@ -87,6 +87,10 @@ nova10 run --app-root PATH --python PATH --once
 nova10 status --app-root PATH --python PATH
 nova10 goals --app-root PATH --python PATH
 nova10 resources --app-root PATH --python PATH
+nova10 plugins --app-root PATH --python PATH
+nova10 goal ID --app-root PATH --python PATH
+nova10 goal-plan ID --app-root PATH --python PATH
+nova10 plugin-capabilities ID --app-root PATH --python PATH
 ```
 
 Use trusted absolute paths as with check-config. Run the query command in
@@ -97,8 +101,13 @@ The host reports OBSERVING, not RUNNING. The default port is 8766.
 No automatic recovery, scheduling, dispatch, or worker shutdown runs in
 this state; command POST requests do not reach the mutation service.
 The existing query services expose status, health, resources, drivers,
-driver-providers, workers, scheduler, goals, completions, actions and
-assignments. Resource queries may call the existing local GPU inventory
+driver-providers, workers, scheduler, goals, completions, actions,
+assignments and plugins. Existing identifier-based queries are also
+available: driver, driver-provider, worker, scheduler-request, goal,
+goal-plan, goal-actions, goal-milestones, goal-completion, action,
+milestone, milestone-verifications, assignment, plugin and
+plugin-capabilities. They use the same authenticated read-only API.
+Mutating commands are not exposed by the canonical CLI. Resource queries may call the existing local GPU inventory
 tool. These are read-only API queries, not a read-only filesystem session.
 
 The foreground run waits until interrupted; --once starts, ticks and

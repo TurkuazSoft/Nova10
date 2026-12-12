@@ -12,7 +12,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments> --app-root PATH --python PATH";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities> ID --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
@@ -79,8 +79,28 @@ fn dispatch(command: &OsString, root: &Path, python: &Path) -> ExitCode {
         Some("run") => launch(root, python, "nova9.py", &[], true),
         Some(
             name @ ("status" | "health" | "resources" | "drivers" | "driver-providers" | "workers"
-            | "scheduler" | "goals" | "completions" | "actions" | "assignments"),
+            | "scheduler" | "goals" | "completions" | "actions" | "assignments" | "plugins"),
         ) => launch(root, python, "nova9ctl.py", &[name], false),
+        _ => invalid_arguments(),
+    }
+}
+
+fn dispatch_detail(
+    command: &OsString,
+    identifier: &OsString,
+    root: &Path,
+    python: &Path,
+) -> ExitCode {
+    let Some(identifier) = identifier.to_str().filter(|value| !value.is_empty()) else {
+        return invalid_arguments();
+    };
+    match command.to_str() {
+        Some(
+            name @ ("driver" | "driver-provider" | "worker" | "scheduler-request"
+            | "goal" | "goal-plan" | "goal-actions" | "goal-milestones" | "goal-completion"
+            | "action" | "milestone" | "milestone-verifications" | "assignment"
+            | "plugin" | "plugin-capabilities"),
+        ) => launch(root, python, "nova9ctl.py", &["--", name, identifier], false),
         _ => invalid_arguments(),
     }
 }
@@ -104,6 +124,11 @@ fn main() -> ExitCode {
             if root_flag == "--app-root" && python_flag == "--python" =>
         {
             dispatch(command, Path::new(root), Path::new(python))
+        }
+        [command, identifier, root_flag, root, python_flag, python]
+            if root_flag == "--app-root" && python_flag == "--python" =>
+        {
+            dispatch_detail(command, identifier, Path::new(root), Path::new(python))
         }
         [command, root_flag, root, python_flag, python, once]
             if command == "run"

@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/operator_cli_service.py
-# 📌 Amac: Operator CLI read ve mutation komutlarini Local Control Plane route'larina yonetmek
-# 📌 Service - Python
-# Version: 1.27.0
+# Dosya Yolu: REPO_ROOT/services/operator_cli_service.py
+# Amac: Operator CLI read ve mutation komutlarini Local Control Plane route'larina yonetmek
+# Service - Python
+# Version: 1.27.1
 # Aciklama: Runtime, driver, worker, scheduler, goal/plan/action/milestone/completion/assignment, authority-safe goal-create ve durable milestone mutation komutlarinin route/body/request-id kurallarini merkezi uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -90,6 +90,7 @@ class OperatorCliService:
         OperatorCliCommand.ASSIGNMENTS: (
             ControlPlaneRoute.ASSIGNMENTS
         ),
+        OperatorCliCommand.PLUGINS: ControlPlaneRoute.PLUGINS,
     }
 
     def __init__(
@@ -110,6 +111,19 @@ class OperatorCliService:
             return self._result(
                 request,
                 self._client.get(route),
+            )
+
+        if request.command is OperatorCliCommand.PLUGIN:
+            return self._read_identifier(
+                request,
+                ControlPlaneRoute.PLUGIN_PREFIX,
+            )
+
+        if request.command is OperatorCliCommand.PLUGIN_CAPABILITIES:
+            return self._read_identifier_suffix(
+                request,
+                ControlPlaneRoute.PLUGIN_PREFIX,
+                ControlPlaneRoute.CAPABILITIES_SUFFIX,
             )
 
         if request.command is OperatorCliCommand.DRIVER:

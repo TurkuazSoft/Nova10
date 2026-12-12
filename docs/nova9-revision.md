@@ -202,3 +202,35 @@ saglanmadi. Zorunlu toplu test ve yayin kapilari korunur.
 Sonraki hedef: gercek composition ve SQLite/HTTP baslangic dogrulamasi;
 ardindan mevcut gorev/worker fonksiyonlarinin yetki akisina baglanmasi.
 Bu checkpoint production-ready veya Nova9 esdegeri degildir.
+
+## Operator sorgularinin tamamlanmasi
+
+Nova9'dan aktarilan mevcut GET servisleri kanonik Nova10 CLI'a baglandi.
+12 liste/durum ve 15 ID bazli detay komutu vardir. 16 komut yeni
+kanonik baglantidir; bunlardan plugins, plugin ve plugin-capabilities
+eski Python operator kontratinda eksikti, mevcut Control Plane rotalari
+ile tamamlandi. Yeni API, DB semasi, plugin engine veya worker protokolu
+yoktur. Python service ve repository davranislari korunur.
+
+- ID bazli komut: nova10 goal ID --app-root PATH --python PATH.
+  Sabit allowlist, Python arguman ayirici ve mevcut URL identifier
+  dogrulamasi kullanilir; operator ID'si CLI secenegine donusturulmez.
+  Mutation komutlari kanonik Rust CLI'dan expose edilmez.
+- Rust/Python komut enum/route esleme kaynak incelemesi 27/27;
+  sekiz mutation komutu iki dispatch allowlist'inde yoktur.
+  Bu kaynak incelemesidir, Rust derleme veya HTTP islem testi degildir.
+- Mevcut SQLite goal registry, goal plan, goal completion ve plugin
+  repository dosyalarindan cikarilan, whitespace normalize edilmis
+  CREATE TABLE/INDEX SQL bloklari gercek gecici SQLite 3.46.1 DB'sinde
+  iki kez uygulandi. WAL, sekiz tablo, integrity_check=ok,
+  foreign_key_check bos ve sekiz bos tablo kontrol edildi.
+  Gecici DB silindi. Bu dort sema grubu icin DDL deneyidir; Python
+  repository initialize metotlari ve kalan semalar calistirilmadi.
+- GitHub checkout DNS engeli ve yerel Rust toolchain eksikligi
+  devam ediyor. Bu nedenle gercek tum Python composition/HTTP
+  runtime, yeni sorgu komutlarinin E2E calismasi, Rust build ve tam
+  CI/security NOT RUN. Yeni test paketi veya dependency eklenmedi.
+
+Siradaki hedef degismedi: gercek uygulama startup dogrulamasi ve
+mevcut gorev/worker akisinin Rust authority sinirina entegrasyonu.
+Sorgu komutlarinin eklenmesi execution qualification degildir.
