@@ -781,3 +781,39 @@ Project pinned v3.1.0 AGENTS/core/architecture/security/testing/Rust
 dosyalari erisilebilir; pinned Python profile 404, onceki v3.6.0
 Python profile referansi korunur. OBSERVING, Nova9/main/workflow
 ve release sinirlari degismedi.
+
+## Native host-owned bundled worker observation
+
+GOAL: Test dosyasindaki dogrudan worker spawn/entropy/pipe setup
+kodunu mevcut nova10-runtime sinirina tasimak ve iki bundled
+entrypoint uzerinde proof sonrasi authenticated heartbeat kontratini
+uygulamak. Yeni bundled_worker modulu sadece fixed Goal/Plugin
+diagnostic girisini kabul eder; trusted absolute root/interpreter,
+canonical script, temiz environment ve original pipe kullanir.
+Fresh key/session/challenge mevcut kilitli getrandom 0.3.4 ile
+uretilir. Bu dependency daha once dev-dependency olarak vardi;
+yalniz experimental-auth feature icin optional runtime dependency
+oldu, lock package listesi degismedi. Python helper mevcut proof
+frame'ini ve iki sirali, domain-separated MAC heartbeat frame'ini
+uretir. Tekrarli transcript alanlari reddedilir. Existing Rust
+integration test artik runtime API'sini kullanir, iki heartbeat ve
+cleanup sonucunu bekler. Default build, normal RPC ve CLI degismez.
+Bu tanilama sureci ayri child'dir; normal worker transport peer
+authentication, effect authority veya surekli oturum degildir.
+OBSERVING ve onceki RPC admission gate korunur.
+
+Yerel Python 3.13.5 Linux subprocess testi: iki GERCEK bundled
+entrypoint dosyasinin Git blob SHA degerleri 13f177d817d2e5cb88673eec7e519741ef8a7379
+ve d81f1979b35b6a90243d8b649681eea55387f9bf ile eslesen yerel kopyalari,
+yeni helper blob 1db30d509d6675ebb6e032195f9caa953160328d kullanildi.
+10/10 unittest PASS: her worker icin proof+iki MAC/sequence frame,
+short bootstrap, repeated field, zero key, unknown argument.
+Uc dosya py_compile PASS. Ayri Python verifier ile wire/MAC
+dogrulandi; Rust verifier calistirilmadi. Tam worker normal startup,
+Rust build/fmt/clippy/test, Windows ve full CI/security NOT RUN.
+Git DNS hatasi ve cargo/rustc yoklugu bu oturumda gercek local
+komutlarla dogrulandi. Native integration test komutu:
+cargo test --locked -p nova10-runtime --features experimental-auth
+--test python_proof bundled_worker_entrypoints_answer_native_diagnostic_proof -- --ignored
+(NOVA10_TEST_PYTHON trusted absolute interpreter). Nova9/main/workflow
+ve release degismedi.
