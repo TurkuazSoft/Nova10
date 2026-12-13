@@ -367,3 +367,35 @@ checkpoint'te tekrar goruldu. Kapsamli CI/security kullanici karariyla
 ertelendi. Sonraki gerekli baglanti trusted durable action/envelope
 okuma ve native host admission; policy sonucunu Python'da bir boolean
 olarak kabul edip execution acma yasaktir.
+
+## Action Ledger ve authority ortak kayit okuyucusu
+
+Yeni SqliteActionAuthorityRepository mevcut action_ledger, goals ve
+goal_authority_envelopes tablolarini tek SELECT ile okur. Goal/envelope
+ve principal baglantisi ayni sorguda eslesir. Action/goal revision,
+state, lease, scope, risk, envelope status/time ve active envelope sayisi
+doner. Eski envelope'a bagli action veya eksik kayit None doner.
+Birden fazla ACTIVE envelope sayi olarak raporlanir; revoke durumu
+kaybolmaz. Bu okuyucu karar vermez. Payload, secret ve grant hash
+sonuca eklenmez. Mevcut sema ve veri degismez. SQLite mode=ro,
+parametreli sorgu, mevcut timeout ve config database yolu kullanilir.
+SQLite WAL sidecar erisimi OS/SQLite davranisina tabidir. Native Rust
+DB driver veya yeni harici dependency eklenmedi.
+
+RuntimeCompositionRoot okuyucuyu mevcut resolved DB/timeout ile kurar;
+internal composition alanidir, yeni CLI/HTTP API degildir. Henuz
+Rust'a transport veya native trusted store yoktur. Python snapshot
+tek basina authority kaniti degildir; atomic claim, revision recheck,
+authenticated peer, revocation ve sandbox baglantisi gereklidir.
+Kanonik runtime OBSERVING kalir; legacy authority/dispatch degismedi.
+
+Yerel Python 3.13.5 / SQLite 3.46.1: yeni repository blob
+308e48d0636071b821b07f74e0cefced44e8996e ile eslesen kaynakta
+syntax compile ve 6/6 odakli gercek gecici SQLite kontrolu PASS:
+uc tabloyu birlestirme ve DB byte hash degismemesi, eksik action,
+stale envelope, duplicate ACTIVE sayisi, REVOKED status korunmasi,
+olmayan DB'nin yaratilmamasi. Mevcut CREATE TABLE kolon kontratlarina
+uygun sentetik kayitlar kullanildi; tum repository initialize/host
+calistirilmadi. Composition, Windows, Rust build, native bridge ve
+tam CI/security NOT RUN. Yerel GitHub DNS ve Rust toolchain engeli
+devam ediyor. No merge/release.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.33.1
+# Version: 1.33.2
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -14,6 +14,7 @@ from tools.bundled_worker_commands import bundled_worker_commands
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
+from repositories.sqlite_action_authority_repository import SqliteActionAuthorityRepository
 from repositories.sqlite_action_ledger_repository import (
     SqliteActionLedgerRepository,
 )
@@ -257,6 +258,7 @@ class RuntimeComposition:
     controller: RuntimeHostController
     control_plane_server: ControlPlaneHttpServer
     idle_sleep_seconds: int
+    authority_snapshots: SqliteActionAuthorityRepository | None = None
 
 
 class RuntimeCompositionRoot:
@@ -1172,6 +1174,7 @@ class RuntimeCompositionRoot:
             controller=controller,
             control_plane_server=control_plane_server,
             idle_sleep_seconds=config.host.idle_sleep_seconds,
+            authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
         )
 
     @staticmethod
