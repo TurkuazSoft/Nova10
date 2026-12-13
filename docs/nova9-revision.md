@@ -444,3 +444,43 @@ negative risk rejection. Tam bootstrap/export subprocess, Rust decoder,
 Rust build/lockfile cargo validation, Windows, native execution ve
 CI/security NOT RUN. GitHub checkout DNS ve Rust toolchain eksikligi
 devam ediyor. No merge/release.
+
+## Atomik Action Ledger revision ve primary claim gozlemi
+
+Mevcut SQLite update_action compare-and-swap (action_id + revision)
+korundu; revision alaninin tam olarak expected_revision+1 olmasi
+zorunlu. Gecmis, ayni veya atlanan revision kabul edilmez. Bu yeni bir
+ledger veya native DB writer degildir. Mevcut ActionLedgerService.claim
+bos/gecersiz worker ID ve PLANNED/RETRY_WAIT durumunda kalan lease
+metadata'sini reddeder. Bu tutarsiz kayitlarin legacy recovery ile
+ayrica incelenmesi gerekir; otomatik reclaim veya veri onarimi yoktur.
+Mevcut _require_lease ayni owner dogrulamasini korur ve bos worker ID
+reddeder. Gecerli lease ve durable claim henuz effect authority degildir.
+
+Mevcut action-authority komutu genisletildi. Internal one-shot wire
+N10AS2: mevcut alanlarin sonuna u64 BE action_revision, goal_revision;
+UTF-8 action state; u32 BE owner-present, owner-valid, lease-present
+flag'leri ve varsa u64 BE UTC lease expiry microseconds eklenir.
+Eski N10AS1 exporter ve decoder ile karisik surum desteklenmez.
+Owner ID degeri aktarilmaz. Rust observe_primary_claim saf gozlem
+fonksiyonu unclaimed/current/expired/inconsistent/other state ayrimi
+yapar. Cikti action_revision, goal_revision, claim_observation,
+scope_assessment ve execution_enabled=false alanlarini icerir.
+Bu diagnostik worker kimligi dogrulamasi, due-time eligibility,
+revision recheck, atomik Rust claim veya execution admission degildir.
+Yeni komut, schema, crate veya dependency yoktur.
+
+Yerel Python 3.13.5 / SQLite 3.46.1: degisen update_action ve claim
+metotlarinin ayni kaynak kesitleriyle, sentetik tablo ve minimal
+repository/service fixture kullanilarak 6 odakli kontrol PASS:
+iki bagimsiz connection yarisi (tek CAS kazanan), ayni/atlanan/eski
+revision reddi, sonraki revision, bos/gecersiz owner reddi, orphaned
+lease reddi, normal claim. Test edilen update method SHA-256:
+716e0cdb7be83769b58a78fd044ed2e7c51d207853aec3508d0e9d140e660ba3;
+claim method SHA-256:
+346f7be1f66df58bce5c0ed753779b911a91b1300f494aa4d648bf9c3abf9d54.
+Bu tam repository/worker E2E testi degildir. N10AS2 exporter/decoder
+cross-language execution, Rust build, Windows, tam CI/security ve
+mevcut legacy fixture regresyonu NOT RUN. GitHub checkout DNS ve
+yerel Cargo/rustc eksikligi yeniden dogrulandi. OBSERVING korunur.
+No merge/release.

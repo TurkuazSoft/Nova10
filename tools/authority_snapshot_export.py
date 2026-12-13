@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/authority_snapshot_export.py
 # Amac: Mevcut SQLite scope snapshot'ini native operator sorgusuna aktarmak
 # Modul - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Tek yonlu sinirli binary projection; execution yetkisi degildir
 # Bagimli Oldugu Katman: Tool | Repository
 
@@ -10,7 +10,7 @@ import struct
 
 from repositories.sqlite_action_authority_repository import ActionAuthoritySnapshot
 
-MAGIC = b"N10AS1"
+MAGIC = b"N10AS2"
 MAX_BYTES = 65536
 MAX_SCOPE_ITEMS = 64
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -26,6 +26,11 @@ def encode_snapshot(snapshot: ActionAuthoritySnapshot) -> bytes:
 
     def number(value: int) -> None:
         add(struct.pack(">I", value))
+
+    def revision(value: int) -> None:
+        if type(value) is not int or value < 1:
+            raise ValueError("NOVA10_AUTHORITY_REVISION_INVALID")
+        add(struct.pack(">Q", value))
 
     def string(value: str) -> None:
         raw = value.encode("utf-8")
@@ -58,6 +63,14 @@ def encode_snapshot(snapshot: ActionAuthoritySnapshot) -> bytes:
     timestamp(snapshot.expires_at)
     scope(snapshot.capabilities)
     scope(snapshot.resources)
+    revision(snapshot.action_revision)
+    revision(snapshot.goal_revision)
+    string(snapshot.action_state)
+    number(int(snapshot.lease_owner is not None))
+    number(int(isinstance(snapshot.lease_owner, str) and bool(snapshot.lease_owner.strip())))
+    number(int(snapshot.lease_expires_at is not None))
+    if snapshot.lease_expires_at is not None:
+        timestamp(snapshot.lease_expires_at)
     return bytes(data)
 
 

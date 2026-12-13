@@ -111,7 +111,10 @@ The local operator can also run `nova10 action-authority ID --app-root PATH --py
 This read-only diagnostic projects an existing SQLite record through the selected
 local Python interpreter and evaluates scope in Rust. It does not use the HTTP
 API, claim an action or authorize execution. A returned assessment is not an
-execution permit; the output always states execution_enabled=false.
+execution permit; the output always states execution_enabled=false. The
+query also reports the observed primary claim state and action/goal revisions.
+It does not reserve, renew, reclaim or authenticate a worker. The existing
+SQLite action update requires a strictly increasing compare-and-swap revision.
 Mutating commands are not exposed by the canonical CLI. Resource queries may call the existing local GPU inventory
 tool. These are read-only API queries, not a read-only filesystem session.
 

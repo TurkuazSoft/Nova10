@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/action_ledger_service.py
-# 📌 Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
-# 📌 Service - Python
-# Version: 1.18.0
+# Dosya Yolu: REPO_ROOT/services/action_ledger_service.py
+# Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
+# Service - Python
+# Version: 1.18.1
 # Aciklama: Intent-before-effect journaling, authority revalidation, deterministic idempotency, immutable replay ve safe goal cancellation uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -241,12 +241,16 @@ class ActionLedgerService:
         return tuple(cancelled)
 
     def claim(self, action_id: str, worker_id: str) -> ActionRecord:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
         action = self.get_action(action_id)
         now = self._clock.now()
         if action.state not in {ActionState.PLANNED, ActionState.RETRY_WAIT}:
             raise ValueError(self.ERROR_INVALID_ACTION_STATE)
         if action.next_attempt_at is not None and action.next_attempt_at > now:
             raise ValueError(self.ERROR_ACTION_NOT_DUE)
+        if action.lease_owner is not None or action.lease_expires_at is not None:
+            raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
 
         claimed = replace(
             action,
@@ -515,7 +519,11 @@ class ActionLedgerService:
     ) -> None:
         if action.state is not expected_state:
             raise ValueError(self.ERROR_INVALID_ACTION_STATE)
-        if action.lease_owner != worker_id:
+        if (
+            not isinstance(worker_id, str)
+            or not worker_id.strip()
+            or action.lease_owner != worker_id
+        ):
             raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
         if action.lease_expires_at is None or action.lease_expires_at <= self._clock.now():
             raise ValueError(self.ERROR_ACTION_LEASE_OWNER)

@@ -1,13 +1,14 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/authority_query.rs
 // Amac: Salt okunur SQLite scope snapshot'ini native policy ile degerlendirmek
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Local operator diagnostics; no execution or authentication grant
 // Bagimli Oldugu Katman: CLI | Runtime
 
 use nova10_core::{RequestId, MAX_FRAME_BYTES};
 use nova10_runtime::authority::{
-    assess_scope, ActionScope, EnvelopeSnapshot, EnvelopeStatus, ScopeAssessment,
+    assess_scope, observe_primary_claim, ActionScope, EnvelopeSnapshot, EnvelopeStatus,
+    ScopeAssessment,
 };
 use std::{
     collections::BTreeSet,
@@ -17,7 +18,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const MAGIC: &[u8] = b"N10AS1";
+const MAGIC: &[u8] = b"N10AS2";
 const MAX_SCOPE_ITEMS: u32 = 64;
 
 struct Decoder<'a> {
@@ -36,6 +37,18 @@ impl<'a> Decoder<'a> {
 
     fn number(&mut self) -> Option<u32> {
         Some(u32::from_be_bytes(self.take(4)?.try_into().ok()?))
+    }
+
+    fn wide_number(&mut self) -> Option<u64> {
+        Some(u64::from_be_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        match self.number()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 
     fn text(&mut self) -> Option<&'a str> {
@@ -90,7 +103,21 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
     let expires_at = decoder.time()?;
     let capabilities = decoder.scope()?;
     let resources = decoder.scope()?;
-    if !decoder.remaining.is_empty() {
+    let action_revision = decoder.wide_number()?;
+    let goal_revision = decoder.wide_number()?;
+    let action_state = decoder.text()?;
+    let owner_present = decoder.flag()?;
+    let owner_valid = decoder.flag()?;
+    let lease_expiry = if decoder.flag()? {
+        Some(decoder.time()?)
+    } else {
+        None
+    };
+    if action_revision == 0
+        || goal_revision == 0
+        || (owner_valid && !owner_present)
+        || !decoder.remaining.is_empty()
+    {
         return None;
     }
 
@@ -116,7 +143,10 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
         ScopeAssessment::Eligible => "DENIED:ACTIVE_ENVELOPE_COUNT".to_owned(),
         ScopeAssessment::Denied(reason) => format!("DENIED:{reason:?}"),
     };
-    Some(result)
+    let claim = observe_primary_claim(action_state, owner_present, owner_valid, lease_expiry, now);
+    Some(format!(
+        "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"
+    ))
 }
 
 // The trusted local operator selects the same app root and interpreter as
@@ -170,6 +200,6 @@ pub(crate) fn run(root: &Path, python: &Path, identifier: &str) -> ExitCode {
         return ExitCode::from(1);
     };
     // All result strings originate in native policy, never in child text.
-    println!("{{\"scope_assessment\":\"{result}\",\"execution_enabled\":false}}");
+    println!("{result}");
     ExitCode::SUCCESS
 }

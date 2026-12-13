@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_action_ledger_repository.py
-# 📌 Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
-# 📌 Repo - Python
-# Version: 1.20.0
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
+# Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
+# Repo - Python
+# Version: 1.20.1
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -145,6 +145,14 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
         )
 
     def update_action(self, action: ActionRecord, expected_revision: int) -> bool:
+        # Keep the compare-and-swap generation strictly increasing.
+        if (
+            type(expected_revision) is not int
+            or expected_revision < 1
+            or type(action.revision) is not int
+            or action.revision != expected_revision + 1
+        ):
+            return False
         sql = """
         UPDATE action_ledger
         SET state = ?, attempt_count = ?, max_attempts = ?, next_attempt_at = ?,

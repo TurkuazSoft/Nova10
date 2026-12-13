@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/authority.rs
 // Amac: Mevcut goal authority kapsam kurallarini native runtime'a tasimak
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Trusted host snapshot icin saf kapsam degerlendirmesi
 // Bagimli Oldugu Katman: Runtime | Core
 
@@ -93,4 +93,44 @@ pub fn assess_scope(
         return Denied(ScopeDenial::RiskCeilingExceeded);
     }
     Eligible
+}
+
+/// Diagnostic view of a primary claim, not a claim or identity proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimObservation {
+    Unclaimed,
+    ClaimedCurrent,
+    ClaimedExpired,
+    InconsistentLease,
+    OtherState,
+}
+
+// @dev-id NOVA10-RUNTIME-AUTHORITY-002
+// @purpose Durable primary claim lease durumunu gozetim icin siniflandirir.
+// @reason Scope eligibility tek basina worker ownership anlamina gelmez.
+// @contract No mutation, worker authentication, lease renewal or execution grant.
+pub fn observe_primary_claim(
+    state: &str,
+    owner_present: bool,
+    owner_valid: bool,
+    expires_at: Option<SystemTime>,
+    now: SystemTime,
+) -> ClaimObservation {
+    match state {
+        "PLANNED" | "RETRY_WAIT" => {
+            if !owner_present && expires_at.is_none() {
+                ClaimObservation::Unclaimed
+            } else {
+                ClaimObservation::InconsistentLease
+            }
+        }
+        "CLAIMED" => match expires_at {
+            Some(expiry) if owner_present && owner_valid && expiry > now => {
+                ClaimObservation::ClaimedCurrent
+            }
+            Some(_) if owner_present && owner_valid => ClaimObservation::ClaimedExpired,
+            _ => ClaimObservation::InconsistentLease,
+        },
+        _ => ClaimObservation::OtherState,
+    }
 }
