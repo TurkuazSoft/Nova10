@@ -1,12 +1,23 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.3
+# Version: 1.16.4
 # Aciklama: Authenticated local IPC uzerinden durable Action Ledger tabanli goal assignment execution start/status/terminal/release operasyonlarini sunar.
 
 # Bagimli Oldugu Katman: Controller
 
 import os
+import sys
+
+# Diagnostic mode must finish before importing runtime/config/adapter modules.
+# It never starts the normal worker or grants execution.
+if __name__ == "__main__":
+    from tools.native_worker_probe import PROBE_ARGUMENT, main as native_probe_main
+
+    if sys.argv[1:] == [PROBE_ARGUMENT]:
+        raise SystemExit(native_probe_main())
+    if sys.argv[1:]:
+        raise SystemExit(2)
 
 from services.goal_worker_rpc_service import GoalWorkerRpcService
 from services.worker_runtime_config_service import (

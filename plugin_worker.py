@@ -1,12 +1,23 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.1
+# Version: 1.31.2
 # Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
 
 # Bagimli Oldugu Katman: Controller
 
 import os
+import sys
+
+# Diagnostic mode must finish before importing runtime/config/adapter modules.
+# It never starts the normal worker or grants execution.
+if __name__ == "__main__":
+    from tools.native_worker_probe import PROBE_ARGUMENT, main as native_probe_main
+
+    if sys.argv[1:] == [PROBE_ARGUMENT]:
+        raise SystemExit(native_probe_main())
+    if sys.argv[1:]:
+        raise SystemExit(2)
 
 from services.plugin_worker_context_service import (
     PluginWorkerContextService,

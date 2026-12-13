@@ -719,3 +719,30 @@ Bu commit icin tam checkout, Python testleri, Rust build, Windows
 ve CI/security NOT RUN. Yerel git ls-remote DNS hatasi; cargo/rustc
 PATH uzerinde yok; Python 3.13.5 mevcut. Bunlar yerel komutlarla
 dogrulandi. Onceki test sonuclari tekrar calistirilmadi.
+
+## Bundled worker native proof diagnostic
+
+GOAL: Mevcut Rust ProcessProofAttempt protokolunu sentetik fixture
+disinda gercek bundled goal_worker.py ve plugin_worker.py giris
+dosyalarina baglamak. Tek exact diagnostic argumani ile runtime
+import/config/DB/socket/adapter baslatmadan shared stdlib HMAC
+yaniti uretilir. Diger argumanlar fail-closed; normal argumansiz
+worker akisi korunur. Host mevcut original pipe, fresh random
+key/session/challenge, process snapshot ve cleanup kontratini
+kullanir. Yeni CLI komutu, dependency, schema veya RPC yoktur.
+Diagnostic key production credential degildir; Python memory
+zeroization garantisi yoktur. Diagnostic mode normal worker IPC
+session'i degildir; native runtime peer authentication veya
+execution admission tamamlanmis sayilmaz. OBSERVING korunur.
+
+Kanit: Yerel Python 3.13.5, helper dosyasinin ayni yerel metni
+(SHA256 6aa76dfbe8b769162896a3ce383d5cbab788e56082b6ba9cefd7331c4be36bfa)
+ve minimal early-entry fixture ile subprocess deneyi 8/8 PASS:
+iki entrypoint adi icin valid frame/MAC, truncated bootstrap,
+zero key, extra input. Bu tam worker dosyalariyla yapilan test
+degildir. Gercek bundled entrypoint'leri Rust ProcessProofAttempt
+ile sinayan existing python_proof.rs integration case eklendi;
+Rust test NOT RUN. Python full checkout, Windows, full CI/security
+NOT RUN. Git DNS hatasi ve cargo/rustc yoklugu bu oturumda
+yerel komutlarla dogrulandi. Central DevStandards v3.6.0 ilgili
+kurallari tekrar incelendi. No Nova9/main/workflow/release change.

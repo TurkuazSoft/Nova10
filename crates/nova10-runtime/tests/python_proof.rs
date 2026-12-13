@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/python_proof.rs
 // Amac: Gercek Rust/Python proof uyumluluk testi
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Private pipe fixture, bounded wait ve tek kullanimli MAC verdict
 // Bagimli Oldugu Katman: Runtime | IPC | Test
 
@@ -827,5 +827,62 @@ fn owned_observation_pipe_qualifies_full_diagnostic_exchange() {
             registry.verify_once(Instant::now(), session, &[0; 32]),
             Err(ProofError::Challenge(ChallengeError::UnknownOrConsumed))
         );
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn bundled_worker_entrypoints_answer_native_diagnostic_proof() {
+    use nova10_runtime::pipe_observer::ReaderStop;
+
+    let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
+    assert!(python.is_absolute() && python.is_file());
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .unwrap();
+    let mut registry = ProofRegistry::new(Instant::now());
+    for name in ["goal_worker.py", "plugin_worker.py"] {
+        let script = root.join(name);
+        assert!(script.is_file() && script.canonicalize().unwrap() == script);
+        let mut command = Command::new(&python);
+        command
+            .args(["-E", "-s", "-S", "-B", "-u"])
+            .arg(script)
+            .arg("--native-proof-diagnostic")
+            .current_dir(&root)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        if let Some(system_root) = env::var_os("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
+        let mut owned = OwnedChild::adopt(command.spawn().unwrap());
+        let mut session = [0; 32];
+        let mut challenge = [0; 32];
+        let mut key = Zeroizing::new(vec![0; 32]);
+        getrandom::fill(&mut session).unwrap();
+        getrandom::fill(&mut challenge).unwrap();
+        getrandom::fill(&mut key).unwrap();
+        let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
+        let attempt = ProcessProofAttempt::begin(
+            &mut registry,
+            &mut owned,
+            session,
+            challenge,
+            launch_key,
+            WAIT,
+        )
+        .unwrap();
+        let outcome = attempt.exchange_owned(key);
+        assert_eq!(outcome.verdict, Ok(()), "{name}");
+        assert!(outcome.child.is_ok());
+        assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+        assert_eq!(outcome.observed_heartbeats, 0);
+        assert!(owned.poll_exit().unwrap().is_some());
     }
 }
