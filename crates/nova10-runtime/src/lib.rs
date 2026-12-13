@@ -7,6 +7,7 @@
 
 //! Host-owned child lifecycle and observation policy; no worker launch or dispatch API.
 
+pub mod authority;
 pub mod child;
 pub mod diagnostic_policy;
 pub mod identity;

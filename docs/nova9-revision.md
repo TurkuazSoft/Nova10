@@ -341,3 +341,29 @@ application_paths importu minimal fixture ile saglandi. Gercek
 composition, process adapter launch, Windows, Rust build ve tum CI
 NOT RUN. Git ls-remote DNS engeli ve Cargo/rustc eksikligi yerelde
 tekrar goruldu. Guvenlik testleri ertelendi.
+
+## Native goal authority kapsam degerlendirmesi
+
+Mevcut Python GoalAuthorityService ve ActionLedgerService kaynaklarindaki
+exact capability/resource membership, ACTIVE envelope, expiry ve risk
+ceiling kurallari Rust runtime authority modulune aktarildi. Action
+goal/envelope kimlikleri ayrica birebir eslesmelidir. Host tarafindan
+saglanan issued_at/expires_at ve now degerleri ile gecersiz zaman araligi
+ve future-issued grant reddedilir. Risk unsigned integer olarak modellenir;
+hardcoded risk ust siniri eklenmez. Profile/admission glob patternleri
+bu asamada tasinmadi; mevcut envelope kurali exact membership'tir.
+
+ScopeAssessment::Eligible yalniz saf policy sonucudur, execution grant
+degildir. EnvelopeSnapshot trusted durable store'dan yuklenmelidir;
+su anda bunu saglayan native loader ve authenticated worker integration
+yoktur. ActionLedger'in atomik durable claim, presence/identity,
+revocation/TOCTOU, sandbox, compensation ve effect admission akislari
+bu modul tarafindan uygulanmaz. Python legacy authority degismedi.
+Kanonik runtime OBSERVING kalir. Yeni CLI, crate veya dependency yok.
+
+Rust kaynak kodu eklendi; Rust derlemesi, parity, runtime ve tum testler
+NOT RUN. Yerel git ls-remote DNS hatasi ve Cargo/rustc eksikligi bu
+checkpoint'te tekrar goruldu. Kapsamli CI/security kullanici karariyla
+ertelendi. Sonraki gerekli baglanti trusted durable action/envelope
+okuma ve native host admission; policy sonucunu Python'da bir boolean
+olarak kabul edip execution acma yasaktir.
