@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.1
+# Version: 1.20.2
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from repositories.action_ledger_repository import ActionLedgerRepository
+from repositories.goal_assignment_repository import WorkerExecutionAdmission
+from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
 
 
@@ -145,6 +147,41 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
         )
 
     def update_action(self, action: ActionRecord, expected_revision: int) -> bool:
+        with closing(self._connect()) as connection, connection:
+            return self._update_action(connection, action, expected_revision)
+
+    # @dev-id NOVA10-ACTION-001
+    # @purpose Serialize assignment validation and primary ledger CAS.
+    # @reason Another SQLite writer must not revoke assignment between read and write.
+    # @contract Durable transition only; external effect and native peer proof remain separate.
+    def update_action_for_assignment(
+        self, action: ActionRecord, expected_revision: int,
+        admission: WorkerExecutionAdmission,
+    ) -> bool:
+        if action.state not in {ActionState.CLAIMED, ActionState.IN_FLIGHT}:
+            return False
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            snapshot = SqliteGoalAssignmentRepository.read_execution_snapshot(
+                connection, admission.assignment_id
+            )
+            checked_at = admission.validate(snapshot)
+            if (
+                snapshot is None
+                or snapshot.goal_id != action.goal_id
+                or snapshot.authority_envelope_id != action.authority_envelope_id
+                or snapshot.worker_id != action.lease_owner
+                or action.lease_expires_at is None
+                or action.lease_expires_at.utcoffset() is None
+                or action.lease_expires_at <= checked_at
+            ):
+                return False
+            return self._update_action(connection, action, expected_revision)
+
+    def _update_action(
+        self, connection: sqlite3.Connection,
+        action: ActionRecord, expected_revision: int,
+    ) -> bool:
         # Keep the compare-and-swap generation strictly increasing.
         if (
             type(expected_revision) is not int
@@ -183,9 +220,8 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
             action.action_id,
             expected_revision,
         )
-        with closing(self._connect()) as connection, connection:
-            cursor = connection.execute(sql, values)
-            return cursor.rowcount == 1
+        cursor = connection.execute(sql, values)
+        return cursor.rowcount == 1
 
     def list_due(self, due_at: datetime, limit: int) -> Sequence[ActionRecord]:
         with closing(self._connect()) as connection, connection:

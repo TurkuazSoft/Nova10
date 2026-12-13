@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/action_ledger_service.py
 # Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
 # Service - Python
-# Version: 1.18.1
+# Version: 1.18.2
 # Aciklama: Intent-before-effect journaling, authority revalidation, deterministic idempotency, immutable replay ve safe goal cancellation uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Optional
 
 from repositories.action_ledger_repository import ActionLedgerRepository
+from repositories.goal_assignment_repository import WorkerExecutionAdmission
 from repositories.goal_authority_repository import GoalAuthorityRepository
 from services.action_contracts import (
     ActionExecutionReceipt,
@@ -240,7 +241,10 @@ class ActionLedgerService:
 
         return tuple(cancelled)
 
-    def claim(self, action_id: str, worker_id: str) -> ActionRecord:
+    def claim(
+        self, action_id: str, worker_id: str, *,
+        admission: WorkerExecutionAdmission | None = None,
+    ) -> ActionRecord:
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
         action = self.get_action(action_id)
@@ -260,10 +264,13 @@ class ActionLedgerService:
             updated_at=now,
             revision=action.revision + 1,
         )
-        self._save(claimed, action.revision)
+        self._save_primary(claimed, action.revision, admission)
         return claimed
 
-    def execute_claimed(self, action_id: str, worker_id: str) -> ActionRecord:
+    def execute_claimed(
+        self, action_id: str, worker_id: str, *,
+        admission: WorkerExecutionAdmission | None = None,
+    ) -> ActionRecord:
         action = self.get_action(action_id)
         self._require_lease(action, worker_id, ActionState.CLAIMED)
         if not self._authority_still_valid(action):
@@ -277,7 +284,7 @@ class ActionLedgerService:
             updated_at=now,
             revision=action.revision + 1,
         )
-        self._save(in_flight, action.revision)
+        self._save_primary(in_flight, action.revision, admission)
 
         adapter = self._adapter_registry.get(in_flight.plugin_id)
         receipt = adapter.execute(
@@ -527,6 +534,18 @@ class ActionLedgerService:
             raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
         if action.lease_expires_at is None or action.lease_expires_at <= self._clock.now():
             raise ValueError(self.ERROR_ACTION_LEASE_OWNER)
+
+    def _save_primary(
+        self, action: ActionRecord, expected_revision: int,
+        admission: WorkerExecutionAdmission | None,
+    ) -> None:
+        if admission is None:
+            self._save(action, expected_revision)
+            return
+        if not self._repository.update_action_for_assignment(
+            action, expected_revision, admission
+        ):
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
 
     def _save(self, action: ActionRecord, expected_revision: int) -> None:
         if not self._repository.update_action(action, expected_revision):

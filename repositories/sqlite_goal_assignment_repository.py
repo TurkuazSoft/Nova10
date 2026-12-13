@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_goal_assignment_repository.py
 # Amac: Goal Dispatch assignment ownership ve lease state'ini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.2
+# Version: 1.17.3
 # Aciklama: Tek aktif assignment per goal/worker, optimistic revision, bounded observability listesi, terminal result metadata ve expired lease sorgulari icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -169,47 +169,51 @@ class SqliteGoalAssignmentRepository(
         except sqlite3.IntegrityError:
             return False
 
-    # @dev-id NOVA10-WORKER-001
-    # @purpose Read assignment and linked scheduler/resource state together.
-    # @reason Matching request IDs alone do not prove a live reservation.
-    # @contract Optional CPU-only links remain valid; no atomic effect grant.
     def get_execution_snapshot(
         self, assignment_id: str
     ) -> WorkerExecutionSnapshot | None:
-        # One SELECT observes assignment, goal, worker and optional reservation links.
-        # Read-only URI prevents creating or initializing a missing database.
         database_uri = Path(self._database_path).as_uri() + "?mode=ro"
         with closing(sqlite3.connect(
             database_uri, uri=True, timeout=self._busy_timeout_ms / 1000
         )) as connection:
             connection.row_factory = sqlite3.Row
-            row = connection.execute(
-                """
-                SELECT a.assignment_id, a.goal_id, a.worker_id,
-                       a.authority_envelope_id, a.lease_token,
-                       a.state AS assignment_state, a.lease_expires_at,
-                       a.scheduler_request_id, a.resource_lease_id,
-                       g.state AS goal_state,
-                       g.authority_envelope_id AS goal_envelope_id,
-                       w.state AS worker_state, w.desired_state,
-                       w.launcher_profile_id, w.pid, w.process_token,
-                       w.current_resource_lease_id,
-                       s.state AS scheduler_state,
-                       s.resource_lease_id AS scheduler_resource_lease_id,
-                       r.expires_at AS resource_lease_expires_at
-                FROM goal_assignments AS a
-                JOIN goals AS g ON g.goal_id = a.goal_id
-                JOIN runtime_workers AS w ON w.worker_id = a.worker_id
-                LEFT JOIN scheduler_requests AS s
-                    ON s.request_id = a.scheduler_request_id
-                    AND s.worker_id = a.worker_id
-                LEFT JOIN runtime_resource_leases AS r
-                    ON r.lease_id = a.resource_lease_id
-                    AND r.worker_id = a.worker_id
-                WHERE a.assignment_id = ?
-                """,
-                (assignment_id,),
-            ).fetchone()
+            return self.read_execution_snapshot(connection, assignment_id)
+
+    # @dev-id NOVA10-WORKER-001
+    # @purpose Read assignment and linked scheduler/resource state together.
+    # @reason Matching request IDs alone do not prove a live reservation.
+    # @contract Caller owns the connection; no independent transaction or grant.
+    @staticmethod
+    def read_execution_snapshot(
+        connection: sqlite3.Connection, assignment_id: str
+    ) -> WorkerExecutionSnapshot | None:
+        row = connection.execute(
+            """
+            SELECT a.assignment_id, a.goal_id, a.worker_id,
+                   a.authority_envelope_id, a.lease_token,
+                   a.state AS assignment_state, a.lease_expires_at,
+                   a.scheduler_request_id, a.resource_lease_id,
+                   g.state AS goal_state,
+                   g.authority_envelope_id AS goal_envelope_id,
+                   w.state AS worker_state, w.desired_state,
+                   w.launcher_profile_id, w.pid, w.process_token,
+                   w.current_resource_lease_id,
+                   s.state AS scheduler_state,
+                   s.resource_lease_id AS scheduler_resource_lease_id,
+                   r.expires_at AS resource_lease_expires_at
+            FROM goal_assignments AS a
+            JOIN goals AS g ON g.goal_id = a.goal_id
+            JOIN runtime_workers AS w ON w.worker_id = a.worker_id
+            LEFT JOIN scheduler_requests AS s
+                ON s.request_id = a.scheduler_request_id
+                AND s.worker_id = a.worker_id
+            LEFT JOIN runtime_resource_leases AS r
+                ON r.lease_id = a.resource_lease_id
+                AND r.worker_id = a.worker_id
+            WHERE a.assignment_id = ?
+            """,
+            (assignment_id,),
+        ).fetchone()
         if row is None:
             return None
         expiry = datetime.fromisoformat(row["lease_expires_at"])

@@ -614,3 +614,33 @@ degismedigi de kontrol edildi. Onceki oturum icin test calistirma
 kaniti mevcut degildi; bu yeni kanit yalniz bu oturumdaki odakli
 tekrara aittir. Full repository/worker composition ve eski fixture
 uyarlamasi halen NOT RUN. OBSERVING korunur; Nova9 degismez; merge/release yok.
+
+## Atomik assignment ve primary Action Ledger gecisi
+
+GOAL: Mevcut bundled goal worker akisinda assignment/lease kontrolu
+ile CLAIMED ve IN_FLIGHT CAS yazimi arasindaki SQLite writer race'i
+kapatmak. Ayni SELECT projection artik var olan connection ile de
+okunur. Action repository BEGIN IMMEDIATE sonrasinda snapshot'i
+okur, mevcut guard politikasini tekrar uygular, action goal/envelope/
+worker ve action lease expiry bagini kontrol eder ve revision CAS
+yazimini ayni transaction'da yapar. Guard DB veya dis adapter cagirmadan
+transaction icindeki kaydi kullanir. Eski internal fixtures icin
+admission opsiyoneldir; admission verilen fakat desteklemeyen backend
+unguarded yazima fallback yapmaz. Yeni schema/dependency/CLI yok.
+
+Sinir: Assignment/resource state ile durable ledger gecisi serialize
+edilir. Authority envelope policy okumasinin tam atomikligi, commit
+sonrasi iptal/effect race'i, native peer proof, compensation ve diger
+legacy callers kapsama dahil degildir. OBSERVING korunur; Nova9'a
+yazilmaz; merge/release yok.
+
+Yerel Python 3.13.5 / SQLite 3.46.1: sentetik iki tablo ile
+BEGIN IMMEDIATE/CAS deneyi 4/4 PASS (normal gecis ve concurrent writer
+SQLITE_BUSY, stale revision reddi, released assignment reddi,
+ledger state/revision korunumu). Bagimsiz SQL deneyidir; commit
+dosyalarinin calistirilmasi veya tam worker entegrasyonu degildir.
+Onceki 11/11 raporu bu oturumda tekrar calistirilmadi. Local git
+ls-remote DNS hatasi, cargo/rustc yoklugu tekrar dogrulandi.
+Python syntax/integration, Rust build, Windows ve tam CI/security
+NOT RUN. Merkezi v3.6.0 ve proje kurallari onceki oturumda okundu;
+pinned referans erisimi 404 olarak kayitlidir.

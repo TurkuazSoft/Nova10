@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/action_ledger_goal_execution_handler.py
 # Amac: Goal worker assignment'ini durable execution plan ve Action Ledger state machine uzerinden calistirmak
 # Tool - Python
-# Version: 1.16.3
+# Version: 1.16.4
 # Aciklama: Plan step'lerini sira ile claim/execute eder; retry veya adapter-unavailable durumda side-effect uretmeden RUNNING kalir ve terminal action state'lerini receipt'e cevirir.
 
 # Bagimli Oldugu Katman: Tool
@@ -234,9 +234,14 @@ class ActionLedgerGoalExecutionHandler(
 
             try:
                 self._require_current(request)
+                admission_args = (
+                    {"admission": self._assignment_guard.admission(request)}
+                    if self._assignment_guard is not None else {}
+                )
                 claimed = self._action_service.claim(
                     action.action_id,
                     self._worker_id,
+                    **admission_args,
                 )
                 self._require_current(request)
                 executed = (
@@ -244,6 +249,7 @@ class ActionLedgerGoalExecutionHandler(
                     .execute_claimed(
                         claimed.action_id,
                         self._worker_id,
+                        **admission_args,
                     )
                 )
             except GoalWorkerAssignmentError:

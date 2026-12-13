@@ -1,11 +1,17 @@
 # Dosya Yolu: REPO_ROOT/services/goal_worker_assignment_guard.py
 # Amac: Worker execution oncesi mevcut durable assignment bagini dogrulamak
 # Service - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Tek SQLite snapshot uzerinde assignment, lease, goal ve process tutarliligi
 # Bagimli Oldugu Katman: Service | Repository
 
-from repositories.goal_assignment_repository import WorkerExecutionSnapshotReader
+from datetime import datetime
+
+from repositories.goal_assignment_repository import (
+    WorkerExecutionAdmission,
+    WorkerExecutionSnapshot,
+    WorkerExecutionSnapshotReader,
+)
 from services.goal_contracts import GoalState
 from services.goal_dispatch_contracts import GoalAssignmentState
 from services.goal_execution_contracts import GoalExecutionRequest
@@ -39,6 +45,17 @@ class GoalWorkerAssignmentGuard:
 
     def require_current(self, request: GoalExecutionRequest) -> None:
         snapshot = self._assignments.get_execution_snapshot(request.assignment_id)
+        self.require_snapshot(request, snapshot)
+
+    def admission(self, request: GoalExecutionRequest) -> WorkerExecutionAdmission:
+        return WorkerExecutionAdmission(
+            assignment_id=request.assignment_id,
+            validate=lambda snapshot: self.require_snapshot(request, snapshot),
+        )
+
+    def require_snapshot(
+        self, request: GoalExecutionRequest, snapshot: WorkerExecutionSnapshot | None
+    ) -> datetime:
         now = self._clock.now()
         if (
             snapshot is None
@@ -81,3 +98,4 @@ class GoalWorkerAssignmentGuard:
             or snapshot.process_token != self._process_token
         ):
             raise GoalWorkerAssignmentError(self.ERROR_NOT_CURRENT)
+        return now
