@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.4
+# Version: 1.20.5
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -216,42 +216,77 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
             return False
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            snapshot = SqliteGoalAssignmentRepository.read_execution_snapshot(
-                connection, admission.assignment_id
+            result = self._read_guarded_action(
+                connection, action, admission, authority_check
             )
-            checked_at = admission.validate(snapshot)
-            if (
-                snapshot is None
-                or snapshot.goal_id != action.goal_id
-                or snapshot.authority_envelope_id != action.authority_envelope_id
-                or snapshot.worker_id != action.lease_owner
-                or action.lease_expires_at is None
-                or action.lease_expires_at.utcoffset() is None
-                or action.lease_expires_at <= checked_at
-            ):
+            if result is None:
                 return False
-            row = connection.execute(
-                "SELECT * FROM action_ledger WHERE action_id = ?",
-                (action.action_id,),
-            ).fetchone()
-            if row is None:
-                return False
-            current = self._map(row)
+            current, checked_at = result
             if (
                 current.revision != expected_revision
                 or not is_primary_transition(current, action, checked_at)
             ):
                 return False
-            envelope = SqliteGoalAuthorityRepository.read_unique_active_for_goal(
-                connection, action.goal_id
-            )
-            if (
-                envelope is None
-                or envelope.envelope_id != action.authority_envelope_id
-                or not authority_check(envelope, current, checked_at)
-            ):
-                return False
             return self._update_action(connection, action, expected_revision)
+
+    # @dev-id NOVA10-ACTION-003
+    # @purpose Recheck the committed primary intent immediately before adapter invocation.
+    # @reason A revoke, expiry or recovery can happen after the IN_FLIGHT commit.
+    # @contract One read-only snapshot; no lock or authority is held across the external call.
+    def check_action_for_assignment(
+        self, action: ActionRecord,
+        admission: WorkerExecutionAdmission,
+        authority_check: Callable[[GoalAuthorityEnvelope, ActionRecord, datetime], bool],
+    ) -> bool:
+        if action.state is not ActionState.IN_FLIGHT:
+            return False
+        database_uri = Path(self._database_path).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(
+            database_uri, uri=True, timeout=self._busy_timeout_ms / 1000
+        )) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("BEGIN")
+            result = self._read_guarded_action(
+                connection, action, admission, authority_check
+            )
+            return result is not None and result[0] == action
+
+    def _read_guarded_action(
+        self, connection: sqlite3.Connection, action: ActionRecord,
+        admission: WorkerExecutionAdmission,
+        authority_check: Callable[[GoalAuthorityEnvelope, ActionRecord, datetime], bool],
+    ) -> tuple[ActionRecord, datetime] | None:
+        snapshot = SqliteGoalAssignmentRepository.read_execution_snapshot(
+            connection, admission.assignment_id
+        )
+        checked_at = admission.validate(snapshot)
+        if (
+            snapshot is None
+            or snapshot.goal_id != action.goal_id
+            or snapshot.authority_envelope_id != action.authority_envelope_id
+            or snapshot.worker_id != action.lease_owner
+            or action.lease_expires_at is None
+            or action.lease_expires_at.utcoffset() is None
+            or action.lease_expires_at <= checked_at
+        ):
+            return None
+        row = connection.execute(
+            "SELECT * FROM action_ledger WHERE action_id = ?",
+            (action.action_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        current = self._map(row)
+        envelope = SqliteGoalAuthorityRepository.read_unique_active_for_goal(
+            connection, action.goal_id
+        )
+        if (
+            envelope is None
+            or envelope.envelope_id != action.authority_envelope_id
+            or not authority_check(envelope, current, checked_at)
+        ):
+            return None
+        return current, checked_at
 
     def _update_action(
         self, connection: sqlite3.Connection,

@@ -691,3 +691,31 @@ CI/security NOT RUN. Yerel git ls-remote DNS hatasi ve cargo/rustc
 yoklugu tekrar kontrol edildi. Bu degisiklik post-commit effect
 race veya native peer proof'u cozmuyor. OBSERVING ve Nova9 korunur;
 schema/dependency/workflow/merge/release degisikligi yok.
+
+## Primary effect boundary recheck
+
+GOAL: Bundled worker'in IN_FLIGHT commit'i ile adapter.execute
+arasinda iptal, recovery veya expiry olursa stale intent'i gondermemek.
+Mevcut repository transaction kontrolu ortak _read_guarded_action
+metoduna ayrildi. Adapter resolve edildikten sonra yeni read-only
+SQLite transaction icinde assignment/resource/worker, unique active
+authority, action lease ve kalici IN_FLIGHT kaydinin birebir esitligi
+kontrol edilir. Hata veya deny durumunda adapter.execute ve effect
+receipt cagrilmaz; mevcut durable intent recovery icin korunur.
+Desteklemeyen backend unguarded fallback yapmaz. Legacy admission
+olmayan yol degismez.
+
+Sinir: Read transaction bitisi ile external call arasinda halen
+race vardir; provider tarafinda atomik admission veya native peer
+authentication saglanmamistir. DB write lock dis cagrida tutulmaz.
+OBSERVING korunur. Yeni schema, dependency, CLI veya worker akisi
+yoktur. Nova9/main/workflow/release degistirilmez.
+
+tools/test_worker_ledger_transition.py dosyasina commit/resolve/check
+/execute sirasi, false ve exception halinde adapter/receipt cagrisi
+olmamasina iliskin mocked service regression eklendi.
+Komut: python -m unittest tools.test_worker_ledger_transition.
+Bu commit icin tam checkout, Python testleri, Rust build, Windows
+ve CI/security NOT RUN. Yerel git ls-remote DNS hatasi; cargo/rustc
+PATH uzerinde yok; Python 3.13.5 mevcut. Bunlar yerel komutlarla
+dogrulandi. Onceki test sonuclari tekrar calistirilmadi.

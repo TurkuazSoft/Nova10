@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/action_ledger_service.py
 # Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
 # Service - Python
-# Version: 1.18.3
+# Version: 1.18.4
 # Aciklama: Intent-before-effect journaling, authority revalidation, deterministic idempotency, immutable replay ve safe goal cancellation uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -287,6 +287,12 @@ class ActionLedgerService:
         self._save_primary(in_flight, action.revision, admission)
 
         adapter = self._adapter_registry.get(in_flight.plugin_id)
+        if admission is not None and not self._repository.check_action_for_assignment(
+            in_flight, admission, self._authorize_admission
+        ):
+            # Preserve the durable intent for existing crash recovery. Never
+            # call an adapter after a failed check or invent an effect receipt.
+            raise PermissionError(self.ERROR_ACTION_AUTHORITY_BLOCKED)
         receipt = adapter.execute(
             in_flight.operation,
             in_flight.payload_json,

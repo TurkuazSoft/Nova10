@@ -1,15 +1,19 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_ledger_transition.py
 # Amac: Durable primary action intent ve state transition regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek domain record ile claim/in-flight degisiklik sinirlarini test eder.
 # Bagimli Oldugu Katman: Repository | Service
 
 import unittest
+from unittest.mock import Mock
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
 from repositories.sqlite_action_ledger_repository import is_primary_transition
+from repositories.goal_assignment_repository import WorkerExecutionAdmission
+from services.action_ledger_service import ActionLedgerService
+from services.action_contracts import ActionExecutionReceipt, ExecutionOutcome
 
 
 class PrimaryTransitionTests(unittest.TestCase):
@@ -98,6 +102,54 @@ class PrimaryTransitionTests(unittest.TestCase):
         self.assertFalse(is_primary_transition(
             self.claimed, replace(self.in_flight, attempt_count=2), self.now,
         ))
+
+    def test_effect_boundary_rechecks_after_commit(self):
+        for check_result in (False, True, RuntimeError("read failed")):
+            with self.subTest(check_result=check_result):
+                self._exercise_effect_boundary(check_result)
+
+    def _exercise_effect_boundary(self, check_result):
+        service = object.__new__(ActionLedgerService)
+        service.get_action = Mock(return_value=self.claimed)
+        service._require_lease = Mock()
+        service._authority_still_valid = Mock(return_value=True)
+        service._clock = Mock()
+        service._clock.now.return_value = self.now
+        service._save_primary = Mock()
+        service._repository = Mock()
+        service._adapter_registry = Mock()
+        adapter = service._adapter_registry.get.return_value
+        receipt = ActionExecutionReceipt(outcome=ExecutionOutcome.APPLIED)
+        adapter.execute.return_value = receipt
+        service._apply_primary_receipt = Mock(return_value=self.in_flight)
+        admission = WorkerExecutionAdmission("assignment", Mock())
+        events = Mock()
+        events.attach_mock(service._save_primary, "commit")
+        events.attach_mock(service._adapter_registry.get, "resolve")
+        events.attach_mock(service._repository.check_action_for_assignment, "check")
+        events.attach_mock(adapter.execute, "execute")
+        if isinstance(check_result, Exception):
+            service._repository.check_action_for_assignment.side_effect = check_result
+        else:
+            service._repository.check_action_for_assignment.return_value = check_result
+        if check_result is True:
+            self.assertEqual(service.execute_claimed(
+                self.claimed.action_id, "worker", admission=admission
+            ), self.in_flight)
+            adapter.execute.assert_called_once_with("read", "{}", "key")
+            expected_names = ["commit", "resolve", "check", "execute"]
+        else:
+            with self.assertRaises((PermissionError, RuntimeError)):
+                service.execute_claimed(
+                    self.claimed.action_id, "worker", admission=admission
+                )
+            adapter.execute.assert_not_called()
+            service._apply_primary_receipt.assert_not_called()
+            expected_names = ["commit", "resolve", "check"]
+        service._repository.check_action_for_assignment.assert_called_once_with(
+            self.in_flight, admission, service._authorize_admission,
+        )
+        self.assertEqual([call[0] for call in events.mock_calls], expected_names)
 
 
 if __name__ == "__main__":
