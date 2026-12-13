@@ -267,3 +267,25 @@ Sorgu komutlarinin eklenmesi execution qualification degildir.
 Sonraki hedef gercek runtime ve worker composition dogrulamasi, ardindan
 mevcut Rust sinirina kontrollu execution baglantisidir. Nova9 deposu,
 main, Foundation ve BILGE dallari degistirilmedi.
+
+## Tek ana runtime instance
+
+Kanonik run/--once akisi ayni Nova10 veri kokunde birden fazla ana
+runtime surecinin DB initialization ve credential hazirligina ayni
+anda girmesini engeller. tools/runtime_instance_lock.py, platformun
+mevcut OS lock API'sini kullanir (Linux flock, Windows msvcrt byte lock).
+Yeni crate, dependency, IPC, CLI veya worker lifecycle yoktur.
+Config check ve operator sorgulari lock almaz. Lock dosyasi
+runtime.lock kalicidir; dosya varligi aktif surec kaniti degildir.
+OS lock edinilmeden composition baslatilmaz; finally ile descriptor
+kapatilir. Ayni veri kokunu kullanan isbirlikci surecler icindir;
+harici surecler, hardlink/TOCTOU ve network filesystem isolation
+garantisi degildir. Worker process admission hala engellidir.
+
+Yerel Linux'ta helper blob 7866a00930a46f6aef16a99fb62a1b0f4b0dc80a
+ile dort odakli gercek surec kontrolu PASS: eszamanli ikinci surec
+reddi, normal kapanis sonrasi yeniden lock alma, zorla sonlandirma
+sonrasi yeniden lock alma, kalici lock dosyasi. Gecici veri koku
+silindi. Windows, tam bootstrap integration, Rust build, CI ve
+genis guvenlik testleri NOT RUN. GitHub checkout DNS hatasi ve
+yerel Cargo eksikligi suruyor; worker execution acilmadi.

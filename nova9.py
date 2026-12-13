@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.7
+# Version: 1.10.8
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -11,8 +11,10 @@ import json
 import signal
 import sqlite3
 import threading
+from contextlib import ExitStack
 
-from tools.application_paths import default_config_directory
+from tools.application_paths import default_config_directory, default_data_root
+from tools.runtime_instance_lock import RuntimeInstanceBusyError, hold_runtime_instance
 
 
 DEFAULT_CONFIG_DIRECTORY = default_config_directory()
@@ -81,6 +83,19 @@ def main() -> int:
         failure("dependencies", "NOVA10_DEPENDENCY_IMPORT_FAILED")
         return EXIT_STARTUP_FAILED
 
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(hold_runtime_instance(default_data_root()))
+        except RuntimeInstanceBusyError:
+            failure("instance_lock", "NOVA10_INSTANCE_ALREADY_RUNNING")
+            return EXIT_STARTUP_FAILED
+        except (OSError, ValueError, RuntimeError):
+            failure("instance_lock", "NOVA10_INSTANCE_LOCK_FAILED")
+            return EXIT_STARTUP_FAILED
+        return run_observation(RuntimeCompositionRoot, args.config_dir, args.once)
+
+
+def run_observation(composition_root, config_directory: str, once: bool) -> int:
     stop_event = threading.Event()
 
     def request_stop(signum, frame) -> None:
@@ -91,8 +106,8 @@ def main() -> int:
         signal.signal(signal.SIGTERM, request_stop)
 
     try:
-        composition = RuntimeCompositionRoot().build(
-            args.config_dir, observation_only=True
+        composition = composition_root().build(
+            config_directory, observation_only=True
         )
     except sqlite3.Error:
         failure("composition", "NOVA10_DATABASE_INITIALIZATION_FAILED")
@@ -118,7 +133,7 @@ def main() -> int:
                 "execution_enabled": False,
             })
             stage = "runtime_tick"
-            if args.once:
+            if once:
                 emit(composition.controller.tick())
             else:
                 while not stop_event.wait(composition.idle_sleep_seconds):

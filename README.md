@@ -111,7 +111,12 @@ Mutating commands are not exposed by the canonical CLI. Resource queries may cal
 tool. These are read-only API queries, not a read-only filesystem session.
 
 The foreground run waits until interrupted; --once starts, ticks and
-stops. Startup JSON reports the actual bound host/port and execution_enabled=false.
+stops. Before initializing SQLite or the local credential store, run
+acquires an OS-held instance lock in the Nova10 data directory. A second
+cooperating runtime using the same data root fails with
+NOVA10_INSTANCE_ALREADY_RUNNING. The lock file is retained after exit;
+the OS releases the lock when the owning descriptor closes or process exits.
+This is not a worker admission or filesystem sandbox. Startup JSON reports the actual bound host/port and execution_enabled=false.
 Failures identify their stage (dependencies, configuration, composition,
 control_plane_bind, runtime_tick or shutdown); configuration errors can
 identify the failing component. Port conflicts and SQLite initialization
