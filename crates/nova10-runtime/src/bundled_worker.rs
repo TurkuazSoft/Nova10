@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Fixed entrypoint, fresh entropy, owned proof ve heartbeat gozlemi
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -9,7 +9,7 @@
 
 use crate::{
     child::OwnedChild,
-    process_proof::{AttemptFailure, OwnedPipeOutcome, ProcessProofAttempt},
+    process_proof::{AttemptFailure, OwnedPipeOutcome, ProcessProofAttempt, MAX_CHALLENGED_HEARTBEATS},
 };
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofRegistry},
@@ -48,6 +48,7 @@ pub enum BundledWorkerError {
     InvalidEntrypoint,
     Entropy,
     InvalidKey,
+    InvalidHeartbeatBudget,
     Spawn(io::ErrorKind),
     Attempt(AttemptFailure),
 }
@@ -75,7 +76,11 @@ pub fn observe_bundled_worker(
     root: &Path,
     python: &Path,
     kind: BundledWorkerKind,
+    heartbeat_count: usize,
 ) -> Result<OwnedPipeOutcome, BundledWorkerError> {
+    if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
+        return Err(BundledWorkerError::InvalidHeartbeatBudget);
+    }
     if !python.is_absolute() || !python.is_file() {
         return Err(BundledWorkerError::InvalidInterpreter);
     }
@@ -118,7 +123,7 @@ pub fn observe_bundled_worker(
     )
     .map_err(BundledWorkerError::Attempt)?;
     // The result carries both the verdict and direct-child/reader cleanup evidence.
-    Ok(attempt.exchange_owned_observation(key))
+    Ok(attempt.exchange_owned_challenged_observation(key, heartbeat_count))
 }
 
 #[cfg(test)]
@@ -134,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn invalid_heartbeat_budget_is_rejected_before_spawn() {
+        let mut registry = ProofRegistry::new(std::time::Instant::now());
+        for count in [0, MAX_CHALLENGED_HEARTBEATS + 1] {
+            assert!(matches!(
+                observe_bundled_worker(
+                    &mut registry, Path::new("."), Path::new("python"),
+                    BundledWorkerKind::Goal, count,
+                ),
+                Err(BundledWorkerError::InvalidHeartbeatBudget)
+            ));
+        }
+    }
+
+    #[test]
     fn relative_interpreter_is_rejected_before_spawn() {
         let mut registry = ProofRegistry::new(std::time::Instant::now());
         assert!(matches!(
@@ -142,6 +161,7 @@ mod tests {
                 Path::new("."),
                 Path::new("python"),
                 BundledWorkerKind::Plugin,
+                2,
             ),
             Err(BundledWorkerError::InvalidInterpreter)
         ));

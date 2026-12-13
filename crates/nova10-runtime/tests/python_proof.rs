@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/python_proof.rs
 // Amac: Gercek Rust/Python proof uyumluluk testi
 // Modul - Rust
-// Version: 0.1.2
+// Version: 0.1.3
 // Aciklama: Private pipe fixture, bounded wait ve tek kullanimli MAC verdict
 // Bagimli Oldugu Katman: Runtime | IPC | Test
 
@@ -847,10 +847,10 @@ fn bundled_worker_entrypoints_answer_native_diagnostic_proof() {
         .unwrap();
     let mut registry = ProofRegistry::new(Instant::now());
     for kind in [BundledWorkerKind::Goal, BundledWorkerKind::Plugin] {
-        let outcome = observe_bundled_worker(&mut registry, &root, &python, kind).unwrap();
+        let outcome = observe_bundled_worker(&mut registry, &root, &python, kind, 5).unwrap();
         assert_eq!(outcome.verdict, Ok(()), "{kind:?}");
         assert!(outcome.child.is_ok());
         assert_eq!(outcome.reader, Some(ReaderStop::Joined));
-        assert_eq!(outcome.observed_heartbeats, 2);
+        assert_eq!(outcome.observed_heartbeats, 5);
     }
 }

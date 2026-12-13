@@ -817,3 +817,35 @@ cargo test --locked -p nova10-runtime --features experimental-auth
 --test python_proof bundled_worker_entrypoints_answer_native_diagnostic_proof -- --ignored
 (NOVA10_TEST_PYTHON trusted absolute interpreter). Nova9/main/workflow
 ve release degismedi.
+
+## Host-driven native heartbeat challenge
+
+GOAL: Bundled native proof sonrasi onceden buffer'a yazilmis iki
+heartbeat yerine ayni original pipe ve ayni process instance uzerinde
+host tarafindan istenen canli heartbeat alisverisi. Existing
+ProcessProofAttempt reader thread'i proof sonrasi bounded channel
+uzerinden fresh 32-byte challenge alir, original stdin'e yazar.
+Worker yalniz tam, nonzero, tekrarsiz challenge'a mevcut
+HEARTBEAT envelope (request_id = 64 lowercase hex) ve session MAC
+ile cevap verir. Host exact challenge binding, sequence, MAC,
+identity ve mevcut monotonic deadline kontrollerini uygular.
+1..32 heartbeat budget, invalid budget/entropy/challenge/transport
+hatalari terminal; reader ve child cleanup mevcut altyapiya bagli.
+Legacy two-heartbeat fixture API korunur. Yeni dependency, CLI,
+config, schema veya RPC yoktur.
+
+Python 3.13.5 Linux: gercek goal_worker.py ve plugin_worker.py
+diagnostic subprocess'leri, blob SHA 13f177d817d2e5cb88673eec7e519741ef8a7379
+ve d81f1979b35b6a90243d8b649681eea55387f9bf; yeni helper blob
+01b7d7be37ccbaf06e5c665d86953a931051dbe1. Iki unittest (2/2 PASS),
+her worker icin bes challenge/MAC/frame, clean EOF, short challenge,
+zero challenge, replay ve 33. challenge reddi (12 subprocess).
+py_compile uc dosya PASS. Rust unit testleri exact challenge body
+ve invalid budget icin eklendi; existing native integration test
+iki gercek entrypoint icin bes heartbeat bekler. Rust build/test,
+Windows, normal worker startup, full CI/security NOT RUN.
+git ls-remote DNS hatasi ve cargo/rustc yoklugu local komutlarla
+dogrulandi. Bu bounded diagnostic session normal RPC peer admission
+degildir, surekli production oturumu veya execution grant saglamaz.
+OBSERVING ve non-lifecycle deny gate korunur; Nova9/main/workflow/
+release degismez.

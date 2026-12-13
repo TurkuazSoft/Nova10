@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.1
-# Aciklama: Original stdin/stdout uzerinde proof ve iki MAC heartbeat; execution yok.
+# Version: 0.1.2
+# Aciklama: Original stdin/stdout uzerinde proof ve host challenge MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
 import hmac
@@ -16,7 +16,7 @@ BOOTSTRAP_BYTES = FIELD_BYTES * 4
 DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
 KEY_DOMAIN = b"NOVA10/WORKER-MESSAGE-KEY/1\x00"
 MESSAGE_DOMAIN = b"NOVA10/WORKER-MESSAGE/1\x00"
-HEARTBEAT_COUNT = 2
+MAX_HEARTBEATS = 32
 
 
 def _frame(body: bytes) -> bytes:
@@ -47,8 +47,15 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
     sink.flush()
     # Same transcript, separately derived key and strictly increasing sequence.
     derived = hmac.digest(key, KEY_DOMAIN + transcript, "sha256")
-    for sequence in range(1, HEARTBEAT_COUNT + 1):
-        inner = f"1\nHEARTBEAT\nhb-{sequence}\n".encode("ascii")
+    seen = set()
+    for sequence in range(1, MAX_HEARTBEATS + 1):
+        nonce = source.read(FIELD_BYTES)
+        if not nonce:
+            return 0
+        if len(nonce) != FIELD_BYTES or not any(nonce) or nonce in seen:
+            return 3
+        seen.add(nonce)
+        inner = b"1\nHEARTBEAT\n" + nonce.hex().encode("ascii") + b"\n"
         tag = hmac.digest(
             derived,
             MESSAGE_DOMAIN + struct.pack(">H", 1) + session

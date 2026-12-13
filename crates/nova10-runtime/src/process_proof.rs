@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Tek deneme, host-owned child borrow ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     process::ExitStatus,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -38,6 +38,7 @@ const BOOTSTRAP_BYTES: usize = AUTH_FIELD_BYTES * 4;
 const DOMAIN: &[u8] = b"NOVA10/DIAGNOSTIC-PROCESS/2\0";
 const TICK_INTERVAL: Duration = Duration::from_millis(20);
 const DIAGNOSTIC_HEARTBEATS: usize = 2;
+pub const MAX_CHALLENGED_HEARTBEATS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptCause {
@@ -55,6 +56,9 @@ pub enum AttemptCause {
     TransportDisconnected,
     ProofTimeout,
     InvalidBootstrapKey,
+    InvalidHeartbeatBudget,
+    HeartbeatEntropy,
+    HeartbeatChallengeMismatch,
     MissingPipe,
     ReaderStart(io::ErrorKind),
 }
@@ -84,6 +88,7 @@ pub struct OwnedPipeOutcome {
 
 struct OwnedProofIo {
     frames: Receiver<ReadResult>,
+    pulse: Option<SyncSender<Field>>,
     release: Sender<()>,
     reader: JoinHandle<()>,
 }
@@ -134,6 +139,7 @@ fn finish_owned_io(
     observed_heartbeats: usize,
 ) -> OwnedPipeOutcome {
     drop(io.frames);
+    drop(io.pulse);
     drop(io.release);
     let child = child.terminate_and_reap().map_err(|error| error.kind());
     let mut reader = Some(io.reader);
@@ -145,6 +151,12 @@ fn finish_owned_io(
         reader: Some(reader),
         observed_heartbeats,
     }
+}
+
+fn matches_heartbeat_challenge(frame: &[u8], nonce: &Field) -> bool {
+    let id: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    let expected = format!("{}\nHEARTBEAT\n{id}\n", nova10_core::PROTOCOL_VERSION);
+    nova10_ipc::decode_frame(frame).is_ok_and(|body| body == expected)
 }
 
 fn diagnostic_binding(snapshot: &ProcessSnapshot, session: Field) -> Field {
@@ -337,7 +349,7 @@ impl<'a> ProcessProofAttempt<'a> {
     // @reason Disaridan verilen receiver veya stream child'a bagli olmayabilir.
     // @contract Trusted fresh child; always close after diagnostic verdict.
     pub fn exchange_owned(mut self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
-        let io = match self.start_owned_io(key, 1) {
+        let io = match self.start_owned_io(key, 1, false) {
             Ok(io) => io,
             Err(cause) => return self.setup_failed(cause),
         };
@@ -349,8 +361,32 @@ impl<'a> ProcessProofAttempt<'a> {
     // @purpose Ayni original pipe uzerinde proof ve sinirli heartbeat alisverisi.
     // @reason Host-supplied frame yerine sahip olunan stream kullanilmali.
     // @contract Diagnostic only; exactly two heartbeats, then close.
-    pub fn exchange_owned_observation(mut self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
-        let io = match self.start_owned_io(key, 1 + DIAGNOSTIC_HEARTBEATS) {
+    pub fn exchange_owned_observation(self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
+        self.exchange_observation(key, DIAGNOSTIC_HEARTBEATS, false)
+    }
+
+    // @dev-id NOVA10-RUNTIME-CHALLENGE-001
+    // @purpose Require a fresh host challenge for each observed heartbeat.
+    // @reason Buffered heartbeats do not demonstrate response to the current host request.
+    // @contract Bounded diagnostic exchange on original pipes; no task dispatch.
+    pub fn exchange_owned_challenged_observation(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+    ) -> OwnedPipeOutcome {
+        if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
+            return self.setup_failed(AttemptCause::InvalidHeartbeatBudget);
+        }
+        self.exchange_observation(key, heartbeat_count, true)
+    }
+
+    fn exchange_observation(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+        challenged: bool,
+    ) -> OwnedPipeOutcome {
+        let io = match self.start_owned_io(key, 1 + heartbeat_count, challenged) {
             Ok(io) => io,
             Err(cause) => return self.setup_failed(cause),
         };
@@ -366,8 +402,23 @@ impl<'a> ProcessProofAttempt<'a> {
                 };
                 let mut accepted = 0;
                 let verdict = (|| {
-                    for _ in 0..DIAGNOSTIC_HEARTBEATS {
-                        observation.wait_for_heartbeat(&io.frames)?;
+                    for _ in 0..heartbeat_count {
+                        observation.tick()?;
+                        let nonce = if let Some(pulse) = &io.pulse {
+                            let mut nonce = [0; AUTH_FIELD_BYTES];
+                            if getrandom::fill(&mut nonce).is_err()
+                                || nonce.iter().all(|&byte| byte == 0)
+                            {
+                                return Err(observation.stop(AttemptCause::HeartbeatEntropy));
+                            }
+                            pulse.try_send(nonce).map_err(|_| {
+                                observation.stop(AttemptCause::TransportDisconnected)
+                            })?;
+                            Some(nonce)
+                        } else {
+                            None
+                        };
+                        observation.wait_for_heartbeat(&io.frames, nonce)?;
                         accepted += 1;
                     }
                     Ok(())
@@ -395,6 +446,7 @@ impl<'a> ProcessProofAttempt<'a> {
         &mut self,
         key: Zeroizing<Vec<u8>>,
         frame_count: usize,
+        challenged: bool,
     ) -> Result<OwnedProofIo, AttemptCause> {
         if key.len() != AUTH_FIELD_BYTES || key.iter().all(|&byte| byte == 0) {
             return Err(AttemptCause::InvalidBootstrapKey);
@@ -414,6 +466,7 @@ impl<'a> ProcessProofAttempt<'a> {
         packet[3 * AUTH_FIELD_BYTES..].copy_from_slice(&self.binding);
         drop(key);
         let (sender, frames) = mpsc::sync_channel(1);
+        let (pulse, next_pulse) = mpsc::sync_channel::<Field>(1);
         let (release, hold) = mpsc::channel();
         let reader = thread::Builder::new()
             .spawn(move || {
@@ -424,7 +477,16 @@ impl<'a> ProcessProofAttempt<'a> {
                     return;
                 }
                 let mut reader = FrameReader::new(output);
-                for _ in 0..frame_count {
+                for index in 0..frame_count {
+                    if challenged && index > 0 {
+                        let Ok(nonce) = next_pulse.recv() else {
+                            break;
+                        };
+                        if let Err(error) = input.write_all(&nonce).and_then(|()| input.flush()) {
+                            let _ = sender.send(Err(StreamError::Io(error.kind())));
+                            break;
+                        }
+                    }
                     let result = reader.read_frame();
                     let terminal = !matches!(&result, Ok(Some(_)));
                     if sender.send(result).is_err() || terminal {
@@ -438,6 +500,7 @@ impl<'a> ProcessProofAttempt<'a> {
             .map_err(|error| AttemptCause::ReaderStart(error.kind()))?;
         Ok(OwnedProofIo {
             frames,
+            pulse: challenged.then_some(pulse),
             release,
             reader,
         })
@@ -525,13 +588,22 @@ impl ProcessObservation<'_> {
         Ok(())
     }
 
-    fn wait_for_heartbeat(&mut self, frames: &Receiver<ReadResult>) -> Result<(), AttemptFailure> {
+    fn wait_for_heartbeat(
+        &mut self,
+        frames: &Receiver<ReadResult>,
+        nonce: Option<Field>,
+    ) -> Result<(), AttemptFailure> {
         loop {
             self.tick()?;
             match frames.recv_timeout(TICK_INTERVAL) {
                 Ok(Ok(Some(frame))) => {
                     let record = decode_observation_frame(&frame)
                         .map_err(|error| self.stop(AttemptCause::ObservationWire(error)))?;
+                    if let Some(nonce) = nonce {
+                        if !matches_heartbeat_challenge(&record.frame, &nonce) {
+                            return Err(self.stop(AttemptCause::HeartbeatChallengeMismatch));
+                        }
+                    }
                     return self.verify_heartbeat(record.sequence, &record.frame, &record.tag);
                 }
                 Ok(Ok(None)) => return Err(self.stop(AttemptCause::TransportEof)),
@@ -560,6 +632,18 @@ impl Drop for ProcessObservation<'_> {
 #[cfg(test)]
 mod completion_tests {
     use super::*;
+
+    #[test]
+    fn challenge_requires_exact_heartbeat_body() {
+        let nonce = [7; AUTH_FIELD_BYTES];
+        let id = "07".repeat(AUTH_FIELD_BYTES);
+        let correct = nova10_ipc::encode_frame(&format!("1\nHEARTBEAT\n{id}\n")).unwrap();
+        let wrong = nova10_ipc::encode_frame(&format!("1\nHEARTBEAT\n{}\n", "08".repeat(AUTH_FIELD_BYTES))).unwrap();
+        let request = nova10_ipc::encode_frame(&format!("1\nREQUEST\n{id}\n")).unwrap();
+        assert!(matches_heartbeat_challenge(&correct, &nonce));
+        assert!(!matches_heartbeat_challenge(&wrong, &nonce));
+        assert!(!matches_heartbeat_challenge(&request, &nonce));
+    }
 
     #[test]
     fn successful_proof_requires_successful_cleanup() {
