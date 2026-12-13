@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/README.md
 Amac: Proje girisi
 Modul - Markdown
-Version: 0.1.0
+Version: 0.1.1
 Aciklama: Proje girisi
 Bagimli Oldugu Katman: Documentation
 -->
@@ -136,6 +136,22 @@ NOVA10_PLUGIN_WORKER environment command is required for the bundled
 configuration. Missing scripts or changed bundled launcher profiles fail
 configuration checking. Custom launcher profiles are not supported by the
 canonical bundled flow. Automatic execution is still disabled.
+
+An opt-in development build forwards the existing native proof feature:
+
+```sh
+cargo build --locked -p nova10-cli --features experimental-auth
+```
+
+In that build, the same `nova10 run` and `run --once` perform a native
+startup diagnostic for both bundled worker entrypoints (proof, three fresh
+challenge/MAC heartbeats, direct-child and reader cleanup) before starting
+the existing Python observation application. A failed diagnostic stops
+startup with a nonzero exit; unsupported platforms fail closed. The
+success message explicitly states `execution_enabled=false`.
+The default build, `check-config`, and read-only queries are unchanged.
+This does not authenticate a subsequent normal RPC worker or authorize
+execution. Native startup integration is not yet qualified.
 Failures identify their stage (dependencies, configuration, composition,
 control_plane_bind, runtime_tick or shutdown); configuration errors can
 identify the failing component. Port conflicts and SQLite initialization

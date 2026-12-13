@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Fixed entrypoint, fresh entropy, owned proof ve heartbeat gozlemi
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -49,6 +49,7 @@ pub enum BundledWorkerError {
     Entropy,
     InvalidKey,
     InvalidHeartbeatBudget,
+    IncompleteObservation,
     Spawn(io::ErrorKind),
     Attempt(AttemptFailure),
 }
@@ -124,6 +125,43 @@ pub fn observe_bundled_worker(
     .map_err(BundledWorkerError::Attempt)?;
     // The result carries both the verdict and direct-child/reader cleanup evidence.
     Ok(attempt.exchange_owned_challenged_observation(key, heartbeat_count))
+}
+
+
+const STARTUP_HEARTBEATS: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundledWorkerPreflightError {
+    pub worker: BundledWorkerKind,
+    pub cause: BundledWorkerError,
+}
+
+// @dev-id NOVA10-RUNTIME-BUNDLED-002
+// @purpose Qualify both fixed bundled diagnostic entrypoints before application startup.
+// @reason A failed native diagnostic must not silently fall back in an opt-in build.
+// @contract Diagnostic children are reaped; no normal RPC identity or execution grant.
+pub fn preflight_bundled_workers(
+    root: &Path,
+    python: &Path,
+) -> Result<(), BundledWorkerPreflightError> {
+    let mut registry = ProofRegistry::new(std::time::Instant::now());
+    for worker in [BundledWorkerKind::Goal, BundledWorkerKind::Plugin] {
+        let failure = |cause| BundledWorkerPreflightError { worker, cause };
+        let outcome = observe_bundled_worker(
+            &mut registry, root, python, worker, STARTUP_HEARTBEATS,
+        )
+        .map_err(failure)?;
+        outcome
+            .verdict
+            .map_err(|error| failure(BundledWorkerError::Attempt(error)))?;
+        if outcome.observed_heartbeats != STARTUP_HEARTBEATS
+            || outcome.child.is_err()
+            || outcome.reader != Some(crate::pipe_observer::ReaderStop::Joined)
+        {
+            return Err(failure(BundledWorkerError::IncompleteObservation));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -19,6 +19,30 @@ const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 ru
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
     ExitCode::from(2)
+}
+
+// @dev-id NOVA10-CLI-NATIVE-001
+// @purpose Run the selected native diagnostic before the canonical observation lifecycle.
+// @reason Do not silently fall back after a failed opt-in native check.
+// @contract No execution grant, no alternate CLI entrypoint.
+#[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+fn native_worker_preflight(root: &Path, python: &Path) -> bool {
+    match nova10_runtime::bundled_worker::preflight_bundled_workers(root, python) {
+        Ok(()) => {
+            eprintln!("NOVA10_NATIVE_WORKER_PREFLIGHT_OK execution_enabled=false");
+            true
+        }
+        Err(error) => {
+            eprintln!("NOVA10_NATIVE_WORKER_PREFLIGHT_FAILED: {error:?}");
+            false
+        }
+    }
+}
+
+#[cfg(all(feature = "experimental-auth", not(any(target_os = "linux", windows))))]
+fn native_worker_preflight(_root: &Path, _python: &Path) -> bool {
+    eprintln!("NOVA10_NATIVE_WORKER_PREFLIGHT_UNSUPPORTED");
+    false
 }
 
 fn launch(
@@ -41,6 +65,13 @@ fn launch(
     {
         eprintln!("NOVA10_APPLICATION_ENTRYPOINT_MISSING");
         return ExitCode::from(2);
+    }
+
+    // Both run and run --once select the foreground lifecycle. Config checks
+    // and read-only queries must not spawn native diagnostic workers.
+    #[cfg(feature = "experimental-auth")]
+    if replace_process && !native_worker_preflight(&root, python) {
+        return ExitCode::from(1);
     }
 
     // Only fixed local application operations are mapped by dispatch.

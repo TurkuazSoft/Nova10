@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -34,4 +34,98 @@ fn help_is_read_only_entrypoint() {
     assert!(String::from_utf8(output.stdout)
         .unwrap()
         .contains("Usage: nova10"));
+}
+
+#[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+mod native_startup {
+    use super::*;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+    struct FixtureRoot(PathBuf);
+
+    impl FixtureRoot {
+        fn new() -> Self {
+            let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir()
+                .join(format!("nova10-cli-preflight-{}-{sequence}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            Self(root.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for FixtureRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn run(root: &Path, python: &Path, once: bool) -> std::process::Output {
+        let mut command = Command::new(BIN);
+        command
+            .arg("run")
+            .arg("--app-root")
+            .arg(root)
+            .arg("--python")
+            .arg(python);
+        if once {
+            command.arg("--once");
+        }
+        command.output().unwrap()
+    }
+
+    #[test]
+    fn missing_worker_fails_before_application_start() {
+        let fixture = FixtureRoot::new();
+        let python = fixture.0.join("not-an-interpreter");
+        fs::write(&python, "").unwrap();
+        fs::write(fixture.0.join("nova9.py"), "raise SystemExit(9)").unwrap();
+        for once in [false, true] {
+            let output = run(&fixture.0, &python, once);
+            assert_eq!(output.status.code(), Some(1));
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains("NOVA10_NATIVE_WORKER_PREFLIGHT_FAILED"));
+            assert!(stderr.contains("InvalidEntrypoint"));
+            assert!(output.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires trusted Python interpreter"]
+    fn canonical_run_preflights_real_bundled_entrypoints() {
+        let python = PathBuf::from(
+            std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
+        );
+        assert!(python.is_absolute() && python.is_file());
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let fixture = FixtureRoot::new();
+        fs::create_dir(fixture.0.join("tools")).unwrap();
+        for relative in ["goal_worker.py", "plugin_worker.py", "tools/native_worker_probe.py"] {
+            fs::copy(source.join(relative), fixture.0.join(relative)).unwrap();
+        }
+        // Never start a live database or provider from a CLI contract test.
+        fs::write(
+            fixture.0.join("nova9.py"),
+            "import sys\nprint('OBSERVATION_FIXTURE', sys.argv[1:])\n",
+        )
+        .unwrap();
+        for once in [false, true] {
+            let output = run(&fixture.0, &python, once);
+            assert!(output.status.success(), "{:?}", output.status);
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.contains("NOVA10_NATIVE_WORKER_PREFLIGHT_OK execution_enabled=false"));
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let expected = if once {
+                "OBSERVATION_FIXTURE ['--once']"
+            } else {
+                "OBSERVATION_FIXTURE []"
+            };
+            assert_eq!(stdout.trim(), expected);
+        }
+    }
 }

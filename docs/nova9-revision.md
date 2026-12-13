@@ -849,3 +849,33 @@ dogrulandi. Bu bounded diagnostic session normal RPC peer admission
 degildir, surekli production oturumu veya execution grant saglamaz.
 OBSERVING ve non-lifecycle deny gate korunur; Nova9/main/workflow/
 release degismez.
+
+## Canonical run native startup diagnostic
+
+GOAL: Onceki native bundled worker API'sini sadece test kodunda
+birakmadan mevcut nova10 run / run --once akisina baglamak.
+CLI experimental-auth feature'i mevcut runtime feature'ini forward
+eder; yeni crate/dependency/lock degisikligi yok. Iki fixed bundled
+worker icin proof, uc fresh challenge heartbeat ve direct-child/
+reader cleanup tamamlanmadan opt-in foreground uygulama baslamaz.
+Native failure typed ve nonzero exit; unsupported OS fail-closed.
+Basari mesajinda execution_enabled=false. Normal run OBSERVING
+olarak kalir. Default build, check-config ve read-only query
+davranisi korunur. Yeni CLI komutu veya paralel urun akisi yok.
+Preflight child'lari normal worker RPC peer degildir; native
+production admission, surekli worker session veya effect grant
+olarak kullanilmaz.
+
+Kanit: Onceki committeki gercek iki bundled entrypoint ve helper
+yerel Git blob SHA ile eslesti (13f177d, d81f197, 01b7d7b).
+Bu oturumda Python 3.13.5 ile iki diagnostic subprocess yeniden
+calistirildi; her biri proof, uc fresh challenge/MAC ve clean EOF
+exit dogrulamasi PASS. Yeni Rust CLI/run entegrasyonu degildir.
+CLI testine missing worker fail-closed (run ve --once), trusted
+Python ile iki gercek worker diagnostic ve sentetik observation
+entrypoint case eklendi. Rust fmt/build/test ve Windows NOT RUN;
+cargo/rustc PATH uzerinde yok, git ls-remote DNS hatasi gercek
+komutla dogrulandi. Tam CI/security ertelendi, workflow degismedi.
+Pinned DevStandards v3.1.0 core/architecture/security/testing/Rust
+ve guncel v3.6.0 git workflow incelendi. Local worktree UNKNOWN.
+Nova9/main/release degismez.
