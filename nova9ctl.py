@@ -8,6 +8,7 @@
 
 import argparse
 import json
+import sys
 
 from services.goal_contracts import GoalState
 from services.goal_control_contracts import (
@@ -180,6 +181,15 @@ def emit(payload: dict) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--export-authority-snapshot":
+        try:
+            from tools.authority_snapshot_export import export_snapshot
+
+            sys.stdout.buffer.write(export_snapshot(sys.argv[2]))
+            sys.stdout.buffer.flush()
+            return EXIT_OK
+        except Exception:
+            return EXIT_FAILED
     args = build_parser().parse_args()
     view = OperatorCliView()
 

@@ -399,3 +399,48 @@ uygun sentetik kayitlar kullanildi; tum repository initialize/host
 calistirilmadi. Composition, Windows, Rust build, native bridge ve
 tam CI/security NOT RUN. Yerel GitHub DNS ve Rust toolchain engeli
 devam ediyor. No merge/release.
+
+## SQLite snapshot ile native scope sorgusu
+
+Kanonik CLI'ya salt okunur yerel operator sorgusu eklendi:
+`nova10 action-authority ID --app-root PATH --python PATH`.
+Mevcut nova9ctl.py internal export mode, bundled BootstrapConfigService
+ve SqliteActionAuthorityRepository ile mevcut DB'den bir action snapshot
+okur. Mutlak DB yolu uygulama config'inden gelir; operator sorgusuna
+harici DB yolu verilmez. Mevcut HTTP operator sorgulari degismez.
+Bu sorgu yerel dosya erisim izinlerine dayanir; HTTP token veya native
+worker authentication yerine gecmez.
+
+Python, policy karari yerine scope icin gerekli alanlari N10AS1 etiketli,
+en fazla 65536 byte, UTF-8 length-prefixed ve big-endian integer projection
+olarak tek yonlu child stdout pipe ile aktarir. Timestamp UTC epoch
+microseconds olarak kayipsiz tasinir; scope listesi basina en fazla
+64 kayit ve deterministik siralama. Rust decoder requested action ID,
+format, byte/count siniri ve trailing byte kontrolu sonrasinda mevcut
+nova10-runtime::authority::assess_scope fonksiyonunu cagirir. Goal/envelope
+eslesmesi onceki SQL join'in sonucuna dayanir; native DB authenticity
+kaniti degildir. Birden fazla ACTIVE envelope Eligible sonucu engeller.
+Cikti scope_assessment ve execution_enabled=false ile sinirlidir.
+Snapshot bulunamazsa veya format hataliysa nonzero exit. Scope denial
+basarili diagnostik sorgu sonucudur; execution basarisi degildir.
+
+CLI mevcut runtime crate'ine path dependency ekler; Cargo.lock ayni
+workspace dependency edge ile guncellendi, yeni harici paket yok.
+Surekli IPC server, yeni SQLite driver, DB schema, native trusted
+admission, atomic claim veya worker dispatch eklenmedi. Child read
+boyutu sinirlidir, fakat genel process deadline/kill cleanup
+qualification henuz yoktur. Kullanici secimli trusted Python ve paket
+koku gereklidir. Projection action/goal state veya lease icermediginden
+sadece scope diagnostigi yapar; stale snapshot veya user-controlled
+Python process execution grant olamaz. OBSERVING kapisi korunur.
+
+Yerel Python 3.13.5 / SQLite 3.46.1: exporter blob
+eb6e95f8c25a370918cc94cd5a1d2657e84573ad ve snapshot reader blob
+308e48d0636071b821b07f74e0cefced44e8996e birebir eslesen kaynaklarda
+gecici gercek SQLite fixture ile 5 odakli kontrol PASS:
+SQL snapshot -> byte projection (UTF-8, microsecond, stable order,
+DB hash unchanged), scope count, frame size, naive timestamp ve
+negative risk rejection. Tam bootstrap/export subprocess, Rust decoder,
+Rust build/lockfile cargo validation, Windows, native execution ve
+CI/security NOT RUN. GitHub checkout DNS ve Rust toolchain eksikligi
+devam ediyor. No merge/release.

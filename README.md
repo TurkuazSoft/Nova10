@@ -107,6 +107,11 @@ available: driver, driver-provider, worker, scheduler-request, goal,
 goal-plan, goal-actions, goal-milestones, goal-completion, action,
 milestone, milestone-verifications, assignment, plugin and
 plugin-capabilities. They use the same authenticated read-only API.
+The local operator can also run `nova10 action-authority ID --app-root PATH --python PATH`.
+This read-only diagnostic projects an existing SQLite record through the selected
+local Python interpreter and evaluates scope in Rust. It does not use the HTTP
+API, claim an action or authorize execution. A returned assessment is not an
+execution permit; the output always states execution_enabled=false.
 Mutating commands are not exposed by the canonical CLI. Resource queries may call the existing local GPU inventory
 tool. These are read-only API queries, not a read-only filesystem session.
 

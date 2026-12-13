@@ -5,6 +5,8 @@
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
+mod authority_query;
+
 use std::{
     env,
     ffi::OsString,
@@ -12,7 +14,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities> ID --app-root PATH --python PATH";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
@@ -95,6 +97,7 @@ fn dispatch_detail(
         return invalid_arguments();
     };
     match command.to_str() {
+        Some("action-authority") => authority_query::run(root, python, identifier),
         Some(
             name @ ("driver" | "driver-provider" | "worker" | "scheduler-request"
             | "goal" | "goal-plan" | "goal-actions" | "goal-milestones" | "goal-completion"
