@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/operator_cli_composition_root.py
 # Amac: Operator CLI Controller, Service, Tool ve View dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.12.1
+# Version: 1.12.2
 # Aciklama: Typed CLI config, read-only token discovery ve loopback Control Plane client composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -37,6 +37,20 @@ class OperatorCliCompositionRoot:
         self,
         config_directory: str,
     ) -> OperatorCliComposition:
+        view = OperatorCliView()
+        client = self.build_client(config_directory)
+        service = OperatorCliService(client=client)
+        return OperatorCliComposition(
+            controller=OperatorCliController(service=service, view=view),
+            view=view,
+        )
+
+    def build_client(
+        self,
+        config_directory: str,
+        *,
+        bound_address: tuple[str, int] | None = None,
+    ) -> ControlPlaneClient:
         config = OperatorCliConfigService(
             YamlConfigLoader()
         ).load(config_directory)
@@ -50,10 +64,18 @@ class OperatorCliCompositionRoot:
             create_directory=False,
         ).read_existing()
 
-        view = OperatorCliView()
-        client = ControlPlaneClient(
-            host=config.host,
-            port=config.port,
+        host, port = config.host, config.port
+        if bound_address is not None:
+            bound_host, bound_port = bound_address
+            if bound_port != port or (
+                host != "localhost" and bound_host != host
+            ):
+                raise ValueError("NOVA10_CONTROL_PLANE_ENDPOINT_MISMATCH")
+            host = bound_host
+
+        return ControlPlaneClient(
+            host=host,
+            port=port,
             bearer_token=token,
             request_timeout_seconds=(
                 config.request_timeout_seconds
@@ -61,16 +83,6 @@ class OperatorCliCompositionRoot:
             max_response_bytes=(
                 config.max_response_bytes
             ),
-        )
-        service = OperatorCliService(
-            client=client
-        )
-        return OperatorCliComposition(
-            controller=OperatorCliController(
-                service=service,
-                view=view,
-            ),
-            view=view,
         )
 
     @staticmethod

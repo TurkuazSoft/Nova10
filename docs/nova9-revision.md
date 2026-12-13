@@ -289,3 +289,28 @@ sonrasi yeniden lock alma, kalici lock dosyasi. Gecici veri koku
 silindi. Windows, tam bootstrap integration, Rust build, CI ve
 genis guvenlik testleri NOT RUN. GitHub checkout DNS hatasi ve
 yerel Cargo eksikligi suruyor; worker execution acilmadi.
+
+## Gozlem modu baslangic hazirlik kontrolu
+
+- Kanonik run/--once port bind sonrasinda dogrudan readiness basarisi
+  raporlamaz. Mevcut OperatorCliCompositionRoot.build_client ile ayni
+  authenticated ControlPlaneClient kullanilir; baglanan endpoint ve
+  config port/host uyumu kontrol edilir (localhost alias kabul edilir).
+  Mevcut read-only credential discovery ve response timeout/limit
+  korunur. Yeni endpoint, protokol, Rust modulu veya dependency yoktur.
+- tools/runtime_readiness.py, mevcut runtime status GET cevabinin
+  OBSERVING ve host start sonucuyla ayni olmasini; goals GET cevabinin
+  liste olmasini bekler. Goal query mevcut SQLite repository akisindan
+  gelir. Bu iki sorgu basarili olursa control_plane_ready ve
+  OBSERVATION_READY raporlanir. Eski control_plane_bound stage artik
+  basarili startup cikisi degildir. Readiness hatasi nonzero exit ve
+  mevcut cleanup yolunu kullanir. Worker admission, scheduler ve
+  mutation kapali kalir.
+- Yerel Python 3.13.5, helper blob
+  52645e7b9cdd9341d0af5c708bac1a01e5e2a5f5 birebir SHA eslesmesiyle
+  compile ve dort mock-client kontrolu PASS: normal status/goals
+  sirasi, status mismatch, goal response shape, transport failure
+  propagation. Gercek client/socket, SQLite composition, launcher,
+  Windows ve Rust build NOT RUN. GitHub clone DNS engeli ve Cargo
+  eksikligi dogrulandi; tam CI ve genis guvenlik testleri ertelendi.
+  Bu checkpoint worker execution qualification degildir.

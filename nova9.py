@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.8
+# Version: 1.10.9
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -79,6 +79,8 @@ def main() -> int:
 
     try:
         from tools.runtime_composition_root import RuntimeCompositionRoot
+        from tools.operator_cli_composition_root import OperatorCliCompositionRoot
+        from tools.runtime_readiness import verify_observation_ready
     except ImportError:
         failure("dependencies", "NOVA10_DEPENDENCY_IMPORT_FAILED")
         return EXIT_STARTUP_FAILED
@@ -92,10 +94,14 @@ def main() -> int:
         except (OSError, ValueError, RuntimeError):
             failure("instance_lock", "NOVA10_INSTANCE_LOCK_FAILED")
             return EXIT_STARTUP_FAILED
-        return run_observation(RuntimeCompositionRoot, args.config_dir, args.once)
+        return run_observation(
+            RuntimeCompositionRoot, OperatorCliCompositionRoot,
+            verify_observation_ready, args.config_dir, args.once,
+        )
 
 
-def run_observation(composition_root, config_directory: str, once: bool) -> int:
+def run_observation(composition_root, operator_root, readiness_check,
+                    config_directory: str, once: bool) -> int:
     stop_event = threading.Event()
 
     def request_stop(signum, frame) -> None:
@@ -125,10 +131,16 @@ def run_observation(composition_root, config_directory: str, once: bool) -> int:
             host_started = True
             stage = "control_plane_bind"
             host, port = composition.control_plane_server.start()
+            stage = "control_plane_readiness"
+            client = operator_root().build_client(
+                config_directory, bound_address=(host, port)
+            )
+            readiness_check(client, started)
             emit({
                 **started,
                 "application": "Nova10",
-                "stage": "control_plane_bound",
+                "stage": "control_plane_ready",
+                "readiness": "OBSERVATION_READY",
                 "control_plane": {"host": host, "port": port},
                 "execution_enabled": False,
             })
@@ -146,10 +158,17 @@ def run_observation(composition_root, config_directory: str, once: bool) -> int:
                 code = "NOVA10_CONTROL_PLANE_PORT_IN_USE"
             else:
                 code = "NOVA10_CONTROL_PLANE_BIND_FAILED"
+        elif stage == "control_plane_readiness":
+            code = "NOVA10_CONTROL_PLANE_NOT_READY"
         failure(stage, code)
     except Exception:
         failed = True
-        failure(stage, "NOVA10_RUNTIME_LIFECYCLE_FAILED")
+        code = (
+            "NOVA10_CONTROL_PLANE_NOT_READY"
+            if stage == "control_plane_readiness"
+            else "NOVA10_RUNTIME_LIFECYCLE_FAILED"
+        )
+        failure(stage, code)
     finally:
         try:
             composition.control_plane_server.stop()

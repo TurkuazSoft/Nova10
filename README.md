@@ -117,6 +117,11 @@ cooperating runtime using the same data root fails with
 NOVA10_INSTANCE_ALREADY_RUNNING. The lock file is retained after exit;
 the OS releases the lock when the owning descriptor closes or process exits.
 This is not a worker admission or filesystem sandbox. Startup JSON reports the actual bound host/port and execution_enabled=false.
+The observation-ready event is emitted only after the existing authenticated
+client successfully reads the runtime status and goal list from the bound
+endpoint. A readiness failure reports NOVA10_CONTROL_PLANE_NOT_READY,
+cleans up the host/server and returns a nonzero exit. This does not qualify
+worker execution or all repositories.
 Failures identify their stage (dependencies, configuration, composition,
 control_plane_bind, runtime_tick or shutdown); configuration errors can
 identify the failing component. Port conflicts and SQLite initialization
