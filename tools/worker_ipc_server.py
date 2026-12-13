@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.19
+# Version: 1.9.20
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -47,6 +47,7 @@ class WorkerIpcServer:
     ERROR_REQUEST = "WORKER_IPC_REQUEST_INVALID"
     ERROR_OPERATION = "WORKER_IPC_OPERATION_UNSUPPORTED"
     ERROR_HANDLER = "WORKER_IPC_HANDLER_FAILED"
+    ERROR_NATIVE_ADMISSION = "WORKER_IPC_NATIVE_ADMISSION_REQUIRED"
 
     def __init__(
         self,
@@ -58,6 +59,8 @@ class WorkerIpcServer:
         request_timeout_seconds: int,
         max_payload_bytes: int,
         operation_handler: Callable[[str, dict], dict] | None = None,
+        *,
+        observation_only: bool = False,
     ) -> None:
         if bind_host not in WORKER_IPC_LOOPBACK_HOSTS:
             raise ValueError(self.ERROR_PROTOCOL)
@@ -70,6 +73,7 @@ class WorkerIpcServer:
         self._request_timeout_seconds = request_timeout_seconds
         self._wire = WorkerIpcWire(max_payload_bytes)
         self._operation_handler = operation_handler
+        self._observation_only = observation_only
         self._server = None
         self._process_token = self._current_process_token()
 
@@ -202,6 +206,13 @@ class WorkerIpcServer:
                 WorkerIpcField.WORKER_ID: self._worker_id,
                 WorkerIpcField.ACCEPTED: True,
             }
+
+        # @dev-id NOVA10-WORKER-IPC-001
+        # @purpose Keep the bundled worker RPC boundary observation-only.
+        # @reason A legacy bearer token or a separate diagnostic proof is not execution authority.
+        # @contract Deny every non-lifecycle operation until native admission exists.
+        if self._observation_only:
+            raise PermissionError(self.ERROR_NATIVE_ADMISSION)
 
         if self._operation_handler is None:
             raise ValueError(self.ERROR_OPERATION)

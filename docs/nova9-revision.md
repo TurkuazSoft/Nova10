@@ -746,3 +746,38 @@ Rust test NOT RUN. Python full checkout, Windows, full CI/security
 NOT RUN. Git DNS hatasi ve cargo/rustc yoklugu bu oturumda
 yerel komutlarla dogrulandi. Central DevStandards v3.6.0 ilgili
 kurallari tekrar incelendi. No Nova9/main/workflow/release change.
+
+## Bundled worker RPC admission boundary
+
+GOAL: Native peer admission tamamlanmadan normal goal ve plugin
+worker socket'inden legacy token ile execution veya plugin adapter
+cagrisi yapilmasini engellemek. Mevcut WorkerIpcServer'a
+observation_only kapisi eklendi; iki bundled entrypoint bunu
+sabit True olarak gecirir. Config, environment ve RPC payload ile
+acilmaz. HELLO, HEARTBEAT ve SHUTDOWN mevcut credential/protocol
+kontrollerinden sonra calisir. Diger tum operasyonlar (future
+operation dahil) WORKER_IPC_NATIVE_ADMISSION_REQUIRED ile reddedilir.
+Ayrica plugin health/probe cagrilari adapter'a ulasmaz.
+Mevcut internal/legacy server constructor default davranisi korunur;
+bundled worker execution smoke senaryolari native gate tamamlanana
+kadar bu bilincli kisitlamaya takilabilir. Worker composition startup
+halen adapter/config kaynaklarini kurabilir; tam sandbox degildir.
+Native diagnostic basarisi normal socket icin grant degildir.
+Yeni protocol, schema, dependency veya ikinci urun akisi yoktur.
+
+Kanit: Local Python 3.13.5 / psutil 7.2.2, Linux gercek TCP
+loopback uzerinde python -m unittest -v tools.test_worker_ipc_observation
+5/5 PASS. Uc kaynak dosyasi Git blob SHA ile dogrulanmis kopyalardan
+hazirlandi: worker_ipc_server (base 337dcaafb3077fc7c2dc847ada6aca80c634a1a5,
+updated 75a0278e9bc18b876dc43a4376b685609ca69143), worker_ipc_wire
+410e1df4dd482933ab763b9abec35ae45ed20a01 ve worker_ipc_contracts
+e7f29db0db8879c82c0ff0a5dfe004e2d84c1982. Test blob
+d273a0ee0b4314d7a46e239dffb369b4bd39b9e3. py_compile iki
+test edilen dosyada PASS. Gercek server/wire ve sentetik handler
+kullanildi; tam worker entrypoint startup, provider effect, native
+peer proof, Rust build, Windows ve full CI/security NOT RUN.
+Git DNS hatasi ve cargo/rustc yoklugu local komutlarla dogrulandi.
+Project pinned v3.1.0 AGENTS/core/architecture/security/testing/Rust
+dosyalari erisilebilir; pinned Python profile 404, onceki v3.6.0
+Python profile referansi korunur. OBSERVING, Nova9/main/workflow
+ve release sinirlari degismedi.

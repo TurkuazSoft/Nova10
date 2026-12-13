@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.2
+# Version: 1.31.3
 # Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
 
 # Bagimli Oldugu Katman: Controller
@@ -150,6 +150,8 @@ def main() -> int:
             runtime_config.max_payload_bytes
         ),
         operation_handler=rpc.handle,
+        # Native diagnostic success is not a grant for the normal RPC transport.
+        observation_only=True,
     )
     server.run()
     return 0

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.4
+# Version: 1.16.5
 # Aciklama: Authenticated local IPC uzerinden durable Action Ledger tabanli goal assignment execution start/status/terminal/release operasyonlarini sunar.
 
 # Bagimli Oldugu Katman: Controller
@@ -93,6 +93,8 @@ def main() -> int:
         ),
         max_payload_bytes=config.max_payload_bytes,
         operation_handler=rpc.handle,
+        # Native diagnostic success is not a grant for the normal RPC transport.
+        observation_only=True,
     )
     server.run()
     return 0
