@@ -1,18 +1,21 @@
 # Dosya Yolu: REPO_ROOT/tools/goal_worker_execution_composition_root.py
 # Amac: Goal worker process icin Action Ledger execution handler dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.16.2
+# Version: 1.16.3
 # Aciklama: Shared SQLite ledger/authority/plan storage, durable plugin registry ve authenticated plugin-worker IPC adapterlerini goal execution handler'a baglar.
 
 # Bagimli Oldugu Katman: Tool
 
 from functools import cache
+import os
 
 from tools.application_paths import resolve_runtime_path
 
 from repositories.sqlite_action_ledger_repository import (
     SqliteActionLedgerRepository,
 )
+from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
+from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
 from repositories.sqlite_goal_authority_repository import (
     SqliteGoalAuthorityRepository,
 )
@@ -34,6 +37,7 @@ from services.action_recovery_service import (
 from services.bootstrap_config_service import (
     BootstrapConfigService,
 )
+from services.goal_worker_assignment_guard import GoalWorkerAssignmentGuard
 from services.goal_authority_service import (
     GoalAuthorityService,
 )
@@ -70,6 +74,7 @@ from tools.reference_plugin_adapter_factory import (
     ReferencePluginAdapterFactory,
 )
 from tools.system_clock import SystemClock
+from tools.worker_ipc_server import current_process_token
 from tools.worker_ipc_client import WorkerIpcClient
 from tools.worker_ipc_credential_store import (
     WorkerIpcCredentialStore,
@@ -227,6 +232,16 @@ class GoalWorkerExecutionCompositionRoot:
             ),
         )
 
+        assignment_guard = GoalWorkerAssignmentGuard(
+            assignments=SqliteGoalAssignmentRepository(database_path, timeout),
+            goals=SqliteGoalRegistryRepository(database_path, timeout),
+            workers=worker_repository,
+            clock=clock,
+            worker_id=worker_id,
+            process_id=os.getpid(),
+            process_token=current_process_token(),
+            launcher_profile_id=config.goal_dispatch.goal_worker_launcher_profile_id,
+        )
         return ActionLedgerGoalExecutionHandler(
             worker_id=worker_id,
             plan_repository=plan_repository,
@@ -235,6 +250,7 @@ class GoalWorkerExecutionCompositionRoot:
             action_recovery=action_recovery,
             adapter_registry=adapter_registry,
             clock=clock,
+            assignment_guard=assignment_guard,
         )
 
     @staticmethod

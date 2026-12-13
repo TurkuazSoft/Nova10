@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/goal_worker_rpc_service.py
-# 📌 Amac: Goal worker assignment ve execution IPC operasyonlarini yonetmek
-# 📌 Service - Python
-# Version: 1.11.3
+# Dosya Yolu: REPO_ROOT/services/goal_worker_rpc_service.py
+# Amac: Goal worker assignment ve execution IPC operasyonlarini yonetmek
+# Service - Python
+# Version: 1.11.4
 # Aciklama: Assignment kabul, execution handler start/status, terminal completion/failure ve release akisini fail-closed ve idempotent uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -322,6 +322,7 @@ class GoalWorkerRpcService:
             checkpoint_payload_json=(
                 assignment.checkpoint_payload_json
             ),
+            lease_token=assignment.lease_token,
         )
 
     @staticmethod

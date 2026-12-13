@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/worker_ipc_server.py
-# 📌 Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
-# 📌 Tool - Python
-# Version: 1.9.18
+# Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
+# Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
+# Tool - Python
+# Version: 1.9.19
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -24,6 +24,12 @@ from services.worker_ipc_contracts import (
     WorkerIpcOperation,
 )
 from tools.worker_ipc_wire import WorkerIpcWire
+
+
+def current_process_token() -> str:
+    pid = os.getpid()
+    create_time = psutil.Process(pid).create_time()
+    return f"{pid}:{create_time:.6f}"
 
 
 class _WorkerTcpServer(socketserver.ThreadingTCPServer):
@@ -267,6 +273,4 @@ class WorkerIpcServer:
 
     @staticmethod
     def _current_process_token() -> str:
-        pid = os.getpid()
-        create_time = psutil.Process(pid).create_time()
-        return f"{pid}:{create_time:.6f}"
+        return current_process_token()

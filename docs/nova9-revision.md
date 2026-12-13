@@ -484,3 +484,46 @@ cross-language execution, Rust build, Windows, tam CI/security ve
 mevcut legacy fixture regresyonu NOT RUN. GitHub checkout DNS ve
 yerel Cargo/rustc eksikligi yeniden dogrulandi. OBSERVING korunur.
 No merge/release.
+
+## Goal worker durable assignment recheck
+
+Mevcut GoalWorkerRpcService, lease token'i internal GoalExecutionRequest
+nesnesine tasir (repr disinda). GoalWorkerExecutionCompositionRoot
+mevcut SQLite assignment, goal ve worker repository'leri ile
+GoalWorkerAssignmentGuard'i kurar. Goal worker'in kendi PID/process
+token bilgisi mevcut IPC server token uretim fonksiyonundan gelir;
+token formati ve network IPC degismedi.
+
+ActionLedgerGoalExecutionHandler start/status icin request'i korur,
+advance basinda ve her plan adiminda, claim oncesinde ve claim sonrasi
+execute_claimed oncesinde durable assignment recheck uygular.
+Guard, ACKNOWLEDGED/RUNNING assignment, lease expiry, goal/envelope,
+worker ve lease token eslesmesini, READY/RECOVERING/RUNNING goal,
+RUNNING/desired RUNNING worker ve launcher/PID/process token uyumunu
+ister. Mismatch GOAL_EXECUTION_ASSIGNMENT_NOT_CURRENT ile durur.
+Plan envelope request ile eslesmelidir. Release request cache'ini
+temizler. Onceki test fixture'larinin dogrudan handler construction
+kontrati icin optional guard parametresi korunur; gercek bundled worker
+composition her zaman guard saglar. Guard verilmemis internal handler
+production authority olarak kullanilamaz.
+
+Bu legacy Python admission recheck'tir. Uc ayri repository okumasinin
+tek atomik DB transaction garantisi yoktur. Claim ile effect arasinda
+revocation yarisi halen mumkundur; claim sonrasi ret durumunda mevcut
+ledger recovery mekanizmasi gerekli olabilir. Global stale recovery
+davranisi degistirilmedi. Native peer proof, native execution grant,
+sandbox ve atomik effect admission henuz saglanmadi. Mevcut Rust
+ProcessObservation deneysel proof'tur; production authority olarak
+kullanilmadi. Kanonik runtime OBSERVING kalir.
+
+Yerel Python 3.13.5: guard blob
+48b49306726afc97f86a394bb96d938ffb88d50b birebir eslesen kopyada,
+minimal enum/import fixture'lari ve mock repository/clock ile 12/12
+odakli kontrol PASS: valid ACK/RUN, missing assignment, wrong owner,
+wrong token, exact expiry, unacknowledged, cancelled goal, changed
+envelope, replaced process token, stop request, released assignment
+recheck, wrong launcher profile. Gercek SQLite repository/worker
+integration, RPC lifecycle, full fixture regression, Windows,
+Rust build ve full CI/security NOT RUN. git ls-remote DNS ve yerel
+Cargo/rustc eksikligi bu oturumda tekrar kontrol edildi. Yeni Rust
+dosyasi, dependency, schema degisikligi, merge veya release yok.

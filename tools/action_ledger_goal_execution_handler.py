@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/action_ledger_goal_execution_handler.py
-# 📌 Amac: Goal worker assignment'ini durable execution plan ve Action Ledger state machine uzerinden calistirmak
-# 📌 Tool - Python
-# Version: 1.16.2
+# Dosya Yolu: REPO_ROOT/tools/action_ledger_goal_execution_handler.py
+# Amac: Goal worker assignment'ini durable execution plan ve Action Ledger state machine uzerinden calistirmak
+# Tool - Python
+# Version: 1.16.3
 # Aciklama: Plan step'lerini sira ile claim/execute eder; retry veya adapter-unavailable durumda side-effect uretmeden RUNNING kalir ve terminal action state'lerini receipt'e cevirir.
 
 # Bagimli Oldugu Katman: Tool
@@ -25,6 +25,10 @@ from services.goal_execution_contracts import (
     GoalExecutionReceipt,
     GoalExecutionRequest,
     GoalExecutionState,
+)
+from services.goal_worker_assignment_guard import (
+    GoalWorkerAssignmentError,
+    GoalWorkerAssignmentGuard,
 )
 from tools.action_adapter_registry import (
     ActionAdapterRegistry,
@@ -80,6 +84,8 @@ class ActionLedgerGoalExecutionHandler(
         action_recovery: ActionRecoveryService,
         adapter_registry: ActionAdapterRegistry,
         clock: SystemClock,
+        *,
+        assignment_guard: GoalWorkerAssignmentGuard | None = None,
     ) -> None:
         self._worker_id = worker_id
         self._plan_repository = plan_repository
@@ -88,50 +94,47 @@ class ActionLedgerGoalExecutionHandler(
         self._action_recovery = action_recovery
         self._adapter_registry = adapter_registry
         self._clock = clock
-        self._assignment_goals: dict[str, str] = {}
+        self._assignment_guard = assignment_guard
+        self._assignment_requests: dict[str, GoalExecutionRequest] = {}
 
     def start(
         self,
         request: GoalExecutionRequest,
     ) -> GoalExecutionReceipt:
-        self._assignment_goals[
-            request.assignment_id
-        ] = request.goal_id
-        return self._advance(
-            request.assignment_id,
-            request.goal_id,
-        )
+        self._assignment_requests[request.assignment_id] = request
+        return self._advance(request)
 
     def status(
         self,
         assignment_id: str,
     ) -> GoalExecutionReceipt:
-        goal_id = self._assignment_goals.get(
-            assignment_id
-        )
-        if goal_id is None:
+        request = self._assignment_requests.get(assignment_id)
+        if request is None:
             raise ValueError(
                 self.ERROR_ASSIGNMENT_NOT_FOUND
             )
-        return self._advance(
-            assignment_id,
-            goal_id,
-        )
+        return self._advance(request)
 
     def release(
         self,
         assignment_id: str,
     ) -> None:
-        self._assignment_goals.pop(
+        self._assignment_requests.pop(
             assignment_id,
             None,
         )
 
-    def _advance(
-        self,
-        assignment_id: str,
-        goal_id: str,
-    ) -> GoalExecutionReceipt:
+    def _require_current(self, request: GoalExecutionRequest) -> None:
+        if self._assignment_guard is not None:
+            self._assignment_guard.require_current(request)
+
+    def _advance(self, request: GoalExecutionRequest) -> GoalExecutionReceipt:
+        assignment_id = request.assignment_id
+        goal_id = request.goal_id
+        try:
+            self._require_current(request)
+        except GoalWorkerAssignmentError:
+            return self._failed(assignment_id, GoalWorkerAssignmentGuard.ERROR_NOT_CURRENT)
         plan = self._plan_repository.get_active_for_goal(
             goal_id
         )
@@ -142,7 +145,14 @@ class ActionLedgerGoalExecutionHandler(
             )
 
         results = []
+        if plan.plan.authority_envelope_id != request.authority_envelope_id:
+            return self._failed(assignment_id, self.ERROR_ACTION_MISMATCH)
+
         for step in plan.steps:
+            try:
+                self._require_current(request)
+            except GoalWorkerAssignmentError:
+                return self._failed(assignment_id, GoalWorkerAssignmentGuard.ERROR_NOT_CURRENT)
             action = (
                 self._action_repository
                 .get_by_goal_sequence(
@@ -223,10 +233,12 @@ class ActionLedgerGoalExecutionHandler(
                 )
 
             try:
+                self._require_current(request)
                 claimed = self._action_service.claim(
                     action.action_id,
                     self._worker_id,
                 )
+                self._require_current(request)
                 executed = (
                     self._action_service
                     .execute_claimed(
@@ -234,6 +246,8 @@ class ActionLedgerGoalExecutionHandler(
                         self._worker_id,
                     )
                 )
+            except GoalWorkerAssignmentError:
+                return self._failed(assignment_id, GoalWorkerAssignmentGuard.ERROR_NOT_CURRENT)
             except Exception:
                 return self._running(
                     assignment_id
