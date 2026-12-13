@@ -879,3 +879,34 @@ komutla dogrulandi. Tam CI/security ertelendi, workflow degismedi.
 Pinned DevStandards v3.1.0 core/architecture/security/testing/Rust
 ve guncel v3.6.0 git workflow incelendi. Local worktree UNKNOWN.
 Nova9/main/release degismez.
+
+## Observation-only normal worker startup
+
+GOAL: Normal goal/plugin worker observation startup'inda henuz
+admission verilmeyen execution composition, provider adapter ve
+secret store'u acmamak. Onceki execution kurulum kodu private
+_build_execution_rpc factory'lerine tasindi; normal main bu
+factory'leri cagirmiyor ve RPC handler vermiyor. Existing config,
+trusted runtime path, plugin context descriptor shape ve lifecycle
+kontrolleri korunur. Plugin manifest parse ve provider/secret
+resolution intentionally deferred; observation-ready execution-ready
+anlamina gelmez. Diagnostic argv ayni. Yeni runtime bagimliligi,
+schema, protocol veya alternate entrypoint yoktur.
+
+Kanit: Python 3.13.5, PyYAML 6.0.3, psutil 7.2.2 Linux.
+python -m unittest -v tools.test_bundled_worker_observation
+tools.test_worker_ipc_observation -> 9/9 PASS (4 yeni, 5 mevcut).
+Gercek iki bundled worker normal subprocess olarak minimal gercek
+observation source/config staging'inden baslatildi; execution
+module'lari ve provider/secret store bulunmuyor. Gercek TCP
+HELLO/HEARTBEAT, execution deny, SHUTDOWN ve registration cleanup,
+fixture state dosyalari birebir korunmasi; invalid registration
+ve malformed plugin descriptor reddi dogrulandi. py_compile 3/3
+PASS. Test edilen yeni blob'lar a33e2b9981dedbbd0d4591dae6a9be60be23246b,
+4b105f124673d0930b20b746a476177c25fdf95d ve
+44578abfe295c24011947cc0db11325896247258. Unchanged test dependencies
+base Git blob SHA ile eslesti. Tam repo/normal host orchestration,
+native Rust integration, Windows ve CI/security NOT RUN. Local
+git ls-remote DNS failure, cargo/rustc yoklugu tekrar dogrulandi.
+Execution factory'leri henüz production admission ile baglanmadi.
+OBSERVING korunur; Nova9/main/workflow/release degismez.

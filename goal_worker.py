@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.5
-# Aciklama: Authenticated local IPC uzerinden durable Action Ledger tabanli goal assignment execution start/status/terminal/release operasyonlarini sunar.
+# Version: 1.16.6
+# Aciklama: Observation-only IPC startup; execution composition native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
 
@@ -19,7 +19,6 @@ if __name__ == "__main__":
     if sys.argv[1:]:
         raise SystemExit(2)
 
-from services.goal_worker_rpc_service import GoalWorkerRpcService
 from services.worker_runtime_config_service import (
     WorkerRuntimeConfigService,
 )
@@ -33,9 +32,6 @@ from tools.application_paths import (
     require_runtime_child_path,
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
-from tools.goal_worker_execution_composition_root import (
-    GoalWorkerExecutionCompositionRoot,
-)
 from tools.worker_ipc_server import WorkerIpcServer
 from tools.yaml_config_loader import YamlConfigLoader
 
@@ -45,6 +41,27 @@ def required_environment(name: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(WorkerRuntimeError.ENVIRONMENT_INVALID)
     return value
+
+
+# @dev-id NOVA10-GOAL-WORKER-001
+# @purpose Preserve execution composition for future native admission.
+# @contract Observation startup never invokes this factory.
+def _build_execution_rpc(worker_id: str, config_directory: str):
+    from services.goal_worker_rpc_service import GoalWorkerRpcService
+    from tools.goal_worker_execution_composition_root import (
+        GoalWorkerExecutionCompositionRoot,
+    )
+
+    execution_handler = (
+        GoalWorkerExecutionCompositionRoot()
+        .build(
+            worker_id=worker_id,
+            config_directory=config_directory,
+        )
+    )
+    return GoalWorkerRpcService(
+        execution_handler=execution_handler
+    )
 
 
 def main() -> int:
@@ -71,17 +88,6 @@ def main() -> int:
         registration_path,
         WorkerIpcCredentialStore.registration_file_name(worker_id),
     )
-    execution_handler = (
-        GoalWorkerExecutionCompositionRoot()
-        .build(
-            worker_id=worker_id,
-            config_directory=config_directory,
-        )
-    )
-    rpc = GoalWorkerRpcService(
-        execution_handler=execution_handler
-    )
-
     server = WorkerIpcServer(
         worker_id=worker_id,
         auth_token=auth_token,
@@ -92,7 +98,6 @@ def main() -> int:
             config.request_timeout_seconds
         ),
         max_payload_bytes=config.max_payload_bytes,
-        operation_handler=rpc.handle,
         # Native diagnostic success is not a grant for the normal RPC transport.
         observation_only=True,
     )

@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.3
-# Aciklama: execution_context_ref descriptorundan env: veya secret: config ile worker-local adapter kurar ve authenticated IPC RPC sunar.
+# Version: 1.31.4
+# Aciklama: Observation-only IPC startup; adapter ve secret resolution native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
 
@@ -20,10 +20,7 @@ if __name__ == "__main__":
         raise SystemExit(2)
 
 from services.plugin_worker_context_service import (
-    PluginWorkerContextService,
-)
-from services.plugin_worker_rpc_service import (
-    PluginWorkerRpcService,
+    PluginWorkerContext, PluginWorkerContextService,
 )
 from services.worker_runtime_config_service import (
     WorkerRuntimeConfigService,
@@ -39,19 +36,6 @@ from tools.application_paths import (
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.plugin_worker_context_store import PluginWorkerContextStore
-from tools.plugin_config_resolver import (
-    CompositePluginConfigResolver,
-    EnvironmentPluginConfigResolver,
-    SecretStorePluginConfigResolver,
-)
-from tools.plugin_manifest_loader import PluginManifestLoader
-from tools.reference_worker_local_adapter_factory import (
-    ReferenceWorkerLocalAdapterFactory,
-)
-from tools.safe_git_tool import SafeGitTool
-from tools.secret_store_runtime_resolver import (
-    SecretStoreRuntimeResolver,
-)
 from tools.worker_ipc_server import WorkerIpcServer
 from tools.yaml_config_loader import YamlConfigLoader
 
@@ -61,6 +45,65 @@ def required_environment(name: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(WorkerRuntimeError.ENVIRONMENT_INVALID)
     return value
+
+
+# @dev-id NOVA10-PLUGIN-WORKER-001
+# @purpose Preserve provider composition without opening secrets at observation startup.
+# @contract Observation startup never invokes this factory.
+def _build_execution_rpc(config_directory: str, context: PluginWorkerContext):
+    from services.plugin_worker_rpc_service import (
+        PluginWorkerRpcService,
+    )
+    from tools.plugin_config_resolver import (
+        CompositePluginConfigResolver,
+        EnvironmentPluginConfigResolver,
+        SecretStorePluginConfigResolver,
+    )
+    from tools.plugin_manifest_loader import PluginManifestLoader
+    from tools.reference_worker_local_adapter_factory import (
+        ReferenceWorkerLocalAdapterFactory,
+    )
+    from tools.safe_git_tool import SafeGitTool
+    from tools.secret_store_runtime_resolver import (
+        SecretStoreRuntimeResolver,
+    )
+
+    manifest = PluginManifestLoader().load(
+        context.manifest_yaml
+    )
+    config_resolver = (
+        EnvironmentPluginConfigResolver()
+    )
+    if context.config_ref.startswith(
+        SecretStorePluginConfigResolver.PREFIX
+    ):
+        secret_store = (
+            SecretStoreRuntimeResolver(
+                YamlConfigLoader()
+            ).build(config_directory)
+        )
+        config_resolver = (
+            CompositePluginConfigResolver(
+                environment_resolver=(
+                    EnvironmentPluginConfigResolver()
+                ),
+                secret_resolver=(
+                    SecretStorePluginConfigResolver(
+                        lambda: secret_store
+                    )
+                ),
+            )
+        )
+
+    adapter = ReferenceWorkerLocalAdapterFactory(
+        config_resolver=config_resolver,
+        git_tool=SafeGitTool(),
+    ).build(
+        manifest=manifest,
+        config_ref=context.config_ref,
+        sandbox_ref=context.sandbox_ref,
+    )
+    return PluginWorkerRpcService(adapter)
 
 
 def main() -> int:
@@ -97,46 +140,9 @@ def main() -> int:
     )
     if not execution_context_ref.endswith(PluginWorkerContextStore.CONTEXT_SUFFIX):
         raise ValueError(WorkerRuntimeError.ENVIRONMENT_INVALID)
-    context = PluginWorkerContextService().load(
+    PluginWorkerContextService().load(
         execution_context_ref
     )
-    manifest = PluginManifestLoader().load(
-        context.manifest_yaml
-    )
-    config_resolver = (
-        EnvironmentPluginConfigResolver()
-    )
-    if context.config_ref.startswith(
-        SecretStorePluginConfigResolver.PREFIX
-    ):
-        secret_store = (
-            SecretStoreRuntimeResolver(
-                YamlConfigLoader()
-            ).build(config_directory)
-        )
-        config_resolver = (
-            CompositePluginConfigResolver(
-                environment_resolver=(
-                    EnvironmentPluginConfigResolver()
-                ),
-                secret_resolver=(
-                    SecretStorePluginConfigResolver(
-                        lambda: secret_store
-                    )
-                ),
-            )
-        )
-
-    adapter = ReferenceWorkerLocalAdapterFactory(
-        config_resolver=config_resolver,
-        git_tool=SafeGitTool(),
-    ).build(
-        manifest=manifest,
-        config_ref=context.config_ref,
-        sandbox_ref=context.sandbox_ref,
-    )
-    rpc = PluginWorkerRpcService(adapter)
-
     server = WorkerIpcServer(
         worker_id=worker_id,
         auth_token=auth_token,
@@ -149,7 +155,6 @@ def main() -> int:
         max_payload_bytes=(
             runtime_config.max_payload_bytes
         ),
-        operation_handler=rpc.handle,
         # Native diagnostic success is not a grant for the normal RPC transport.
         observation_only=True,
     )

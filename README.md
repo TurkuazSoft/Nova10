@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/README.md
 Amac: Proje girisi
 Modul - Markdown
-Version: 0.1.1
+Version: 0.1.2
 Aciklama: Proje girisi
 Bagimli Oldugu Katman: Documentation
 -->
@@ -152,6 +152,11 @@ success message explicitly states `execution_enabled=false`.
 The default build, `check-config`, and read-only queries are unchanged.
 This does not authenticate a subsequent normal RPC worker or authorize
 execution. Native startup integration is not yet qualified.
+The normal bundled worker observation startup validates configuration and
+registration paths (and the plugin context descriptor), but does not import
+or initialize the execution composition, provider adapters or secret store.
+Only authenticated HELLO, HEARTBEAT and SHUTDOWN are available; execution
+factories are retained for future native admission.
 Failures identify their stage (dependencies, configuration, composition,
 control_plane_bind, runtime_tick or shutdown); configuration errors can
 identify the failing component. Port conflicts and SQLite initialization
