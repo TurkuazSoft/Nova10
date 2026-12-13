@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/goal_worker_execution_composition_root.py
 # Amac: Goal worker process icin Action Ledger execution handler dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.16.3
+# Version: 1.16.4
 # Aciklama: Shared SQLite ledger/authority/plan storage, durable plugin registry ve authenticated plugin-worker IPC adapterlerini goal execution handler'a baglar.
 
 # Bagimli Oldugu Katman: Tool
@@ -15,7 +15,6 @@ from repositories.sqlite_action_ledger_repository import (
     SqliteActionLedgerRepository,
 )
 from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
-from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
 from repositories.sqlite_goal_authority_repository import (
     SqliteGoalAuthorityRepository,
 )
@@ -234,8 +233,6 @@ class GoalWorkerExecutionCompositionRoot:
 
         assignment_guard = GoalWorkerAssignmentGuard(
             assignments=SqliteGoalAssignmentRepository(database_path, timeout),
-            goals=SqliteGoalRegistryRepository(database_path, timeout),
-            workers=worker_repository,
             clock=clock,
             worker_id=worker_id,
             process_id=os.getpid(),

@@ -527,3 +527,37 @@ integration, RPC lifecycle, full fixture regression, Windows,
 Rust build ve full CI/security NOT RUN. git ls-remote DNS ve yerel
 Cargo/rustc eksikligi bu oturumda tekrar kontrol edildi. Yeni Rust
 dosyasi, dependency, schema degisikligi, merge veya release yok.
+
+## Worker assignment ortak SQLite snapshot
+
+Onceki uc ayri repository okumasinin yerini mevcut
+SqliteGoalAssignmentRepository.get_execution_snapshot alir. Tek
+parametreli SELECT assignment, goal ve worker kayitlarini birlestirir;
+mode=ro ile DB yaratmaz. WorkerExecutionSnapshot typed contract ve
+WorkerExecutionSnapshotReader protocol ayni repository modulundedir.
+Yeni DB semasi, store veya ikinci worker akisi yoktur. Guard onceki
+state, lease expiry, envelope, worker/PID/process token ve launcher
+kontrollerini korur; scheduler request ve resource lease ID eslesmesini
+de ister. Bunlar resource lease'in gercek TTL/isolation kaniti degildir.
+Lease token ve process token snapshot repr'ine dahil edilmez. Composition
+artik bu tek reader'i kullanir. Onceki uc-reader guard constructor'i
+degismistir; eski dogrudan fixture cagirilari uyarlanmalidir.
+
+Python 3.13.5 / SQLite 3.46.1: guard blob
+14fdcdfb28a6f0b716abd8b512c7ebab39e75b8e birebir eslesmesi ve yeni
+get_execution_snapshot method kesiti (yerel method blob
+58a920d27a853a84419966f26ee62fcf74e484b1), sentetik uc tablo ve
+minimal enum/import fixture ile 9/9 odakli kontrol PASS: normal
+snapshot ve DB hash degismemesi, released assignment, exact expiry,
+scheduler mismatch, resource mismatch, replaced process, cancelled
+goal, missing worker, olmayan DB'nin yaratilmamasi. Gercek SQLite
+kullanildi; tum repository initialize ve production composition
+calistirilmadi. Windows, native worker proof/transport, Rust build,
+genis CI/security NOT RUN. git ls-remote DNS hatasi ve Cargo/rustc
+eksikligi bu oturumda dogrulandi.
+
+Bu degisiklik tek okuma snapshot'i saglar, effect'e kadar atomik
+yetki veya revocation garantisi vermez. Native peer admission ve
+sandbox qualification eksik; Rust deneysel proof'a execution yetkisi
+verilmedi. OBSERVING ve mevcut Python Action Ledger korunur.
+No merge/release.

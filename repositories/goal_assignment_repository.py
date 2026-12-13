@@ -1,19 +1,49 @@
-# 📄 Dosya Yolu: /nova9/repositories/goal_assignment_repository.py
-# 📌 Amac: Durable Goal Dispatch assignment storage erisim kontratini tanimlamak
-# 📌 Repo - Python
-# Version: 1.13.0
+# Dosya Yolu: REPO_ROOT/repositories/goal_assignment_repository.py
+# Amac: Durable Goal Dispatch assignment storage erisim kontratini tanimlamak
+# Repo - Python
+# Version: 1.13.1
 # Aciklama: Assignment create, optimistic update, active ownership, bounded state list ve stale lease sorgularini storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Sequence
+from typing import Protocol, Sequence
+
+from services.goal_contracts import GoalState
+from services.runtime_contracts import DesiredWorkerState, WorkerState
 
 from services.goal_dispatch_contracts import (
     GoalAssignmentRecord,
     GoalAssignmentState,
 )
+
+
+@dataclass(frozen=True)
+class WorkerExecutionSnapshot:
+    assignment_id: str
+    goal_id: str
+    worker_id: str
+    authority_envelope_id: str
+    lease_token: str = field(repr=False)
+    assignment_state: GoalAssignmentState
+    lease_expires_at: datetime
+    scheduler_request_id: str | None
+    resource_lease_id: str | None
+    goal_state: GoalState
+    goal_envelope_id: str | None
+    worker_state: WorkerState
+    desired_state: DesiredWorkerState
+    launcher_profile_id: str
+    pid: int | None
+    process_token: str | None = field(repr=False)
+
+
+class WorkerExecutionSnapshotReader(Protocol):
+    def get_execution_snapshot(
+        self, assignment_id: str
+    ) -> WorkerExecutionSnapshot | None: ...
 
 
 class GoalAssignmentRepository(ABC):

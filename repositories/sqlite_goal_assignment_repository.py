@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_goal_assignment_repository.py
-# 📌 Amac: Goal Dispatch assignment ownership ve lease state'ini SQLite uzerinde kalici saklamak
-# 📌 Repo - Python
-# Version: 1.17.0
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_goal_assignment_repository.py
+# Amac: Goal Dispatch assignment ownership ve lease state'ini SQLite uzerinde kalici saklamak
+# Repo - Python
+# Version: 1.17.1
 # Aciklama: Tek aktif assignment per goal/worker, optimistic revision, bounded observability listesi, terminal result metadata ve expired lease sorgulari icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -14,7 +14,10 @@ from typing import Sequence
 
 from repositories.goal_assignment_repository import (
     GoalAssignmentRepository,
+    WorkerExecutionSnapshot,
 )
+from services.goal_contracts import GoalState
+from services.runtime_contracts import DesiredWorkerState, WorkerState
 from services.goal_dispatch_contracts import (
     ACTIVE_GOAL_ASSIGNMENT_STATES,
     GoalAssignmentRecord,
@@ -164,6 +167,57 @@ class SqliteGoalAssignmentRepository(
             return True
         except sqlite3.IntegrityError:
             return False
+
+    def get_execution_snapshot(
+        self, assignment_id: str
+    ) -> WorkerExecutionSnapshot | None:
+        # One SELECT observes all three records at the same SQLite snapshot.
+        # Read-only URI prevents creating or initializing a missing database.
+        database_uri = Path(self._database_path).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(
+            database_uri, uri=True, timeout=self._busy_timeout_ms / 1000
+        )) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                """
+                SELECT a.assignment_id, a.goal_id, a.worker_id,
+                       a.authority_envelope_id, a.lease_token,
+                       a.state AS assignment_state, a.lease_expires_at,
+                       a.scheduler_request_id, a.resource_lease_id,
+                       g.state AS goal_state,
+                       g.authority_envelope_id AS goal_envelope_id,
+                       w.state AS worker_state, w.desired_state,
+                       w.launcher_profile_id, w.pid, w.process_token
+                FROM goal_assignments AS a
+                JOIN goals AS g ON g.goal_id = a.goal_id
+                JOIN runtime_workers AS w ON w.worker_id = a.worker_id
+                WHERE a.assignment_id = ?
+                """,
+                (assignment_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        expiry = datetime.fromisoformat(row["lease_expires_at"])
+        if expiry.utcoffset() is None:
+            raise ValueError("NOVA10_ASSIGNMENT_LEASE_TIME_INVALID")
+        return WorkerExecutionSnapshot(
+            assignment_id=row["assignment_id"],
+            goal_id=row["goal_id"],
+            worker_id=row["worker_id"],
+            authority_envelope_id=row["authority_envelope_id"],
+            lease_token=row["lease_token"],
+            assignment_state=GoalAssignmentState(row["assignment_state"]),
+            lease_expires_at=expiry,
+            scheduler_request_id=row["scheduler_request_id"],
+            resource_lease_id=row["resource_lease_id"],
+            goal_state=GoalState(row["goal_state"]),
+            goal_envelope_id=row["goal_envelope_id"],
+            worker_state=WorkerState(row["worker_state"]),
+            desired_state=DesiredWorkerState(row["desired_state"]),
+            launcher_profile_id=row["launcher_profile_id"],
+            pid=row["pid"],
+            process_token=row["process_token"],
+        )
 
     def get(
         self,
