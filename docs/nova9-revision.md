@@ -585,3 +585,32 @@ NOT RUN. Yerel git DNS hatasi ve Cargo/rustc yoklugu devam ediyor.
 Merkezi v3.6.0 kaynaklari okundu; proje pinindeki dosya okuma istegi
 404 dondu. Atomik effect admission, native peer proof ve GPU device
 isolation halen acik. OBSERVING korunur; Nova9'a yazilmaz; merge/release yok.
+
+## Native SQLite snapshot subprocess lifecycle
+
+GOAL: Kanonik nova10 action-authority sorgusunun mevcut Rust child
+sahipligi ve pipe cleanup altyapisini kullanmasi. Onceki blocking
+read_to_end ve child.wait yerine pipe_observer.collect_output ile
+MAX_FRAME_BYTES + 1 sinirli okuma, 10 saniye monotonic okuma/exit
+deadline'i ve typed hata raporu kullanilir. Basari icin hem direct
+child exit success hem reader join gerekir. Timeout, oversize,
+read/process hatasi ve nonzero exit sonucunda sahip olunan child
+cleanup uygulanir. Mevcut cleanup budget ayridir; OS call veya
+descendant-held pipe cancellation garantisi degildir. Yeni crate,
+dependency, CLI, database veya dispatch yolu yoktur. Native peer
+authentication veya atomik effect admission tamamlanmis sayilmaz.
+
+Mevcut worker_pipe integration dosyasina fixed test subprocess
+normal/oversize/nonzero/stall kontrolleri eklendi. Rust toolchain
+yok; cargo build, fmt, clippy, Rust test, Windows ve tam CI/security
+NOT RUN. git ls-remote DNS hatasi bu oturumda yeniden dogrulandi.
+
+Onceki 7b1f184 kaydindaki 11/11 test sonucu icin bu oturumda gercek
+yerel tekrar yapildi: Python 3.13.5 / SQLite 3.46.1, exact guard blob
+c2e04a78439b39d9bd8dfec4885b5866686844a0, repository method excerpt
+5853b6a1988520cad50b7cb44abf50c9439a9609, sentetik bes tablo ve
+minimal enum/import fixture ile 11/11 PASS. Her case DB SHA256
+degismedigi de kontrol edildi. Onceki oturum icin test calistirma
+kaniti mevcut degildi; bu yeni kanit yalniz bu oturumdaki odakli
+tekrara aittir. Full repository/worker composition ve eski fixture
+uyarlamasi halen NOT RUN. OBSERVING korunur; Nova9 degismez; merge/release yok.

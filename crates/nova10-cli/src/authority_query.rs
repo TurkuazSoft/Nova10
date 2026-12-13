@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/authority_query.rs
 // Amac: Salt okunur SQLite scope snapshot'ini native policy ile degerlendirmek
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Local operator diagnostics; no execution or authentication grant
 // Bagimli Oldugu Katman: CLI | Runtime
 
@@ -10,9 +10,9 @@ use nova10_runtime::authority::{
     assess_scope, observe_primary_claim, ActionScope, EnvelopeSnapshot, EnvelopeStatus,
     ScopeAssessment,
 };
+use nova10_runtime::pipe_observer::{collect_output, OutputPipe};
 use std::{
     collections::BTreeSet,
-    io::{self, Read},
     path::Path,
     process::{Command, ExitCode, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -20,6 +20,7 @@ use std::{
 
 const MAGIC: &[u8] = b"N10AS2";
 const MAX_SCOPE_ITEMS: u32 = 64;
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Decoder<'a> {
     remaining: &'a [u8],
@@ -167,7 +168,7 @@ pub(crate) fn run(root: &Path, python: &Path, identifier: &str) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let Ok(mut child) = Command::new(python)
+    let Ok(child) = Command::new(python)
         .args(["-E", "-s", "-B"])
         .arg(script)
         .args(["--export-authority-snapshot", identifier])
@@ -180,21 +181,14 @@ pub(crate) fn run(root: &Path, python: &Path, identifier: &str) -> ExitCode {
         eprintln!("NOVA10_AUTHORITY_SNAPSHOT_UNAVAILABLE");
         return ExitCode::from(1);
     };
-    let mut data = Vec::new();
-    let read = child.stdout.take().map_or_else(
-        || Err(io::Error::other("missing snapshot pipe")),
-        |stdout| stdout.take((MAX_FRAME_BYTES + 1) as u64).read_to_end(&mut data),
-    );
-    if read.is_err() || data.len() > MAX_FRAME_BYTES {
-        let _ = child.kill();
-        let _ = child.wait();
-        eprintln!("NOVA10_AUTHORITY_SNAPSHOT_INVALID");
-        return ExitCode::from(1);
-    }
-    if !child.wait().is_ok_and(|status| status.success()) {
-        eprintln!("NOVA10_AUTHORITY_SNAPSHOT_UNAVAILABLE");
-        return ExitCode::from(1);
-    }
+    let data = match collect_output(child, OutputPipe::Stdout, SNAPSHOT_TIMEOUT) {
+        Ok(data) => data,
+        Err(failure) => {
+            // Typed diagnostic only; never expose child stdout or secret values.
+            eprintln!("NOVA10_AUTHORITY_SNAPSHOT_UNAVAILABLE: {failure:?}");
+            return ExitCode::from(1);
+        }
+    };
     let Some(result) = assess(&data, &expected, SystemTime::now()) else {
         eprintln!("NOVA10_AUTHORITY_SNAPSHOT_INVALID");
         return ExitCode::from(1);

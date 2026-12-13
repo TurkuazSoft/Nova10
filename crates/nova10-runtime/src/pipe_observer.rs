@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/pipe_observer.rs
 // Amac: Host child ve pipe sahipligini birlestirir
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Sinirli queue, monotonic tick ve kontrollu reader cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -13,6 +13,7 @@ use crate::{
     observed_child::{ObservedChild, WorkerError},
     supervisor::{ObservationSupervisor, Phase, SupervisorError},
 };
+use nova10_core::MAX_FRAME_BYTES;
 use nova10_ipc::{
     session::Observation,
     stream::{FrameReader, StreamError},
@@ -220,5 +221,119 @@ pub(crate) fn join_reader_with_budget(reader: &mut Option<JoinHandle<()>>) -> Re
         ReaderStop::Joined
     } else {
         ReaderStop::Panicked
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputReadCause {
+    MissingPipe,
+    ReaderStart(io::ErrorKind),
+    Read(io::ErrorKind),
+    Oversized,
+    Timeout,
+    ReaderDisconnected,
+    ProcessIo(io::ErrorKind),
+    ChildFailed,
+    ReaderCleanup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputReadFailure {
+    pub cause: OutputReadCause,
+    pub cleanup_error: Option<io::ErrorKind>,
+    pub reader: Option<ReaderStop>,
+}
+
+// @dev-id NOVA10-OUTPUT-001
+// @purpose Bound a trusted one-shot child snapshot by size, time and exit status.
+// @reason A stalled exporter must not indefinitely block native policy queries.
+// @contract Direct child only; no worker authentication or execution grant.
+pub fn collect_output(
+    mut child: Child,
+    output: OutputPipe,
+    timeout: Duration,
+) -> Result<Vec<u8>, OutputReadFailure> {
+    let start = Instant::now();
+    let pipe: Option<Box<dyn Read + Send>> = match output {
+        OutputPipe::Stdout => child.stdout.take().map(|pipe| Box::new(pipe) as _),
+        OutputPipe::Stderr => child.stderr.take().map(|pipe| Box::new(pipe) as _),
+    };
+    let mut owned = OwnedChild::adopt(child);
+    let failure = |owned: &mut OwnedChild, cause, reader: &mut Option<JoinHandle<()>>| {
+        let cleanup_error = owned.terminate_and_reap().err().map(|error| error.kind());
+        let reader = if reader.is_some() {
+            Some(join_reader_with_budget(reader))
+        } else {
+            None
+        };
+        OutputReadFailure {
+            cause,
+            cleanup_error,
+            reader,
+        }
+    };
+    let Some(pipe) = pipe else {
+        return Err(failure(&mut owned, OutputReadCause::MissingPipe, &mut None));
+    };
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let mut reader = match thread::Builder::new().spawn(move || {
+        let mut data = Vec::new();
+        let result = pipe
+            .take((MAX_FRAME_BYTES + 1) as u64)
+            .read_to_end(&mut data)
+            .map(|_| data)
+            .map_err(|error| OutputReadCause::Read(error.kind()));
+        let _ = sender.send(result);
+    }) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            return Err(failure(
+                &mut owned,
+                OutputReadCause::ReaderStart(error.kind()),
+                &mut None,
+            ))
+        }
+    };
+    let result = (|| {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err(OutputReadCause::Timeout);
+        }
+        let data = receiver.recv_timeout(remaining).map_err(|error| match error {
+            RecvTimeoutError::Timeout => OutputReadCause::Timeout,
+            RecvTimeoutError::Disconnected => OutputReadCause::ReaderDisconnected,
+        })??;
+        if data.len() > MAX_FRAME_BYTES {
+            return Err(OutputReadCause::Oversized);
+        }
+        loop {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err(OutputReadCause::Timeout);
+            }
+            match owned
+                .poll_exit()
+                .map_err(|error| OutputReadCause::ProcessIo(error.kind()))?
+            {
+                Some(status) if status.success() => return Ok(data),
+                Some(_) => return Err(OutputReadCause::ChildFailed),
+                None => thread::sleep(TICK_INTERVAL.min(remaining)),
+            }
+        }
+    })();
+    drop(receiver);
+    match result {
+        Err(cause) => Err(failure(&mut owned, cause, &mut reader)),
+        Ok(data) => {
+            let stopped = join_reader_with_budget(&mut reader);
+            if stopped != ReaderStop::Joined {
+                return Err(OutputReadFailure {
+                    cause: OutputReadCause::ReaderCleanup,
+                    cleanup_error: None,
+                    reader: Some(stopped),
+                });
+            }
+            Ok(data)
+        }
     }
 }
