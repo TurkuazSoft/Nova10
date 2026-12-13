@@ -1,14 +1,14 @@
 # Dosya Yolu: REPO_ROOT/services/action_ledger_service.py
 # Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
 # Service - Python
-# Version: 1.18.2
+# Version: 1.18.3
 # Aciklama: Intent-before-effect journaling, authority revalidation, deterministic idempotency, immutable replay ve safe goal cancellation uygular.
 
 # Bagimli Oldugu Katman: Service
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from repositories.action_ledger_repository import ActionLedgerRepository
@@ -21,7 +21,7 @@ from services.action_contracts import (
     DeliveryMode,
     ExecutionOutcome,
 )
-from services.contracts import RuntimeAction
+from services.contracts import GoalAuthorityEnvelope, RuntimeAction
 from services.goal_authority_service import GoalAuthorityService
 from tools.action_adapter_registry import ActionAdapterRegistry
 from tools.id_generator import IdGenerator
@@ -543,9 +543,22 @@ class ActionLedgerService:
             self._save(action, expected_revision)
             return
         if not self._repository.update_action_for_assignment(
-            action, expected_revision, admission
+            action, expected_revision, admission, self._authorize_admission
         ):
             raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+
+    def _authorize_admission(
+        self, envelope: GoalAuthorityEnvelope, action: ActionRecord, checked_at: datetime,
+    ) -> bool:
+        return self._authority_service.authorize_existing_goal_action(
+            envelope,
+            RuntimeAction(
+                capability=action.capability,
+                resource=action.resource,
+                risk_level=action.risk_level,
+            ),
+            at=checked_at,
+        ).allowed
 
     def _save(self, action: ActionRecord, expected_revision: int) -> None:
         if not self._repository.update_action(action, expected_revision):

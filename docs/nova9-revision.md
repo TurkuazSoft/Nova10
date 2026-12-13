@@ -644,3 +644,27 @@ ls-remote DNS hatasi, cargo/rustc yoklugu tekrar dogrulandi.
 Python syntax/integration, Rust build, Windows ve tam CI/security
 NOT RUN. Merkezi v3.6.0 ve proje kurallari onceki oturumda okundu;
 pinned referans erisimi 404 olarak kayitlidir.
+
+## Atomik authority envelope kontrolu
+
+Mevcut BEGIN IMMEDIATE transaction icinde assignment snapshot ve
+primary ledger CAS arasina unique ACTIVE envelope okuma eklendi.
+Goal principal ve envelope binding kontrol edilir. JSON scope listesi
+yerine object veya string olmayan elemanlar reddedilir. Mevcut
+GoalAuthorityService ayni check time ile capability, resource, risk
+ve zaman politikasini uygular. Future issued_at ve timezone eksik
+zamanlar da reddedilir; bu zaman kontrolu legacy authorize cagrisina
+da uygulanir. Yeni policy engine, schema veya dependency yoktur.
+
+Kanit: Python 3.13.5 / SQLite 3.46.1 ile yerel unittest deneyi
+8/8 PASS. Yeni read_unique_active_for_goal methodunun yerel
+kopyasi, minimal envelope/mapper fixture ve sentetik iki tablo
+kullanildi: valid, revoked, duplicate ACTIVE, wrong principal,
+wrong goal envelope, object scope, nonstring scope, missing goal.
+Tam repo dosyalari, service callback, transaction integration,
+legacy fixtures, Rust build/Windows ve CI/security NOT RUN.
+git ls-remote DNS hatasi ve cargo/rustc yoklugu gercek yerel
+komutlarla tekrar dogrulandi. Onceki oturumun 4/4 kaydi tekrar
+calistirilmadi. Post-commit external effect race, native peer
+authentication ve compensation halen acik; OBSERVING korunur.
+Nova9, main, workflow, release degistirilmedi.

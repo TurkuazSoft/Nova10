@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_goal_authority_repository.py
-# 📌 Amac: Goal Authority Envelope revisionlarini SQLite uzerinde kalici saklamak
-# 📌 Repo - Python
-# Version: 1.17.0
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_goal_authority_repository.py
+# Amac: Goal Authority Envelope revisionlarini SQLite uzerinde kalici saklamak
+# Repo - Python
+# Version: 1.17.1
 # Aciklama: Immutable grant alanlarini JSON olarak saklar, yeni revision ekler ve eski ACTIVE envelope'i SUPERSEDED yapar.
 
 # Bagimli Oldugu Katman: Repo
@@ -75,6 +75,41 @@ class SqliteGoalAuthorityRepository(GoalAuthorityRepository):
                 ),
             ).fetchone()
         return self._map(row) if row else None
+
+    # @dev-id NOVA10-AUTHORITY-001
+    # @purpose Read the unique active envelope bound to the current goal principal.
+    # @reason A stale or duplicate grant must not authorize a ledger transition.
+    # @contract Caller owns the transaction; malformed records fail closed.
+    @staticmethod
+    def read_unique_active_for_goal(
+        connection: sqlite3.Connection, goal_id: str
+    ) -> Optional[GoalAuthorityEnvelope]:
+        rows = connection.execute(
+            """
+            SELECT e.*, g.principal_id AS goal_principal_id,
+                   g.authority_envelope_id AS goal_envelope_id
+            FROM goal_authority_envelopes AS e
+            JOIN goals AS g ON g.goal_id = e.goal_id
+            WHERE e.goal_id = ? AND e.status = ?
+            LIMIT 2
+            """,
+            (goal_id, EnvelopeStatus.ACTIVE.value),
+        ).fetchall()
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if (
+            row["principal_id"] != row["goal_principal_id"]
+            or row["envelope_id"] != row["goal_envelope_id"]
+        ):
+            return None
+        for key in ("capability_set_json", "resource_scope_json"):
+            values = json.loads(row[key])
+            if not isinstance(values, list) or any(
+                not isinstance(value, str) or not value for value in values
+            ):
+                return None
+        return SqliteGoalAuthorityRepository._map(row)
 
     def save_new_revision(
         self,

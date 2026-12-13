@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.2
+# Version: 1.20.3
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -10,12 +10,14 @@ from contextlib import closing
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from repositories.action_ledger_repository import ActionLedgerRepository
 from repositories.goal_assignment_repository import WorkerExecutionAdmission
 from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
+from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
+from services.contracts import GoalAuthorityEnvelope
 
 
 class SqliteActionLedgerRepository(ActionLedgerRepository):
@@ -157,6 +159,7 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
     def update_action_for_assignment(
         self, action: ActionRecord, expected_revision: int,
         admission: WorkerExecutionAdmission,
+        authority_check: Callable[[GoalAuthorityEnvelope, ActionRecord, datetime], bool],
     ) -> bool:
         if action.state not in {ActionState.CLAIMED, ActionState.IN_FLIGHT}:
             return False
@@ -174,6 +177,15 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
                 or action.lease_expires_at is None
                 or action.lease_expires_at.utcoffset() is None
                 or action.lease_expires_at <= checked_at
+            ):
+                return False
+            envelope = SqliteGoalAuthorityRepository.read_unique_active_for_goal(
+                connection, action.goal_id
+            )
+            if (
+                envelope is None
+                or envelope.envelope_id != action.authority_envelope_id
+                or not authority_check(envelope, action, checked_at)
             ):
                 return False
             return self._update_action(connection, action, expected_revision)

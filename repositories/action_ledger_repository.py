@@ -1,17 +1,18 @@
 # Dosya Yolu: REPO_ROOT/repositories/action_ledger_repository.py
 # Amac: Action Ledger kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.20.1
+# Version: 1.20.2
 # Aciklama: Service katmanini SQLite backendinden ayirir; goal bazli ve bounded recent observability sorgulari dahil durable action erisim kontratini tanimlar.
 
 # Bagimli Oldugu Katman: Repo
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from repositories.goal_assignment_repository import WorkerExecutionAdmission
 from services.action_contracts import ActionRecord
+from services.contracts import GoalAuthorityEnvelope
 
 
 class ActionLedgerRepository(ABC):
@@ -56,6 +57,7 @@ class ActionLedgerRepository(ABC):
     def update_action_for_assignment(
         self, action: ActionRecord, expected_revision: int,
         admission: WorkerExecutionAdmission,
+        authority_check: Callable[[GoalAuthorityEnvelope, ActionRecord, datetime], bool],
     ) -> bool:
         # An unsupported backend cannot silently fall back to unguarded writes.
         raise NotImplementedError
