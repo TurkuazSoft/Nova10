@@ -561,3 +561,27 @@ yetki veya revocation garantisi vermez. Native peer admission ve
 sandbox qualification eksik; Rust deneysel proof'a execution yetkisi
 verilmedi. OBSERVING ve mevcut Python Action Ledger korunur.
 No merge/release.
+
+## Worker scheduler ve kaynak rezervasyonunun canlilik kontrolu
+
+GOAL: Mevcut kanonik nova10 worker akisinda durable assignment
+sahipligini tamamlamak. Yeni runtime, store veya schema yoktur.
+Ayni read-only snapshot artik mevcut scheduler_requests ve
+runtime_resource_leases tablolarini worker ID ile sinirli LEFT JOIN
+uzerinden okur. Guard worker'in guncel lease ID'sini, bagli scheduler
+kaydinin HANDED_OFF state'ini ve lease eslesmesini, varsa kaynagin
+gercek expiry zamanini denetler. Silinmis, baska worker'a ait, sure
+dolmus veya timezone eksik resource lease reddedilir. Opsiyonel
+scheduler/lease olmadan CPU-only akis korunur.
+
+Yerel Python 3.13.5 / SQLite 3.46.1: sentetik bes tablo uzerinde
+ayri SQL/predicate deneyi 11/11 PASS (normal, worker lease mismatch,
+scheduler owner/state/lease mismatch, missing scheduler, missing
+resource, resource owner mismatch, exact expiry, naive expiry,
+CPU-only). Bu deney commit dosyalarinin veya production composition'in
+calistirilmasi degildir. Gercek repository/worker integration,
+constructor fixture uyarlamasi, Rust build, Windows ve tam CI/security
+NOT RUN. Yerel git DNS hatasi ve Cargo/rustc yoklugu devam ediyor.
+Merkezi v3.6.0 kaynaklari okundu; proje pinindeki dosya okuma istegi
+404 dondu. Atomik effect admission, native peer proof ve GPU device
+isolation halen acik. OBSERVING korunur; Nova9'a yazilmaz; merge/release yok.

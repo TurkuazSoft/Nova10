@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_goal_assignment_repository.py
 # Amac: Goal Dispatch assignment ownership ve lease state'ini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.1
+# Version: 1.17.2
 # Aciklama: Tek aktif assignment per goal/worker, optimistic revision, bounded observability listesi, terminal result metadata ve expired lease sorgulari icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -18,6 +18,7 @@ from repositories.goal_assignment_repository import (
 )
 from services.goal_contracts import GoalState
 from services.runtime_contracts import DesiredWorkerState, WorkerState
+from services.scheduler_contracts import SchedulingState
 from services.goal_dispatch_contracts import (
     ACTIVE_GOAL_ASSIGNMENT_STATES,
     GoalAssignmentRecord,
@@ -168,10 +169,14 @@ class SqliteGoalAssignmentRepository(
         except sqlite3.IntegrityError:
             return False
 
+    # @dev-id NOVA10-WORKER-001
+    # @purpose Read assignment and linked scheduler/resource state together.
+    # @reason Matching request IDs alone do not prove a live reservation.
+    # @contract Optional CPU-only links remain valid; no atomic effect grant.
     def get_execution_snapshot(
         self, assignment_id: str
     ) -> WorkerExecutionSnapshot | None:
-        # One SELECT observes all three records at the same SQLite snapshot.
+        # One SELECT observes assignment, goal, worker and optional reservation links.
         # Read-only URI prevents creating or initializing a missing database.
         database_uri = Path(self._database_path).as_uri() + "?mode=ro"
         with closing(sqlite3.connect(
@@ -187,10 +192,20 @@ class SqliteGoalAssignmentRepository(
                        g.state AS goal_state,
                        g.authority_envelope_id AS goal_envelope_id,
                        w.state AS worker_state, w.desired_state,
-                       w.launcher_profile_id, w.pid, w.process_token
+                       w.launcher_profile_id, w.pid, w.process_token,
+                       w.current_resource_lease_id,
+                       s.state AS scheduler_state,
+                       s.resource_lease_id AS scheduler_resource_lease_id,
+                       r.expires_at AS resource_lease_expires_at
                 FROM goal_assignments AS a
                 JOIN goals AS g ON g.goal_id = a.goal_id
                 JOIN runtime_workers AS w ON w.worker_id = a.worker_id
+                LEFT JOIN scheduler_requests AS s
+                    ON s.request_id = a.scheduler_request_id
+                    AND s.worker_id = a.worker_id
+                LEFT JOIN runtime_resource_leases AS r
+                    ON r.lease_id = a.resource_lease_id
+                    AND r.worker_id = a.worker_id
                 WHERE a.assignment_id = ?
                 """,
                 (assignment_id,),
@@ -200,6 +215,10 @@ class SqliteGoalAssignmentRepository(
         expiry = datetime.fromisoformat(row["lease_expires_at"])
         if expiry.utcoffset() is None:
             raise ValueError("NOVA10_ASSIGNMENT_LEASE_TIME_INVALID")
+        resource_expiry = (
+            datetime.fromisoformat(row["resource_lease_expires_at"])
+            if row["resource_lease_expires_at"] is not None else None
+        )
         return WorkerExecutionSnapshot(
             assignment_id=row["assignment_id"],
             goal_id=row["goal_id"],
@@ -217,6 +236,13 @@ class SqliteGoalAssignmentRepository(
             launcher_profile_id=row["launcher_profile_id"],
             pid=row["pid"],
             process_token=row["process_token"],
+            current_resource_lease_id=row["current_resource_lease_id"],
+            scheduler_state=(
+                SchedulingState(row["scheduler_state"])
+                if row["scheduler_state"] is not None else None
+            ),
+            scheduler_resource_lease_id=row["scheduler_resource_lease_id"],
+            resource_lease_expires_at=resource_expiry,
         )
 
     def get(

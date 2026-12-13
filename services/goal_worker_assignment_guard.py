@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/goal_worker_assignment_guard.py
 # Amac: Worker execution oncesi mevcut durable assignment bagini dogrulamak
 # Service - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Tek SQLite snapshot uzerinde assignment, lease, goal ve process tutarliligi
 # Bagimli Oldugu Katman: Service | Repository
 
@@ -10,6 +10,7 @@ from services.goal_contracts import GoalState
 from services.goal_dispatch_contracts import GoalAssignmentState
 from services.goal_execution_contracts import GoalExecutionRequest
 from services.runtime_contracts import DesiredWorkerState, WorkerState
+from services.scheduler_contracts import SchedulingState
 from tools.system_clock import SystemClock
 
 
@@ -49,6 +50,22 @@ class GoalWorkerAssignmentGuard:
             or snapshot.lease_token != request.lease_token
             or snapshot.scheduler_request_id != request.scheduler_request_id
             or snapshot.resource_lease_id != request.resource_lease_id
+            or snapshot.current_resource_lease_id != snapshot.resource_lease_id
+            or (
+                snapshot.scheduler_request_id is not None
+                and (
+                    snapshot.scheduler_state is not SchedulingState.HANDED_OFF
+                    or snapshot.scheduler_resource_lease_id != snapshot.resource_lease_id
+                )
+            )
+            or (
+                snapshot.resource_lease_id is not None
+                and (
+                    snapshot.resource_lease_expires_at is None
+                    or snapshot.resource_lease_expires_at.utcoffset() is None
+                    or snapshot.resource_lease_expires_at <= now
+                )
+            )
             or snapshot.assignment_state not in {
                 GoalAssignmentState.ACKNOWLEDGED, GoalAssignmentState.RUNNING,
             }

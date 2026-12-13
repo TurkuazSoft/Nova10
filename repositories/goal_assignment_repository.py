@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/goal_assignment_repository.py
 # Amac: Durable Goal Dispatch assignment storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.13.1
+# Version: 1.13.2
 # Aciklama: Assignment create, optimistic update, active ownership, bounded state list ve stale lease sorgularini storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -13,6 +13,7 @@ from typing import Protocol, Sequence
 
 from services.goal_contracts import GoalState
 from services.runtime_contracts import DesiredWorkerState, WorkerState
+from services.scheduler_contracts import SchedulingState
 
 from services.goal_dispatch_contracts import (
     GoalAssignmentRecord,
@@ -38,6 +39,10 @@ class WorkerExecutionSnapshot:
     launcher_profile_id: str
     pid: int | None
     process_token: str | None = field(repr=False)
+    current_resource_lease_id: str | None
+    scheduler_state: SchedulingState | None
+    scheduler_resource_lease_id: str | None
+    resource_lease_expires_at: datetime | None
 
 
 class WorkerExecutionSnapshotReader(Protocol):
