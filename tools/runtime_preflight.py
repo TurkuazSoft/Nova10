@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_preflight.py
 # Amac: Mevcut Nova10 config servisleri ile baslangic ayarlarini dogrulamak
 # Modul - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Salt okunur config kontrolu; runtime, DB veya worker baslatmaz
 # Bagimli Oldugu Katman: Tool
 
@@ -22,6 +22,7 @@ from services.semantic_milestone_config_service import SemanticMilestoneConfigSe
 from services.virtual_display_config_service import VirtualDisplayConfigService
 from services.worker_runtime_config_service import WorkerRuntimeConfigService
 from tools.application_paths import default_config_directory, resolve_runtime_path
+from tools.bundled_worker_commands import bundled_worker_commands
 from tools.yaml_config_loader import YamlConfigLoader
 
 
@@ -48,6 +49,12 @@ def check_configuration(config_directory: str) -> dict:
         )
     loader = YamlConfigLoader()
     config = _load(BootstrapConfigService, loader, config_directory)
+    try:
+        bundled_worker_commands(config_directory, config.supervisor.launcher_profiles)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ConfigurationCheckError(
+            "worker_entrypoints", "NOVA10_WORKER_ENTRYPOINTS_INVALID"
+        ) from exc
     operator = _load(OperatorCliConfigService, loader, config_directory)
     worker = _load(WorkerRuntimeConfigService, loader, config_directory)
     display = _load(VirtualDisplayConfigService, loader, config_directory)

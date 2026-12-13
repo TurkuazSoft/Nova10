@@ -122,6 +122,12 @@ client successfully reads the runtime status and goal list from the bound
 endpoint. A readiness failure reports NOVA10_CONTROL_PLANE_NOT_READY,
 cleans up the host/server and returns a nonzero exit. This does not qualify
 worker execution or all repositories.
+The bundled worker profiles resolve to goal_worker.py and plugin_worker.py
+using the same selected Python interpreter. No NOVA10_GOAL_WORKER or
+NOVA10_PLUGIN_WORKER environment command is required for the bundled
+configuration. Missing scripts or changed bundled launcher profiles fail
+configuration checking. Custom launcher profiles are not supported by the
+canonical bundled flow. Automatic execution is still disabled.
 Failures identify their stage (dependencies, configuration, composition,
 control_plane_bind, runtime_tick or shutdown); configuration errors can
 identify the failing component. Port conflicts and SQLite initialization

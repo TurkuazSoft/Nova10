@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.33.0
+# Version: 1.33.1
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -9,7 +9,8 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tools.application_paths import resolve_runtime_path
+from tools.application_paths import default_config_directory, resolve_runtime_path
+from tools.bundled_worker_commands import bundled_worker_commands
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -682,6 +683,11 @@ class RuntimeCompositionRoot:
             ),
             LocalProcessAdapter(
                 config.supervisor.launcher_profiles,
+                bundled_commands=(
+                    bundled_worker_commands(config_directory, config.supervisor.launcher_profiles)
+                    if Path(config_directory).resolve() == Path(default_config_directory())
+                    else None
+                ),
                 ipc_credential_store=ipc_credential_store,
                 base_environment={
                     WorkerRuntimeEnvironment.CONFIG_DIRECTORY: str(

@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/local_process_adapter.py
-# 📌 Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
-# 📌 Tool - Python
-# Version: 1.32.0
+# Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
+# Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
+# Tool - Python
+# Version: 1.32.1
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -51,8 +51,14 @@ class LocalProcessAdapter(ProcessAdapter):
         sandbox_context_resolver: (
             SandboxExecutionContextResolver | None
         ) = None,
+        *,
+        bundled_commands: Mapping[str, Sequence[str]] | None = None,
     ) -> None:
         self._launcher_profiles = dict(launcher_profiles)
+        self._bundled_commands = (
+            None if bundled_commands is None else
+            {profile: tuple(argv) for profile, argv in bundled_commands.items()}
+        )
         self._ipc_credential_store = ipc_credential_store
         self._base_environment = dict(
             base_environment or {}
@@ -81,16 +87,18 @@ class LocalProcessAdapter(ProcessAdapter):
         if entrypoint_ref is None:
             raise ValueError(self.ERROR_LAUNCHER_PROFILE)
 
-        command = os.environ.get(entrypoint_ref)
-        if command is None:
-            raise ValueError(self.ERROR_ENTRYPOINT_MISSING)
-        if not command.strip():
-            raise ValueError(self.ERROR_ENTRYPOINT_EMPTY)
-
-        arguments = self._launch_arguments(
-            command,
-            execution_context_ref,
-        )
+        if self._bundled_commands is not None:
+            argv = self._bundled_commands.get(launcher_profile_id)
+            if argv is None:
+                raise ValueError(self.ERROR_LAUNCHER_PROFILE)
+            arguments = self._wrap_arguments(list(argv), execution_context_ref)
+        else:
+            command = os.environ.get(entrypoint_ref)
+            if command is None:
+                raise ValueError(self.ERROR_ENTRYPOINT_MISSING)
+            if not command.strip():
+                raise ValueError(self.ERROR_ENTRYPOINT_EMPTY)
+            arguments = self._launch_arguments(command, execution_context_ref)
 
         environment = os.environ.copy()
         environment.update(self._base_environment)
@@ -165,7 +173,13 @@ class LocalProcessAdapter(ProcessAdapter):
         command: str,
         execution_context_ref: str | None,
     ) -> list[str]:
-        arguments = self._arguments(command)
+        return self._wrap_arguments(self._arguments(command), execution_context_ref)
+
+    def _wrap_arguments(
+        self,
+        arguments: list[str],
+        execution_context_ref: str | None,
+    ) -> list[str]:
         if not arguments:
             raise ValueError(
                 self.ERROR_ENTRYPOINT_EMPTY

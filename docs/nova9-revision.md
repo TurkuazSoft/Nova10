@@ -314,3 +314,30 @@ yerel Cargo eksikligi suruyor; worker execution acilmadi.
   Windows ve Rust build NOT RUN. GitHub clone DNS engeli ve Cargo
   eksikligi dogrulandi; tam CI ve genis guvenlik testleri ertelendi.
   Bu checkpoint worker execution qualification degildir.
+
+## Paket worker entrypoint baglantisi
+
+Mevcut LocalProcessAdapter korunur. Yeni tools/bundled_worker_commands.py
+paket config'indeki goal_worker ve plugin_worker profillerini mevcut
+Python executable ve mutlak paket script yollarina esler; -E -s -B
+argumanlari ayri argv elemanlaridir. Shell veya environment komutu
+aranmaz. Virtualenv interpreter yolu resolve edilip degistirilmez.
+Kanonik bundled config icin iki profil ve referans degeri sabittir;
+eksik script veya degismis profil config check'i durdurur. Harici config
+ile kullanilan eski internal fixture API'leri icin mevcut environment
+launcher kontrati korunur. Sandbox wrapping ve IPC davranisi degismez.
+
+Kanonik runtime composition ayni argv cozumunu mevcut process adapter'a
+verir. Yeni launcher, CLI, Rust modulu veya dependency olusturulmaz.
+Bu cozumleme worker admission, auth veya sandbox kabul kaniti degildir.
+OBSERVING modunda dispatch/worker launch acilmaz; gercek execution icin
+Rust authority baglantisi hala gereklidir.
+
+Yerel Python 3.13.5, helper blob eb006a0fcff0cc147b05421fac2de22416a98519
+SHA eslesmesiyle 4/4 odakli kontrol PASS: bosluklu kurulum yolunda
+goal argv, plugin argv, mapping order ve ortam komutuna bagimsizlik,
+eksik script tanisi. Gecici fixture scriptleri calistirilmadi;
+application_paths importu minimal fixture ile saglandi. Gercek
+composition, process adapter launch, Windows, Rust build ve tum CI
+NOT RUN. Git ls-remote DNS engeli ve Cargo/rustc eksikligi yerelde
+tekrar goruldu. Guvenlik testleri ertelendi.
