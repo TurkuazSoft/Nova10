@@ -668,3 +668,26 @@ komutlarla tekrar dogrulandi. Onceki oturumun 4/4 kaydi tekrar
 calistirilmadi. Post-commit external effect race, native peer
 authentication ve compensation halen acik; OBSERVING korunur.
 Nova9, main, workflow, release degistirilmedi.
+
+## Durable primary intent binding
+
+GOAL: Guarded CLAIMED/IN_FLIGHT gecisi sadece revision ve caller'in
+gonderdigi ActionRecord ile yetkilendirilmemeli. Mevcut BEGIN IMMEDIATE
+transaction icinde kalici action row yeniden okunur. Gercek revision,
+izin verilen onceki state, due time, lease sahipligi/expiry ve attempt
+gecisi dogrulanir. Dataclass equality ile izinli transition alanlari
+disinda operation, payload, capability, resource, risk, plugin,
+idempotency ve diger alanlarin degismedigi kontrol edilir. Scope
+callback kalici kaydi kullanir. Existing unguarded legacy API degismez;
+bu kontrol bundled worker admission yoluna aittir.
+
+Odakli regresyon: Python 3.13.5 ile yerelde is_primary_transition
+fonksiyonunun kopyasi ve ActionRecord/enum alanlarinin kopyasi uzerinde
+9 unittest PASS. Test senaryolari tools/test_worker_ledger_transition.py
+olarak repo'ya eklendi; tam checkout uzerinde calistirilamadi.
+Komut: python -m unittest tools.test_worker_ledger_transition.
+Gercek SQLite transaction, full integration, Rust build/Windows,
+CI/security NOT RUN. Yerel git ls-remote DNS hatasi ve cargo/rustc
+yoklugu tekrar kontrol edildi. Bu degisiklik post-commit effect
+race veya native peer proof'u cozmuyor. OBSERVING ve Nova9 korunur;
+schema/dependency/workflow/merge/release degisikligi yok.

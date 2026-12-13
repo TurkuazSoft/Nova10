@@ -1,12 +1,13 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.3
+# Version: 1.20.4
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
 
 from contextlib import closing
+from dataclasses import replace
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,56 @@ from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentR
 from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
 from services.contracts import GoalAuthorityEnvelope
+
+
+# @dev-id NOVA10-ACTION-002
+# @purpose Bind a primary transition to the complete persisted intent.
+# @reason An equal revision alone does not prove the proposed record is unchanged.
+# @contract Called inside the guarded transaction; assignment and new lease checked separately.
+def is_primary_transition(
+    current: ActionRecord, proposed: ActionRecord, checked_at: datetime,
+) -> bool:
+    if (
+        type(current.revision) is not int
+        or current.revision < 1
+        or type(proposed.revision) is not int
+        or proposed.revision != current.revision + 1
+    ):
+        return False
+    if proposed.state is ActionState.CLAIMED:
+        if (
+            current.state not in {ActionState.PLANNED, ActionState.RETRY_WAIT}
+            or current.lease_owner is not None
+            or current.lease_expires_at is not None
+            or (current.next_attempt_at is not None
+                and (current.next_attempt_at.utcoffset() is None
+                     or current.next_attempt_at > checked_at))
+        ):
+            return False
+        expected = replace(
+            current, state=ActionState.CLAIMED,
+            lease_owner=proposed.lease_owner,
+            lease_expires_at=proposed.lease_expires_at,
+            updated_at=proposed.updated_at, revision=current.revision + 1,
+        )
+    elif proposed.state is ActionState.IN_FLIGHT:
+        if (
+            current.state is not ActionState.CLAIMED
+            or current.lease_owner != proposed.lease_owner
+            or current.lease_expires_at is None
+            or current.lease_expires_at.utcoffset() is None
+            or current.lease_expires_at <= checked_at
+        ):
+            return False
+        expected = replace(
+            current, state=ActionState.IN_FLIGHT,
+            attempt_count=current.attempt_count + 1,
+            updated_at=proposed.updated_at, revision=current.revision + 1,
+        )
+    else:
+        return False
+    # Every other field, including operation and payload, must match storage.
+    return proposed == expected
 
 
 class SqliteActionLedgerRepository(ActionLedgerRepository):
@@ -179,13 +230,25 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
                 or action.lease_expires_at <= checked_at
             ):
                 return False
+            row = connection.execute(
+                "SELECT * FROM action_ledger WHERE action_id = ?",
+                (action.action_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            current = self._map(row)
+            if (
+                current.revision != expected_revision
+                or not is_primary_transition(current, action, checked_at)
+            ):
+                return False
             envelope = SqliteGoalAuthorityRepository.read_unique_active_for_goal(
                 connection, action.goal_id
             )
             if (
                 envelope is None
                 or envelope.envelope_id != action.authority_envelope_id
-                or not authority_check(envelope, action, checked_at)
+                or not authority_check(envelope, current, checked_at)
             ):
                 return False
             return self._update_action(connection, action, expected_revision)
