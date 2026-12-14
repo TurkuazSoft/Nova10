@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.1
+# Version: 1.32.2
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -38,6 +38,7 @@ class LocalProcessAdapter(ProcessAdapter):
     ERROR_ENTRYPOINT_EMPTY = "PROCESS_ENTRYPOINT_EMPTY"
     ERROR_PROCESS_IDENTITY = "PROCESS_IDENTITY_MISMATCH"
     ERROR_PROCESS_HANDSHAKE = "PROCESS_STARTUP_HANDSHAKE_FAILED"
+    ERROR_PROCESS_CLEANUP = "PROCESS_STARTUP_CLEANUP_FAILED"
     HANDSHAKE_POLL_SECONDS = 0.05
 
     def __init__(
@@ -123,6 +124,7 @@ class LocalProcessAdapter(ProcessAdapter):
                 credential.registration_path
             )
 
+        process = None
         try:
             process = subprocess.Popen(
                 arguments,
@@ -133,36 +135,30 @@ class LocalProcessAdapter(ProcessAdapter):
                 stderr=None,
                 start_new_session=(os.name != "nt"),
             )
-        except Exception:
-            if self._ipc_credential_store is not None:
-                self._ipc_credential_store.release(
-                    worker_id
-                )
-            raise
-        create_time = psutil.Process(
-            process.pid
-        ).create_time()
-        launch = ProcessLaunchResult(
-            pid=process.pid,
-            process_token=self._token(
-                process.pid,
-                create_time,
-            ),
-        )
-
-        if self._ipc_client is not None:
+            if process.poll() is not None:
+                raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
+            create_time = psutil.Process(process.pid).create_time()
+            launch = ProcessLaunchResult(
+                pid=process.pid,
+                process_token=self._token(process.pid, create_time),
+            )
+            if self._ipc_client is not None:
+                launch = self._await_handshake(worker_id, process)
+            if process.poll() is not None:
+                raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
+        except BaseException:
+            # @dev-id NOVA10-WORKER-LAUNCH-001
+            # @purpose Roll back every failed or interrupted post-spawn startup.
+            # @contract Direct child cleanup and credential revocation are both attempted.
             try:
-                launch = self._await_handshake(
-                    worker_id,
-                    process,
-                )
-            except Exception:
-                self._force_stop_process_tree(process)
+                if process is not None:
+                    self._force_stop_process_tree(process)
+                    if process.poll() is None:
+                        raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
+            finally:
                 if self._ipc_credential_store is not None:
-                    self._ipc_credential_store.release(
-                        worker_id
-                    )
-                raise
+                    self._ipc_credential_store.release(worker_id)
+            raise
 
         self._children[launch.pid] = process
         self._worker_ids[launch.pid] = worker_id
@@ -256,6 +252,8 @@ class LocalProcessAdapter(ProcessAdapter):
                             process_token,
                         )
                     ):
+                        if time.monotonic() >= deadline or process.poll() is not None:
+                            break
                         return ProcessLaunchResult(
                             pid=worker_pid,
                             process_token=process_token,
@@ -267,9 +265,9 @@ class LocalProcessAdapter(ProcessAdapter):
             ) as exc:
                 last_error = exc
 
-            time.sleep(
-                self.HANDSHAKE_POLL_SECONDS
-            )
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(self.HANDSHAKE_POLL_SECONDS, remaining))
 
         raise RuntimeError(
             self.ERROR_PROCESS_HANDSHAKE
@@ -279,6 +277,9 @@ class LocalProcessAdapter(ProcessAdapter):
     def _force_stop_process_tree(
         process: subprocess.Popen,
     ) -> None:
+        # Never reopen the PID of a child already known to have exited.
+        if process.poll() is not None:
+            return
         try:
             launcher = psutil.Process(
                 process.pid

@@ -910,3 +910,35 @@ native Rust integration, Windows ve CI/security NOT RUN. Local
 git ls-remote DNS failure, cargo/rustc yoklugu tekrar dogrulandi.
 Execution factory'leri henüz production admission ile baglanmadi.
 OBSERVING korunur; Nova9/main/workflow/release degismez.
+
+## Worker startup rollback
+
+GOAL: LocalProcessAdapter post-spawn identity lookup failure,
+handshake failure veya interruption durumunda direct child ve
+credential lifecycle'i ayni rollback yolunda kapatir. Startup
+basarisi oncesi launcher poll kontrolu ve HELLO sonucu icin
+monotonic deadline tekrar kontrolu eklenir. Bilinen exited child
+PID'i cleanup icin tekrar acilmaz. Direct child halen alive ise
+PROCESS_STARTUP_CLEANUP_FAILED; credential release finally ile
+denenir. Existing descendant cleanup best-effort kalir; process
+tree isolation/native attestation degildir. Blocking IPC request
+halen timeout budget'ini asabilir; gec donen HELLO artik kabul
+edilmez. Credential issue icindeki partial write ve normal
+terminate lifecycle bu degisikligin disindadir.
+
+Kanit: Python 3.13.5, psutil 7.2.2, Linux: 7/7 unittest PASS
+(4 gercek direct subprocess, diger senaryolarda mock).
+tools/test_local_process_startup.py repo'ya eklendi; local test
+launch, _await_handshake, _force_stop_process_tree metodlarinin
+birebir kopyalari ile minimal class/import/domain fixture'inda
+calistirildi. Credential store ve HELLO failure mocked.
+Test edilen method uzunluklari ve FNV-1a degerleri:
+3520/1117595524, 2357/3708040505, 1144/2396964992;
+candidate source ile eslestirildi. Test Git blob
+c190434ba16ca91596e405fe89aa753acc5887d1. Local fixture/test
+py_compile PASS; tam repo import/test NOT RUN. Full CI, Rust,
+Windows NOT RUN; local git DNS error ve cargo/rustc yoklugu
+tekrar kontrol edildi. Current DevStandards v3.6.0 ilgili
+core/architecture/security/testing/Python/git kurallari incelendi.
+No schema/dependency/workflow, Nova9/main/release change.
+OBSERVING ve native execution deny gate korunur.

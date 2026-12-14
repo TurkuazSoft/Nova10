@@ -1,0 +1,118 @@
+# Dosya Yolu: REPO_ROOT/tools/test_local_process_startup.py
+# Amac: Failed worker startup rollback regresyonu
+# Test - Python
+# Version: 0.1.0
+# Aciklama: Gercek child cleanup, credential revocation ve late HELLO reddi.
+# Bagimli Oldugu Katman: Tool
+
+import subprocess
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import psutil
+
+from tools.local_process_adapter import LocalProcessAdapter
+
+
+class LocalProcessStartupTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Mock()
+        self.store.issue.return_value = SimpleNamespace(
+            auth_token="fixture-token", registration_path="fixture-registration",
+        )
+        self.adapter = LocalProcessAdapter(
+            {"goal": "fixture"}, ipc_credential_store=self.store,
+            bundled_commands={"goal": [sys.executable, "-c", "import time; time.sleep(30)"]},
+        )
+        self.spawned = []
+        self.popen = subprocess.Popen
+        self.addCleanup(self.cleanup_children)
+
+    def cleanup_children(self):
+        for child in self.spawned:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
+
+    def spawn(self, *args, **kwargs):
+        child = self.popen(*args, **kwargs)
+        self.spawned.append(child)
+        return child
+
+    def launch(self):
+        return self.adapter.launch("goal", "fixture", [], None)
+
+    def assert_rolled_back(self):
+        self.store.release.assert_called_once_with("fixture")
+        self.assertEqual(self.adapter._children, {})
+        self.assertEqual(self.adapter._worker_ids, {})
+        for child in self.spawned:
+            self.assertIsNotNone(child.poll())
+
+    def test_spawn_failure(self):
+        with patch("tools.local_process_adapter.subprocess.Popen", side_effect=OSError("fixture")):
+            with self.assertRaises(OSError):
+                self.launch()
+        self.assert_rolled_back()
+
+    def test_identity_failure_reaps_real_child(self):
+        with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
+            with patch("tools.local_process_adapter.psutil.Process", side_effect=psutil.AccessDenied()):
+                with self.assertRaises(psutil.AccessDenied):
+                    self.launch()
+        self.assertEqual(len(self.spawned), 1)
+        self.assert_rolled_back()
+
+    def test_handshake_failure_reaps_real_child(self):
+        self.adapter._ipc_client = Mock()
+        with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
+            with patch.object(self.adapter, "_await_handshake", side_effect=RuntimeError("fixture")):
+                with self.assertRaisesRegex(RuntimeError, "fixture"):
+                    self.launch()
+        self.assertEqual(len(self.spawned), 1)
+        self.assert_rolled_back()
+
+    def test_interruption_reaps_real_child(self):
+        self.adapter._ipc_client = Mock()
+        with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
+            with patch.object(self.adapter, "_await_handshake", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.launch()
+        self.assertEqual(len(self.spawned), 1)
+        self.assert_rolled_back()
+
+    def test_exited_child_does_not_reopen_pid(self):
+        child = Mock()
+        child.poll.return_value = 0
+        with patch("tools.local_process_adapter.psutil.Process") as identity:
+            self.adapter._force_stop_process_tree(child)
+        identity.assert_not_called()
+        child.terminate.assert_not_called()
+
+    def test_late_hello_is_rejected(self):
+        child = Mock(pid=123)
+        child.poll.return_value = None
+        self.adapter._ipc_client = Mock()
+        self.adapter._ipc_client.request.return_value = {
+            "worker_id": "fixture", "process_token": "123:1.000000",
+        }
+        with patch("tools.local_process_adapter.time") as clock:
+            clock.monotonic.side_effect = [0, 0, 10]
+            with patch.object(self.adapter, "_identity_matches", return_value=True):
+                with self.assertRaisesRegex(RuntimeError, self.adapter.ERROR_PROCESS_HANDSHAKE):
+                    self.adapter._await_handshake("fixture", child)
+        clock.sleep.assert_not_called()
+
+    def test_success_retains_live_child(self):
+        with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
+            result = self.launch()
+        self.assertEqual(result.pid, self.spawned[0].pid)
+        self.assertIsNone(self.spawned[0].poll())
+        self.assertIs(self.adapter._children[result.pid], self.spawned[0])
+        self.store.release.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
