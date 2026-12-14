@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_client.py
 # Amac: Control-plane tarafindan authenticated worker IPC request gondermek
 # Tool - Python
-# Version: 1.17.2
+# Version: 1.17.3
 # Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -14,6 +14,7 @@ from uuid import uuid4
 from services.worker_ipc_contracts import (
     WORKER_IPC_LOOPBACK_HOSTS,
     WorkerIpcField,
+    WorkerIpcOperation,
     WorkerIpcRegistration,
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
@@ -122,7 +123,20 @@ class WorkerIpcClient:
                 error_code = self.ERROR_REMOTE
             raise RuntimeError(error_code)
 
-        return response[WorkerIpcField.RESULT]
+        result = response[WorkerIpcField.RESULT]
+        # @dev-id NOVA10-IPC-LIFECYCLE-001
+        # @purpose Bind successful lifecycle replies to the selected registration.
+        # @contract Consistency check only; not native peer authentication.
+        if operation in {WorkerIpcOperation.HELLO.value, WorkerIpcOperation.HEARTBEAT.value,
+                         WorkerIpcOperation.SHUTDOWN.value}:
+            if result.get(WorkerIpcField.WORKER_ID) != worker_id:
+                raise RuntimeError(self.ERROR_PROCESS_IDENTITY)
+            if operation == WorkerIpcOperation.SHUTDOWN.value:
+                if result.get(WorkerIpcField.ACCEPTED) is not True:
+                    raise RuntimeError(self.ERROR_RESPONSE)
+            elif result.get(WorkerIpcField.PROCESS_TOKEN) != registration.process_token:
+                raise RuntimeError(self.ERROR_PROCESS_IDENTITY)
+        return result
 
     def _registration(
         self,

@@ -1326,3 +1326,35 @@ Windows, Rust and CI/security NOT RUN. Pinned v3.1.0
 core/architecture/security/testing/git/Rust and current
 v3.6.0 Python profile reviewed. No dependency/schema/workflow
 changes, Nova9/main/release unchanged.
+
+## Worker IPC lifecycle response consistency
+
+GOAL: Existing WorkerIpcClient basarili lifecycle response
+sonucunu secilen registration ile karsilastirir. HELLO ve
+HEARTBEAT worker_id/process_token, SHUTDOWN worker_id ve
+exact boolean accepted=True gerektirir. Existing caller
+expected token pre-connect kontrolu, remote error ve deadline
+davranisi korunur. Wire format ve non-lifecycle RPC kontrati
+degismez. Bu native peer authentication veya process exit
+kaniti degildir; shutdown ACK sonrasinda mevcut process wait
+halen gereklidir. OBSERVING ve execution deny korunur.
+
+Kanit: Python 3.13.5 Linux, git blob dogrulamali tam IPC
+modulleri ve gercek temporary credential store; import stub yok.
+python -m unittest -v tools.test_worker_ipc_contract:
+base 74ef072 11 test method, failures=8 (3 method/subcases),
+3.259 s. Candidate 11/11 PASS (3.106 s), py_compile 2/2 PASS.
+Gercek loopback request/response, fault-injected lifecycle
+result, pre-connect mismatch, ayrica bir gercek Python child
+process icinde actual WorkerIpcServer ile HELLO, HEARTBEAT,
+goal.start denial, SHUTDOWN, exit code ve registration cleanup.
+Child fixture bundled goal/plugin entrypoint veya production
+LocalProcessAdapter degildir. Full repo checkout git DNS
+blocked; cargo PATH uzerinde yok. Full regression/Windows/
+Rust/native session/full CI/security NOT RUN.
+Tested candidate blobs client
+948a4417422d3caecacbfb68febca82bc25cc351, test
+2155f4b67946fb0e47d4a2e24a2508e31d4bf46a.
+Pinned v3.1.0 AGENTS/core/architecture/security/testing/git
+and current v3.6.0 Python profile reviewed. No dependency/
+schema/workflow, Nova9/main/release changes.
