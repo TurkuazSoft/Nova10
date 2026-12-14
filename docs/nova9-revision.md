@@ -1358,3 +1358,39 @@ Tested candidate blobs client
 Pinned v3.1.0 AGENTS/core/architecture/security/testing/git
 and current v3.6.0 Python profile reviewed. No dependency/
 schema/workflow, Nova9/main/release changes.
+
+## Bundled worker lifecycle and tracked duplicate launch
+
+GOAL: Existing canonical bundled commands, LocalProcessAdapter and
+actual goal/plugin entrypoints together exercise HELLO, HEARTBEAT,
+execution denial, graceful shutdown and credential cleanup.
+Sequential duplicate launch on the same adapter is refused before
+issuing credentials while a worker ID remains tracked, even when
+its child already exited. Cleanup must complete before relaunch.
+This prevents old tracked children from losing their current
+credentials or deleting a newer registration during cleanup.
+This is not a cross-process reservation, concurrent launch lock,
+persistent generation guard or native peer attestation.
+OBSERVING and execution denial remain unchanged.
+
+Kanit: Linux Python 3.13.5, psutil 7.2.2, PyYAML 6.0.3.
+Base 6d81341, python -m unittest -v
+tools.test_bundled_worker_lifecycle: 2/4 PASS, 2 FAIL (6.822 s).
+Candidate python -m unittest -v tools.test_bundled_worker_lifecycle
+tools.test_worker_ipc_contract: 15/15 PASS (10.122 s).
+Seven actual bundled child invocations plus one IPC fixture child
+on candidate, real loopback IPC, isolated OS data root, actual
+credential and context stores. Canonical commands ignore invalid
+environment launch strings; two workers coexist, denied execution,
+clean shutdown, duplicate refusal and relaunch after exit cleanup
+verified. Full actual staged production sources verified by Git
+blob, unused sandbox annotation imports stubbed; no sandbox,
+Supervisor, SQLite or full composition in this test.
+py_compile 2/2 PASS. Candidate blobs adapter
+a681e44e2e183be81b4653e5ae1204108bfac3b7,
+test f68d736b1a04a3fbce8459ce75f6cb06e4a41c07.
+Full checkout Git DNS failure and missing cargo on PATH observed.
+Rust, Windows, full regression and CI/security NOT RUN.
+Pinned project DevStandards v3.1.0 and current Python profile
+reviewed in preceding development checkpoints. No dependency,
+schema, workflow, Nova9/main, merge or release changes.

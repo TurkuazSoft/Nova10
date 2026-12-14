@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.5
+# Version: 1.32.6
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -39,6 +39,7 @@ class LocalProcessAdapter(ProcessAdapter):
     ERROR_PROCESS_IDENTITY = "PROCESS_IDENTITY_MISMATCH"
     ERROR_PROCESS_HANDSHAKE = "PROCESS_STARTUP_HANDSHAKE_FAILED"
     ERROR_PROCESS_CLEANUP = "PROCESS_STARTUP_CLEANUP_FAILED"
+    ERROR_WORKER_ALREADY_TRACKED = "PROCESS_WORKER_ALREADY_TRACKED"
     HANDSHAKE_POLL_SECONDS = 0.05
 
     def __init__(
@@ -83,6 +84,11 @@ class LocalProcessAdapter(ProcessAdapter):
         device_ids: Sequence[str],
         execution_context_ref: str | None,
     ) -> ProcessLaunchResult:
+        # @dev-id NOVA10-WORKER-LAUNCH-002
+        # @purpose Prevent credential replacement while an older child is tracked.
+        # @contract Serialized calls on this adapter; cleanup must precede relaunch.
+        if worker_id in self._worker_ids.values():
+            raise RuntimeError(self.ERROR_WORKER_ALREADY_TRACKED)
         entrypoint_ref = self._launcher_profiles.get(
             launcher_profile_id
         )
