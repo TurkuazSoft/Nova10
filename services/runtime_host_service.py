@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_host_service.py
 # Amac: Nova9 process startup, recovery, scheduler tick, worker reconciliation ve graceful shutdown lifecycle'ini yonetmek
 # Service - Python
-# Version: 1.11.2
+# Version: 1.11.3
 # Aciklama: Executable entrypoint icin scheduler, goal dispatch ve worker supervision ticklerini stateful olarak orkestre eder.
 
 # Bagimli Oldugu Katman: Service
@@ -19,6 +19,7 @@ from tools.system_clock import SystemClock
 class RuntimeHostService:
     ERROR_INVALID_STATE = "RUNTIME_HOST_STATE_INVALID"
     ERROR_STARTUP_FAILED = "RUNTIME_HOST_STARTUP_FAILED"
+    ERROR_SHUTDOWN_INCOMPLETE = "RUNTIME_HOST_SHUTDOWN_INCOMPLETE"
 
     def __init__(
         self,
@@ -156,6 +157,7 @@ class RuntimeHostService:
         if self._status.state not in {
             RuntimeHostState.RUNNING,
             RuntimeHostState.FAILED,
+            RuntimeHostState.STOPPING,
         }:
             raise ValueError(self.ERROR_INVALID_STATE)
 
@@ -164,13 +166,22 @@ class RuntimeHostService:
             state=RuntimeHostState.STOPPING,
         )
 
+        # @dev-id NOVA10-HOST-STOP-001
+        # @purpose Preserve a retryable stop intent until all workers are stopped.
+        # @contract No restart or tick after an incomplete shutdown.
         try:
             self._services.runtime_supervisor.graceful_shutdown()
-        finally:
+        except BaseException:
             self._status = replace(
                 self._status,
-                state=RuntimeHostState.STOPPED,
+                last_error_code=self.ERROR_SHUTDOWN_INCOMPLETE,
             )
+            raise
+        self._status = replace(
+            self._status,
+            state=RuntimeHostState.STOPPED,
+            last_error_code=None,
+        )
         return self._status
 
     def status(self) -> RuntimeHostStatus:

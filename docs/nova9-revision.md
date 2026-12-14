@@ -1168,3 +1168,43 @@ komutla dogrulandi. Pinned v3.1.0 relevant core/architecture/
 security/testing/git workflow/Rust and current v3.6.0 Python
 profile reviewed. Local worktree UNKNOWN. No dependency/schema/
 workflow, Nova9/main/release changes.
+
+## Runtime host shutdown completion and retry
+
+GOAL: Supervisor graceful_shutdown tek worker hatasinda sonraki
+worker'lari terk etmemeli; Host tamamlanmayan shutdown icin STOPPED
+gostermemeli. Mevcut secilen worker setinin her uyesi icin stop
+denenir; ilk Exception korunur ve WORKER_SHUTDOWN_INCOMPLETE
+olarak propagate edilir. KeyboardInterrupt gibi BaseException
+Supervisor tarafinda yutulmaz. Host STOPPING durumunu korur,
+RUNTIME_HOST_SHUTDOWN_INCOMPLETE kodu gosterir, stop retry
+kabul eder; start/tick reddedilir. Yalniz basarili shutdown
+STOPPED ve temiz error code uretir. OBSERVING davranisi ayni.
+Yeni shutdown scheduler, thread veya alternatif CLI yoktur.
+Retry mevcut Host instance'inda caller tarafindan tetiklenir;
+process restart, native descendant custody ve concurrent start/stop
+serialization bu degisikligin kapsami disindadir.
+
+Kanit: Python 3.13.5 Linux, python -m unittest -v
+tools.test_host_shutdown_retry: base 62f93f0 1 PASS, 2 FAIL,
+1 ERROR; aday 4/4 PASS (0.007 s). Gercek iki child subprocess,
+fault-injected process adapter, mock repository revision CAS
+ve resource lease. Iki TAM production service module ve iki
+domain contract module ile SystemClock staging'e kopyalandi;
+base service blob'lari 1b1228f746ee9f397eaa6d0a4161cb30645fa59d
+ve 1521eab2cc300c6c619f0817d412195bc53bb8df; contracts
+bbebfa57212b6459af5b7fa3148ebf26172e5b8e,
+f6fa0dc3eacff2c3aac8ba25b56f4fe5104c04e8, clock
+dd1f0a6506661bb7aa024a243091d88e7d6ee65c.
+Unused imported annotation dependencies minimal stubs;
+full repo composition veya production process adapter testi
+degildir. Candidate service/test Git blobs
+646a2af8adefb9ce5e18cb0e20e003d9b006cee4,
+8a31c2280bbe3a70aabd2cd5f49ce5a652afbf34,
+d60ba1898e127c5e0061aa57be9df3361a90b60f.
+py_compile 3/3 PASS. Git checkout DNS blocked; Rust cargo/rustc
+PATH uzerinde yok. Rust native session, Windows, real SQLite
+composition and full CI/security NOT RUN. Pinned v3.1.0
+core/architecture/security/testing/git workflow/Rust and current
+v3.6.0 Python profile reviewed. No dependency/schema/workflow,
+Nova9/main/release changes. OBSERVING retained.

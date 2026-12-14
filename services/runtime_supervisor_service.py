@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.1
+# Version: 1.10.2
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -35,6 +35,7 @@ class RuntimeSupervisorService:
     ERROR_PROCESS_MISSING = "WORKER_PROCESS_MISSING"
     ERROR_PROCESS_LAUNCH_FAILED = "WORKER_PROCESS_LAUNCH_FAILED"
     ERROR_RESOURCE_LEASE_LOST = "RESOURCE_LEASE_LOST"
+    ERROR_SHUTDOWN_INCOMPLETE = "WORKER_SHUTDOWN_INCOMPLETE"
 
     def __init__(
         self,
@@ -419,7 +420,20 @@ class RuntimeSupervisorService:
                 WorkerState.CRASHED,
             ]
         )
-        return [self.graceful_stop(worker.worker_id) for worker in workers]
+        # @dev-id NOVA10-SUPERVISOR-STOP-002
+        # @purpose Attempt every selected worker even when one stop fails.
+        # @contract Retain the first failure; do not report partial success as shutdown.
+        stopped: list[WorkerRecord] = []
+        first_error: Exception | None = None
+        for worker in workers:
+            try:
+                stopped.append(self.graceful_stop(worker.worker_id))
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise RuntimeError(self.ERROR_SHUTDOWN_INCOMPLETE) from first_error
+        return stopped
 
     def capture_resources(self) -> ResourceSnapshot:
         return self._resource_adapter.capture()
