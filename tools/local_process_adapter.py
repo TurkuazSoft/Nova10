@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.4
+# Version: 1.32.5
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -321,7 +321,10 @@ class LocalProcessAdapter(ProcessAdapter):
     def status(self, pid: int, process_token: str) -> ProcessStatus:
         tracked_token = self._process_tokens.get(pid)
         if tracked_token is not None and tracked_token != process_token:
-            return ProcessStatus(running=False, exit_code=None)
+            # @dev-id NOVA10-WORKER-IDENTITY-001
+            # @purpose Distinguish conflicting identity from confirmed process exit.
+            # @contract A tracked worker's lease must not be released on token mismatch.
+            raise ValueError(self.ERROR_PROCESS_IDENTITY)
         child = self._children.get(pid)
         if child is not None and child.pid == pid:
             exit_code = child.poll()

@@ -1246,3 +1246,44 @@ Full repo checkout git DNS blocked; cargo/rustc not on PATH.
 Rust/Windows/full CI/security NOT RUN. Pinned v3.1.0 related
 standards and current Python profile read. No schema/dependency/
 workflow changes, Nova9/main/release unchanged. OBSERVING retained.
+
+## Tracked worker identity conflict integration
+
+GOAL: LocalProcessAdapter.status tracked PID/token conflict'i
+confirmed exit olarak dondurmemeli. Mismatch artik terminate
+ile ayni PROCESS_IDENTITY_MISMATCH ValueError uretir; Supervisor
+graceful_stop ve reconcile_all hata yolunda explicit lease
+release veya exit transition yapmaz. Matching tracked token ve
+untracked PID davranisi degismez. Credential ve child tracking
+korunur. Fixture'da dogru token bilerek geri yuklenir ve stop
+retry edilir; production operator repair API veya otomatik
+identity recovery eklenmedi. Resource lease TTL purge ve native
+process-tree custody bu degisikligin garantisi disindadir.
+
+Kanit: Python 3.13.5, psutil 7.2.2, Linux.
+Base dbea5f8: python -m unittest -v
+tools.test_worker_identity_integration -> 1 PASS, 2 FAIL.
+Candidate: python -m unittest -v tools.test_worker_identity_integration
+tools.test_host_shutdown_retry tools.test_worker_shutdown
+-> 16/16 PASS (0.185 s), 12 real direct subprocess invocations.
+py_compile changed Python files 3/3 PASS.
+New integration uses complete actual LocalProcessAdapter,
+SqliteWorkerRepository, RuntimeSupervisorService and
+WorkerIpcCredentialStore; real temporary SQLite DB, random
+fixture credentials and Python sleep subprocess via actual launch.
+Normal stop, conflicting durable token in graceful_stop/reconcile,
+record/credential preservation and corrected-token retry verified.
+Lease and inventory are mocks; no live GPU, IPC client or sandbox.
+Existing tests contain fault-injection and mock collaborators.
+Full source modules staged and Git blob verified; unused annotation
+imports stubbed (lease, inventory, registry, sandbox and IPC client).
+Tested candidate blobs:
+05099c5a490479df45d8debf728ab922d7ef4698 (adapter),
+616c011217165742836fac1166f0fe264096037c (new integration),
+3aea2adb9849a45ff2cd5f987e317110f8d30396 (shutdown regression).
+Actual full repo checkout git DNS blocked; cargo/rustc not on PATH.
+Rust, Windows, full composition, full CI/security NOT RUN.
+Pinned DevStandards v3.1.0 relevant core/architecture/security/
+testing/git/scope/Rust and current Python profile reviewed.
+No dependency/schema/workflow changes, Nova9/main/release unchanged.
+OBSERVING retained.

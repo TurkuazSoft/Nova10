@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_shutdown.py
 # Amac: Worker shutdown ve retry-safe cleanup regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek direct child, identity ve fault injection kontrolleri.
 # Bagimli Oldugu Katman: Tool
 
@@ -73,7 +73,8 @@ class WorkerShutdownTests(unittest.TestCase):
 
     def test_wrong_token_does_not_remove_exited_child(self):
         self.reap()
-        self.assertFalse(self.adapter.status(self.pid, "wrong").running)
+        with self.assertRaisesRegex(ValueError, self.adapter.ERROR_PROCESS_IDENTITY):
+            self.adapter.status(self.pid, "wrong")
         with self.assertRaises(ValueError):
             self.adapter.terminate(self.pid, "wrong", 0)
         self.assertIs(self.adapter._children[self.pid], self.child)
