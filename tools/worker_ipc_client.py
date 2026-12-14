@@ -1,13 +1,14 @@
-# 📄 Dosya Yolu: /nova9/tools/worker_ipc_client.py
-# 📌 Amac: Control-plane tarafindan authenticated worker IPC request gondermek
-# 📌 Tool - Python
-# Version: 1.17.0
+# Dosya Yolu: REPO_ROOT/tools/worker_ipc_client.py
+# Amac: Control-plane tarafindan authenticated worker IPC request gondermek
+# Tool - Python
+# Version: 1.17.1
 # Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
 
 # Bagimli Oldugu Katman: Tool
 
 import json
 import socket
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from services.worker_ipc_contracts import (
     WorkerIpcRegistration,
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
-from tools.worker_ipc_wire import WorkerIpcWire
+from tools.worker_ipc_wire import WorkerIpcWire, remaining_timeout
 
 
 class WorkerIpcClient:
@@ -46,6 +47,8 @@ class WorkerIpcClient:
         operation: str,
         payload: dict,
         expected_process_token: str | None = None,
+        *,
+        deadline: float | None = None,
     ) -> dict:
         credential = self._credential_store.get(
             worker_id
@@ -80,23 +83,28 @@ class WorkerIpcClient:
             WorkerIpcField.PAYLOAD: payload,
         }
 
+        # @dev-id NOVA10-IPC-DEADLINE-002
+        # @purpose Propagate a caller startup budget across connect and request IO.
+        # @contract A deadline never extends either configured timeout.
+        connect_timeout = self._connect_timeout_seconds
+        if deadline is not None:
+            connect_timeout = min(connect_timeout, remaining_timeout(deadline))
         with socket.create_connection(
             (
                 registration.host,
                 registration.port,
             ),
-            timeout=self._connect_timeout_seconds,
+            timeout=connect_timeout,
         ) as connection:
-            connection.settimeout(
-                self._request_timeout_seconds
-            )
+            request_deadline = time.monotonic() + self._request_timeout_seconds
+            if deadline is not None:
+                request_deadline = min(request_deadline, deadline)
+            connection.settimeout(remaining_timeout(request_deadline))
             self._wire.send(
                 connection,
                 request,
             )
-            response = self._wire.receive(
-                connection
-            )
+            response = self._wire.receive(connection, deadline=request_deadline)
 
         if (
             response.get(WorkerIpcField.PROTOCOL_VERSION)

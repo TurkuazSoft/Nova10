@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.2
+# Version: 1.32.3
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -226,6 +226,7 @@ class LocalProcessAdapter(ProcessAdapter):
                     operation=WorkerIpcOperation.HELLO.value,
                     payload={},
                     expected_process_token=None,
+                    deadline=deadline,
                 )
                 process_token = result.get(
                     WorkerIpcField.PROCESS_TOKEN

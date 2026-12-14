@@ -942,3 +942,34 @@ tekrar kontrol edildi. Current DevStandards v3.6.0 ilgili
 core/architecture/security/testing/Python/git kurallari incelendi.
 No schema/dependency/workflow, Nova9/main/release change.
 OBSERVING ve native execution deny gate korunur.
+
+## Worker IPC monotonic read and startup budget
+
+GOAL: Partial socket read ile per-recv timeout'un yenilenmesini
+engellemek. WorkerIpcWire.receive mevcut socket timeout'u veya
+caller deadline'i (hangisi daha erken ise) header+body+decode
+icin tek monotonic budget olarak kullanir. Original socket timeout
+finally ile korunur, frame format ve payload limiti degismez.
+Bytearray ile fragment birikimi sinirli tutulur. WorkerIpcClient
+optional deadline'i connect/send/receive boyunca uygular, mevcut
+connect ve request timeout'larini genisletmez. LocalProcessAdapter
+HELLO startup deadline'ini client'a aktarir. Server mevcut
+receive cagrisi ile aggregate read budget kullanir.
+Bu OS/DNS/disk islemlerinin kesilebilirlik garantisi, native peer
+attestation veya execution admission degildir. Handler runtime ve
+normal terminate/descendant cleanup kapsam disi. OBSERVING korunur.
+
+Kanit: Local Python 3.13.5, Linux socketpair, gercek socket IO.
+python -m unittest -v tools.test_worker_ipc_deadline: 6/6 PASS.
+Fragmented valid frame, slow header, shared header/body deadline,
+explicit shorter deadline, expired buffered frame, max size.
+py_compile wire/test PASS. Exact tested wire blob
+77f602d823c80761c2c373931ee2507c30fe60cb, test blob
+5e0fda854e9fabc46b197a1e1b3100a5d5c9cefa. Client/adapter
+integration ve onceki regression suites NOT RUN; full repo
+checkout git DNS failure. cargo PATH uzerinde yok. Rust, Windows,
+full CI/security NOT RUN. Project pinned DevStandards v3.1.0
+core/architecture/security/testing incelendi, pinned Python
+profile 404; onceki v3.6.0 Python profile referansi korunur.
+Local worktree UNKNOWN. No new dependency/schema/workflow or
+Nova9/main/release change.
