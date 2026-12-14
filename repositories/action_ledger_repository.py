@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/action_ledger_repository.py
 # Amac: Action Ledger kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.20.4
+# Version: 1.20.5
 # Aciklama: Service katmanini SQLite backendinden ayirir; goal bazli ve bounded recent observability sorgulari dahil durable action erisim kontratini tanimlar.
 
 # Bagimli Oldugu Katman: Repo
@@ -76,6 +76,10 @@ class ActionLedgerRepository(ABC):
 
     def list_stale_claimed(self, stale_before: datetime, limit: int) -> Sequence[ActionRecord]:
         # Unsupported storage cannot fall back to a global effect recovery scan.
+        raise NotImplementedError
+
+    def mark_stale_effects_unknown(self, now: datetime, limit: int) -> Sequence[ActionRecord]:
+        # No fallback to probing or replaying an external effect.
         raise NotImplementedError
 
     @abstractmethod

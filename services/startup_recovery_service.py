@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/startup_recovery_service.py
-# 📌 Amac: Nova9 startup recovery adimlarini guvenli sirada orkestre etmek
-# 📌 Service - Python
-# Version: 1.23.0
+# Dosya Yolu: REPO_ROOT/services/startup_recovery_service.py
+# Amac: Nova9 startup recovery adimlarini guvenli sirada orkestre etmek
+# Service - Python
+# Version: 1.23.1
 # Aciklama: Plugin registry, action, semantic completion, goal, worker ve scheduler recovery adimlarini fail-closed sirada uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -41,7 +41,9 @@ class StartupRecoveryService:
             if self._plugin_runtime_recovery is not None
             else ()
         )
-        action_results = self._action_recovery.scan_stale()
+        # Never replay or probe uncertain effects through the startup path.
+        action_results = tuple(self._action_recovery.scan_stale_claims())
+        action_results += tuple(self._action_recovery.scan_stale_effects())
         if self._completion_recovery is not None:
             self._completion_recovery.reconcile_pending()
         goal_plans = self._goal_recovery.scan()

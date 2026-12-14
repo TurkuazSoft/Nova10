@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.6
+# Version: 1.20.7
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -19,6 +19,7 @@ from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentR
 from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
 from services.contracts import GoalAuthorityEnvelope
+from services.runtime_contracts import DesiredWorkerState, WorkerState
 
 
 # @dev-id NOVA10-ACTION-002
@@ -369,6 +370,54 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
                 (ActionState.CLAIMED.value, stale_before.isoformat(), limit),
             ).fetchall()
         return [self._map(row) for row in rows]
+
+    # @dev-id NOVA10-ACTION-RECOVERY-002
+    # @purpose Retire expired effect intents for durably stopped workers.
+    # @contract Unknown outcome only; no probe, retry or external effect.
+    def mark_stale_effects_unknown(
+        self, now: datetime, limit: int,
+    ) -> Sequence[ActionRecord]:
+        if now.utcoffset() is None:
+            raise ValueError("ACTION_RECOVERY_TIME_INVALID")
+        if limit <= 0:
+            return ()
+        recovered = []
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """
+                SELECT a.* FROM action_ledger AS a
+                JOIN runtime_workers AS w ON w.worker_id = a.lease_owner
+                WHERE a.state IN (?, ?)
+                  AND a.lease_expires_at IS NOT NULL
+                  AND a.lease_expires_at <= ?
+                  AND w.state = ? AND w.desired_state = ?
+                  AND w.pid IS NULL AND w.process_token IS NULL
+                  AND w.current_resource_lease_id IS NULL
+                ORDER BY a.lease_expires_at ASC, a.action_id ASC
+                LIMIT ?
+                """,
+                (ActionState.IN_FLIGHT.value, ActionState.COMPENSATING.value,
+                 now.isoformat(), WorkerState.STOPPED.value,
+                 DesiredWorkerState.STOPPED.value, limit),
+            ).fetchall()
+            for row in rows:
+                action = self._map(row)
+                expiry = action.lease_expires_at
+                if expiry is None or expiry.utcoffset() is None or expiry > now:
+                    continue
+                target = (ActionState.EFFECT_UNKNOWN if action.state is ActionState.IN_FLIGHT
+                          else ActionState.COMPENSATION_UNKNOWN)
+                updated = replace(
+                    action, state=target, next_attempt_at=None,
+                    lease_owner=None, lease_expires_at=None,
+                    last_error_code=target.value, updated_at=now,
+                    revision=action.revision + 1,
+                )
+                if not self._update_action(connection, updated, action.revision):
+                    raise RuntimeError("ACTION_CONCURRENT_UPDATE")
+                recovered.append(updated)
+        return tuple(recovered)
 
     def list_stale_leased(self, stale_before: datetime, limit: int) -> Sequence[ActionRecord]:
         with closing(self._connect()) as connection, connection:

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/action_recovery_service.py
 # Amac: Crash sonrasi stale action lease ve belirsiz side-effect durumlarini guvenli toparlamak
 # Service - Python
-# Version: 1.8.2
+# Version: 1.8.3
 # Aciklama: Delivery mode'a gore safe retry, provider probe veya EFFECT_UNKNOWN karari uygular; startup sirasinda adapter yoksa fail-closed safe-stop yapar.
 
 # Bagimli Oldugu Katman: Service
@@ -64,6 +64,12 @@ class ActionRecoveryService:
             updated = self._requeue(action, ActionState.RETRY_WAIT, self.REASON_CLAIM_REQUEUED)
             recovered.append(ActionRecoveryResult(updated, self.REASON_CLAIM_REQUEUED))
         return tuple(recovered)
+
+    def scan_stale_effects(self) -> Sequence[ActionRecoveryResult]:
+        actions = self._repository.mark_stale_effects_unknown(
+            self._clock.now(), self._recovery_scan_limit,
+        )
+        return tuple(ActionRecoveryResult(action, action.state.value) for action in actions)
 
     def scan_stale(self) -> Sequence[ActionRecoveryResult]:
         now = self._clock.now()

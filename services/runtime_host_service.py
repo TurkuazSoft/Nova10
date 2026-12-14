@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_host_service.py
 # Amac: Nova9 process startup, recovery, scheduler tick, worker reconciliation ve graceful shutdown lifecycle'ini yonetmek
 # Service - Python
-# Version: 1.11.1
+# Version: 1.11.2
 # Aciklama: Executable entrypoint icin scheduler, goal dispatch ve worker supervision ticklerini stateful olarak orkestre eder.
 
 # Bagimli Oldugu Katman: Service
@@ -119,11 +119,16 @@ class RuntimeHostService:
             self._goal_dispatch_tick_seconds,
             now,
         ):
-            # Recover claims only; uncertain external effects require separate admission.
+            # Only local claim and unknown-outcome transitions are admitted here.
             recovered = self._services.action_recovery.scan_stale_claims()
             self._status = replace(
                 self._status,
                 recovered_action_count=self._status.recovered_action_count + len(recovered),
+            )
+            uncertain = self._services.action_recovery.scan_stale_effects()
+            self._status = replace(
+                self._status,
+                recovered_action_count=self._status.recovered_action_count + len(uncertain),
             )
             self._services.goal_dispatch.tick()
             self._last_goal_dispatch_tick = now

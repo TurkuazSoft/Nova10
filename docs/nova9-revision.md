@@ -1093,3 +1093,40 @@ Pinned DevStandards v3.1.0 relevant core/architecture/security/
 testing/git workflow read; pinned Python 404, current v3.6.0
 Python profile read. Local worktree UNKNOWN. No dependency/
 schema/workflow changes, Nova9/main/release unchanged.
+
+## Host-owned unknown effect retirement
+
+GOAL: Expired IN_FLIGHT/COMPENSATING kayitlarinin yetkisiz provider
+probe veya replay olmadan belirsiz sonuc olarak kaydedilmesi.
+Existing runtime_workers ve action_ledger tablolarinda BEGIN
+IMMEDIATE transaction, bounded selection ve revision CAS kullanilir.
+Yalniz durable STOPPED + desired STOPPED, PID/process token ve
+resource lease pointer olmayan owner secilir; missing/active/
+restart-intent/inconsistent owner degistirilmez. Expiry aware
+olmalidir. EFFECT_UNKNOWN veya COMPENSATION_UNKNOWN sonucu
+basari/tekrar deneme anlamina gelmez; intent, onceki receipt
+alanlari ve attempt counters korunur. Gec receipt eski revision
+ile overwrite edemez. Bu durable worker kaydi OS child exit veya
+remote effect completion kaniti degildir. Gercek native custody
+ve provider resolution hala gerekli. Active/unknown owner
+kayitlari beklemede kalabilir. SQL ISO date filtering mevcut UTC
+storage convention'a baglidir; malformed timestamps fail closed
+veya atlanabilir. Startup action recovery artik claim + uncertain
+local transitions kullanir; eski full scan API internal legacy
+callers icin kalir. Legacy startup davranisi intentionally degisir;
+full regression gerekli. RUNNING tick dispatch oncesi iki scan;
+OBSERVING unchanged.
+
+Kanit: Local Python 3.13.5, actual temporary SQLite transaction
+and CAS, 6/6 unittest PASS (0.105 s), fixture module/test py_compile
+PASS. Exact new repository method 2318 bytes FNV 1652255873,
+service method 292 bytes FNV 1316830191; existing _update_action
+and _connect copied; minimal class, equivalent domain fields,
+minimal SQLite schema and fixture mapper/insert. Full repo
+imports/schema/host startup and tick integration NOT RUN.
+Test blob fcc4ec63ccf2f8e1ecc6f4b42693c5dddeecc600.
+Prior host regression mock updated for second scan, NOT RUN.
+Full checkout blocked by git DNS; cargo unavailable on PATH.
+Pinned v3.1.0 core/architecture/security/testing/git workflow
+reviewed, Python profile v3.6.0. No schema/dependency/workflow
+changes. Nova9/main/release unchanged; OBSERVING retained.

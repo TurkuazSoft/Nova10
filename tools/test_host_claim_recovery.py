@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_host_claim_recovery.py
 # Amac: Merkezi claim recovery ve runtime tick kontrati
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek SQLite query, CAS ve host tick mock kontrolleri.
 # Bagimli Oldugu Katman: Service | Repository
 
@@ -100,13 +100,15 @@ class HostClaimRecoveryTests(unittest.TestCase):
         host = RuntimeHostService(services, self.clock, 10, 10, 10)
         host._status = RuntimeHostStatus(state, 0, 0, 0, 0, None)
         services.action_recovery.scan_stale_claims.return_value = [object()]
+        services.action_recovery.scan_stale_effects.return_value = ()
         return host, services
 
     def test_tick_recovers_before_dispatch_only_when_due(self):
         host, services = self.host(RuntimeHostState.RUNNING)
         self.assertEqual(host.tick().recovered_action_count, 1)
         names = [call[0] for call in services.mock_calls]
-        self.assertLess(names.index("action_recovery.scan_stale_claims"), names.index("goal_dispatch.tick"))
+        self.assertLess(names.index("action_recovery.scan_stale_claims"), names.index("action_recovery.scan_stale_effects"))
+        self.assertLess(names.index("action_recovery.scan_stale_effects"), names.index("goal_dispatch.tick"))
         self.assertEqual(host.tick().recovered_action_count, 1)
         services.action_recovery.scan_stale_claims.assert_called_once_with()
 
