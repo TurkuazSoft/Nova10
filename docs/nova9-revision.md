@@ -973,3 +973,35 @@ core/architecture/security/testing incelendi, pinned Python
 profile 404; onceki v3.6.0 Python profile referansi korunur.
 Local worktree UNKNOWN. No new dependency/schema/workflow or
 Nova9/main/release change.
+
+## Worker shutdown and retry-safe tracking
+
+GOAL: Normal terminate sonunda process kapatilamasa bile finally ile
+tracking/credential silinmesi hatasini duzeltmek. In-memory tracked
+process token saklanir; wrong token mevcut kaydi temizleyemez.
+Direct child icin original Popen handle ve wait kullanilir. Diger
+process icin ayni psutil object uzerinde identity kontrolu ve signal.
+Graceful SHUTDOWN request ve wait ayni monotonic deadline'i kullanir;
+fallback terminate/kill ayri bounded wait. Process exit ve launcher
+cleanup tamamlanmadan credential release yapilmaz; release failure
+tracking'i korur ve retry edilir. AccessDenied status confirmed exit
+sayilmaz. Existing native execution deny gate korunur.
+
+Kanit: Python 3.13.5 / psutil 7.2.2 Linux, unittest 7/7 PASS.
+Gercek direct subprocess'ler ile 7 senaryo; credential store ve RPC
+mock, failure injection. Yerel fixture'da status/terminate/
+_cleanup_tracked_process exact method kopyalari (4587 bytes,
+FNV-1a 4124003548, SHA256
+5620b24b9df53cb6fa41cdf32956b58c8fbd469033b7f27694d0586ba4db2249).
+Minimal class/domain/dependency fixture; full LocalProcessAdapter
+import veya full checkout testi degildir. Checked-in test blob
+791be4e7ecdd29442d5afe3284f0b1faff90bde1. py_compile fixture/test
+PASS. RuntimeSupervisor entegrasyonu, gercek graceful RPC,
+descendant tree cleanup, Rust/Windows ve full CI/security NOT RUN.
+Existing process cleanup helper best effort; launcher exit tam
+process tree exit kaniti degildir. Graceful budget OS/disk
+blocking veya fallback toplam suresi icin hard deadline degildir.
+Local git DNS failure ve cargo PATH yoklugu kontrol edildi.
+Pinned DevStandards v3.1.0 ilgili core/architecture/security/testing/
+git workflow incelendi; pinned Python 404, current v3.6.0 Python
+profile okundu. No new dependency/schema/workflow, Nova9/main/release.

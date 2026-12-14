@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.3
+# Version: 1.32.4
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -74,6 +74,7 @@ class LocalProcessAdapter(ProcessAdapter):
         )
         self._children: dict[int, subprocess.Popen] = {}
         self._worker_ids: dict[int, str] = {}
+        self._process_tokens: dict[int, str] = {}
 
     def launch(
         self,
@@ -162,6 +163,7 @@ class LocalProcessAdapter(ProcessAdapter):
 
         self._children[launch.pid] = process
         self._worker_ids[launch.pid] = worker_id
+        self._process_tokens[launch.pid] = launch.process_token
         return launch
 
     def _launch_arguments(
@@ -316,171 +318,102 @@ class LocalProcessAdapter(ProcessAdapter):
             except Exception:
                 pass
 
-    def status(
-        self,
-        pid: int,
-        process_token: str,
-    ) -> ProcessStatus:
+    def status(self, pid: int, process_token: str) -> ProcessStatus:
+        tracked_token = self._process_tokens.get(pid)
+        if tracked_token is not None and tracked_token != process_token:
+            return ProcessStatus(running=False, exit_code=None)
         child = self._children.get(pid)
-        if (
-            child is not None
-            and child.pid == pid
-        ):
+        if child is not None and child.pid == pid:
             exit_code = child.poll()
             if exit_code is not None:
-                self._cleanup_tracked_process(
-                    pid,
-                    stop_launcher=False,
-                )
-                return ProcessStatus(
-                    running=False,
-                    exit_code=exit_code,
-                )
-
-        identity_matches = self._identity_matches(
-            pid,
-            process_token,
-        )
-        if not identity_matches:
-            if (
-                child is not None
-                and self._token_pid_matches(
-                    pid,
-                    process_token,
-                )
-                and not psutil.pid_exists(pid)
-            ):
-                self._cleanup_tracked_process(
-                    pid,
-                    stop_launcher=True,
-                )
-            return ProcessStatus(
-                running=False,
-                exit_code=None,
-            )
+                self._cleanup_tracked_process(pid, stop_launcher=False)
+                return ProcessStatus(running=False, exit_code=exit_code)
 
         try:
             process = psutil.Process(pid)
-            running = (
-                process.is_running()
-                and process.status() != psutil.STATUS_ZOMBIE
-            )
-        except psutil.Error:
-            running = False
-
-        if not running and child is not None:
-            self._cleanup_tracked_process(
-                pid,
-                stop_launcher=True,
-            )
-
-        return ProcessStatus(
-            running=running,
-            exit_code=None,
-        )
-
-    def terminate(
-        self,
-        pid: int,
-        process_token: str,
-        grace_seconds: int,
-    ) -> None:
-        if not self._identity_matches(pid, process_token):
-            raise ValueError(self.ERROR_PROCESS_IDENTITY)
-
-        worker_id = self._resolve_worker_id(
-            pid,
-            process_token,
-        )
-
-        try:
-            process = psutil.Process(pid)
-
-            if (
-                self._ipc_client is not None
-                and worker_id is not None
-            ):
-                try:
-                    self._ipc_client.request(
-                        worker_id=worker_id,
-                        operation=(
-                            WorkerIpcOperation.SHUTDOWN.value
-                        ),
-                        payload={},
-                        expected_process_token=process_token,
-                    )
-                    process.wait(
-                        timeout=max(
-                            0,
-                            grace_seconds,
-                        )
-                    )
-                    return
-                except (
-                    OSError,
-                    RuntimeError,
-                    ValueError,
-                    psutil.TimeoutExpired,
-                ):
-                    pass
-
-            process.terminate()
-            try:
-                process.wait(
-                    timeout=max(
-                        1,
-                        min(5, grace_seconds),
-                    )
-                )
-            except psutil.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+            matches = self._token(pid, process.create_time()) == process_token
+            running = matches and process.is_running() and process.status() != psutil.STATUS_ZOMBIE
         except psutil.NoSuchProcess:
-            pass
-        finally:
-            self._children.pop(pid, None)
-            self._worker_ids.pop(pid, None)
-            if (
-                self._ipc_credential_store is not None
-                and worker_id is not None
-            ):
-                self._ipc_credential_store.release(
-                    worker_id
+            running = False
+        # AccessDenied and other unknown states are not confirmed exits.
+        if not running and tracked_token is not None:
+            self._cleanup_tracked_process(pid, stop_launcher=True)
+        return ProcessStatus(running=running, exit_code=None)
+
+    def terminate(self, pid: int, process_token: str, grace_seconds: int) -> None:
+        tracked_token = self._process_tokens.get(pid)
+        if tracked_token is not None and tracked_token != process_token:
+            raise ValueError(self.ERROR_PROCESS_IDENTITY)
+        launcher = self._children.get(pid)
+        direct = launcher is not None and launcher.pid == pid
+        worker_id = self._resolve_worker_id(pid, process_token)
+        if direct and launcher.poll() is not None:
+            self._cleanup_tracked_process(pid, stop_launcher=False, worker_id=worker_id)
+            return
+
+        try:
+            # Retain the verified process object for all subsequent signals.
+            process = psutil.Process(pid)
+            if self._token(pid, process.create_time()) != process_token:
+                raise ValueError(self.ERROR_PROCESS_IDENTITY)
+        except psutil.NoSuchProcess:
+            if tracked_token is None:
+                raise ValueError(self.ERROR_PROCESS_IDENTITY)
+            self._cleanup_tracked_process(pid, stop_launcher=True, worker_id=worker_id)
+            return
+
+        # @dev-id NOVA10-WORKER-STOP-001
+        # @purpose Retain tracking until exit and credential cleanup are confirmed.
+        # @contract Graceful RPC and wait share a budget; no native tree guarantee.
+        target = launcher if direct else process
+        stopped = False
+        if self._ipc_client is not None and worker_id is not None and grace_seconds > 0:
+            deadline = time.monotonic() + grace_seconds
+            try:
+                self._ipc_client.request(
+                    worker_id=worker_id,
+                    operation=WorkerIpcOperation.SHUTDOWN.value,
+                    payload={},
+                    expected_process_token=process_token,
+                    deadline=deadline,
                 )
+                target.wait(timeout=max(0, deadline - time.monotonic()))
+                stopped = True
+            except psutil.NoSuchProcess:
+                stopped = True
+            except (OSError, RuntimeError, ValueError, psutil.TimeoutExpired, subprocess.TimeoutExpired):
+                pass
+
+        if not stopped:
+            try:
+                target.terminate()
+                try:
+                    target.wait(timeout=max(1, min(5, grace_seconds)))
+                except (psutil.TimeoutExpired, subprocess.TimeoutExpired):
+                    target.kill()
+                    target.wait(timeout=5)
+            except psutil.NoSuchProcess:
+                pass
+        self._cleanup_tracked_process(pid, stop_launcher=True, worker_id=worker_id)
 
     def _cleanup_tracked_process(
-        self,
-        pid: int,
-        stop_launcher: bool,
+        self, pid: int, stop_launcher: bool, *, worker_id: str | None = None,
     ) -> None:
-        launcher = self._children.pop(
-            pid,
-            None,
-        )
-        worker_id = self._worker_ids.pop(
-            pid,
-            None,
-        )
+        launcher = self._children.get(pid)
+        if worker_id is None:
+            worker_id = self._worker_ids.get(pid)
+        if launcher is not None and launcher.poll() is None:
+            if stop_launcher:
+                self._force_stop_process_tree(launcher)
+            if launcher.poll() is None:
+                raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
 
-        if (
-            stop_launcher
-            and launcher is not None
-            and launcher.pid != pid
-        ):
-            try:
-                launcher.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                self._force_stop_process_tree(
-                    launcher
-                )
-
-        if (
-            self._ipc_credential_store is not None
-            and worker_id is not None
-        ):
-            self._ipc_credential_store.release(
-                worker_id
-            )
+        # Release before forgetting the record so a failed release is retryable.
+        if self._ipc_credential_store is not None and worker_id is not None:
+            self._ipc_credential_store.release(worker_id)
+        self._children.pop(pid, None)
+        self._worker_ids.pop(pid, None)
+        self._process_tokens.pop(pid, None)
 
     @classmethod
     def _token_pid_matches(
