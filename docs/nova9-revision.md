@@ -1287,3 +1287,42 @@ Pinned DevStandards v3.1.0 relevant core/architecture/security/
 testing/git/scope/Rust and current Python profile reviewed.
 No dependency/schema/workflow changes, Nova9/main/release unchanged.
 OBSERVING retained.
+
+## Strict worker IPC JSON and protocol contract
+
+GOAL: Worker IPC wire ve registration parsing icin ambiguous
+duplicate JSON members, non-finite numbers (including overflow)
+ve non-integer protocol versions reddedilir. Shared strict
+decoder nested object members dahil uygulanir. Outgoing JSON
+allow_nan=False; decode/encode errors stable frame error olur.
+Registration host string ve port exact int kontrolu, request/
+response/registration version exact int kontrolu eklenir.
+Valid wire format ve mevcut deadlines korunur. Legacy bearer
+transport native peer attestation degildir. Credential store
+JSON parsing, outbound duplicate keys after serialization,
+registration size limits, process/sandbox custody and handler
+error sanitization outside scope. OBSERVING ve execution deny
+gate korunur.
+
+Kanit: Python 3.13.5, psutil 7.2.2, Linux.
+python -m unittest -v tools.test_worker_ipc_contract
+base a510a8a: 6 test methods, failures=9, errors=4 (subcases).
+Candidate 6/6 PASS (1.268 s), real loopback TCP server/client,
+actual temporary credential store and registration, socketpair.
+Only handler, malformed response generation and no-connect
+assertion use mocks. Normal HELLO/heartbeat/shutdown, denied
+goal.start, malformed request/response/registration and
+non-finite outgoing payload verified. All six tests use
+complete actual modules without import stubs. py_compile 4/4
+PASS. Exact candidate blobs wire f34cb59310a8d190917525f2e5a8e3cdeda91ce1,
+client dd75ceba80e052e644258531a97b087d18388a53,
+server 3d7afc20038d7b2a9ba5a5dbc1f7639ca4a1983c,
+test 7146dcc11f6d07483ead921d424c8c7e9c27f1d0;
+unchanged credential 03beb21884a60f7b9613210aa6d8be402159ac6e
+and contracts e7f29db0db8879c82c0ff0a5dfe004e2d84c1982.
+Full checkout blocked by Git DNS; cargo not on PATH.
+Full regression, bundled entrypoint/adapter integration,
+Windows, Rust and CI/security NOT RUN. Pinned v3.1.0
+core/architecture/security/testing/git/Rust and current
+v3.6.0 Python profile reviewed. No dependency/schema/workflow
+changes, Nova9/main/release unchanged.

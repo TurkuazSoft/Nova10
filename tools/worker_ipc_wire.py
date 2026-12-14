@@ -1,11 +1,12 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_wire.py
 # Amac: Worker IPC length-prefixed JSON frame encode/decode islemlerini merkezi uygulamak
 # Tool - Python
-# Version: 1.9.1
+# Version: 1.9.2
 # Aciklama: Bounded frame ve monotonic deadline ile socket mesaj sinirlarini uygular.
 # Bagimli Oldugu Katman: Tool
 
 import json
+import math
 import socket
 import struct
 import time
@@ -18,6 +19,28 @@ def remaining_timeout(deadline: float) -> float:
     return remaining
 
 
+# @dev-id NOVA10-IPC-JSON-001
+# @purpose Reject ambiguous object members and non-finite JSON numbers.
+# @contract Apply the same decoder to frames and worker registration.
+def strict_json_loads(text: str) -> object:
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON member")
+            result[key] = value
+        return result
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("non-finite JSON number")
+        return number
+
+    return json.loads(text, object_pairs_hook=object_pairs,
+                      parse_float=finite_float, parse_constant=finite_float)
+
+
 class WorkerIpcWire:
     ERROR_FRAME_TOO_LARGE = "WORKER_IPC_FRAME_TOO_LARGE"
     ERROR_FRAME_INVALID = "WORKER_IPC_FRAME_INVALID"
@@ -27,12 +50,16 @@ class WorkerIpcWire:
         self._max_payload_bytes = max_payload_bytes
 
     def send(self, connection: socket.socket, payload: dict) -> None:
-        body = json.dumps(
-            payload,
-            ensure_ascii=True,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
+        try:
+            body = json.dumps(
+                payload,
+                ensure_ascii=True,
+                separators=(",", ":"),
+                sort_keys=True,
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError(self.ERROR_FRAME_INVALID) from exc
         if len(body) > self._max_payload_bytes:
             raise ValueError(self.ERROR_FRAME_TOO_LARGE)
         connection.sendall(
@@ -57,8 +84,8 @@ class WorkerIpcWire:
                 raise ValueError(self.ERROR_FRAME_TOO_LARGE)
             body = self._read_exact(connection, length, deadline)
             try:
-                payload = json.loads(body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                payload = strict_json_loads(body.decode("utf-8"))
+            except (ValueError, RecursionError) as exc:
                 raise ValueError(self.ERROR_FRAME_INVALID) from exc
             if not isinstance(payload, dict):
                 raise ValueError(self.ERROR_FRAME_INVALID)

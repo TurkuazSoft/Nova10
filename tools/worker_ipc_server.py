@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.20
+# Version: 1.9.21
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -167,7 +167,8 @@ class WorkerIpcServer:
                 pass
 
     def _validate_request(self, request: dict) -> None:
-        if request.get(WorkerIpcField.PROTOCOL_VERSION) != self._protocol_version:
+        if (type(request.get(WorkerIpcField.PROTOCOL_VERSION)) is not int
+                or request.get(WorkerIpcField.PROTOCOL_VERSION) != self._protocol_version):
             raise ValueError(self.ERROR_PROTOCOL)
 
         worker_id = self._string(

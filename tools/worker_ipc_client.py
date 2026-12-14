@@ -1,12 +1,11 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_client.py
 # Amac: Control-plane tarafindan authenticated worker IPC request gondermek
 # Tool - Python
-# Version: 1.17.1
+# Version: 1.17.2
 # Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
 
 # Bagimli Oldugu Katman: Tool
 
-import json
 import socket
 import time
 from pathlib import Path
@@ -18,7 +17,7 @@ from services.worker_ipc_contracts import (
     WorkerIpcRegistration,
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
-from tools.worker_ipc_wire import WorkerIpcWire, remaining_timeout
+from tools.worker_ipc_wire import WorkerIpcWire, remaining_timeout, strict_json_loads
 
 
 class WorkerIpcClient:
@@ -107,7 +106,8 @@ class WorkerIpcClient:
             response = self._wire.receive(connection, deadline=request_deadline)
 
         if (
-            response.get(WorkerIpcField.PROTOCOL_VERSION)
+            type(response.get(WorkerIpcField.PROTOCOL_VERSION)) is not int
+            or response.get(WorkerIpcField.PROTOCOL_VERSION)
             != self._protocol_version
             or response.get(WorkerIpcField.REQUEST_ID)
             != request_id
@@ -136,12 +136,12 @@ class WorkerIpcClient:
             )
 
         try:
-            payload = json.loads(
+            payload = strict_json_loads(
                 registration_path.read_text(
                     encoding="utf-8"
                 )
             )
-        except (json.JSONDecodeError, OSError) as exc:
+        except (ValueError, OSError, RecursionError) as exc:
             raise RuntimeError(
                 self.ERROR_REGISTRATION_INVALID
             ) from exc
@@ -161,9 +161,10 @@ class WorkerIpcClient:
 
         if (
             registration.worker_id != worker_id
+            or not isinstance(registration.host, str)
             or registration.host
             not in WORKER_IPC_LOOPBACK_HOSTS
-            or not isinstance(registration.port, int)
+            or type(registration.port) is not int
             or registration.port <= 0
             or registration.port > 65535
             or not isinstance(
@@ -171,6 +172,7 @@ class WorkerIpcClient:
                 str,
             )
             or not registration.process_token
+            or type(registration.protocol_version) is not int
             or registration.protocol_version
             != self._protocol_version
         ):
