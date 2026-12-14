@@ -1,11 +1,13 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_lifecycle.py
 # Amac: Gercek bundled worker lifecycle ve duplicate launch regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Canonical commands, actual IPC, owned child ve credential cleanup.
 # Bagimli Oldugu Katman: Tool | Controller | Service
 
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,6 +103,81 @@ class BundledWorkerLifecycleTests(unittest.TestCase):
         self.assertEqual(set(self.adapter._children), {goal.pid})
         self.assert_observing("goal", goal, Operation.GOAL_START)
         self.stop("goal", goal)
+
+    def test_concurrent_duplicate_launch_issues_one_credential(self):
+        first_issuing = threading.Event()
+        allow_first = threading.Event()
+        second_started = threading.Event()
+        second_issuing = threading.Event()
+        original = self.store.issue
+
+        def issue(worker_id):
+            if first_issuing.is_set():
+                second_issuing.set()
+                raise RuntimeError("fixture duplicate credential issuance")
+            first_issuing.set()
+            if not allow_first.wait(5):
+                raise RuntimeError("fixture release timeout")
+            return original(worker_id)
+
+        def second_launch():
+            second_started.set()
+            return self.launch("goal_worker", "goal")
+
+        with patch.object(self.store, "issue", side_effect=issue) as issuance:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                first = executor.submit(self.launch, "goal_worker", "goal")
+                try:
+                    self.assertTrue(first_issuing.wait(3))
+                    second = executor.submit(second_launch)
+                    self.assertTrue(second_started.wait(3))
+                    # Give the contender a chance to reach issuance on the old code.
+                    second_issuing.wait(0.3)
+                finally:
+                    allow_first.set()
+                goal = first.result(timeout=15)
+                with self.assertRaisesRegex(RuntimeError, self.adapter.ERROR_WORKER_ALREADY_TRACKED):
+                    second.result(timeout=15)
+            issuance.assert_called_once_with("goal")
+        self.assert_observing("goal", goal, Operation.GOAL_START)
+        self.stop("goal", goal)
+
+    def test_concurrent_cleanup_and_relaunch_preserve_new_credential(self):
+        goal = self.launch("goal_worker", "goal")
+        old = self.store.get("goal")
+        entered = threading.Event()
+        allow_release = threading.Event()
+        contender_started = threading.Event()
+        original = self.store.release
+        goal_child = self.adapter._children[goal.pid]
+
+        def release(worker_id):
+            entered.set()
+            if not allow_release.wait(5):
+                raise RuntimeError("fixture release timeout")
+            original(worker_id)
+
+        def relaunch():
+            contender_started.set()
+            return self.launch("goal_worker", "goal")
+
+        with patch.object(self.store, "release", side_effect=release):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                stopped = executor.submit(self.adapter.terminate, goal.pid, goal.process_token, 3)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.assertEqual(goal_child.poll(), 0)
+                    new = executor.submit(relaunch)
+                    self.assertTrue(contender_started.wait(3))
+                    # The new launch must wait until credential cleanup is complete.
+                    threading.Event().wait(0.2)
+                finally:
+                    allow_release.set()
+                stopped.result(timeout=10)
+                replacement = new.result(timeout=15)
+        self.assertNotEqual(self.store.get("goal").auth_token, old.auth_token)
+        self.assert_observing("goal", replacement, Operation.GOAL_START)
+        self.stop("goal", replacement)
 
     def test_relaunch_after_confirmed_cleanup(self):
         plugin = self.launch("plugin_worker", "plugin")

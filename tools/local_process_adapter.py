@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.6
+# Version: 1.32.7
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import subprocess
+import threading
 import time
 from typing import Mapping, Sequence
 
@@ -73,6 +74,7 @@ class LocalProcessAdapter(ProcessAdapter):
         self._sandbox_context_resolver = (
             sandbox_context_resolver
         )
+        self._lifecycle_lock = threading.Lock()
         self._children: dict[int, subprocess.Popen] = {}
         self._worker_ids: dict[int, str] = {}
         self._process_tokens: dict[int, str] = {}
@@ -84,9 +86,22 @@ class LocalProcessAdapter(ProcessAdapter):
         device_ids: Sequence[str],
         execution_context_ref: str | None,
     ) -> ProcessLaunchResult:
+        # @dev-id NOVA10-WORKER-LIFECYCLE-001
+        # @purpose Serialize adapter ownership, credential issuance and cleanup.
+        # @contract One adapter instance only; IPC waits hold the lifecycle lock.
+        with self._lifecycle_lock:
+            return self._launch(launcher_profile_id, worker_id, device_ids, execution_context_ref)
+
+    def _launch(
+        self,
+        launcher_profile_id: str,
+        worker_id: str,
+        device_ids: Sequence[str],
+        execution_context_ref: str | None,
+    ) -> ProcessLaunchResult:
         # @dev-id NOVA10-WORKER-LAUNCH-002
         # @purpose Prevent credential replacement while an older child is tracked.
-        # @contract Serialized calls on this adapter; cleanup must precede relaunch.
+        # @contract Lifecycle lock held; cleanup must precede relaunch.
         if worker_id in self._worker_ids.values():
             raise RuntimeError(self.ERROR_WORKER_ALREADY_TRACKED)
         entrypoint_ref = self._launcher_profiles.get(
@@ -325,6 +340,10 @@ class LocalProcessAdapter(ProcessAdapter):
                 pass
 
     def status(self, pid: int, process_token: str) -> ProcessStatus:
+        with self._lifecycle_lock:
+            return self._status(pid, process_token)
+
+    def _status(self, pid: int, process_token: str) -> ProcessStatus:
         tracked_token = self._process_tokens.get(pid)
         if tracked_token is not None and tracked_token != process_token:
             # @dev-id NOVA10-WORKER-IDENTITY-001
@@ -350,6 +369,10 @@ class LocalProcessAdapter(ProcessAdapter):
         return ProcessStatus(running=running, exit_code=None)
 
     def terminate(self, pid: int, process_token: str, grace_seconds: int) -> None:
+        with self._lifecycle_lock:
+            self._terminate(pid, process_token, grace_seconds)
+
+    def _terminate(self, pid: int, process_token: str, grace_seconds: int) -> None:
         tracked_token = self._process_tokens.get(pid)
         if tracked_token is not None and tracked_token != process_token:
             raise ValueError(self.ERROR_PROCESS_IDENTITY)

@@ -1394,3 +1394,33 @@ Rust, Windows, full regression and CI/security NOT RUN.
 Pinned project DevStandards v3.1.0 and current Python profile
 reviewed in preceding development checkpoints. No dependency,
 schema, workflow, Nova9/main, merge or release changes.
+
+## Local adapter lifecycle serialization
+
+GOAL: Existing LocalProcessAdapter launch/status/terminate calls
+serialize under one instance lifecycle lock. Sequential duplicate
+launch check now also covers concurrent calls; credential issue,
+child tracking and cleanup are inside the same critical section.
+Launch queued during cleanup can proceed only after the previous
+credential release and tracking removal. No new execution authority,
+entrypoint, dependency or schema. Instance-wide lock deliberately
+favors correctness over concurrent launch throughput; slow startup,
+shutdown or IPC can delay unrelated lifecycle calls, and the caller's
+lock wait is not included in the internal IPC deadline. No reentrant
+adapter callbacks, multi-instance/process lock, durable reservation,
+Supervisor transaction serialization or native custody guarantee.
+
+Kanit: Python 3.13.5, psutil 7.2.2, PyYAML 6.0.3, Linux.
+Base e141b29: two new concurrent test methods, 1 FAIL + 1 ERROR
+(1.910 s). Candidate python -m unittest -v
+tools.test_bundled_worker_lifecycle tools.test_worker_ipc_contract:
+17/17 PASS (13.539 s), py_compile changed Python files 2/2 PASS.
+Actual bundled goal/plugin processes, temporary credential/context
+stores and loopback IPC; controlled thread events and fault injection
+at credential issuance/release. Full 21 source/test Git blobs matched
+(excluding two unused sandbox annotation stubs). No real sandbox,
+Supervisor/SQLite composition, Windows, Rust or full CI/security
+tests in this run. Full checkout DNS failed; cargo/rustc unavailable.
+Pinned v3.1.0 core/architecture/security/testing/git/scope/Rust
+and current Python profile checked. Nova9/main unchanged,
+no merge/release; execution deny and OBSERVING preserved.
