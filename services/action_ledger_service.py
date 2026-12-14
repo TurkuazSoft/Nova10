@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/action_ledger_service.py
 # Amac: Side-effect action planning, claim, execution, retry ve compensation is kurallarini yonetmek
 # Service - Python
-# Version: 1.18.4
+# Version: 1.18.5
 # Aciklama: Intent-before-effect journaling, authority revalidation, deterministic idempotency, immutable replay ve safe goal cancellation uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -274,6 +274,10 @@ class ActionLedgerService:
         action = self.get_action(action_id)
         self._require_lease(action, worker_id, ActionState.CLAIMED)
         if not self._authority_still_valid(action):
+            # A guarded worker must not mutate the ledger through the legacy
+            # authority-blocked path outside its assignment transaction.
+            if admission is not None:
+                raise PermissionError(self.ERROR_ACTION_AUTHORITY_BLOCKED)
             return self._block_authority(action, ActionState.AUTHORITY_BLOCKED)
 
         now = self._clock.now()

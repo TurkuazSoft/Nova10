@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_ledger_transition.py
 # Amac: Durable primary action intent ve state transition regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek domain record ile claim/in-flight degisiklik sinirlarini test eder.
 # Bagimli Oldugu Katman: Repository | Service
 
@@ -14,6 +14,7 @@ from repositories.sqlite_action_ledger_repository import is_primary_transition
 from repositories.goal_assignment_repository import WorkerExecutionAdmission
 from services.action_ledger_service import ActionLedgerService
 from services.action_contracts import ActionExecutionReceipt, ExecutionOutcome
+from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
 
 
 class PrimaryTransitionTests(unittest.TestCase):
@@ -150,6 +151,61 @@ class PrimaryTransitionTests(unittest.TestCase):
             self.in_flight, admission, service._authorize_admission,
         )
         self.assertEqual([call[0] for call in events.mock_calls], expected_names)
+
+
+    def test_guarded_worker_defers_stale_recovery(self):
+        handler = object.__new__(ActionLedgerGoalExecutionHandler)
+        handler._clock = Mock()
+        handler._clock.now.return_value = self.now
+        handler._assignment_guard = Mock()
+        handler._action_recovery = Mock()
+        handler._action_repository = Mock()
+        for original in (self.claimed, self.in_flight):
+            with self.subTest(state=original.state):
+                stale = replace(original, lease_expires_at=self.now)
+                self.assertEqual(handler._recover_if_stale(stale), stale)
+        handler._action_recovery.scan_stale.assert_not_called()
+        handler._action_repository.get_action.assert_not_called()
+
+    def test_legacy_recovery_still_available(self):
+        handler = object.__new__(ActionLedgerGoalExecutionHandler)
+        handler._clock = Mock()
+        handler._clock.now.return_value = self.now
+        handler._assignment_guard = None
+        handler._action_recovery = Mock()
+        handler._action_repository = Mock()
+        stale = replace(self.claimed, lease_expires_at=self.now)
+        handler._action_repository.get_action.return_value = self.planned
+        self.assertEqual(handler._recover_if_stale(stale), self.planned)
+        handler._action_recovery.scan_stale.assert_called_once_with()
+
+    def test_nonstale_claim_unchanged(self):
+        handler = object.__new__(ActionLedgerGoalExecutionHandler)
+        handler._clock = Mock()
+        handler._clock.now.return_value = self.now
+        handler._assignment_guard = Mock()
+        handler._action_recovery = Mock()
+        handler._action_repository = Mock()
+        self.assertEqual(handler._recover_if_stale(self.claimed), self.claimed)
+        handler._action_recovery.scan_stale.assert_not_called()
+        handler._action_repository.get_action.assert_not_called()
+
+    def test_authority_denial_cannot_use_legacy_write_with_admission(self):
+        service = object.__new__(ActionLedgerService)
+        service.get_action = Mock(return_value=self.claimed)
+        service._require_lease = Mock()
+        service._authority_still_valid = Mock(return_value=False)
+        service._block_authority = Mock()
+        service._save_primary = Mock()
+        service._adapter_registry = Mock()
+        admission = WorkerExecutionAdmission("assignment", Mock())
+        with self.assertRaisesRegex(PermissionError, service.ERROR_ACTION_AUTHORITY_BLOCKED):
+            service.execute_claimed(self.claimed.action_id, "worker", admission=admission)
+        service._block_authority.assert_not_called()
+        service._save_primary.assert_not_called()
+        service._adapter_registry.get.assert_not_called()
+        service.execute_claimed(self.claimed.action_id, "worker")
+        service._block_authority.assert_called_once_with(self.claimed, ActionState.AUTHORITY_BLOCKED)
 
 
 if __name__ == "__main__":

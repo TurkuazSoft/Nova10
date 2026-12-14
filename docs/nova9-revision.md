@@ -1034,3 +1034,29 @@ Git ls-remote DNS failure, cargo missing on PATH verified locally.
 Current DevStandards v3.6.0 relevant sections reviewed; project
 AGENTS retained. No new dependency/schema/workflow; no Nova9,
 main merge or release.
+
+## Guarded action recovery and authority denial
+
+GOAL: Worker assignment sinirinin global stale recovery scan ile
+asilmasini ve primary authority denial durumunda legacy unguarded
+ledger update yapilmasini engellemek. Guarded handler stale
+CLAIMED/IN_FLIGHT kaydini oldugu gibi birakir; mevcut RUNNING receipt
+ile bekler. Sonraki tick yeni kaydi okur. Guarded execute_claimed
+authority denial halinde PermissionError verir; kaydi ve adapter'i
+degistirmez. Legacy internal caller davranisi korunur.
+Host startup recovery mevcut, ancak host-owned periodic recovery
+ve native recovery/probe admission henuz entegre degil. Bu nedenle
+guarded stale intent yeni host recovery olmadan RUNNING kalabilir;
+OBSERVING ve execution deny gate korunur. Bu fail-closed taslak
+degisikligidir, production recovery completion degildir.
+
+Kanit: Python 3.13.5 local unittest 6/6 PASS, iki exact method
+kopyasi (1015 bytes FNV-1a 1325967364 ve 1653 bytes FNV-1a
+3183265720), minimal domain/class ve mock fixture.
+py_compile fixture PASS. Existing repository regression file
+4 test method ile genisletildi, tam repo import/test NOT RUN.
+Git ls-remote DNS failure ve cargo/rustc PATH yoklugu kontrol
+edildi. Native Rust, Windows, full SQLite/worker integration ve
+full CI/security NOT RUN. Current DevStandards v3.6.0 ilgili
+bolumler ve pinned security okundu; project AGENTS korundu.
+No dependency/schema/workflow change, Nova9/main/release yok.
