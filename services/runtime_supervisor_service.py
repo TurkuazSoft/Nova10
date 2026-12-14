@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/runtime_supervisor_service.py
-# 📌 Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
-# 📌 Service - Python
-# Version: 1.10.0
+# Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
+# Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
+# Service - Python
+# Version: 1.10.1
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -277,6 +277,13 @@ class RuntimeSupervisorService:
         now = self._clock.now()
 
         for worker in workers:
+            # @dev-id NOVA10-SUPERVISOR-STOP-001
+            # @purpose Resume durable stop intent before lease or restart handling.
+            # @contract STOPPING never returns to RUNNING through reconciliation.
+            if worker.state is WorkerState.STOPPING:
+                reconciled.append(self.graceful_stop(worker.worker_id))
+                continue
+
             if worker.assigned_device_ids:
                 if (
                     worker.current_resource_lease_id is None
@@ -322,10 +329,6 @@ class RuntimeSupervisorService:
                 reconciled.append(running)
                 continue
 
-            if worker.state is WorkerState.STOPPING:
-                reconciled.append(self.graceful_stop(worker.worker_id))
-                continue
-
             stale_at = (
                 worker.heartbeat_at + timedelta(seconds=worker.stale_after_seconds)
                 if worker.heartbeat_at
@@ -347,7 +350,11 @@ class RuntimeSupervisorService:
         worker = self.get_worker(worker_id)
         now = self._clock.now()
 
-        if worker.state in {WorkerState.STOPPED, WorkerState.REGISTERED}:
+        if (worker.pid is None) != (worker.process_token is None):
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+
+        if (worker.state in {WorkerState.STOPPED, WorkerState.REGISTERED}
+                and worker.pid is None):
             self._resource_lease_service.release(worker.worker_id)
             stopped = replace(
                 worker,
@@ -364,21 +371,28 @@ class RuntimeSupervisorService:
             self._save(stopped, worker.revision)
             return stopped
 
-        stopping = replace(
-            worker,
-            desired_state=DesiredWorkerState.STOPPED,
-            state=WorkerState.STOPPING,
-            updated_at=now,
-            revision=worker.revision + 1,
-        )
-        self._save(stopping, worker.revision)
+        stopping = worker
+        if (worker.state is not WorkerState.STOPPING
+                or worker.desired_state is not DesiredWorkerState.STOPPED):
+            stopping = replace(
+                worker,
+                desired_state=DesiredWorkerState.STOPPED,
+                state=WorkerState.STOPPING,
+                updated_at=now,
+                revision=worker.revision + 1,
+            )
+            self._save(stopping, worker.revision)
 
         if stopping.pid is not None and stopping.process_token is not None:
-            self._process_adapter.terminate(
-                stopping.pid,
-                stopping.process_token,
-                self._shutdown_grace_seconds,
-            )
+            # On retry, the adapter may already have reaped the original worker.
+            # Unknown status or failed termination propagates without releasing the lease.
+            process = self._process_adapter.status(stopping.pid, stopping.process_token)
+            if process.running:
+                self._process_adapter.terminate(
+                    stopping.pid,
+                    stopping.process_token,
+                    self._shutdown_grace_seconds,
+                )
 
         self._resource_lease_service.release(stopping.worker_id)
         stopped = replace(
@@ -400,6 +414,7 @@ class RuntimeSupervisorService:
             [
                 WorkerState.RUNNING,
                 WorkerState.STARTING,
+                WorkerState.STOPPING,
                 WorkerState.BACKOFF,
                 WorkerState.CRASHED,
             ]

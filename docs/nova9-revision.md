@@ -1005,3 +1005,32 @@ Local git DNS failure ve cargo PATH yoklugu kontrol edildi.
 Pinned DevStandards v3.1.0 ilgili core/architecture/security/testing/
 git workflow incelendi; pinned Python 404, current v3.6.0 Python
 profile okundu. No new dependency/schema/workflow, Nova9/main/release.
+
+## Supervisor stop intent retry
+
+GOAL: STOPPING kaydini reconcile ve graceful_shutdown akislarinda
+yeniden ele almak. Durable STOPPING/desired STOPPED kaydi korunur,
+lease validation ve normal restart islemlerinden once stop intent
+islenir. Eksik PID/token cifti reddedilir. Status veya terminate
+hatasinda explicit lease release yapilmaz. Process zaten kapanmissa
+stop retry tekrar sinyal gondermez. Graceful shutdown STOPPING
+kayitlarini da kapsar; existing revision CAS korunur.
+ResourceLeaseService TTL purge halen bagimsizdir; fiziksel GPU
+sahipligi, atomic lease/state transition, startup identity gap,
+restart sonrasi untracked credential cleanup ve tam process-tree
+custody bu degisiklikle garanti edilmez. Stop failure halen caller'a
+propagate eder. OBSERVING ve native execution deny gate korunur.
+
+Kanit: Linux Python 3.13.5, unittest 6/6 PASS. Exact candidate
+reconcile_all/graceful_stop/graceful_shutdown method slice
+5776 bytes FNV-1a 3473610724, SHA256
+a727e4e568ca0d6fb9c55bd8479839a89522c96032435f626835dbbbd9ce8fc8.
+Minimal class and copied domain fixture, mock repository CAS,
+process adapter and lease service. Test blob
+ae731da4a2142121efb8115eb42e850ca75b04c9. Fixture and test
+py_compile PASS. Full repository import, real SQLite/worker
+integration, Windows/Rust and full CI/security NOT RUN.
+Git ls-remote DNS failure, cargo missing on PATH verified locally.
+Current DevStandards v3.6.0 relevant sections reviewed; project
+AGENTS retained. No new dependency/schema/workflow; no Nova9,
+main merge or release.
