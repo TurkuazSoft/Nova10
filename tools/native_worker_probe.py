@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Original stdin/stdout uzerinde proof ve host challenge MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -23,12 +23,37 @@ def _frame(body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + body
 
 
+# @dev-id NOVA10-WORKER-PIPE-001
+# @purpose Complete fixed-size pipe IO without assuming a single read or write.
+# @contract Blocking binary streams; EOF is distinct from a truncated record.
+def _read_exact(source: BinaryIO, length: int) -> bytes:
+    data = bytearray()
+    while len(data) < length:
+        chunk = source.read(length - len(data))
+        if chunk is None:
+            raise OSError("NATIVE_PIPE_READ_NO_PROGRESS")
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _write_frame(sink: BinaryIO, body: bytes) -> None:
+    pending = memoryview(_frame(body))
+    while pending:
+        written = sink.write(pending)
+        if written is None or not 0 < written <= len(pending):
+            raise OSError("NATIVE_PIPE_WRITE_NO_PROGRESS")
+        pending = pending[written:]
+    sink.flush()
+
+
 # @dev-id NOVA10-WORKER-PROBE-001
 # @purpose Answer the existing native diagnostic transcript on original pipes.
 # @reason Exercise the bundled entrypoint without opening production resources.
 # @contract No config, socket, dispatch or capability grant; host owns timeout.
 def exchange(source: BinaryIO, sink: BinaryIO) -> int:
-    packet = source.read(BOOTSTRAP_BYTES)
+    packet = _read_exact(source, BOOTSTRAP_BYTES)
     if len(packet) != BOOTSTRAP_BYTES:
         return 3
     key = packet[:FIELD_BYTES]
@@ -43,13 +68,12 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
     transcript = DOMAIN + struct.pack(">HB", 1, 1) + context
     tag = hmac.digest(key, transcript, "sha256")
     body = b"1\nWORKER_PROOF\n" + session.hex().encode("ascii") + b"\n" + tag.hex().encode("ascii")
-    sink.write(_frame(body))
-    sink.flush()
+    _write_frame(sink, body)
     # Same transcript, separately derived key and strictly increasing sequence.
     derived = hmac.digest(key, KEY_DOMAIN + transcript, "sha256")
     seen = set()
     for sequence in range(1, MAX_HEARTBEATS + 1):
-        nonce = source.read(FIELD_BYTES)
+        nonce = _read_exact(source, FIELD_BYTES)
         if not nonce:
             return 0
         if len(nonce) != FIELD_BYTES or not any(nonce) or nonce in seen:
@@ -63,11 +87,13 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
             "sha256",
         )
         outer = f"1\nWORKER_HEARTBEAT\n{sequence}\n{tag.hex()}\n".encode("ascii") + inner
-        sink.write(_frame(outer))
-        sink.flush()
+        _write_frame(sink, outer)
     # Keep the same child alive until native identity verification finishes.
-    return 3 if source.read(1) else 0
+    return 3 if _read_exact(source, 1) else 0
 
 
 def main() -> int:
-    return exchange(sys.stdin.buffer, sys.stdout.buffer)
+    try:
+        return exchange(sys.stdin.buffer, sys.stdout.buffer)
+    except OSError:
+        return 3

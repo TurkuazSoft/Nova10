@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/python_proof.rs
 // Amac: Gercek Rust/Python proof uyumluluk testi
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: Private pipe fixture, bounded wait ve tek kullanimli MAC verdict
 // Bagimli Oldugu Katman: Runtime | IPC | Test
 
@@ -852,5 +852,90 @@ fn bundled_worker_entrypoints_answer_native_diagnostic_proof() {
         assert!(outcome.child.is_ok());
         assert_eq!(outcome.reader, Some(ReaderStop::Joined));
         assert_eq!(outcome.observed_heartbeats, 5);
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn caller_drives_bundled_pipe_session_and_cleanup() {
+    use nova10_runtime::pipe_observer::ReaderStop;
+
+    let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
+    assert!(python.is_absolute() && python.is_file());
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .unwrap();
+    let mut registry = ProofRegistry::new(Instant::now());
+    for entrypoint in ["goal_worker.py", "plugin_worker.py"] {
+        for mode in ["complete", "incomplete", "budget", "drop"] {
+            let mut command = Command::new(&python);
+            command
+                .args(["-E", "-s", "-S", "-B", "-u"])
+                .arg(root.join(entrypoint))
+                .arg("--native-proof-diagnostic")
+                .current_dir(&root)
+                .env_clear()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            if let Some(system_root) = env::var_os("SystemRoot") {
+                command.env("SystemRoot", system_root);
+            }
+            let mut owned = OwnedChild::adopt(command.spawn().unwrap());
+            let mut key = Zeroizing::new(vec![0; 32]);
+            let mut session_id = [0; 32];
+            let mut challenge = [0; 32];
+            getrandom::fill(&mut key).unwrap();
+            getrandom::fill(&mut session_id).unwrap();
+            getrandom::fill(&mut challenge).unwrap();
+            let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
+            let attempt = ProcessProofAttempt::begin(
+                &mut registry, &mut owned, session_id, challenge, launch_key, WAIT,
+            )
+            .unwrap();
+            let mut session = attempt.open_challenged_session(key, 2).unwrap();
+            assert_eq!(session.observed_heartbeats(), 0);
+            assert_eq!(session.tick(), Ok(()));
+            assert_eq!(session.pulse(), Ok(()));
+            assert_eq!(session.observed_heartbeats(), 1);
+            thread::sleep(Duration::from_millis(30));
+            assert_eq!(session.tick(), Ok(()));
+            if mode == "drop" {
+                drop(session);
+            } else {
+                if mode != "incomplete" {
+                    assert_eq!(session.pulse(), Ok(()));
+                    assert_eq!(session.observed_heartbeats(), 2);
+                }
+                if mode == "budget" {
+                    let failure = session.pulse().unwrap_err();
+                    assert_eq!(failure.cause, AttemptCause::InvalidHeartbeatBudget);
+                    assert_eq!(session.tick(), Err(failure));
+                }
+                let outcome = session.finish();
+                assert!(outcome.child.is_ok());
+                assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+                match mode {
+                    "complete" => assert_eq!(outcome.verdict, Ok(())),
+                    "incomplete" => {
+                        assert_eq!(outcome.observed_heartbeats, 1);
+                        assert_eq!(
+                            outcome.verdict.unwrap_err().cause,
+                            AttemptCause::IncompleteHeartbeatObservation
+                        );
+                    }
+                    "budget" => assert_eq!(
+                        outcome.verdict.unwrap_err().cause,
+                        AttemptCause::InvalidHeartbeatBudget
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+            assert!(owned.poll_exit().unwrap().is_some());
+        }
     }
 }

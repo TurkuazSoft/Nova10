@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Tek deneme, host-owned child borrow ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -57,6 +57,7 @@ pub enum AttemptCause {
     ProofTimeout,
     InvalidBootstrapKey,
     InvalidHeartbeatBudget,
+    IncompleteHeartbeatObservation,
     HeartbeatEntropy,
     HeartbeatChallengeMismatch,
     MissingPipe,
@@ -362,7 +363,7 @@ impl<'a> ProcessProofAttempt<'a> {
     // @reason Host-supplied frame yerine sahip olunan stream kullanilmali.
     // @contract Diagnostic only; exactly two heartbeats, then close.
     pub fn exchange_owned_observation(self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
-        self.exchange_observation(key, DIAGNOSTIC_HEARTBEATS, false)
+        self.exchange_observation(key, DIAGNOSTIC_HEARTBEATS)
     }
 
     // @dev-id NOVA10-RUNTIME-CHALLENGE-001
@@ -370,23 +371,61 @@ impl<'a> ProcessProofAttempt<'a> {
     // @reason Buffered heartbeats do not demonstrate response to the current host request.
     // @contract Bounded diagnostic exchange on original pipes; no task dispatch.
     pub fn exchange_owned_challenged_observation(
-        mut self,
+        self,
         key: Zeroizing<Vec<u8>>,
         heartbeat_count: usize,
     ) -> OwnedPipeOutcome {
-        if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
-            return self.setup_failed(AttemptCause::InvalidHeartbeatBudget);
+        let mut session = match self.open_challenged_session(key, heartbeat_count) {
+            Ok(session) => session,
+            Err(outcome) => return outcome,
+        };
+        for _ in 0..heartbeat_count {
+            if session.pulse().is_err() {
+                break;
+            }
         }
-        self.exchange_observation(key, heartbeat_count, true)
+        session.finish()
+    }
+
+    // @dev-id NOVA10-RUNTIME-SESSION-001
+    // @purpose Keep original proof pipes and the same child between host-driven pulses.
+    // @contract Bounded observation only; host drives tick and owns registry/child borrows.
+    pub fn open_challenged_session(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+    ) -> Result<ChallengedPipeSession<'a>, OwnedPipeOutcome> {
+        if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
+            return Err(self.setup_failed(AttemptCause::InvalidHeartbeatBudget));
+        }
+        let io = match self.start_owned_io(key, 1 + heartbeat_count, true) {
+            Ok(io) => io,
+            Err(cause) => return Err(self.setup_failed(cause)),
+        };
+        let integrity = self.receive_proof_frame(&io.frames).and_then(|frame| {
+            self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)
+        });
+        match integrity {
+            Err(failure) => Err(finish_owned_io(self.child, io, Err(failure), 0)),
+            Ok(integrity) => Ok(ChallengedPipeSession {
+                observation: ProcessObservation {
+                    attempt: self,
+                    integrity,
+                },
+                io: Some(io),
+                budget: heartbeat_count,
+                accepted: 0,
+                failure: None,
+            }),
+        }
     }
 
     fn exchange_observation(
         mut self,
         key: Zeroizing<Vec<u8>>,
         heartbeat_count: usize,
-        challenged: bool,
     ) -> OwnedPipeOutcome {
-        let io = match self.start_owned_io(key, 1 + heartbeat_count, challenged) {
+        let io = match self.start_owned_io(key, 1 + heartbeat_count, false) {
             Ok(io) => io,
             Err(cause) => return self.setup_failed(cause),
         };
@@ -403,22 +442,7 @@ impl<'a> ProcessProofAttempt<'a> {
                 let mut accepted = 0;
                 let verdict = (|| {
                     for _ in 0..heartbeat_count {
-                        observation.tick()?;
-                        let nonce = if let Some(pulse) = &io.pulse {
-                            let mut nonce = [0; AUTH_FIELD_BYTES];
-                            if getrandom::fill(&mut nonce).is_err()
-                                || nonce.iter().all(|&byte| byte == 0)
-                            {
-                                return Err(observation.stop(AttemptCause::HeartbeatEntropy));
-                            }
-                            pulse.try_send(nonce).map_err(|_| {
-                                observation.stop(AttemptCause::TransportDisconnected)
-                            })?;
-                            Some(nonce)
-                        } else {
-                            None
-                        };
-                        observation.wait_for_heartbeat(&io.frames, nonce)?;
+                        observation.wait_for_heartbeat(&io.frames, None)?;
                         accepted += 1;
                     }
                     Ok(())
@@ -626,6 +650,104 @@ impl ProcessObservation<'_> {
 impl Drop for ProcessObservation<'_> {
     fn drop(&mut self) {
         let _ = self.shutdown();
+    }
+}
+
+/// A host-driven bounded observation session on the original child pipes.
+/// The caller can perform other work between pulses, but must drive tick
+/// within the existing idle/lifetime limits. No RPC admission or task API.
+#[must_use]
+pub struct ChallengedPipeSession<'a> {
+    observation: ProcessObservation<'a>,
+    io: Option<OwnedProofIo>,
+    budget: usize,
+    accepted: usize,
+    failure: Option<AttemptFailure>,
+}
+
+impl ChallengedPipeSession<'_> {
+    pub fn observed_heartbeats(&self) -> usize {
+        self.accepted
+    }
+
+    pub fn tick(&mut self) -> Result<(), AttemptFailure> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        let result = self.observation.tick();
+        if let Err(failure) = result {
+            self.failure = Some(failure);
+        }
+        result
+    }
+
+    pub fn pulse(&mut self) -> Result<(), AttemptFailure> {
+        self.tick()?;
+        let result = self.pulse_inner();
+        if let Err(failure) = result {
+            self.failure = Some(failure);
+        }
+        result
+    }
+
+    fn pulse_inner(&mut self) -> Result<(), AttemptFailure> {
+        let observation = &mut self.observation;
+        if self.accepted >= self.budget {
+            return Err(observation.stop(AttemptCause::InvalidHeartbeatBudget));
+        }
+        let Some(io) = self.io.as_ref() else {
+            return Err(observation.stop(AttemptCause::TransportDisconnected));
+        };
+        let Some(pulse) = io.pulse.as_ref() else {
+            return Err(observation.stop(AttemptCause::TransportDisconnected));
+        };
+        let mut nonce = [0; AUTH_FIELD_BYTES];
+        if getrandom::fill(&mut nonce).is_err() || nonce.iter().all(|&byte| byte == 0) {
+            return Err(observation.stop(AttemptCause::HeartbeatEntropy));
+        }
+        pulse
+            .try_send(nonce)
+            .map_err(|_| observation.stop(AttemptCause::TransportDisconnected))?;
+        observation.wait_for_heartbeat(&io.frames, Some(nonce))?;
+        self.accepted += 1;
+        Ok(())
+    }
+
+    /// Require all requested pulses and explicit cleanup before reporting success.
+    pub fn finish(mut self) -> OwnedPipeOutcome {
+        let verdict = if let Some(failure) = self.failure {
+            Err(failure)
+        } else if self.accepted != self.budget {
+            Err(AttemptFailure {
+                cause: AttemptCause::IncompleteHeartbeatObservation,
+                revocation_error: None,
+                cleanup_error: None,
+            })
+        } else {
+            self.tick()
+        };
+        self.observation.integrity.close();
+        // The option is only taken here or in Drop; finish consumes self.
+        let io = self.io.take().expect("owned observation IO");
+        finish_owned_io(self.observation.attempt.child, io, verdict, self.accepted)
+    }
+}
+
+impl Drop for ChallengedPipeSession<'_> {
+    fn drop(&mut self) {
+        if let Some(io) = self.io.take() {
+            self.observation.integrity.close();
+            let _ = finish_owned_io(
+                self.observation.attempt.child,
+                io,
+                Err(self.failure.unwrap_or(AttemptFailure {
+                    cause: AttemptCause::IncompleteHeartbeatObservation,
+                    revocation_error: None,
+                    cleanup_error: None,
+                })),
+                self.accepted,
+            );
+        }
     }
 }
 

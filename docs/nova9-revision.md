@@ -1130,3 +1130,41 @@ Full checkout blocked by git DNS; cargo unavailable on PATH.
 Pinned v3.1.0 core/architecture/security/testing/git workflow
 reviewed, Python profile v3.6.0. No schema/dependency/workflow
 changes. Nova9/main/release unchanged; OBSERVING retained.
+
+## Caller-driven native pipe observation session
+
+GOAL: Tek fonksiyonda biten challenged observation yerine ayni
+original child/pipe/proof baglaminda host-driven tick/pulse/finish
+API'si. ProcessProofAttempt.open_challenged_session bounded
+ChallengedPipeSession dondurur; onceki bundled/preflight API ayni
+session'i kullanir. Her pulse fresh challenge ve existing identity,
+MAC, sequence, idle/lifetime kontrolleri. 1..32 pulse budget,
+incomplete finish veya over-budget terminal; first failure
+korunur. Explicit finish child reap ve reader join evidence
+dondurur; Drop best effort. Host tick'i surdurmelidir.
+Session child ve registry borrow'unu tutar; bir registry uzerinde
+es zamanli session ownership, normal RPC peer admission veya
+task dispatch saglamaz. Existing legacy fixture path korunur.
+Python diagnostic pipe helper partial read/write tamamlar;
+truncated EOF ve zero-progress IO fail closed. Wire/MAC format
+degismez. OBSERVING ve normal execution deny gate korunur.
+
+Kanit: Python 3.13.5 Linux, gercek local
+python -m unittest -v tools.test_native_worker_pipe: 5/5 PASS,
+0.635 s. Fragmented stream doubles, short bootstrap/nonce,
+zero-progress write; iki tam bundled entrypoint ile 12 gercek
+subprocess (5/32 heartbeat, truncated, replay, zero nonce ve
+33rd nonce rejection; independent HMAC byte-for-byte).
+py_compile 4 dosya PASS. Exact tested blobs helper
+d66a407a7df14ec214a9ee974af166fa9f200130, test
+f11185f8a3b1f7af008903bd8089b2107ded74e6, entrypoints
+a33e2b9981dedbbd0d4591dae6a9be60be23246b ve
+4b105f124673d0930b20b746a476177c25fdf95d.
+Rust caller-driven complete/incomplete/over-budget/drop
+regression eklendi, NOT RUN. Rust build/fmt/test, Windows,
+normal worker RPC integration ve full CI/security NOT RUN.
+git ls-remote DNS failure ve cargo/rustc PATH yoklugu yerel
+komutla dogrulandi. Pinned v3.1.0 relevant core/architecture/
+security/testing/git workflow/Rust and current v3.6.0 Python
+profile reviewed. Local worktree UNKNOWN. No dependency/schema/
+workflow, Nova9/main/release changes.
