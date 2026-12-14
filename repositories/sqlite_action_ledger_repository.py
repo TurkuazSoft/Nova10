@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.5
+# Version: 1.20.6
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -350,6 +350,23 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
                     due_at.isoformat(),
                     limit,
                 ),
+            ).fetchall()
+        return [self._map(row) for row in rows]
+
+    def list_stale_claimed(self, stale_before: datetime, limit: int) -> Sequence[ActionRecord]:
+        if limit <= 0:
+            return ()
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM action_ledger
+                WHERE state = ?
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at <= ?
+                ORDER BY lease_expires_at ASC, action_id ASC
+                LIMIT ?
+                """,
+                (ActionState.CLAIMED.value, stale_before.isoformat(), limit),
             ).fetchall()
         return [self._map(row) for row in rows]
 

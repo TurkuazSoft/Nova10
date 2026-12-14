@@ -1060,3 +1060,36 @@ edildi. Native Rust, Windows, full SQLite/worker integration ve
 full CI/security NOT RUN. Current DevStandards v3.6.0 ilgili
 bolumler ve pinned security okundu; project AGENTS korundu.
 No dependency/schema/workflow change, Nova9/main/release yok.
+
+## Host-owned periodic claim recovery
+
+GOAL: Guarded worker global recovery scan kaldirildiktan sonra
+mevcut runtime dispatch tick'i icinde stale CLAIMED kayitlarini
+merkezi olarak geri almak. Storage query sadece expired CLAIMED
+satirlarini bounded ve deterministic order ile secer; IN_FLIGHT
+ve COMPENSATING satirlari query disindadir. Service state/aware
+expiry kontrolu ve existing revision CAS ile RETRY_WAIT yapar,
+provider/adapter cagrisi yapmaz. RuntimeHost RUNNING durumunda
+dispatch oncesi scan cagirir ve recovered_action_count toplamini
+gunceller. OBSERVING tick degismez. Unsupported backend fail-closed.
+Existing startup recovery ve legacy full scan degismez.
+Concurrent update hata olarak propagate eder. Belirsiz external
+effect/probe admission, full native production session ve startup
+recovery authorization henuz tamamlanmadi; otomatik execution
+kapali kalir. CLAIMED disindaki stale intent bu periodic scan ile
+requeue edilmez.
+
+Kanit: Python 3.13.5 Linux, python -m unittest -v
+tools.test_host_claim_recovery 7/7 PASS (0.024 s).
+Local minimal class/domain fixture, exact new SQL query + scan
++ tick methods; actual temporary SQLite selection with minimal
+schema, mocked CAS and host collaborators. Method length/FNV:
+693/2519680034, 1001/3574114975, 1419/479913919.
+Test blob 0c907872a1ad9eceb839a8b0dc782b4e0e7b6db6.
+Fixture modules/test py_compile PASS. Full repo imports,
+real CAS transaction/host composition, Windows/Rust/full CI
+NOT RUN. git ls-remote DNS failure observed; cargo not on PATH.
+Pinned DevStandards v3.1.0 relevant core/architecture/security/
+testing/git workflow read; pinned Python 404, current v3.6.0
+Python profile read. Local worktree UNKNOWN. No dependency/
+schema/workflow changes, Nova9/main/release unchanged.

@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/action_recovery_service.py
-# 📌 Amac: Crash sonrasi stale action lease ve belirsiz side-effect durumlarini guvenli toparlamak
-# 📌 Service - Python
-# Version: 1.8.1
+# Dosya Yolu: REPO_ROOT/services/action_recovery_service.py
+# Amac: Crash sonrasi stale action lease ve belirsiz side-effect durumlarini guvenli toparlamak
+# Service - Python
+# Version: 1.8.2
 # Aciklama: Delivery mode'a gore safe retry, provider probe veya EFFECT_UNKNOWN karari uygular; startup sirasinda adapter yoksa fail-closed safe-stop yapar.
 
 # Bagimli Oldugu Katman: Service
@@ -43,6 +43,27 @@ class ActionRecoveryService:
         self._adapter_registry = adapter_registry
         self._clock = clock
         self._recovery_scan_limit = recovery_scan_limit
+
+    # @dev-id NOVA10-ACTION-RECOVERY-001
+    # @purpose Reclaim expired claims centrally without contacting a provider.
+    # @contract Only CLAIMED records; revision CAS prevents racing a durable intent.
+    def scan_stale_claims(self) -> Sequence[ActionRecoveryResult]:
+        now = self._clock.now()
+        if self._recovery_scan_limit <= 0:
+            return ()
+        actions = self._repository.list_stale_claimed(now, self._recovery_scan_limit)
+        recovered = []
+        for action in actions:
+            if (
+                action.state is not ActionState.CLAIMED
+                or action.lease_expires_at is None
+                or action.lease_expires_at.utcoffset() is None
+                or action.lease_expires_at > now
+            ):
+                continue
+            updated = self._requeue(action, ActionState.RETRY_WAIT, self.REASON_CLAIM_REQUEUED)
+            recovered.append(ActionRecoveryResult(updated, self.REASON_CLAIM_REQUEUED))
+        return tuple(recovered)
 
     def scan_stale(self) -> Sequence[ActionRecoveryResult]:
         now = self._clock.now()
