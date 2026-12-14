@@ -74,6 +74,7 @@ try {
     Invoke-Check $cargo @('clippy', '--locked', '-p', 'nova10-runtime', '--all-targets', '--features', 'experimental-auth', '--', '-D', 'warnings')
     Invoke-Check $cargo @('build', '--workspace', '--locked')
     Invoke-Check $cargo @('test', '--workspace', '--locked')
+    Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-cli/tests/ollama_adapter_probe.py')
     Invoke-Check $env:NOVA10_TEST_PYTHON @('-I', '-S', 'crates/nova10-runtime/tests/fixtures/tpm_discovery_probe.py', '--probe')
 
     if ($IsWindows) {

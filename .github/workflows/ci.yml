@@ -36,6 +36,18 @@ jobs:
             ./scripts/verify-foundation.ps1
           }
 
+      - name: Canonical CLI and embedded adapter HTTP contract
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = $metadata | Out-String | ConvertFrom-Json
+          $name = if ($IsWindows) { 'nova10.exe' } else { 'nova10' }
+          $binary = Join-Path $metadata.target_directory "debug/$name"
+          python -I -S crates/nova10-cli/tests/ollama_cli_probe.py --binary "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   dependency-review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -65,3 +77,41 @@ jobs:
         run: |
           cargo +1.100.0 audit --version
           cargo +1.100.0 audit --deny warnings --file Cargo.lock
+
+  alpha-windows-artifact:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feat/ai-runtime-v0.2' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [verify, dependency-review]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and verify unsigned portable Alpha QA package
+        shell: pwsh
+        env:
+          NOVA10_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = cargo metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = $metadata | Out-String | ConvertFrom-Json
+          $cli = @($metadata.packages | Where-Object { $_.name -eq 'nova10-cli' })
+          if ($cli.Count -ne 1) { throw 'Expected one canonical CLI package' }
+          $commit = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $toolchain = (rustc --version).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p nova10-cli --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binary = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release/nova10.exe'
+          $output = Join-Path $env:RUNNER_TEMP 'nova10-alpha-qa'
+          python -I -S scripts/package-alpha-windows.py --binary "$binary" --output "$output" --version "$($cli[0].version)" --commit "$commit" --head "$env:NOVA10_PR_HEAD" --run "$env:GITHUB_RUN_ID" --toolchain "$toolchain"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload unsigned QA artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nova10-windows-x64-alpha-qa
+          path: ${{ runner.temp }}/nova10-alpha-qa/
+          if-no-files-found: error
+          retention-days: 7
