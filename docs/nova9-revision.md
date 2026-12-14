@@ -1208,3 +1208,41 @@ composition and full CI/security NOT RUN. Pinned v3.1.0
 core/architecture/security/testing/git workflow/Rust and current
 v3.6.0 Python profile reviewed. No dependency/schema/workflow,
 Nova9/main/release changes. OBSERVING retained.
+
+## Worker revision integrity and durable shutdown regression
+
+GOAL: Worker optimistic concurrency generation'ini Action Ledger
+ile ayni exact positive increment kuraliyla korumak. Existing
+SqliteWorkerRepository.update_worker, positive int expected
+revision ve tam +1 int candidate revision disindaki yazilari
+SQL calistirmadan reddeder. Existing WHERE revision CAS korunur;
+bool/float, same/decreased/skipped revision reddedilir. Existing
+Supervisor _save path her update'te +1 kullanir. Insert policy
+ve schema degismez. Dogrudan SQL kullanan diger writer'lar icin
+global DB invariant veya concurrent lifecycle serialization
+garantisi degildir.
+
+Kanit: Python 3.13.5 Linux, python -m unittest -v
+tools.test_host_shutdown_retry. Base 949378c repository ile
+5/6 test method PASS, 1 FAIL (6 invalid revision subcase
+beklenmedik sekilde write kabul etti). Candidate 6/6 PASS
+(0.109 s), 6 independent invalid revision subcase reddedildi.
+Existing multi-worker shutdown testi mock repository yerine
+actual SqliteWorkerRepository ve iki real child kullanir.
+STOPPING, STOPPED ve lease pointer kalici saklama; repository
+reopen sonrasinda retry; stale revision CAS reddi dogrulandi.
+Lease service ve process adapter fault-injected mock olarak
+kalir. Actual full host/supervisor/repository modules ve actual
+domain contracts, repository ABC, clock staging; kullanilmayan
+annotation import dependencies stub. Full runtime composition
+ve production process adapter testi degildir. py_compile 2/2
+PASS. Tested candidate blobs:
+43457912e8b5856be2dc835d940238bd770a9958,
+e7a67de163c87a52588024ce6bf5f758493ca8dd.
+Unchanged staged source blob checks: host 646a2af,
+supervisor 8a31c22, runtime contracts f6fa0dc, bootstrap
+contracts bbebfa5, clock dd1f0a6, worker repository ABC ac57fb6.
+Full repo checkout git DNS blocked; cargo/rustc not on PATH.
+Rust/Windows/full CI/security NOT RUN. Pinned v3.1.0 related
+standards and current Python profile read. No schema/dependency/
+workflow changes, Nova9/main/release unchanged. OBSERVING retained.

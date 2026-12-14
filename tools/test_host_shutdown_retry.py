@@ -1,17 +1,20 @@
 # Dosya Yolu: REPO_ROOT/tools/test_host_shutdown_retry.py
 # Amac: Host shutdown ve coklu worker cleanup regresyonu
 # Test - Python
-# Version: 0.1.0
-# Aciklama: Host/Supervisor lifecycle, real child fixture ve retry kontrolleri.
+# Version: 0.1.1
+# Aciklama: Host/Supervisor lifecycle, gercek SQLite, child fixture ve revision kontrolleri.
 # Bagimli Oldugu Katman: Service | Tool
 
 import subprocess
 import sys
 import unittest
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
+from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.bootstrap_contracts import RuntimeHostState
 from services.runtime_contracts import (
     DesiredWorkerState, ProcessStatus, RestartPolicy, StartupRecoveryReport, WorkerState,
@@ -62,19 +65,7 @@ class HostShutdownRetryTests(unittest.TestCase):
         self.assertIs(self.host.stop().state, RuntimeHostState.STOPPED)
 
     def test_real_children_other_worker_stops_despite_failure(self):
-        repo = Mock()
-        records = {}
-        repo.get_worker.side_effect = records.get
-        repo.insert_worker.side_effect = lambda worker: records.__setitem__(worker.worker_id, worker)
-        repo.list_by_states.side_effect = lambda states: [w for w in records.values() if w.state in states]
-
-        def update(worker, revision):
-            if records[worker.worker_id].revision != revision:
-                return False
-            records[worker.worker_id] = worker
-            return True
-
-        repo.update_worker.side_effect = update
+        repo = self.sqlite_repository()
         lease = Mock()
         process = Mock()
         supervisor = RuntimeSupervisorService(repo, process, Mock(), lease, self.clock, 2, 60)
@@ -85,12 +76,15 @@ class HostShutdownRetryTests(unittest.TestCase):
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
             self.addCleanup(self.reap, child)
             children[child.pid] = child
-            records[name] = replace(worker, state=WorkerState.RUNNING,
-                                    desired_state=DesiredWorkerState.RUNNING,
-                                    pid=child.pid, process_token=f"fixture-{child.pid}",
-                                    current_resource_lease_id=f"lease-{name}")
-        failed_pid = records["first"].pid
-        second_pid = records["second"].pid
+            running = replace(worker, state=WorkerState.RUNNING,
+                              desired_state=DesiredWorkerState.RUNNING,
+                              pid=child.pid, process_token=f"fixture-{child.pid}",
+                              current_resource_lease_id=f"lease-{name}",
+                              revision=worker.revision + 1)
+            self.assertTrue(repo.update_worker(running, worker.revision))
+            self.clock.now.return_value += timedelta(seconds=1)
+        failed_pid = repo.get_worker("first").pid
+        second_pid = repo.get_worker("second").pid
         process.status.side_effect = lambda pid, token: ProcessStatus(children[pid].poll() is None, children[pid].poll())
         fail_first = True
 
@@ -105,18 +99,50 @@ class HostShutdownRetryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "WORKER_SHUTDOWN_INCOMPLETE"):
             self.host.stop()
         self.assertIs(self.host.status().state, RuntimeHostState.STOPPING)
-        self.assertIs(records["first"].state, WorkerState.STOPPING)
-        self.assertEqual(records["first"].current_resource_lease_id, "lease-first")
+        self.assertIs(repo.get_worker("first").state, WorkerState.STOPPING)
+        self.assertEqual(repo.get_worker("first").current_resource_lease_id, "lease-first")
         self.assertIsNone(children[failed_pid].poll())
-        self.assertIs(records["second"].state, WorkerState.STOPPED)
+        self.assertIs(repo.get_worker("second").state, WorkerState.STOPPED)
         self.assertIsNotNone(children[second_pid].poll())
         lease.release.assert_called_once_with("second")
         fail_first = False
+        # Reopen the durable repository before retrying the failed stop.
+        supervisor._repository = SqliteWorkerRepository(repo._database_path, 1000)
         self.assertIs(self.host.stop().state, RuntimeHostState.STOPPED)
-        self.assertIs(records["first"].state, WorkerState.STOPPED)
+        self.assertIs(repo.get_worker("first").state, WorkerState.STOPPED)
         self.assertIsNotNone(children[failed_pid].poll())
         self.assertEqual([c.args[0] for c in lease.release.call_args_list], ["second", "first"])
         self.assertEqual([c.args[0] for c in process.terminate.call_args_list], [failed_pid, second_pid, failed_pid])
+
+    def sqlite_repository(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        repo = SqliteWorkerRepository(str(Path(directory.name) / "workers.sqlite"), 1000)
+        repo.initialize()
+        return repo
+
+    def test_worker_revision_requires_exact_positive_increment(self):
+        repo = self.sqlite_repository()
+        supervisor = RuntimeSupervisorService(repo, Mock(), Mock(), Mock(), self.clock, 2, 60)
+        cases = ((1, 1), (0, 1), (3, 1), (2.0, 1), (2, True), (2, 1.0))
+        for index, (revision, expected) in enumerate(cases):
+            with self.subTest(revision=revision, expected=expected):
+                original = supervisor.register_worker(f"worker-{index}", "goal", "goal",
+                                                      RestartPolicy.ALWAYS, (), 1, 10, 3, 60, 1)
+                proposed = replace(original, state=WorkerState.STOPPING, revision=revision)
+                self.assertFalse(repo.update_worker(proposed, expected))
+                self.assertEqual(repo.get_worker(original.worker_id), original)
+                self.assertTrue(repo.update_worker(replace(original, revision=2), 1))
+
+    def test_stale_revision_cannot_overwrite_stop_intent(self):
+        repo = self.sqlite_repository()
+        supervisor = RuntimeSupervisorService(repo, Mock(), Mock(), Mock(), self.clock, 2, 60)
+        original = supervisor.register_worker("worker", "goal", "goal", RestartPolicy.ALWAYS,
+                                              (), 1, 10, 3, 60, 1)
+        stopping = replace(original, state=WorkerState.STOPPING, revision=2)
+        self.assertTrue(repo.update_worker(stopping, 1))
+        self.assertFalse(repo.update_worker(replace(original, state=WorkerState.RUNNING, revision=2), 1))
+        self.assertEqual(repo.get_worker(original.worker_id), stopping)
 
     @staticmethod
     def reap(child):

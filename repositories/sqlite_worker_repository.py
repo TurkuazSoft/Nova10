@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_worker_repository.py
-# 📌 Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
-# 📌 Repo - Python
-# Version: 1.17.0
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
+# Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
+# Repo - Python
+# Version: 1.17.1
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -111,6 +111,16 @@ class SqliteWorkerRepository(WorkerRepository):
         return self._map(row) if row else None
 
     def update_worker(self, worker: WorkerRecord, expected_revision: int) -> bool:
+        # @dev-id NOVA10-WORKER-REVISION-001
+        # @purpose Keep optimistic worker generations strictly increasing.
+        # @contract Invalid revisions cannot write or revive stale snapshots.
+        if (
+            type(expected_revision) is not int
+            or expected_revision < 1
+            or type(worker.revision) is not int
+            or worker.revision != expected_revision + 1
+        ):
+            return False
         with closing(self._connect()) as connection, connection:
             cursor = connection.execute(
                 """
