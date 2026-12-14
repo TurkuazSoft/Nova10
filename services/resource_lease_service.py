@@ -1,12 +1,12 @@
-# 📄 Dosya Yolu: /nova9/services/resource_lease_service.py
-# 📌 Amac: Worker device lease acquire, renew, validate ve release is kurallarini yonetmek
-# 📌 Service - Python
-# Version: 1.7.0
+# Dosya Yolu: REPO_ROOT/services/resource_lease_service.py
+# Amac: Worker device lease acquire, renew, validate ve release is kurallarini yonetmek
+# Service - Python
+# Version: 1.7.1
 # Aciklama: GPU ve diger exclusive device kaynaklarinin tek worker ownership, scheduler availability ve TTL yenileme kurallarini yonetir.
 
 # Bagimli Oldugu Katman: Service
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Sequence
 
 from repositories.resource_lease_repository import ResourceLeaseRepository
@@ -30,6 +30,9 @@ class ResourceLeaseService:
         self._id_generator = id_generator
         self._clock = clock
         self._lease_ttl_seconds = lease_ttl_seconds
+
+    def expiry_at(self, now: datetime) -> datetime:
+        return now + timedelta(seconds=self._lease_ttl_seconds)
 
     def acquire(
         self,
@@ -55,7 +58,7 @@ class ResourceLeaseService:
             worker_id=worker_id,
             device_ids=normalized,
             issued_at=now,
-            expires_at=now + timedelta(seconds=self._lease_ttl_seconds),
+            expires_at=self.expiry_at(now),
         )
         if not self._repository.acquire(lease):
             raise RuntimeError(self.ERROR_RESOURCE_BUSY)
@@ -80,7 +83,7 @@ class ResourceLeaseService:
                 self._repository.release(lease.lease_id)
             raise RuntimeError(self.ERROR_RESOURCE_LEASE_LOST)
 
-        expires_at = now + timedelta(seconds=self._lease_ttl_seconds)
+        expires_at = self.expiry_at(now)
         if not self._repository.renew(lease.lease_id, expires_at):
             raise RuntimeError(self.ERROR_RESOURCE_LEASE_LOST)
 

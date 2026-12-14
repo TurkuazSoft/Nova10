@@ -1424,3 +1424,51 @@ tests in this run. Full checkout DNS failed; cargo/rustc unavailable.
 Pinned v3.1.0 core/architecture/security/testing/git/scope/Rust
 and current Python profile checked. Nova9/main unchanged,
 no merge/release; execution deny and OBSERVING preserved.
+
+## Atomic observed heartbeat and resource lease renewal
+
+GOAL: WorkerHeartbeatService.poll eski IPC reply'ini yeni
+worker generation'a uygulamamali. RuntimeSupervisorService
+heartbeat_for_snapshot original WorkerRecord ve timing callback
+ile existing SQLite worker repository'yi kullanir. Canonical
+runtime composition worker ve resource lease repository'lerini
+ayni database_path ile kurar. BEGIN IMMEDIATE icinde full
+snapshot equality, RUNNING/desired RUNNING, pid/token/revision,
+aware clock (lock sonrasi), exact lease id/owner/device set ve
+unexpired lease dogrulanir. Device olmayan worker icin lease
+pointer ve lease row bulunmamali. Lease expiry kisaltilmaz;
+worker heartbeat/update timestamp/revision ve varsa lease expiry
+tek transaction icinde commit edilir. Storage update hatasi
+ikisinin de rollback edilmesine yol acar. Stale veya inconsistent
+snapshot -> None; poll bu kaydi refreshed saymaz ve process
+terminate/release yapmaz. Reconciliation kendi mevcut akisinda
+ayri kalir. Legacy heartbeat(worker_id) API korunur; unsupported
+repository default fail-closed. TTL hesaplamasi ortak expiry_at
+method'una alindi. OBSERVING ve execution deny degismez.
+Bu degisiklik OS/GPU custody, native peer authentication,
+legacy heartbeat callers veya tum lifecycle transaction'lari
+icin global garanti degildir. Lease expiry purge ve reconciliation
+politikalari degismez; bozuk lease/device durumu stale recovery'ye
+kalabilir. Runtime DB schema ve bagimliliklar degismez.
+
+Kanit: Python 3.13.5 Linux, psutil 7.2.2, PyYAML 6.0.3.
+Base 98051f6 new tools.test_worker_heartbeat_transaction:
+1 PASS, 4 FAIL, 1 ERROR (7.064s); candidate 6/6 PASS (8.409s).
+Combined python -m unittest -v tools.test_worker_heartbeat_transaction
+tools.test_bundled_worker_lifecycle tools.test_worker_ipc_contract:
+23/23 PASS (24.058s). Changed Python files py_compile 6/6 PASS.
+Actual complete Supervisor, WorkerHeartbeatService, ResourceLeaseService,
+SqliteWorkerRepository, SqliteResourceLeaseRepository, LocalProcessAdapter,
+IPC client/server/credential/context stores and bundled goal/plugin
+entrypoints. Real SQLite schema and transactions, 8 real child launches
+in six new tests, controlled clock and synthetic device IDs, inventory
+mock, fault injection after actual heartbeat response and SQLite trigger.
+Late reply after actual stop/relaunch, stop intent, expired/mismatched
+lease, rollback and normal refresh/stop verified. 32 source/test/config
+blob hashes verified in staged slice (two unused sandbox annotation
+stubs excluded). No live GPU or sandbox. Full checkout Git DNS blocked;
+cargo not on PATH. Full application composition, Rust, Windows,
+full CI/security NOT RUN. Pinned v3.1.0 core/architecture/security/
+testing/git and current v3.6.0 Python profile reviewed. Local worktree
+UNKNOWN. No Nova9/main writes, workflow/schema/dependency change,
+merge or release.

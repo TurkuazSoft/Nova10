@@ -1,13 +1,14 @@
-# 📄 Dosya Yolu: /nova9/repositories/worker_repository.py
-# 📌 Amac: Runtime worker kalici storage erisim kontratini tanimlamak
-# 📌 Repo - Python
-# Version: 1.5.0
+# Dosya Yolu: REPO_ROOT/repositories/worker_repository.py
+# Amac: Runtime worker kalici storage erisim kontratini tanimlamak
+# Repo - Python
+# Version: 1.5.1
 # Aciklama: Service katmanini worker storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
 
 from abc import ABC, abstractmethod
-from typing import Optional, Sequence
+from datetime import datetime
+from typing import Callable, Optional, Sequence
 
 from services.runtime_contracts import WorkerRecord, WorkerState
 
@@ -27,6 +28,13 @@ class WorkerRepository(ABC):
 
     @abstractmethod
     def update_worker(self, worker: WorkerRecord, expected_revision: int) -> bool:
+        raise NotImplementedError
+
+    def refresh_observed_heartbeat(
+        self, observed: WorkerRecord,
+        timing: Callable[[], tuple[datetime, datetime]],
+    ) -> WorkerRecord | None:
+        # Unsupported storage must not fall back to unguarded lease renewal.
         raise NotImplementedError
 
     @abstractmethod

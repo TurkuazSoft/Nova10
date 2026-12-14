@@ -1,17 +1,18 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.1
+# Version: 1.17.2
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
 
 import json
 from contextlib import closing
+from dataclasses import replace
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from repositories.worker_repository import WorkerRepository
 from services.runtime_contracts import (
@@ -162,6 +163,83 @@ class SqliteWorkerRepository(WorkerRepository):
                 ),
             )
             return cursor.rowcount == 1
+
+    # @dev-id NOVA10-WORKER-HEARTBEAT-001
+    # @purpose Refresh an observed worker and its exact lease atomically.
+    # @contract No update or process effect on a stale or inconsistent snapshot.
+    def refresh_observed_heartbeat(
+        self, observed: WorkerRecord,
+        timing: Callable[[], tuple[datetime, datetime]],
+    ) -> WorkerRecord | None:
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            current = self._map(row)
+            if (
+                current != observed
+                or current.state is not WorkerState.RUNNING
+                or current.desired_state is not DesiredWorkerState.RUNNING
+                or type(current.revision) is not int or current.revision < 1
+                or type(current.pid) is not int or current.pid <= 0
+                or not current.process_token
+            ):
+                return None
+
+            # Sample time only after acquiring the transaction write lock.
+            now, deadline = timing()
+            if now.utcoffset() is None or deadline.utcoffset() is None or deadline <= now:
+                raise ValueError("WORKER_HEARTBEAT_TIME_INVALID")
+            if (current.updated_at.utcoffset() is None or current.updated_at > now
+                    or (current.heartbeat_at is not None and
+                        (current.heartbeat_at.utcoffset() is None or current.heartbeat_at > now))):
+                return None
+
+            lease = connection.execute(
+                "SELECT * FROM runtime_resource_leases WHERE worker_id = ?",
+                (current.worker_id,),
+            ).fetchone()
+            if current.current_resource_lease_id is None:
+                if current.assigned_device_ids or lease is not None:
+                    return None
+            else:
+                if lease is None or lease["lease_id"] != current.current_resource_lease_id:
+                    return None
+                issued = datetime.fromisoformat(lease["issued_at"])
+                expiry = datetime.fromisoformat(lease["expires_at"])
+                if (issued.utcoffset() is None or expiry.utcoffset() is None
+                        or issued > now or expiry <= now):
+                    return None
+                devices = connection.execute(
+                    "SELECT device_id FROM runtime_resource_lease_devices WHERE lease_id = ? ORDER BY device_id",
+                    (lease["lease_id"],),
+                ).fetchall()
+                expected = tuple(sorted(set(current.assigned_device_ids)))
+                if not expected or tuple(item["device_id"] for item in devices) != expected:
+                    return None
+                if deadline > expiry:
+                    cursor = connection.execute(
+                        "UPDATE runtime_resource_leases SET expires_at = ? WHERE lease_id = ? AND worker_id = ?",
+                        (deadline.isoformat(), lease["lease_id"], current.worker_id),
+                    )
+                    if cursor.rowcount != 1:
+                        raise RuntimeError("WORKER_HEARTBEAT_CONCURRENT_UPDATE")
+
+            updated = replace(current, heartbeat_at=now, updated_at=now,
+                              revision=current.revision + 1)
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET heartbeat_at = ?, updated_at = ?, revision = ? "
+                "WHERE worker_id = ? AND revision = ?",
+                (now.isoformat(), now.isoformat(), updated.revision,
+                 current.worker_id, current.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_HEARTBEAT_CONCURRENT_UPDATE")
+            return updated
 
     def list_by_states(self, states: Sequence[WorkerState]) -> Sequence[WorkerRecord]:
         if not states:

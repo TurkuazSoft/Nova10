@@ -1,13 +1,13 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.2
+# Version: 1.10.3
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Sequence
 
 from repositories.worker_repository import WorkerRepository
@@ -229,6 +229,14 @@ class RuntimeSupervisorService:
         )
         self._save(updated, worker.revision)
         return updated
+
+    def heartbeat_for_snapshot(self, observed: WorkerRecord) -> WorkerRecord | None:
+        # The storage transaction samples time and validates the original snapshot.
+        def timing() -> tuple[datetime, datetime]:
+            now = self._clock.now()
+            return now, self._resource_lease_service.expiry_at(now)
+
+        return self._repository.refresh_observed_heartbeat(observed, timing)
 
     def heartbeat(self, worker_id: str) -> WorkerRecord:
         worker = self.get_worker(worker_id)
