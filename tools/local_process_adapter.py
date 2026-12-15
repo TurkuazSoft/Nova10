@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.7
+# Version: 1.32.8
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -22,7 +22,7 @@ from services.worker_ipc_contracts import (
     WorkerIpcOperation,
     WorkerRuntimeEnvironment,
 )
-from tools.process_adapter import ProcessAdapter
+from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
 from tools.sandbox_execution_context_resolver import (
     SandboxExecutionContextResolver,
 )
@@ -108,19 +108,19 @@ class LocalProcessAdapter(ProcessAdapter):
             launcher_profile_id
         )
         if entrypoint_ref is None:
-            raise ValueError(self.ERROR_LAUNCHER_PROFILE)
+            raise ProcessLaunchRejected(self.ERROR_LAUNCHER_PROFILE)
 
         if self._bundled_commands is not None:
             argv = self._bundled_commands.get(launcher_profile_id)
             if argv is None:
-                raise ValueError(self.ERROR_LAUNCHER_PROFILE)
+                raise ProcessLaunchRejected(self.ERROR_LAUNCHER_PROFILE)
             arguments = self._wrap_arguments(list(argv), execution_context_ref)
         else:
             command = os.environ.get(entrypoint_ref)
             if command is None:
-                raise ValueError(self.ERROR_ENTRYPOINT_MISSING)
+                raise ProcessLaunchRejected(self.ERROR_ENTRYPOINT_MISSING)
             if not command.strip():
-                raise ValueError(self.ERROR_ENTRYPOINT_EMPTY)
+                raise ProcessLaunchRejected(self.ERROR_ENTRYPOINT_EMPTY)
             arguments = self._launch_arguments(command, execution_context_ref)
 
         environment = os.environ.copy()

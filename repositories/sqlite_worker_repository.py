@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.4
+# Version: 1.17.5
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -284,6 +284,80 @@ class SqliteWorkerRepository(WorkerRepository):
                 "WHERE worker_id = ? AND revision = ?",
                 (stopped.state.value, stopped.desired_state.value, stopped.updated_at.isoformat(),
                  stopped.revision, observed.worker_id, observed.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            return True
+
+    # @dev-id NOVA10-WORKER-EXIT-001
+    # @purpose Commit exit recovery and reservation release together.
+    # @contract An observed exit or explicitly rejected launch is required by the caller.
+    def complete_exit(self, observed: WorkerRecord, updated: WorkerRecord,
+                      *, launch_rejected: bool = False) -> bool:
+        if (type(launch_rejected) is not bool
+                or observed.state not in {WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING}
+                or type(observed.revision) is not int or observed.revision < 1
+                or type(updated.revision) is not int
+                or updated.updated_at.utcoffset() is None
+                or observed.updated_at.utcoffset() is None
+                or updated.updated_at < observed.updated_at
+                or updated.state not in {WorkerState.STOPPED, WorkerState.BACKOFF, WorkerState.QUARANTINED}
+                or (observed.desired_state is DesiredWorkerState.STOPPED and updated.state is not WorkerState.STOPPED)
+                or type(updated.restart_count) is not int or updated.restart_count < 0
+                or updated.restart_window_started_at.utcoffset() is None
+                or updated.restart_window_started_at > updated.updated_at
+                or type(updated.last_exit_code) is not int
+                or (updated.state is WorkerState.BACKOFF) != (updated.next_restart_at is not None)
+                or (updated.next_restart_at is not None and (
+                    updated.next_restart_at.utcoffset() is None or updated.next_restart_at < updated.updated_at))):
+            return False
+        if launch_rejected:
+            if (observed.state is not WorkerState.STARTING or observed.pid is not None
+                    or observed.process_token is not None):
+                return False
+        elif (type(observed.pid) is not int or observed.pid <= 0
+              or not isinstance(observed.process_token, str) or not observed.process_token):
+            return False
+        if updated != replace(
+            observed, state=updated.state, current_resource_lease_id=None,
+            pid=None, process_token=None, heartbeat_at=None,
+            restart_count=updated.restart_count,
+            restart_window_started_at=updated.restart_window_started_at,
+            next_restart_at=updated.next_restart_at, last_exit_code=updated.last_exit_code,
+            last_error_code=updated.last_error_code, updated_at=updated.updated_at,
+            revision=observed.revision + 1,
+        ):
+            return False
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if row is None or self._map(row) != observed:
+                return False
+            lease = connection.execute(
+                "SELECT lease_id FROM runtime_resource_leases WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if lease is not None:
+                if lease["lease_id"] != observed.current_resource_lease_id:
+                    return False
+                cursor = connection.execute(
+                    "DELETE FROM runtime_resource_leases WHERE lease_id = ? AND worker_id = ?",
+                    (lease["lease_id"], observed.worker_id),
+                )
+                if cursor.rowcount != 1:
+                    raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET state = ?, current_resource_lease_id = NULL, "
+                "pid = NULL, process_token = NULL, heartbeat_at = NULL, "
+                "restart_count = ?, restart_window_started_at = ?, next_restart_at = ?, "
+                "last_exit_code = ?, last_error_code = ?, updated_at = ?, revision = ? "
+                "WHERE worker_id = ? AND revision = ?",
+                (updated.state.value, updated.restart_count, updated.restart_window_started_at.isoformat(),
+                 self._iso(updated.next_restart_at), updated.last_exit_code, updated.last_error_code,
+                 updated.updated_at.isoformat(), updated.revision, observed.worker_id, observed.revision),
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")

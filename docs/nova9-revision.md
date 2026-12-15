@@ -1592,3 +1592,46 @@ atomic start full test suite also NOT RUN. Git clone DNS failed,
 raw source download unavailable, cargo/rustc not on PATH.
 Pinned standards and Python profile reviewed. No schema/dependency/
 workflow, Nova9/main writes, merge or release; OBSERVING retained.
+
+## Atomic exit recovery and launch uncertainty
+
+GOAL: RuntimeSupervisorService._after_exit no longer releases
+a reservation before committing the recovery state. Repository
+complete_exit atomically checks exact original snapshot, +1
+revision, allowed terminal/restart state, identity and matching
+reservation pointer; updates restart window/count, backoff and
+exit diagnostics, and deletes exact reservation with device cascade.
+Ordinary recovery requires recorded process status no longer running;
+status errors and missing identity retain reservation. Legacy
+report_exit still accepts worker_id/exit_code but now checks current
+recorded process status; not a native generation-bound exit event.
+Pre-spawn ProcessLaunchRejected is a ValueError subtype; LocalProcessAdapter
+uses it for unknown launcher profile, missing command and empty
+command before credential issuance or process creation. Duplicate
+tracked worker and other failures are not classified as rejected.
+Only explicitly rejected STARTING attempts may recover without
+identity. Other launch exceptions retain durable STARTING and
+reservation for verified recovery rather than assume cleanup.
+This deliberately favors retention over automatic retry; post-spawn
+cleanup/custody and operator recovery of identityless STARTING remain
+unresolved. No changes to observation/execution admission, schema,
+dependencies, workflow, Nova9/main or release.
+
+Kanit: Python 3.13.5 Linux isolated local harness, real temporary
+SQLite minimal worker schema/mapper/domain fixture, existing exact
+begin_start method and three exact candidate methods.
+python -m unittest -v test_exit -> 14/14 PASS (0.242s).
+Harness py_compile PASS. Cases: backoff, quarantine, no restart,
+restart window reset, stale/concurrent snapshot, lease conflict,
+invalid transition, SQL rollback/retry, live/unknown process,
+explicit stop intent, pre-spawn rejection vs uncertain failure.
+One real child subprocess via mocked process status adapter;
+other collaborators and clock mocked. Candidate method text
+length/FNV-1a32: complete_exit 4481/1686753897,
+_after_exit 3574/3034307747, ensure_running 2771/1794351414.
+Full source regression cases added but NOT RUN, actual adapter
+classification and full composition NOT RUN. Previous full atomic
+start/stop suites still NOT RUN. Git checkout DNS blocked; raw source
+unavailable; cargo/rustc not on PATH. Windows/Rust/full CI/security
+NOT RUN. Pinned project standards and current Python profile reviewed.
+User local worktree UNKNOWN. OBSERVING retained.

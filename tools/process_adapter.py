@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/tools/process_adapter.py
-# 📌 Amac: Worker process baslatma, durum sorgulama ve sonlandirma islemlerini izole etmek
-# 📌 Tool - Python
-# Version: 1.6.0
+# Dosya Yolu: REPO_ROOT/tools/process_adapter.py
+# Amac: Worker process baslatma, durum sorgulama ve sonlandirma islemlerini izole etmek
+# Tool - Python
+# Version: 1.6.1
 # Aciklama: Raw shell yerine launcher profile, sandbox execution context ve pid+process_token kimligi kullanan process adapter kontratidir.
 
 # Bagimli Oldugu Katman: Tool
@@ -10,6 +10,10 @@ from abc import ABC, abstractmethod
 from typing import Sequence
 
 from services.runtime_contracts import ProcessLaunchResult, ProcessStatus
+
+
+class ProcessLaunchRejected(ValueError):
+    """No process was started by this launch attempt (pre-spawn rejection)."""
 
 
 class ProcessAdapter(ABC):

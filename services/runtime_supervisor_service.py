@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.5
+# Version: 1.10.6
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -19,7 +19,7 @@ from services.runtime_contracts import (
     WorkerRecord,
     WorkerState,
 )
-from tools.process_adapter import ProcessAdapter
+from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
 from tools.resource_inventory_adapter import ResourceInventoryAdapter
 from tools.system_clock import SystemClock
 
@@ -33,6 +33,7 @@ class RuntimeSupervisorService:
     ERROR_CONCURRENT_UPDATE = "WORKER_CONCURRENT_UPDATE"
     ERROR_HEARTBEAT_STALE = "WORKER_HEARTBEAT_STALE"
     ERROR_PROCESS_MISSING = "WORKER_PROCESS_MISSING"
+    ERROR_PROCESS_EXIT_UNCONFIRMED = "WORKER_PROCESS_EXIT_UNCONFIRMED"
     ERROR_PROCESS_LAUNCH_FAILED = "WORKER_PROCESS_LAUNCH_FAILED"
     ERROR_RESOURCE_LEASE_LOST = "RESOURCE_LEASE_LOST"
     ERROR_SHUTDOWN_INCOMPLETE = "WORKER_SHUTDOWN_INCOMPLETE"
@@ -160,11 +161,12 @@ class RuntimeSupervisorService:
                 starting.assigned_device_ids,
                 starting.execution_context_ref,
             )
-        except Exception:
+        except ProcessLaunchRejected:
             self._after_exit(
                 starting,
                 -1,
                 self.ERROR_PROCESS_LAUNCH_FAILED,
+                launch_rejected=True,
             )
             raise
 
@@ -477,9 +479,27 @@ class RuntimeSupervisorService:
         worker: WorkerRecord,
         exit_code: int,
         error_code: str | None,
+        *,
+        launch_rejected: bool = False,
     ) -> WorkerRecord:
+        # @dev-id NOVA10-SUPERVISOR-EXIT-001
+        # @purpose Never treat an unconfirmed process exit as resource release.
+        # @contract Ordinary exit paths require the recorded process to be absent.
+        observed = worker
+        if worker.state not in {WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING}:
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+        if launch_rejected:
+            if (worker.state is not WorkerState.STARTING or worker.pid is not None
+                    or worker.process_token is not None):
+                raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+        else:
+            if (type(worker.pid) is not int or worker.pid <= 0
+                    or not isinstance(worker.process_token, str) or not worker.process_token):
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            status = self._process_adapter.status(worker.pid, worker.process_token)
+            if status.running:
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
         now = self._clock.now()
-        self._resource_lease_service.release(worker.worker_id)
 
         if worker.desired_state is DesiredWorkerState.STOPPED:
             target = WorkerState.STOPPED
@@ -536,7 +556,8 @@ class RuntimeSupervisorService:
             updated_at=now,
             revision=worker.revision + 1,
         )
-        self._save(updated, worker.revision)
+        if not self._repository.complete_exit(observed, updated, launch_rejected=launch_rejected):
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
         return updated
 
     def _save(self, worker: WorkerRecord, expected_revision: int) -> None:

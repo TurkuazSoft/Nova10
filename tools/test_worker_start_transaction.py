@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -21,6 +21,7 @@ from services.resource_lease_service import ResourceLeaseService
 from services.runtime_contracts import DesiredWorkerState, ProcessLaunchResult, ProcessStatus, RestartPolicy, WorkerState
 from services.runtime_supervisor_service import RuntimeSupervisorService
 from tools.id_generator import IdGenerator
+from tools.process_adapter import ProcessLaunchRejected
 
 
 class WorkerStartTransactionTests(unittest.TestCase):
@@ -219,6 +220,68 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertIs(self.supervisor.graceful_stop(stopping.worker_id).state, WorkerState.STOPPED)
         self.assertEqual(self.counts(), (0, 0))
         self.process.terminate.assert_not_called()
+
+
+    def test_observed_exit_commits_backoff_and_exact_reservation(self):
+        worker = self.worker()
+        running = self.supervisor.ensure_running(worker.worker_id)
+        self.process.status.return_value = ProcessStatus(False, 7)
+        recovered = self.supervisor.report_exit(worker.worker_id, 7, "fixture")
+        self.assertIs(recovered.state, WorkerState.BACKOFF)
+        self.assertEqual(recovered.revision, running.revision + 1)
+        self.assertEqual(recovered.restart_count, 1)
+        self.assertEqual(recovered.last_exit_code, 7)
+        self.assertEqual(self.workers.get_worker(worker.worker_id), recovered)
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_report_exit_of_live_process_does_not_release(self):
+        worker = self.worker()
+        running = self.supervisor.ensure_running(worker.worker_id)
+        self.process.status.return_value = ProcessStatus(True, None)
+        with self.assertRaisesRegex(ValueError, "WORKER_PROCESS_EXIT_UNCONFIRMED"):
+            self.supervisor.report_exit(worker.worker_id, -1)
+        self.assertEqual(self.workers.get_worker(worker.worker_id), running)
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_exit_write_failure_rolls_back_reservation(self):
+        worker = self.worker()
+        running = self.supervisor.ensure_running(worker.worker_id)
+        self.process.status.return_value = ProcessStatus(False, 7)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_exit BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'BACKOFF' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.report_exit(worker.worker_id, 7)
+        self.assertEqual(self.workers.get_worker(worker.worker_id), running)
+        self.assertEqual(self.counts(), (1, 1))
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TRIGGER fixture_reject_exit")
+        self.assertIs(self.supervisor.report_exit(worker.worker_id, 7).state, WorkerState.BACKOFF)
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_explicit_pre_spawn_rejection_releases_reservation(self):
+        worker = self.worker()
+        self.process.launch.side_effect = ProcessLaunchRejected("fixture")
+        with self.assertRaises(ProcessLaunchRejected):
+            self.supervisor.ensure_running(worker.worker_id)
+        recovered = self.workers.get_worker(worker.worker_id)
+        self.assertIs(recovered.state, WorkerState.BACKOFF)
+        self.assertEqual(recovered.last_error_code, "WORKER_PROCESS_LAUNCH_FAILED")
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.status.assert_not_called()
+
+    def test_uncertain_launch_failure_keeps_reservation(self):
+        worker = self.worker()
+        self.process.launch.side_effect = OSError("fixture")
+        with self.assertRaises(OSError):
+            self.supervisor.ensure_running(worker.worker_id)
+        starting = self.workers.get_worker(worker.worker_id)
+        self.assertIs(starting.state, WorkerState.STARTING)
+        self.assertEqual(self.counts(), (1, 1))
+        with self.assertRaisesRegex(ValueError, "WORKER_PROCESS_EXIT_UNCONFIRMED"):
+            self.supervisor.report_exit(worker.worker_id, -1)
+        self.assertEqual(self.workers.get_worker(worker.worker_id), starting)
+        self.assertEqual(self.counts(), (1, 1))
 
 
 if __name__ == "__main__":
