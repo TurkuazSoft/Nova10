@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -105,13 +105,25 @@ mod native_startup {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let fixture = FixtureRoot::new();
         fs::create_dir(fixture.0.join("tools")).unwrap();
-        for relative in ["goal_worker.py", "plugin_worker.py", "tools/native_worker_probe.py"] {
+        for relative in [
+            "goal_worker.py",
+            "plugin_worker.py",
+            "tools/native_worker_probe.py",
+            "tools/native_host_lifetime.py",
+        ] {
             fs::copy(source.join(relative), fixture.0.join(relative)).unwrap();
         }
         // Never start a live database or provider from a CLI contract test.
         fs::write(
             fixture.0.join("nova9.py"),
-            "import sys\nprint('OBSERVATION_FIXTURE', sys.argv[1:])\n",
+            concat!(
+                "import sys, threading\n",
+                "from tools.native_host_lifetime import start_host_lifetime_watch\n",
+                "stop = threading.Event()\n",
+                "start_host_lifetime_watch(stop, 0)\n",
+                "assert not stop.wait(0.05)\n",
+                "print('OBSERVATION_FIXTURE', sys.argv[1:])\n"
+            ),
         )
         .unwrap();
         for once in [false, true] {
@@ -121,9 +133,9 @@ mod native_startup {
             assert!(stderr.contains("NOVA10_NATIVE_WORKER_PREFLIGHT_OK execution_enabled=false"));
             let stdout = String::from_utf8(output.stdout).unwrap();
             let expected = if once {
-                "OBSERVATION_FIXTURE ['--once']"
+                "OBSERVATION_FIXTURE ['--once', '--native-host-observation']"
             } else {
-                "OBSERVATION_FIXTURE []"
+                "OBSERVATION_FIXTURE ['--native-host-observation']"
             };
             assert_eq!(stdout.trim(), expected);
         }

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.9
+# Version: 1.10.10
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -10,6 +10,7 @@ import errno
 import json
 import signal
 import sqlite3
+import sys
 import threading
 from contextlib import ExitStack
 
@@ -21,6 +22,7 @@ DEFAULT_CONFIG_DIRECTORY = default_config_directory()
 ARG_CONFIG_DIRECTORY = "--config-dir"
 ARG_ONCE = "--once"
 ARG_CHECK_CONFIG = "--check-config"
+ARG_NATIVE_HOST_OBSERVATION = "--native-host-observation"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -31,6 +33,9 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(ARG_ONCE, action="store_true")
     mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
+    parser.add_argument(
+        ARG_NATIVE_HOST_OBSERVATION, action="store_true", help=argparse.SUPPRESS
+    )
     return parser
 
 
@@ -54,7 +59,19 @@ def failure(stage: str, code: str, *, component: str | None = None,
 
 
 def main() -> int:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.check_config and args.native_host_observation:
+        parser.error("native host observation requires the runtime lifecycle")
+    stop_event = threading.Event()
+    if args.native_host_observation:
+        from tools.native_host_lifetime import start_host_lifetime_watch
+
+        try:
+            start_host_lifetime_watch(stop_event, sys.stdin.fileno())
+        except (OSError, ValueError, RuntimeError, AttributeError):
+            failure("native_host", "NOVA10_NATIVE_HOST_PIPE_INVALID")
+            return EXIT_STARTUP_FAILED
     try:
         from tools.runtime_preflight import ConfigurationCheckError, check_configuration
     except ImportError:
@@ -85,6 +102,9 @@ def main() -> int:
         failure("dependencies", "NOVA10_DEPENDENCY_IMPORT_FAILED")
         return EXIT_STARTUP_FAILED
 
+    if stop_event.is_set():
+        return EXIT_OK
+
     with ExitStack() as stack:
         try:
             stack.enter_context(hold_runtime_instance(default_data_root()))
@@ -97,12 +117,15 @@ def main() -> int:
         return run_observation(
             RuntimeCompositionRoot, OperatorCliCompositionRoot,
             verify_observation_ready, args.config_dir, args.once,
+            stop_event=stop_event,
         )
 
 
 def run_observation(composition_root, operator_root, readiness_check,
-                    config_directory: str, once: bool) -> int:
-    stop_event = threading.Event()
+                    config_directory: str, once: bool,
+                    *, stop_event: threading.Event | None = None) -> int:
+    if stop_event is None:
+        stop_event = threading.Event()
 
     def request_stop(signum, frame) -> None:
         stop_event.set()
@@ -110,6 +133,9 @@ def run_observation(composition_root, operator_root, readiness_check,
     signal.signal(signal.SIGINT, request_stop)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, request_stop)
+
+    if stop_event.is_set():
+        return EXIT_OK
 
     try:
         composition = composition_root().build(

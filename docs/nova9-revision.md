@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.10
+Version: 0.1.11
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2055,3 +2055,47 @@ acabcb75ed1d87b0742f7006b20942d754f23bc8 and test
 production snapshot/export/CLI, Rust compilation/fmt/clippy, Windows,
 previous suite and full CI/security NOT RUN. Cargo/rustc unavailable;
 Git checkout DNS failed. No Nova9/main writes, merge or release.
+
+
+## Native-owned canonical observation application
+
+GOAL: Keep the native host alive during the actual application
+lifecycle instead of replacing it with Python after preflight.
+The existing experimental-auth run/run --once branch retains
+the original direct Child and an empty stdin lifetime pipe, and
+waits for the child's foreground exit. The normal non-native
+Unix exec and read-only operator/config paths are unchanged.
+The existing nova9.py observation entrypoint receives one internal
+lifecycle marker; it starts a daemon watcher on the pipe and shares
+the stop event with the existing observation shutdown path.
+EOF, unexpected data or read error requests stop; non-pipe input
+is rejected. The pipe never carries commands, credentials or a
+grant. Early stop skips runtime startup where possible. Stdout
+readiness/status and the existing observation-only control plane
+remain unchanged. No public CLI command, dependency, schema,
+workflow or alternative execution path added.
+
+Sinirlar: This retains the application process, not authenticated
+normal Goal/Plugin worker sessions. A cooperative stop request
+is not guaranteed termination, descendant containment, signal
+forwarding, a bounded shutdown or proof of native authority.
+An inherited/duplicated writer can delay EOF; a hung child cannot
+be guaranteed to stop. The existing opt-in diagnostic is still a
+separate preflight. Rust stays in the foreground until child exit;
+a forced host termination cannot itself report child cleanup.
+Windows pipe type detection and console signal behavior need
+qualification. Execution remains disabled.
+
+Kanit: Linux Python 3.13.5, python -m unittest -v
+tools.test_native_host_lifetime: 6/6 PASS (2.191s), real pipes,
+real child EOF and actual synthetic parent process termination;
+read error injected, non-pipe input rejected. py_compile on
+the two staged helper/test files PASS. Exact Git blob IDs:
+tools/native_host_lifetime.py 25953f1e7e8887953acb226fe013c460c7782257;
+tools/test_native_host_lifetime.py f773a35df97c519d64f8d666594f4a668b178f52.
+The existing ignored CLI integration fixture now checks that
+the lifetime pipe remains open in the Python application
+during run and run --once; NOT RUN. No real runtime composition,
+Rust build/fmt/clippy, full regression, Windows or CI/security
+test run. Cargo/rustc unavailable; Git checkout DNS failed.
+No Nova9 repository or main writes, merge or release.

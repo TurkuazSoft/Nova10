@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -45,6 +45,46 @@ fn native_worker_preflight(_root: &Path, _python: &Path) -> bool {
     false
 }
 
+// @dev-id NOVA10-CLI-NATIVE-002
+// @purpose Retain the actual observation application as a native-owned child.
+// @contract The lifetime pipe carries no data, command or execution permission.
+#[cfg(feature = "experimental-auth")]
+fn run_owned_application(command: &mut Command) -> ExitCode {
+    use nova10_runtime::child::OwnedChild;
+    use std::process::Stdio;
+
+    command.arg("--native-host-observation").stdin(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            eprintln!("NOVA10_APPLICATION_UNAVAILABLE");
+            return ExitCode::from(1);
+        }
+    };
+    let lifetime = child.stdin.take();
+    let mut owned = OwnedChild::adopt(child);
+    // Child::wait closes the stdin it owns; retain the original writer
+    // separately until the foreground application exits.
+    let Some(_lifetime) = lifetime else {
+        eprintln!("NOVA10_NATIVE_HOST_PIPE_MISSING");
+        if let Err(error) = owned.terminate_and_reap() {
+            eprintln!("NOVA10_APPLICATION_CLEANUP_FAILED: {:?}", error.kind());
+        }
+        return ExitCode::from(1);
+    };
+    match owned.wait_for_exit() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("NOVA10_APPLICATION_WAIT_FAILED: {:?}", error.kind());
+            if let Err(cleanup) = owned.terminate_and_reap() {
+                eprintln!("NOVA10_APPLICATION_CLEANUP_FAILED: {:?}", cleanup.kind());
+            }
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn launch(
     root: &Path,
     python: &Path,
@@ -83,8 +123,13 @@ fn launch(
         .args(arguments)
         .current_dir(root);
 
-    // On Unix the long-running application replaces the launcher so
-    // terminal signals reach the actual Python lifecycle directly.
+    #[cfg(feature = "experimental-auth")]
+    if replace_process {
+        return run_owned_application(&mut command);
+    }
+
+    // Non-native Unix builds retain the original foreground exec behavior.
+    // In native builds the observation child is retained above.
     #[cfg(unix)]
     if replace_process {
         use std::os::unix::process::CommandExt;
