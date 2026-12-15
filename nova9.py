@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.10
+# Version: 1.10.11
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
 import argparse
 import errno
 import json
+import os
 import signal
 import sqlite3
 import sys
@@ -64,9 +65,15 @@ def main() -> int:
     if args.check_config and args.native_host_observation:
         parser.error("native host observation requires the runtime lifecycle")
     stop_event = threading.Event()
+    native_worker_host = None
     if args.native_host_observation:
         from tools.native_host_lifetime import start_host_lifetime_watch
+        from tools.bundled_worker_commands import NATIVE_WORKER_HOST_ENV
 
+        native_worker_host = os.environ.get(NATIVE_WORKER_HOST_ENV)
+        if not native_worker_host:
+            failure("native_host", "NOVA10_NATIVE_WORKER_HOST_INVALID")
+            return EXIT_STARTUP_FAILED
         try:
             start_host_lifetime_watch(stop_event, sys.stdin.fileno())
         except (OSError, ValueError, RuntimeError, AttributeError):
@@ -118,12 +125,14 @@ def main() -> int:
             RuntimeCompositionRoot, OperatorCliCompositionRoot,
             verify_observation_ready, args.config_dir, args.once,
             stop_event=stop_event,
+            native_worker_host=native_worker_host,
         )
 
 
 def run_observation(composition_root, operator_root, readiness_check,
                     config_directory: str, once: bool,
-                    *, stop_event: threading.Event | None = None) -> int:
+                    *, stop_event: threading.Event | None = None,
+                    native_worker_host: str | None = None) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -138,8 +147,12 @@ def run_observation(composition_root, operator_root, readiness_check,
         return EXIT_OK
 
     try:
+        # Keep existing non-native composition callers unchanged.
+        native_options = (
+            {} if native_worker_host is None else {"native_worker_host": native_worker_host}
+        )
         composition = composition_root().build(
-            config_directory, observation_only=True
+            config_directory, observation_only=True, **native_options
         )
     except sqlite3.Error:
         failure("composition", "NOVA10_DATABASE_INITIALIZATION_FAILED")

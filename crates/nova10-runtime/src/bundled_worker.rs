@@ -1,11 +1,11 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.5
+// Version: 0.1.6
 // Aciklama: Fixed entrypoint ve host-owned bounded worker session set
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
-//! Diagnostic launcher only. Never grants execution or admits the normal RPC peer.
+//! Diagnostic and normal observation launchers. Neither grants execution or admits the normal RPC peer.
 
 use crate::{
     child::OwnedChild,
@@ -19,10 +19,12 @@ use nova10_ipc::{
     auth_transcript::AUTH_FIELD_BYTES,
 };
 use std::{
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::Duration,
+    process::{Command, ExitStatus, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -91,6 +93,111 @@ fn resolve_entrypoint(root: &Path, kind: BundledWorkerKind) -> Result<PathBuf, B
         return Err(BundledWorkerError::InvalidEntrypoint);
     }
     Ok(script)
+}
+
+const PARENT_LIFETIME_ENV: &str = "NOVA10_WORKER_PARENT_LIFETIME_PIPE";
+const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
+const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+#[derive(Debug)]
+pub enum ObservationWorkerError {
+    Setup(BundledWorkerError),
+    ParentLifetimeModeMissing,
+    ChildPipeMissing { cleanup: Option<io::ErrorKind> },
+    Monitor { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
+    Wait { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
+    ParentStopTimeout { cleanup: Option<io::ErrorKind> },
+}
+
+fn cleanup_observation_child(child: &mut OwnedChild) -> Option<io::ErrorKind> {
+    child.terminate_and_reap().err().map(|error| error.kind())
+}
+
+// @dev-id NOVA10-RUNTIME-BUNDLED-006
+// @purpose Own the real bundled observation child until it exits.
+// @reason Preserve the existing TCP worker and durable Python lifecycle while
+// moving direct process custody to the native launcher.
+// @contract Fixed entrypoint; no task RPC, capability, sandbox or authentication
+// grant. Private lifetime pipe only, no forwarding of arbitrary input.
+pub fn supervise_observation_worker(
+    root: &Path,
+    python: &Path,
+    kind: BundledWorkerKind,
+) -> Result<ExitStatus, ObservationWorkerError> {
+    if std::env::var(PARENT_LIFETIME_ENV).as_deref() != Ok("1") {
+        return Err(ObservationWorkerError::ParentLifetimeModeMissing);
+    }
+    if !python.is_absolute() || !python.is_file() {
+        return Err(ObservationWorkerError::Setup(BundledWorkerError::InvalidInterpreter));
+    }
+    let script = resolve_entrypoint(root, kind).map_err(ObservationWorkerError::Setup)?;
+    // Keep the existing selected interpreter/environment and sandbox wrapper.
+    // Only the fixed observation script is launched, without diagnostic flags.
+    let mut child = Command::new(python)
+        .args(["-E", "-s", "-B", "-u"])
+        .arg(&script)
+        .current_dir(script.parent().ok_or(ObservationWorkerError::Setup(
+            BundledWorkerError::InvalidRoot,
+        ))?)
+        .env(PARENT_LIFETIME_ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| ObservationWorkerError::Setup(BundledWorkerError::Spawn(error.kind())))?;
+    let mut lifetime = child.stdin.take();
+    let mut child = OwnedChild::adopt(child);
+    if lifetime.is_none() {
+        return Err(ObservationWorkerError::ChildPipeMissing {
+            cleanup: cleanup_observation_child(&mut child),
+        });
+    }
+
+    let (notify, parent_loss) = mpsc::channel();
+    // A single blocking read belongs to this short-lived launcher process.
+    // On normal worker exit the launcher exits even if the parent pipe is open.
+    if let Err(error) = thread::Builder::new()
+        .name("nova10-worker-parent-lifetime".into())
+        .spawn(move || {
+            let _ = io::stdin().lock().read(&mut [0_u8; 1]);
+            let _ = notify.send(());
+        })
+    {
+        drop(lifetime.take());
+        return Err(ObservationWorkerError::Monitor {
+            error: error.kind(),
+            cleanup: cleanup_observation_child(&mut child),
+        });
+    }
+
+    let mut stop_started = None;
+    loop {
+        match child.poll_exit() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(error) => {
+                drop(lifetime.take());
+                return Err(ObservationWorkerError::Wait {
+                    error: error.kind(),
+                    cleanup: cleanup_observation_child(&mut child),
+                });
+            }
+        }
+        if stop_started.is_none()
+            && !matches!(parent_loss.try_recv(), Err(mpsc::TryRecvError::Empty))
+        {
+            // EOF, unexpected bytes or monitor failure all mean stop. No data
+            // is ever copied into the worker's private lifetime pipe.
+            drop(lifetime.take());
+            stop_started = Some(Instant::now());
+        }
+        if stop_started.is_some_and(|started| started.elapsed() >= WORKER_STOP_GRACE) {
+            return Err(ObservationWorkerError::ParentStopTimeout {
+                cleanup: cleanup_observation_child(&mut child),
+            });
+        }
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
 }
 
 // @dev-id NOVA10-RUNTIME-BUNDLED-001

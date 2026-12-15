@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.12
+Version: 0.1.13
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2138,3 +2138,48 @@ cleanup, NOT RUN. Full repo checkout unavailable (Git DNS),
 cargo/rustc unavailable; complete app/worker integration,
 Windows, Rust and full CI/security NOT RUN. No Nova9/main
 writes, merge or release.
+
+
+## Native direct custody for ordinary bundled observation workers
+
+GOAL: Use the already-selected native executable as a fixed internal
+child launcher for the existing LocalProcessAdapter in experimental
+native observation mode. Rust supplies its own executable path to
+the Python application; the existing composition root selects fixed
+Goal/Plugin command vectors. The internal child role resolves only the
+bundled script and selected absolute interpreter. Rust owns the actual
+worker Child, preserves its existing environment and TCP registration
+contract, and relays parent loss over a separate empty lifetime pipe.
+The host closes the worker pipe on EOF, unexpected input or monitor
+failure; after five seconds it attempts direct-child termination and
+reap, with typed error and cleanup outcome. The normal child exit
+is reaped without waiting for the parent pipe to close.
+Non-native commands remain unchanged; invalid native selection has no
+Python fallback. No new public product entrypoint, external API,
+credential format, dependency, schema or workflow.
+
+Sinirlar: The main native host still owns the Python application;
+each worker has a separate Rust launcher owning its direct child,
+not one centralized native process registry. The Python adapter
+continues its existing launcher/descendant and TCP identity checks.
+The internal role and inherited environment are not authentication
+or authority; the normal worker remains observation-only and no
+automatic worker launch or dispatch is added. Sandbox wrapper
+compatibility, Windows console/pipe behavior, forced launcher loss,
+descendant containment and real TCP lifecycle must be qualified.
+The grace limit is not a guarantee of OS call or descendant latency.
+The single parent reader may remain blocked until the internal
+launcher process exits. No execution grant or release.
+
+Kanit: Python 3.13.5, actual staged bundled_worker_commands.py,
+test_native_worker_commands.py and unchanged application_paths.py:
+python -m unittest -v tools.test_native_worker_commands: 6/6 PASS
+(0.009s); py_compile on changed command/test modules PASS.
+Tested Git blobs 345398b5b9599206e0351a43588f670f992b7f1b
+and 91000f602d4f1aecf96b4a559d7bc145e201b2f3; unchanged
+application_paths.py 851bbd9afee9e022f4a2f386954d744ff9d3f938.
+Added native CLI tests for unknown profile and real synthetic
+child parent-EOF relay; NOT RUN. Rust toolchain missing and Git
+checkout DNS unavailable. Full native composition, worker TCP
+integration, Windows, Rust build/fmt/clippy, full CI/security
+and prior suite NOT RUN. No Nova9/main writes, merge or release.

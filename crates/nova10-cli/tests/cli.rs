@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.2
+// Version: 0.1.3
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -96,6 +96,72 @@ mod native_startup {
     }
 
     #[test]
+    fn internal_worker_role_rejects_unknown_profile() {
+        let fixture = FixtureRoot::new();
+        let output = Command::new(BIN)
+            .args(["--internal-observe-worker", "unknown", "--app-root"])
+            .arg(&fixture.0)
+            .arg("--python")
+            .arg(fixture.0.join("unused"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+    }
+
+    #[test]
+    #[ignore = "requires trusted Python interpreter"]
+    fn native_launcher_relays_parent_eof_to_real_child() {
+        use std::{
+            io::Read,
+            process::Stdio,
+            thread,
+            time::{Duration, Instant},
+        };
+        let python = PathBuf::from(
+            std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
+        );
+        let fixture = FixtureRoot::new();
+        for (profile, file) in [
+            ("goal_worker", "goal_worker.py"),
+            ("plugin_worker", "plugin_worker.py"),
+        ] {
+            fs::write(
+                fixture.0.join(file),
+                "import sys\nassert sys.stdin.buffer.read(1) == b''\nprint('WORKER_STOPPED', flush=True)\n",
+            )
+            .unwrap();
+            let mut launcher = Command::new(BIN)
+                .args(["--internal-observe-worker", profile, "--app-root"])
+                .arg(&fixture.0)
+                .arg("--python")
+                .arg(&python)
+                .env("NOVA10_WORKER_PARENT_LIFETIME_PIPE", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            drop(launcher.stdin.take());
+            let mut launcher = {
+                // Keep stdout separate so the owned handle reaps on panic.
+                let output = launcher.stdout.take().unwrap();
+                (nova10_runtime::child::OwnedChild::adopt(launcher), output)
+            };
+            let start = Instant::now();
+            let status = loop {
+                if let Some(status) = launcher.0.poll_exit().unwrap() {
+                    break status;
+                }
+                assert!(start.elapsed() < Duration::from_secs(12));
+                thread::sleep(Duration::from_millis(20));
+            };
+            assert!(status.success());
+            let mut text = String::new();
+            launcher.1.read_to_string(&mut text).unwrap();
+            assert_eq!(text.trim(), "WORKER_STOPPED");
+        }
+    }
+
+    #[test]
     #[ignore = "requires trusted Python interpreter"]
     fn canonical_run_preflights_real_bundled_entrypoints() {
         let python = PathBuf::from(
@@ -117,7 +183,8 @@ mod native_startup {
         fs::write(
             fixture.0.join("nova9.py"),
             concat!(
-                "import sys, threading\n",
+                "import os, sys, threading\n",
+                "assert os.path.isfile(os.environ['NOVA10_NATIVE_WORKER_HOST'])\n",
                 "from tools.native_host_lifetime import start_host_lifetime_watch\n",
                 "stop = threading.Event()\n",
                 "start_host_lifetime_watch(stop, 0)\n",

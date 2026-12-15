@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.2
+// Version: 0.1.3
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -53,7 +53,14 @@ fn run_owned_application(command: &mut Command) -> ExitCode {
     use nova10_runtime::child::OwnedChild;
     use std::process::Stdio;
 
-    command.arg("--native-host-observation").stdin(Stdio::piped());
+    let Ok(native_host) = env::current_exe() else {
+        eprintln!("NOVA10_NATIVE_WORKER_HOST_INVALID");
+        return ExitCode::from(1);
+    };
+    command
+        .arg("--native-host-observation")
+        .env("NOVA10_NATIVE_WORKER_HOST", native_host)
+        .stdin(Stdio::piped());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(_) => {
@@ -163,6 +170,24 @@ fn dispatch(command: &OsString, root: &Path, python: &Path) -> ExitCode {
     }
 }
 
+#[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+fn supervise_worker(root: &Path, python: &Path, profile: &str) -> ExitCode {
+    use nova10_runtime::bundled_worker::{supervise_observation_worker, BundledWorkerKind};
+    let kind = match profile {
+        "goal_worker" => BundledWorkerKind::Goal,
+        "plugin_worker" => BundledWorkerKind::Plugin,
+        _ => return invalid_arguments(),
+    };
+    match supervise_observation_worker(root, python, kind) {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("NOVA10_NATIVE_WORKER_SUPERVISION_FAILED: {error:?}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn dispatch_detail(
     command: &OsString,
     identifier: &OsString,
@@ -173,6 +198,9 @@ fn dispatch_detail(
         return invalid_arguments();
     };
     match command.to_str() {
+        // Internal child role of the same executable; never grants execution.
+        #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
+        Some("--internal-observe-worker") => supervise_worker(root, python, identifier),
         Some("action-authority") => authority_query::run(root, python, identifier),
         Some(
             name @ ("driver" | "driver-provider" | "worker" | "scheduler-request"

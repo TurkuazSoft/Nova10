@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.33.2
+# Version: 1.33.3
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -267,7 +267,13 @@ class RuntimeCompositionRoot:
         config_directory: str,
         *,
         observation_only: bool = True,
+        native_worker_host: str | None = None,
     ) -> RuntimeComposition:
+        if native_worker_host is not None and (
+            not observation_only
+            or Path(config_directory).resolve() != Path(default_config_directory())
+        ):
+            raise ValueError("NOVA10_NATIVE_WORKER_OBSERVATION_REQUIRED")
         config_loader = YamlConfigLoader()
         config_service = BootstrapConfigService(
             config_loader
@@ -686,7 +692,10 @@ class RuntimeCompositionRoot:
             LocalProcessAdapter(
                 config.supervisor.launcher_profiles,
                 bundled_commands=(
-                    bundled_worker_commands(config_directory, config.supervisor.launcher_profiles)
+                    bundled_worker_commands(
+                        config_directory, config.supervisor.launcher_profiles,
+                        native_worker_host=native_worker_host,
+                    )
                     if Path(config_directory).resolve() == Path(default_config_directory())
                     else None
                 ),
