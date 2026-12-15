@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/resource_lease_repository.py
-# 📌 Amac: Runtime resource lease storage erisim kontratini tanimlamak
-# 📌 Repo - Python
-# Version: 1.7.0
+# Dosya Yolu: REPO_ROOT/repositories/resource_lease_repository.py
+# Amac: Runtime resource lease storage erisim kontratini tanimlamak
+# Repo - Python
+# Version: 1.7.1
 # Aciklama: Worker-device exclusive lease kayitlarini ve scheduler availability sorgusunu kalici storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -28,6 +28,10 @@ class ResourceLeaseRepository(ABC):
 
     @abstractmethod
     def list_active(self, now: datetime) -> Sequence[ResourceLease]:
+        raise NotImplementedError
+
+    def list_reserved_device_ids(self) -> frozenset[str]:
+        # An expired validity window does not prove that a device is free.
         raise NotImplementedError
 
     @abstractmethod

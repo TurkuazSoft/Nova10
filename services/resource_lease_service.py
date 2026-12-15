@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/resource_lease_service.py
 # Amac: Worker device lease acquire, renew, validate ve release is kurallarini yonetmek
 # Service - Python
-# Version: 1.7.1
+# Version: 1.7.2
 # Aciklama: GPU ve diger exclusive device kaynaklarinin tek worker ownership, scheduler availability ve TTL yenileme kurallarini yonetir.
 
 # Bagimli Oldugu Katman: Service
@@ -51,7 +51,7 @@ class ResourceLeaseService:
             if existing.device_ids == normalized:
                 renewed = self.renew(worker_id)
                 return renewed
-            self._repository.release(existing.lease_id)
+            raise RuntimeError(self.ERROR_RESOURCE_BUSY)
 
         lease = ResourceLease(
             lease_id=self._id_generator.new_id(),
@@ -70,17 +70,13 @@ class ResourceLeaseService:
         return self._repository.list_active(now)
 
     def leased_device_ids(self) -> frozenset[str]:
-        device_ids: set[str] = set()
-        for lease in self.list_active():
-            device_ids.update(lease.device_ids)
-        return frozenset(device_ids)
+        self.purge_expired()
+        return self._repository.list_reserved_device_ids()
 
     def renew(self, worker_id: str) -> ResourceLease:
         now = self._clock.now()
         lease = self._repository.get_by_worker(worker_id)
         if lease is None or lease.expires_at <= now:
-            if lease is not None:
-                self._repository.release(lease.lease_id)
             raise RuntimeError(self.ERROR_RESOURCE_LEASE_LOST)
 
         expires_at = self.expiry_at(now)

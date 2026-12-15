@@ -1472,3 +1472,44 @@ full CI/security NOT RUN. Pinned v3.1.0 core/architecture/security/
 testing/git and current v3.6.0 Python profile reviewed. Local worktree
 UNKNOWN. No Nova9/main writes, workflow/schema/dependency change,
 merge or release.
+
+## Expired resource reservation retention
+
+GOAL: Expired lease validity ile device reservation ayrilir.
+SQLite purge, BEGIN IMMEDIATE icinde sadece daha yeni ve temiz
+durable STOPPED/desired STOPPED owner kaydi (pid/token/lease
+pointer yok; worker updated_at > lease issued_at) olan expired
+lease'i siler. Active, starting, stopping, missing/inconsistent
+owner ve eski stop kaydi korunur. Worker table yoksa purge
+no-op. Existing UTC ISO timestamp storage convention kullanilir.
+Scheduler'in mevcut leased_device_ids API'si expired ama hala
+saklanan device row'larini da busy sayar; list_active ve validate
+validity anlamini korur. Expired renew lease'i silmez.
+Ayni worker icin farkli device set acquire, existing lease'i
+silmek yerine RESOURCE_LEASE_BUSY verir. Explicit release
+davranisi degismez; unknown owner icin manual/confirmed cleanup
+gerekebilir. Bu tasarim availability yerine ihtiyatli retention
+secer. Durable state native process exit kaniti degildir;
+start/stop generation, explicit release, cross-process races,
+physical GPU custody ve legacy renew concurrency halen ayri
+cozulmelidir. No schema/dependency/workflow change.
+
+Kanit: Python 3.13.5 Linux, python -m unittest -v
+tools.test_resource_reservation_retention. Base 3ab2923:
+1/7 PASS, 6 FAIL (0.142s). Candidate 7/7 PASS (0.130s).
+py_compile 4/4 PASS. Actual full SQLite lease repository,
+resource lease ABC, service, ID generator and clock copied
+and base Git hashes verified. Minimal fixture runtime worker
+table and copied ResourceLease/WorkerState/DesiredWorkerState
+definitions, deterministic mocked clock; real SQLite lease
+schema and transactions. Candidate source/test blobs
+5bd76eb8db56ab1a48eb17c57028df0581022d07,
+409f926bb27029753ad2ec0a2099ac33ae3903e7,
+c54312d6685a8ff1ed8c5633d69d9db159b892f4,
+a0a7af758534b6f4d4dcb4e4b49cfa913da12ac7.
+Full worker repository, scheduler/host integration, OS child,
+actual GPU, prior 23-test regression, Rust/Windows/full
+CI/security NOT RUN in this turn. Git checkout DNS failure;
+cargo/rustc absent. Pinned DevStandards and Python profile
+reviewed in continuing task. Local user worktree UNKNOWN.
+No Nova9/main writes, merge or release; OBSERVING retained.

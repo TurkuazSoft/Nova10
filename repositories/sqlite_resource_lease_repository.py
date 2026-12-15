@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_resource_lease_repository.py
-# 📌 Amac: Runtime resource lease verisini SQLite uzerinde exclusive device lock ile saklamak
-# 📌 Repo - Python
-# Version: 1.17.0
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_resource_lease_repository.py
+# Amac: Runtime resource lease verisini SQLite uzerinde exclusive device lock ile saklamak
+# Repo - Python
+# Version: 1.17.1
 # Aciklama: Worker lease, active lease inventory ve device ownership kayitlarini transaction icinde atomik yonetir.
 
 # Bagimli Oldugu Katman: Repo
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from repositories.resource_lease_repository import ResourceLeaseRepository
-from services.runtime_contracts import ResourceLease
+from services.runtime_contracts import DesiredWorkerState, ResourceLease, WorkerState
 
 
 class SqliteResourceLeaseRepository(ResourceLeaseRepository):
@@ -156,6 +156,13 @@ class SqliteResourceLeaseRepository(ResourceLeaseRepository):
                 )
         return result
 
+    def list_reserved_device_ids(self) -> frozenset[str]:
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT device_id FROM runtime_resource_lease_devices"
+            ).fetchall()
+        return frozenset(row["device_id"] for row in rows)
+
     def renew(self, lease_id: str, expires_at: datetime) -> bool:
         with closing(self._connect()) as connection, connection:
             cursor = connection.execute(
@@ -176,12 +183,30 @@ class SqliteResourceLeaseRepository(ResourceLeaseRepository):
             )
 
     def purge_expired(self, now: datetime) -> int:
+        # @dev-id NOVA10-RESOURCE-RETENTION-001
+        # @purpose Do not equate expiry with confirmed device release.
+        # @contract Only a later, clean durable STOPPED record permits expiry cleanup.
+        if now.utcoffset() is None:
+            raise ValueError("RESOURCE_LEASE_TIME_INVALID")
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runtime_workers'"
+            ).fetchone() is None:
+                return 0
             cursor = connection.execute(
                 """
                 DELETE FROM runtime_resource_leases
                 WHERE expires_at <= ?
+                  AND EXISTS (
+                      SELECT 1 FROM runtime_workers AS w
+                      WHERE w.worker_id = runtime_resource_leases.worker_id
+                        AND w.state = ? AND w.desired_state = ?
+                        AND w.pid IS NULL AND w.process_token IS NULL
+                        AND w.current_resource_lease_id IS NULL
+                        AND w.updated_at > runtime_resource_leases.issued_at
+                  )
                 """,
-                (now.isoformat(),),
+                (now.isoformat(), WorkerState.STOPPED.value, DesiredWorkerState.STOPPED.value),
             )
             return cursor.rowcount
