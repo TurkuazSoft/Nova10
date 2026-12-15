@@ -1669,3 +1669,36 @@ tests; no workflow or dependency change. Rust fmt/clippy/build,
 new native diagnostic tests, normal RPC/native peer admission,
 full app integration and Windows/full CI/security NOT RUN.
 No production execution grant, Nova9/main changes, merge or release.
+
+## Independent owned native diagnostic sessions
+
+GOAL: Move the verified child into its observation session and
+release the single-use proof registry borrow once proof is consumed.
+ProcessProofAttempt separates registry and child lifetimes; private
+ProofChild supports original borrowed fixture children and owned
+bundled children. Verified ProcessObservation stores only custody,
+original snapshot and integrity. No key or original OS handle
+is returned separately. Existing borrowed proof API remains
+behaviorally intended to be compatible; explicit type annotations
+of ProcessProofAttempt now require two lifetimes. An owned
+proof-only verdict drops its child. The existing fixed bundled
+launcher uses begin_owned and open_bundled_worker_session, with
+typed setup vs proof-cleanup errors. The scoped driver and one-shot
+preflight delegate to the owned session, preserving their result
+contracts. Session lifetime remains bounded by existing timers and
+pulse budget, not by the Rust static lifetime. Host drives tick.
+No normal RPC admission, execution, independent timeout monitor,
+descendant custody or production host lifecycle integration.
+The existing CLI remains the only product entrypoint.
+
+Kanit: Source review of current proof registry, process identity,
+owned child, fixed launcher and existing call sites. Added ignored
+feature-CI regression for two fixed bundled children sharing one
+registry with independent interleaved pulses and explicit cleanup;
+also checks incomplete session cleanup does not stop its peer.
+Existing bounded callback tests retained. Rust fmt/clippy/build
+and new native tests NOT RUN: no cargo/rustc in current environment,
+Git checkout DNS unavailable. No Python source change; previous
+27/27 Python regression at 2149d67 is historical, not rerun here.
+No schema/dependency/workflow changes, Nova9/main writes,
+merge or release. OBSERVING and execution denial unchanged.

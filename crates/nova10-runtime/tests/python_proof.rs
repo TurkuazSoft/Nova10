@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/python_proof.rs
 // Amac: Gercek Rust/Python proof uyumluluk testi
 // Modul - Rust
-// Version: 0.1.5
+// Version: 0.1.6
 // Aciklama: Private pipe fixture, bounded wait ve tek kullanimli MAC verdict
 // Bagimli Oldugu Katman: Runtime | IPC | Test
 
@@ -1000,9 +1000,9 @@ fn fixed_bundled_launcher_drives_scoped_session() {
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 #[ignore = "requires trusted Python; mandatory feature CI"]
-fn fixed_bundled_sessions_interleave_without_shared_registry_borrow() {
+fn fixed_owned_sessions_interleave_using_one_registry() {
     use nova10_runtime::{
-        bundled_worker::{drive_bundled_worker_session, BundledWorkerKind},
+        bundled_worker::{open_bundled_worker_session, BundledWorkerKind},
         pipe_observer::ReaderStop,
     };
 
@@ -1012,43 +1012,67 @@ fn fixed_bundled_sessions_interleave_without_shared_registry_borrow() {
         .join("..")
         .canonicalize()
         .unwrap();
-    // Each registry is scoped to its own diagnostic child. No shared
-    // mutable registry borrow, no cross-worker key or transcript reuse.
-    let mut goal_registry = ProofRegistry::new(Instant::now());
-    let mut plugin_registry = ProofRegistry::new(Instant::now());
-    let mut plugin_outcome = None;
-    let goal_outcome = drive_bundled_worker_session(
-        &mut goal_registry,
-        &root,
-        &python,
-        BundledWorkerKind::Goal,
-        2,
-        |goal| {
-            assert_eq!(goal.pulse(), Ok(()));
-            plugin_outcome = Some(
-                drive_bundled_worker_session(
-                    &mut plugin_registry,
-                    &root,
-                    &python,
-                    BundledWorkerKind::Plugin,
-                    2,
-                    |plugin| {
-                        assert_eq!(goal.tick(), Ok(()));
-                        assert_eq!(plugin.pulse(), Ok(()));
-                        assert_eq!(goal.pulse(), Ok(()));
-                        assert_eq!(plugin.pulse(), Ok(()));
-                        assert_eq!(goal.tick(), Ok(()));
-                    },
-                )
-                .unwrap(),
-            );
-        },
+    let mut registry = ProofRegistry::new(Instant::now());
+    let mut goal = open_bundled_worker_session(
+        &mut registry, &root, &python, BundledWorkerKind::Goal, 2,
     )
     .unwrap();
-    for outcome in [goal_outcome, plugin_outcome.unwrap()] {
+    assert_eq!(goal.pulse(), Ok(()));
+    let mut plugin = open_bundled_worker_session(
+        &mut registry, &root, &python, BundledWorkerKind::Plugin, 2,
+    )
+    .unwrap();
+    // The registry remains available while both child sessions are active.
+    registry.tick(Instant::now()).unwrap();
+    assert_eq!(goal.tick(), Ok(()));
+    assert_eq!(plugin.pulse(), Ok(()));
+    assert_eq!(goal.pulse(), Ok(()));
+    let goal_outcome = goal.finish();
+    assert_eq!(plugin.tick(), Ok(()));
+    assert_eq!(plugin.pulse(), Ok(()));
+    let plugin_outcome = plugin.finish();
+    for outcome in [goal_outcome, plugin_outcome] {
         assert_eq!(outcome.verdict, Ok(()));
         assert_eq!(outcome.observed_heartbeats, 2);
         assert!(outcome.child.is_ok());
         assert_eq!(outcome.reader, Some(ReaderStop::Joined));
     }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn incomplete_owned_session_does_not_stop_another_session() {
+    use nova10_runtime::{
+        bundled_worker::{open_bundled_worker_session, BundledWorkerKind},
+        pipe_observer::ReaderStop,
+    };
+
+    let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .unwrap();
+    let mut registry = ProofRegistry::new(Instant::now());
+    let mut goal = open_bundled_worker_session(
+        &mut registry, &root, &python, BundledWorkerKind::Goal, 2,
+    )
+    .unwrap();
+    assert_eq!(goal.pulse(), Ok(()));
+    let mut plugin = open_bundled_worker_session(
+        &mut registry, &root, &python, BundledWorkerKind::Plugin, 2,
+    )
+    .unwrap();
+    let incomplete = goal.finish();
+    assert_eq!(incomplete.verdict.unwrap_err().cause, AttemptCause::IncompleteHeartbeatObservation);
+    assert!(incomplete.child.is_ok());
+    assert_eq!(incomplete.reader, Some(ReaderStop::Joined));
+    for _ in 0..2 {
+        assert_eq!(plugin.pulse(), Ok(()));
+    }
+    let outcome = plugin.finish();
+    assert_eq!(outcome.verdict, Ok(()));
+    assert!(outcome.child.is_ok());
+    assert_eq!(outcome.reader, Some(ReaderStop::Joined));
 }

@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.3
-// Aciklama: Fixed entrypoint, fresh entropy ve host-driven bounded heartbeat session
+// Version: 0.1.4
+// Aciklama: Fixed entrypoint, fresh entropy ve owned bounded heartbeat session
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
 //! Diagnostic launcher only. Never grants execution or admits the normal RPC peer.
@@ -57,6 +57,19 @@ pub enum BundledWorkerError {
     Attempt(AttemptFailure),
 }
 
+/// Setup failure or proof failure with explicit cleanup evidence.
+#[derive(Debug)]
+pub enum BundledWorkerSessionError {
+    Setup(BundledWorkerError),
+    Proof(OwnedPipeOutcome),
+}
+
+impl From<BundledWorkerError> for BundledWorkerSessionError {
+    fn from(error: BundledWorkerError) -> Self {
+        Self::Setup(error)
+    }
+}
+
 fn resolve_entrypoint(root: &Path, kind: BundledWorkerKind) -> Result<PathBuf, BundledWorkerError> {
     if !root.is_absolute() || !root.is_dir() {
         return Err(BundledWorkerError::InvalidRoot);
@@ -109,13 +122,38 @@ pub fn drive_bundled_worker_session(
     python: &Path,
     kind: BundledWorkerKind,
     heartbeat_count: usize,
-    drive: impl FnOnce(&mut ChallengedPipeSession<'_>),
+    drive: impl FnOnce(&mut ChallengedPipeSession<'static>),
 ) -> Result<OwnedPipeOutcome, BundledWorkerError> {
+    match open_bundled_worker_session(registry, root, python, kind, heartbeat_count) {
+        Ok(mut session) => {
+            drive(&mut session);
+            Ok(session.finish())
+        }
+        Err(BundledWorkerSessionError::Setup(error)) => Err(error),
+        Err(BundledWorkerSessionError::Proof(outcome)) => Ok(outcome),
+    }
+}
+
+/// Start an owned, bounded diagnostic session for one fixed bundled worker.
+/// The proof registry is borrowed only during startup; multiple sessions can
+/// coexist using the same registry. The static lifetime denotes owned child
+/// custody, not an unlimited session lifetime. Host must drive tick/pulse.
+/// This does not start the normal worker RPC or grant execution authority.
+// @dev-id NOVA10-RUNTIME-BUNDLED-004
+// @purpose Allow the native host to retain independent verified worker sessions.
+// @contract No registry borrow, child handle or bootstrap key escapes separately.
+pub fn open_bundled_worker_session(
+    registry: &mut ProofRegistry,
+    root: &Path,
+    python: &Path,
+    kind: BundledWorkerKind,
+    heartbeat_count: usize,
+) -> Result<ChallengedPipeSession<'static>, BundledWorkerSessionError> {
     if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
-        return Err(BundledWorkerError::InvalidHeartbeatBudget);
+        return Err(BundledWorkerError::InvalidHeartbeatBudget.into());
     }
     if !python.is_absolute() || !python.is_file() {
-        return Err(BundledWorkerError::InvalidInterpreter);
+        return Err(BundledWorkerError::InvalidInterpreter.into());
     }
     let script = resolve_entrypoint(root, kind)?;
     let mut session = [0; AUTH_FIELD_BYTES];
@@ -145,25 +183,18 @@ pub fn drive_bundled_worker_session(
     let child = command
         .spawn()
         .map_err(|error| BundledWorkerError::Spawn(error.kind()))?;
-    let mut owned = OwnedChild::adopt(child);
-    let attempt = ProcessProofAttempt::begin(
+    let attempt = ProcessProofAttempt::begin_owned(
         registry,
-        &mut owned,
+        OwnedChild::adopt(child),
         session,
         challenge,
         launch_key,
         PROOF_TIMEOUT,
     )
     .map_err(BundledWorkerError::Attempt)?;
-    // Keep both borrowed resources alive until the session has finished.
-    let outcome = match attempt.open_challenged_session(key, heartbeat_count) {
-        Ok(mut session) => {
-            drive(&mut session);
-            session.finish()
-        }
-        Err(outcome) => outcome,
-    };
-    Ok(outcome)
+    attempt
+        .open_challenged_session(key, heartbeat_count)
+        .map_err(BundledWorkerSessionError::Proof)
 }
 
 const STARTUP_HEARTBEATS: usize = 3;
