@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.8
+# Version: 1.10.9
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -293,8 +293,10 @@ class RuntimeSupervisorService:
             # @dev-id NOVA10-SUPERVISOR-STOP-001
             # @purpose Resume durable stop intent before lease or restart handling.
             # @contract STOPPING never returns to RUNNING through reconciliation.
-            if worker.state is WorkerState.STARTING and (worker.pid is None or worker.process_token is None):
-                # Launch may still be in progress; absence of identity is not exit proof.
+            if worker.state is WorkerState.STARTING:
+                # @dev-id NOVA10-SUPERVISOR-START-002
+                # @purpose Preserve uncertain starts across host restart.
+                # @contract Neither a saved PID nor OS liveness proves completed admission.
                 continue
             if worker.state is WorkerState.STOPPING:
                 reconciled.append(self.graceful_stop(worker.worker_id))
@@ -333,18 +335,6 @@ class RuntimeSupervisorService:
                 )
                 continue
 
-            if worker.state is WorkerState.STARTING:
-                running = replace(
-                    worker,
-                    state=WorkerState.RUNNING,
-                    heartbeat_at=now,
-                    updated_at=now,
-                    revision=worker.revision + 1,
-                )
-                self._save(running, worker.revision)
-                reconciled.append(running)
-                continue
-
             stale_at = (
                 worker.heartbeat_at + timedelta(seconds=worker.stale_after_seconds)
                 if worker.heartbeat_at
@@ -376,6 +366,15 @@ class RuntimeSupervisorService:
 
         if (worker.pid is None) != (worker.process_token is None):
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+        # @dev-id NOVA10-SUPERVISOR-STOP-004
+        # @purpose Refuse to finalize an active or reserved worker without identity.
+        # @contract An identityless record cannot prove release of a reserved device.
+        if (worker.pid is None and (worker.state is WorkerState.RUNNING
+                or worker.current_resource_lease_id is not None)):
+            raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+        if (worker.pid is not None and (type(worker.pid) is not int or worker.pid <= 0
+                or not isinstance(worker.process_token, str) or not worker.process_token)):
+            raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
 
         if (worker.state in {WorkerState.STOPPED, WorkerState.REGISTERED}
                 and worker.pid is None):

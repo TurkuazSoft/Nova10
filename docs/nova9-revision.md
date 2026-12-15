@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.3
+Version: 0.1.4
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1794,3 +1794,38 @@ Cargo/rustc absent from PATH; Git checkout DNS blocked.
 Rust/Windows/full CI/security NOT RUN. Previous 27/27 historical
 Python results not rerun. No dependency/schema/workflow changes,
 Nova9/main writes, merge or release. OBSERVING unchanged.
+
+
+## Restart-safe unresolved worker recovery
+
+GOAL: Preserve durable STARTING intents after host restart without
+automatically adopting a process based on saved PID or liveness.
+The ordinary supervisor reconciliation no longer upgrades STARTING
+to RUNNING or probes/stops these unresolved records. Explicit stop
+continues to use the existing matching local cleanup contract.
+Identityless RUNNING or lease-bearing stop records cannot finalize
+a stop; the SQLite stop transaction also rejects a reservation
+pointer without identity and malformed nonempty process identity.
+Clean identityless stop without a lease remains supported.
+The existing read-only health graph distinguishes unresolved
+STARTING, structurally invalid active identity and runtime
+degradation; no new entrypoint, no process ownership claim.
+A valid-looking PID/token is not native custody evidence. Legacy
+STARTING with an identity now requires explicit verified recovery;
+automatic adoption was intentionally disabled. CPU-only identityless
+STOPPING without a lease remains a legacy ambiguity. No persistent
+native receipt, cross-process cleanup, or execution admission.
+
+Kanit: Local Python 3.13.5 / Linux isolated harness: 8/8 unittest
+PASS (0.058s), py_compile PASS. Exact complete_stop and
+_worker_health method texts (length/FNV-1a32 3156/663529768 and
+1635/1626152176) tested with real temporary SQLite minimal tables,
+minimal domain fixture and health constants. Tests cover invalid
+identity, identityless reserved stop, valid stop, clean CPU stop and
+health classification. No complete production repository, supervisor
+reconciliation, full health graph, or committed regression execution.
+Added three production-module regression cases for reopened state,
+stop reservation and health graph; NOT RUN. Git checkout DNS failed;
+cargo/rustc absent from PATH. Full Windows/Rust/CI/security NOT RUN.
+Previous Python results not rerun. No dependency/schema/workflow,
+Nova9/main changes, merge or release; OBSERVING unchanged.

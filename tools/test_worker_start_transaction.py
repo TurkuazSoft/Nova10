@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.3
+# Version: 0.1.4
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -19,7 +19,9 @@ from repositories.sqlite_resource_lease_repository import SqliteResourceLeaseRep
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.resource_lease_service import ResourceLeaseService
 from services.runtime_contracts import DesiredWorkerState, ProcessLaunchResult, ProcessStatus, RestartPolicy, WorkerState
+from services.runtime_health_service import RuntimeHealthService
 from services.runtime_supervisor_service import RuntimeSupervisorService
+from services.runtime_contracts import HealthStatus, ResourceSnapshot
 from tools.id_generator import IdGenerator
 from tools.process_adapter import ProcessLaunchRejected
 
@@ -169,6 +171,59 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertEqual(self.counts(), (1, 1))
         self.process.terminate.assert_not_called()
 
+
+    def test_reopened_start_with_identity_is_not_adopted(self):
+        starting = self.start(self.worker())
+        with_identity = replace(starting, pid=123, process_token="fixture",
+                                revision=starting.revision + 1)
+        self.assertTrue(self.workers.update_worker(with_identity, starting.revision))
+        reopened = SqliteWorkerRepository(self.path, 1000)
+        adapter = Mock()
+        adapter.status.return_value = ProcessStatus(True, None)
+        supervisor = RuntimeSupervisorService(reopened, adapter, Mock(), self.service,
+                                              self.clock, 2, 60)
+        self.clock.now.return_value += timedelta(seconds=61)
+        self.assertEqual(supervisor.reconcile_all(), [])
+        self.assertEqual(reopened.get_worker("a"), with_identity)
+        self.assertEqual(self.counts(), (1, 1))
+        adapter.status.assert_not_called()
+        adapter.terminate.assert_not_called()
+
+    def test_identityless_stopping_cannot_release_reservation(self):
+        starting = self.start(self.worker())
+        stopping = replace(starting, state=WorkerState.STOPPING,
+                           desired_state=DesiredWorkerState.STOPPED,
+                           revision=starting.revision + 1)
+        self.assertTrue(self.workers.update_worker(stopping, starting.revision))
+        self.assertFalse(self.workers.complete_stop(stopping, self.stopped_candidate(stopping)))
+        with self.assertRaisesRegex(ValueError, self.supervisor.ERROR_PROCESS_EXIT_UNCONFIRMED):
+            self.supervisor.graceful_stop("a")
+        self.assertEqual(self.workers.get_worker("a"), stopping)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.terminate.assert_not_called()
+
+    def test_reopened_health_reports_unconfirmed_start_and_bad_identity(self):
+        starting = self.start(self.worker())
+        reopened = SqliteWorkerRepository(self.path, 1000)
+        resources = Mock()
+        resources.capture.return_value = ResourceSnapshot(
+            logical_cpu_count=2, total_memory_mb=1024, available_memory_mb=512,
+            gpus=(), captured_at=self.clock.now(),
+        )
+        health = RuntimeHealthService(reopened, resources)
+        graph = health.build_graph()
+        self.assertIs(graph.overall_status, HealthStatus.DEGRADED)
+        self.assertEqual(graph.nodes[0].detail_code, health.DETAIL_RUNTIME_DEGRADED)
+        self.assertEqual(graph.nodes[-1].detail_code, health.DETAIL_WORKER_START_UNCONFIRMED)
+        self.assertEqual(reopened.get_worker("a"), starting)
+        invalid = replace(starting, state=WorkerState.RUNNING, revision=starting.revision + 1)
+        self.assertTrue(reopened.update_worker(invalid, starting.revision))
+        graph = health.build_graph()
+        self.assertIs(graph.overall_status, HealthStatus.UNHEALTHY)
+        self.assertEqual(graph.nodes[0].detail_code, health.DETAIL_RUNTIME_UNHEALTHY)
+        self.assertEqual(graph.nodes[-1].detail_code, health.DETAIL_WORKER_IDENTITY_INVALID)
+        self.assertEqual(reopened.get_worker("a"), invalid)
+        self.assertEqual(self.counts(), (1, 1))
 
     def stopped_candidate(self, observed):
         return replace(observed, state=WorkerState.STOPPED,

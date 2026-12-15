@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.5
+# Version: 1.17.6
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -244,6 +244,9 @@ class SqliteWorkerRepository(WorkerRepository):
         if (observed.state not in {WorkerState.STOPPING, WorkerState.REGISTERED, WorkerState.STOPPED}
                 or (observed.pid is None) != (observed.process_token is None)
                 or (observed.state is not WorkerState.STOPPING and observed.pid is not None)
+                or (observed.pid is None and observed.current_resource_lease_id is not None)
+                or (observed.pid is not None and (type(observed.pid) is not int or observed.pid <= 0
+                    or not isinstance(observed.process_token, str) or not observed.process_token))
                 or type(observed.revision) is not int or observed.revision < 1
                 or type(stopped.revision) is not int
                 or stopped.updated_at.utcoffset() is None

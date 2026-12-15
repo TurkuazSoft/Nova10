@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/runtime_health_service.py
-# 📌 Amac: Worker ve host resource durumlarindan Runtime Health Graph uretmek
-# 📌 Service - Python
-# Version: 1.5.0
+# Dosya Yolu: REPO_ROOT/services/runtime_health_service.py
+# Amac: Worker ve host resource durumlarindan Runtime Health Graph uretmek
+# Service - Python
+# Version: 1.5.1
 # Aciklama: Worker lifecycle ve CPU/RAM/GPU sagligini tek bir deterministic health graph icinde toplar.
 
 # Bagimli Oldugu Katman: Service
@@ -22,12 +22,16 @@ class RuntimeHealthService:
     NODE_RUNTIME = "runtime"
     NODE_HOST = "host"
     DETAIL_RUNTIME_OK = "RUNTIME_OK"
+    DETAIL_RUNTIME_DEGRADED = "RUNTIME_DEGRADED"
+    DETAIL_RUNTIME_UNHEALTHY = "RUNTIME_UNHEALTHY"
     DETAIL_HOST_OK = "HOST_RESOURCES_OK"
     DETAIL_HOST_INVALID = "HOST_RESOURCES_INVALID"
     DETAIL_GPU_OK = "GPU_OK"
     DETAIL_GPU_UNHEALTHY = "GPU_UNHEALTHY"
     DETAIL_WORKER_OK = "WORKER_OK"
     DETAIL_WORKER_TRANSITION = "WORKER_TRANSITION"
+    DETAIL_WORKER_START_UNCONFIRMED = "WORKER_START_UNCONFIRMED"
+    DETAIL_WORKER_IDENTITY_INVALID = "WORKER_PROCESS_IDENTITY_INVALID"
     DETAIL_WORKER_BACKOFF = "WORKER_BACKOFF"
     DETAIL_WORKER_CRASHED = "WORKER_CRASHED"
     DETAIL_WORKER_QUARANTINED = "WORKER_QUARANTINED"
@@ -101,7 +105,11 @@ class RuntimeHealthService:
                 node_id=self.NODE_RUNTIME,
                 node_type=HealthNodeType.RUNTIME,
                 status=overall_status,
-                detail_code=self.DETAIL_RUNTIME_OK,
+                detail_code={
+                    HealthStatus.HEALTHY: self.DETAIL_RUNTIME_OK,
+                    HealthStatus.DEGRADED: self.DETAIL_RUNTIME_DEGRADED,
+                    HealthStatus.UNHEALTHY: self.DETAIL_RUNTIME_UNHEALTHY,
+                }[overall_status],
             ),
         )
 
@@ -112,6 +120,19 @@ class RuntimeHealthService:
         )
 
     def _worker_health(self, worker):
+        # @dev-id NOVA10-WORKER-HEALTH-001
+        # @purpose Expose unresolved durable start intents after host restart.
+        # @contract Read-only classification, not process ownership evidence.
+        if worker.state is WorkerState.STARTING:
+            return HealthStatus.DEGRADED, self.DETAIL_WORKER_START_UNCONFIRMED
+
+        if (worker.state is WorkerState.RUNNING or worker.pid is not None
+                or worker.process_token is not None
+                or (worker.state is WorkerState.STOPPING and worker.current_resource_lease_id is not None)):
+            if (type(worker.pid) is not int or worker.pid <= 0
+                    or not isinstance(worker.process_token, str) or not worker.process_token):
+                return HealthStatus.UNHEALTHY, self.DETAIL_WORKER_IDENTITY_INVALID
+
         if worker.state is WorkerState.QUARANTINED:
             return HealthStatus.UNHEALTHY, self.DETAIL_WORKER_QUARANTINED
 
