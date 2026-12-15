@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.6
+# Version: 1.17.7
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -236,6 +236,64 @@ class SqliteWorkerRepository(WorkerRepository):
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")
             return starting
+
+    # @dev-id NOVA10-WORKER-START-003
+    # @purpose Finalize a recorded startup only with its current reservation.
+    # @contract Exact snapshot and lease validation under one write transaction.
+    def complete_start(self, observed: WorkerRecord, timing: Callable[[], datetime]) -> WorkerRecord | None:
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?", (observed.worker_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            current = self._map(row)
+            if (current != observed or current.state is not WorkerState.STARTING
+                    or current.desired_state is not DesiredWorkerState.RUNNING
+                    or type(current.revision) is not int or current.revision < 1
+                    or type(current.pid) is not int or current.pid <= 0
+                    or not isinstance(current.process_token, str) or not current.process_token
+                    or current.heartbeat_at is not None):
+                return None
+            now = timing()
+            if (now.utcoffset() is None or current.updated_at.utcoffset() is None
+                    or now < current.updated_at):
+                raise ValueError("WORKER_START_TIME_INVALID")
+            lease = connection.execute(
+                "SELECT * FROM runtime_resource_leases WHERE worker_id = ?", (current.worker_id,),
+            ).fetchone()
+            expected = tuple(sorted(set(current.assigned_device_ids)))
+            if not expected:
+                if lease is not None or current.current_resource_lease_id is not None:
+                    return None
+            else:
+                if (lease is None or not current.current_resource_lease_id
+                        or lease["lease_id"] != current.current_resource_lease_id):
+                    return None
+                issued = datetime.fromisoformat(lease["issued_at"])
+                expiry = datetime.fromisoformat(lease["expires_at"])
+                if (issued.utcoffset() is None or expiry.utcoffset() is None
+                        or issued > now or expiry <= now):
+                    return None
+                devices = connection.execute(
+                    "SELECT device_id FROM runtime_resource_lease_devices WHERE lease_id = ? ORDER BY device_id",
+                    (lease["lease_id"],),
+                ).fetchall()
+                if tuple(item["device_id"] for item in devices) != expected:
+                    return None
+            running = replace(current, state=WorkerState.RUNNING, heartbeat_at=now,
+                              next_restart_at=None, last_error_code=None, updated_at=now,
+                              revision=current.revision + 1)
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET state = ?, heartbeat_at = ?, next_restart_at = NULL, "
+                "last_error_code = NULL, updated_at = ?, revision = ? WHERE worker_id = ? AND revision = ?",
+                (running.state.value, now.isoformat(), now.isoformat(), running.revision,
+                 current.worker_id, current.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            return running
 
     # @dev-id NOVA10-WORKER-STOP-003
     # @purpose Commit the stopped record and release its exact reservation together.

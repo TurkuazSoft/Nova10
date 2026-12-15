@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.4
+# Version: 0.1.5
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -148,7 +148,7 @@ class WorkerStartTransactionTests(unittest.TestCase):
         running = self.supervisor.ensure_running(worker.worker_id)
         self.assertIs(running.state, WorkerState.RUNNING)
         self.assertEqual(self.workers.get_worker(worker.worker_id), running)
-        self.assertEqual(running.revision, worker.revision + 2)
+        self.assertEqual(running.revision, worker.revision + 3)
 
     def test_running_save_failure_attempts_termination_and_retains_reservation(self):
         worker = self.worker()
@@ -157,6 +157,49 @@ class WorkerStartTransactionTests(unittest.TestCase):
                 self.supervisor.ensure_running(worker.worker_id)
         self.process.terminate.assert_called_once_with(123, "fixture", 2)
         self.assertIs(self.workers.get_worker(worker.worker_id).state, WorkerState.STARTING)
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_final_start_write_failure_retains_identity_and_reservation(self):
+        worker = self.worker()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_running BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'RUNNING' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.ensure_running(worker.worker_id)
+        self.process.terminate.assert_called_once_with(123, "fixture", 2)
+        reopened = SqliteWorkerRepository(self.path, 1000)
+        record = reopened.get_worker(worker.worker_id)
+        self.assertIs(record.state, WorkerState.STARTING)
+        self.assertEqual((record.pid, record.process_token), (123, "fixture"))
+        self.assertIsNone(record.heartbeat_at)
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_expired_reservation_blocks_final_start(self):
+        worker = self.worker()
+
+        def launch(*args):
+            self.clock.now.return_value += timedelta(seconds=60)
+            return ProcessLaunchResult(123, "fixture")
+
+        self.process.launch.side_effect = launch
+        with self.assertRaisesRegex(RuntimeError, self.supervisor.ERROR_CONCURRENT_UPDATE):
+            self.supervisor.ensure_running(worker.worker_id)
+        record = self.workers.get_worker(worker.worker_id)
+        self.assertIs(record.state, WorkerState.STARTING)
+        self.assertEqual(record.pid, 123)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.terminate.assert_called_once_with(123, "fixture", 2)
+
+    def test_stale_record_cannot_finalize_start(self):
+        starting = self.start(self.worker())
+        recorded = replace(starting, pid=123, process_token="fixture",
+                           revision=starting.revision + 1)
+        self.assertTrue(self.workers.update_worker(recorded, starting.revision))
+        self.assertIsNone(self.workers.complete_start(starting, self.clock.now))
+        self.assertEqual(self.workers.get_worker("a"), recorded)
+        running = self.workers.complete_start(recorded, self.clock.now)
+        self.assertIs(running.state, WorkerState.RUNNING)
+        self.assertIsNone(self.workers.complete_start(recorded, self.clock.now))
         self.assertEqual(self.counts(), (1, 1))
 
     def test_identityless_start_is_not_released_by_stop_or_reconcile(self):

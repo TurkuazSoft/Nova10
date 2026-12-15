@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.9
+# Version: 1.10.10
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -152,8 +152,6 @@ class RuntimeSupervisorService:
         starting = self._repository.begin_start(worker, prepare)
         if starting is None:
             raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
-        now = starting.updated_at
-
         try:
             launch = self._process_adapter.launch_for_start(starting)
         except ProcessLaunchRejected:
@@ -165,19 +163,21 @@ class RuntimeSupervisorService:
             )
             raise
 
-        running = replace(
-            starting,
-            state=WorkerState.RUNNING,
-            pid=launch.pid,
-            process_token=launch.process_token,
-            heartbeat_at=now,
-            next_restart_at=None,
-            last_error_code=None,
-            updated_at=now,
-            revision=starting.revision + 1,
-        )
         try:
-            self._save(running, starting.revision)
+            # @dev-id NOVA10-SUPERVISOR-START-003
+            # @purpose Persist the returned process identity before finalizing startup.
+            # @contract STARTING remains non-admitted; no native proof is asserted.
+            if (type(launch.pid) is not int or launch.pid <= 0
+                    or not isinstance(launch.process_token, str) or not launch.process_token):
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            recorded = replace(
+                starting, pid=launch.pid, process_token=launch.process_token,
+                heartbeat_at=None, revision=starting.revision + 1,
+            )
+            self._save(recorded, starting.revision)
+            running = self._repository.complete_start(recorded, self._clock.now)
+            if running is None:
+                raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
         except BaseException:
             # Do not leave a successfully launched child untracked if the
             # durable RUNNING write fails. Retain the reservation for recovery.

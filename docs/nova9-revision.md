@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.4
+Version: 0.1.5
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1829,3 +1829,34 @@ stop reservation and health graph; NOT RUN. Git checkout DNS failed;
 cargo/rustc absent from PATH. Full Windows/Rust/CI/security NOT RUN.
 Previous Python results not rerun. No dependency/schema/workflow,
 Nova9/main changes, merge or release; OBSERVING unchanged.
+
+
+## Durable returned process identity and final reservation gate
+
+GOAL: Preserve the returned normal worker identity before final
+RUNNING transition, and atomically validate the exact reservation
+at finalization time. The canonical supervisor writes the PID/token
+into STARTING using the existing revision CAS, then calls the
+repository complete_start transaction. The final write checks the
+full snapshot, state, process identity shape, current clock, exact
+lease ownership, expiry and device set; CPU-only starts must have
+no reservation. It does not re-adopt STARTING on restart. A failed
+final write attempts termination and retains the recorded identity
+and reservation. This adds one durable revision to successful
+startup, without schema or dependency changes. No new CLI,
+execution grant or native proof. The normal adapter identity is
+not a native cryptographic receipt; the crash window before the
+identity write, cross-process custody and descendant ownership
+remain unresolved. Finalization tests use the trusted repository
+boundary; storage alone does not prove OS process liveness.
+
+Kanit: Isolated Linux Python harness, real temporary SQLite with
+minimal schema and domain mapping, 8/8 unittest PASS (0.079s).
+Exact complete_start block (including annotations) 3391 chars,
+FNV-1a32 2351646958. Success/replay, expiry, stale snapshot,
+wrong device set, missing lease, CPU-only, invalid identity and
+trigger rollback tested. Full production repository/service and
+three added integration cases NOT RUN; Git checkout DNS blocked.
+Cargo/rustc absent from PATH; Rust/Windows/full CI/security NOT
+RUN. Existing historical tests not rerun. OBSERVING unchanged;
+no Nova9/main writes, merge or release.
