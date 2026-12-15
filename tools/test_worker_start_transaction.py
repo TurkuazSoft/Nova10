@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -38,6 +38,11 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.service = ResourceLeaseService(self.leases, IdGenerator(), self.clock, 60)
         self.process = Mock()
         self.process.launch.return_value = ProcessLaunchResult(123, "fixture")
+        self.process.launch_for_start.side_effect = lambda starting: self.process.launch(
+            starting.launcher_profile_id, starting.worker_id,
+            starting.assigned_device_ids, starting.execution_context_ref,
+        )
+        self.process.retry_failed_start_cleanup.return_value = False
         self.supervisor = RuntimeSupervisorService(self.workers, self.process, Mock(), self.service,
                                                    self.clock, 2, 60)
 
@@ -157,6 +162,7 @@ class WorkerStartTransactionTests(unittest.TestCase):
         starting = self.start(worker)
         with self.assertRaisesRegex(ValueError, self.supervisor.ERROR_INVALID_WORKER_STATE):
             self.supervisor.graceful_stop(worker.worker_id)
+        self.process.retry_failed_start_cleanup.assert_called_once_with(starting)
         self.clock.now.return_value += timedelta(seconds=60)
         self.assertEqual(self.supervisor.reconcile_all(), [])
         self.assertEqual(self.workers.get_worker(worker.worker_id), starting)

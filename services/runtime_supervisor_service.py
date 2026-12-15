@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.7
+# Version: 1.10.8
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -155,12 +155,7 @@ class RuntimeSupervisorService:
         now = starting.updated_at
 
         try:
-            launch = self._process_adapter.launch(
-                starting.launcher_profile_id,
-                starting.worker_id,
-                starting.assigned_device_ids,
-                starting.execution_context_ref,
-            )
+            launch = self._process_adapter.launch_for_start(starting)
         except ProcessLaunchRejected:
             self._after_exit(
                 starting,
@@ -374,9 +369,9 @@ class RuntimeSupervisorService:
         if worker.state is WorkerState.STARTING and (worker.pid is None or worker.process_token is None):
             # @dev-id NOVA10-SUPERVISOR-STOP-003
             # @purpose Retry known local failed-start cleanup during existing stop.
-            # @contract No generation-bound exit proof; retain durable reservation.
+            # @contract Exact local start snapshot; no durable exit proof; retain reservation.
             if worker.pid is None and worker.process_token is None:
-                self._process_adapter.retry_failed_launch_cleanup(worker.worker_id)
+                self._process_adapter.retry_failed_start_cleanup(worker)
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
 
         if (worker.pid is None) != (worker.process_token is None):

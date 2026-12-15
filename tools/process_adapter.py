@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/process_adapter.py
 # Amac: Worker process baslatma, durum sorgulama ve sonlandirma islemlerini izole etmek
 # Tool - Python
-# Version: 1.6.2
+# Version: 1.6.3
 # Aciklama: Raw shell yerine launcher profile, sandbox execution context ve pid+process_token kimligi kullanan process adapter kontratidir.
 
 # Bagimli Oldugu Katman: Tool
@@ -9,7 +9,7 @@
 from abc import ABC, abstractmethod
 from typing import Sequence
 
-from services.runtime_contracts import ProcessLaunchResult, ProcessStatus
+from services.runtime_contracts import ProcessLaunchResult, ProcessStatus, WorkerRecord
 
 
 class ProcessLaunchRejected(ValueError):
@@ -17,6 +17,17 @@ class ProcessLaunchRejected(ValueError):
 
 
 class ProcessAdapter(ABC):
+    def launch_for_start(self, starting: WorkerRecord) -> ProcessLaunchResult:
+        """Launch the durable start intent; legacy adapters cannot prove bound cleanup."""
+        return self.launch(
+            starting.launcher_profile_id, starting.worker_id,
+            starting.assigned_device_ids, starting.execution_context_ref,
+        )
+
+    def retry_failed_start_cleanup(self, starting: WorkerRecord) -> bool:
+        """Retry only a locally held matching start attempt; no durable exit proof."""
+        return False
+
     def retry_failed_launch_cleanup(self, worker_id: str) -> bool:
         """Retry known local startup cleanup; never establishes durable exit proof."""
         return False

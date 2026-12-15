@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.2
+Version: 0.1.3
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1757,3 +1757,40 @@ new committed regression module, Windows and Rust build/CI/security NOT
 RUN. Cargo/rustc absent from PATH; Git checkout DNS unavailable.
 Historical 27/27 Python suite not rerun. No dependency/schema/workflow
 changes, Nova9/main writes, merge or release.
+
+
+## Exact start snapshot custody
+
+GOAL: Bind the existing normal worker startup/cleanup path to the
+exact durable STARTING WorkerRecord. RuntimeSupervisorService passes
+the committed snapshot via ProcessAdapter.launch_for_start. The
+base adapter preserves legacy launch semantics but cannot confirm
+bound cleanup. LocalProcessAdapter retains the immutable snapshot
+in a pending record with the original process handle and spawn flag.
+Bound retries require full equality; legacy worker-id-only retries
+cannot touch bound records and bound requests cannot touch legacy
+records. Invalid start state, partial identity and invalid revision
+are rejected. A Popen call without a returned handle remains unknown:
+credentials are revoked where possible, pending custody is retained,
+and replacement is blocked. This conservatively includes ordinary
+spawn errors until a qualified recovery mechanism is implemented.
+Existing identityless STARTING stop attempts only exact matching
+cleanup and still retains durable reservation, even on success.
+No persistent receipt, cross-process custody, descendant guarantee
+or RUNNING-write-failure recovery; no change to RPC/task admission.
+
+Kanit: Isolated Python 3.13.5 Linux harness, 7/7 unittest PASS
+(0.011s), py_compile PASS. Exact candidate methods (length/FNV-1a32):
+launch_for_start 690/3881009222,
+retry_failed_launch_cleanup 331/2685924926,
+retry_failed_start_cleanup 556/3987916665,
+_cleanup_pending_launch 947/1346260091.
+Three real sleep subprocesses; minimal snapshot fixture, mocked
+launch, credential release and process tree cleanup. Tests cover
+exact binding, invalid states, stale and legacy denial, unknown
+handle, credential retry and live child retention. Full production
+launch/stop/repository and new committed regression cases NOT RUN.
+Cargo/rustc absent from PATH; Git checkout DNS blocked.
+Rust/Windows/full CI/security NOT RUN. Previous 27/27 historical
+Python results not rerun. No dependency/schema/workflow changes,
+Nova9/main writes, merge or release. OBSERVING unchanged.
