@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.6
+Version: 0.1.7
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1894,3 +1894,45 @@ spawn failure test to match the existing conservative unknown-custody
 contract. Full checkout blocked by Git DNS; cargo/rustc absent.
 Full application, Rust, Windows and CI/security NOT RUN; historical
 test results not rerun. No Nova9/main writes, merge or release.
+
+
+## Normal worker TCP socket owner check
+
+GOAL: Before sending any credential or request bytes on a normal
+worker connection, require OS-observed ownership of the accepted
+TCP socket by the selected PID/creation-time instance. Reuse the
+existing psutil dependency and the existing request deadline; do
+not introduce a second transport, CLI or Rust/Python bridge.
+WorkerIpcClient now requires the exact reverse local/remote
+loopback tuple, address family, stream type and established state
+in that process's TCP connection table. It rechecks the process
+instance using a fresh OS lookup and repeats any startup registration
+guard before writing the request. Missing, stale or inaccessible
+ownership fails closed; a wrong listener receives no request bytes.
+No wire, dependency, schema, workflow or authority change.
+
+Sinirlar: This is an OS observation using psutil, not a native
+process-handle or cryptographic peer proof. OS table scans may
+take longer than the deadline; the deadline is checked again
+before send. Socket transfer, same-user compromise, privileged
+interference and check/use races are not eliminated. Windows
+socket-table visibility, permissions and request latency require
+qualification. No execution admission, durable native receipt or
+descendant custody; OBSERVING remains unchanged. The future native
+host must bind real worker execution to its own process and channel.
+
+Kanit: Linux Python 3.13.5 / psutil 7.2.2, staged exact modules;
+python -m unittest -v tools.test_worker_socket_identity: 10/10
+PASS (1.768s), no skips; py_compile on three changed/new Python
+modules PASS. Real IPv4/IPv6 sockets, real child processes,
+actual WorkerIpcClient, credential store and wire code; fixture
+TCP responder. Wrong-owner and changed-guard listeners received
+zero bytes. OS denial fault injected. Exact staged Git blob IDs:
+worker_socket_identity.py f5ad22b8e08cea778e1c85d8ad7b44c6fda6d6e1;
+test_worker_socket_identity.py f4d9666e01e8b2efc7055d43d0073c369f8f92e7;
+worker_ipc_client.py 1f4b190ef5aa193ed42160cd03e1e0e5fe39176c.
+Unchanged wire, credential store and contracts matched remote
+blob IDs. Full repo checkout unavailable (Git DNS), Rust toolchain
+absent. Bundled worker/server integration, previous test suite,
+Windows, Rust and full CI/security NOT RUN. No Nova9/main
+writes, merge or release.

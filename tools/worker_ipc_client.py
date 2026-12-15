@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_client.py
 # Amac: Control-plane tarafindan authenticated worker IPC request gondermek
 # Tool - Python
-# Version: 1.17.4
+# Version: 1.17.5
 # Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -20,6 +20,7 @@ from services.worker_ipc_contracts import (
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.worker_ipc_wire import WorkerIpcWire, remaining_timeout, strict_json_loads
+from tools.worker_socket_identity import require_socket_owner
 
 
 class WorkerIpcClient:
@@ -108,6 +109,9 @@ class WorkerIpcClient:
             request_deadline = time.monotonic() + self._request_timeout_seconds
             if deadline is not None:
                 request_deadline = min(request_deadline, deadline)
+            require_socket_owner(connection, registration.process_token, request_deadline)
+            if registration_guard is not None and registration_guard(registration) is not True:
+                raise RuntimeError(self.ERROR_PROCESS_IDENTITY)
             connection.settimeout(remaining_timeout(request_deadline))
             self._wire.send(
                 connection,
