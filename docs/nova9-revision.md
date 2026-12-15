@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.13
+Version: 0.1.14
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2183,3 +2183,54 @@ child parent-EOF relay; NOT RUN. Rust toolchain missing and Git
 checkout DNS unavailable. Full native composition, worker TCP
 integration, Windows, Rust build/fmt/clippy, full CI/security
 and prior suite NOT RUN. No Nova9/main writes, merge or release.
+
+
+## Native launcher custody-aware cleanup
+
+GOAL: Align the real LocalProcessAdapter startup/stop boundaries
+with the native worker owner introduced in the preceding checkpoint.
+Explicit native supervision is selected by the existing composition
+root. The normal worker HELLO must belong to a direct child of the
+retained native launcher, with matching OS process-instance token;
+the launcher itself and arbitrary descendants are not accepted.
+The internal launcher exit contract reserves 0 and 70 for a reaped
+direct child (successful or failed respectively); 70 also covers
+supervision errors with confirmed direct-child cleanup. Other
+exit codes, missing pipe, wait failure or timeout remain uncertain.
+Native stop and failed-start cleanup close the original lifetime
+pipe and wait up to 12 seconds for that contract, rather than
+signaling the launcher or its descendants from Python. Tracked
+cleanup additionally checks that the worker instance is no longer
+running before releasing its credential and forgetting custody.
+A live worker with an exited launcher is uncertain. An untracked
+native stop cannot fall back to PID-based signals. Non-native
+launch and cleanup paths retain their previous behavior.
+Native mode rejects a changed sandbox command vector before spawn;
+wrapper exit semantics are not qualified. No new public CLI,
+dependency, schema or workflow; observation-only remains in effect.
+
+Sinirlar: The exit contract relies on the trusted original native
+launcher process and matching binary/source versions; no durable
+receipt, authenticated live session, independent OS containment
+or native task admission. Native cleanup uses its own fixed
+12-second wait budget, not the legacy RPC grace setting. Unknown
+custody can leave a tracked or STARTING record unresolved until
+operator recovery; existing failed-start credential revocation
+is preserved. A restarted adapter cannot recover the original
+native handles from the database. Untracked status remains an
+OS observation, not a durable cleanup receipt. Windows, actual
+native worker parent/child topology and sandbox integration
+remain unqualified. No execution enabled.
+
+Kanit: Linux Python 3.13.5, actual staged native_worker_custody.py
+and test_native_worker_custody.py: python -m unittest -v
+tools.test_native_worker_custody: 6/6 PASS (3.735s). Real synthetic
+subprocess exit codes, repeated cleanup, process identity, timeout
+and access-denied fault cases; py_compile both files PASS.
+Tested Git blob IDs ba5c5ed5db15b4670defc1117eba0f23f5717856
+and 7b4af66eb108078a9575af353e3ddbf1b6ce458f.
+Three adapter regression cases and one native CLI case added,
+NOT RUN. Actual Rust binary/worker integration, full adapter
+tests, Windows, Rust build/fmt/clippy and full CI/security NOT RUN.
+Cargo/rustc unavailable and Git checkout DNS blocked.
+No Nova9/main writes, merge or release.

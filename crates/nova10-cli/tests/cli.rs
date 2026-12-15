@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -106,6 +106,26 @@ mod native_startup {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
+    }
+
+    #[test]
+    #[ignore = "requires trusted Python interpreter"]
+    fn native_launcher_reports_reaped_failed_child() {
+        let python = PathBuf::from(
+            std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
+        );
+        let fixture = FixtureRoot::new();
+        fs::write(fixture.0.join("goal_worker.py"), "raise SystemExit(17)\n").unwrap();
+        let status = Command::new(BIN)
+            .args(["--internal-observe-worker", "goal_worker", "--app-root"])
+            .arg(&fixture.0)
+            .arg("--python")
+            .arg(&python)
+            .env("NOVA10_WORKER_PARENT_LIFETIME_PIPE", "1")
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(70));
     }
 
     #[test]

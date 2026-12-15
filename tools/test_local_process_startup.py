@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_local_process_startup.py
 # Amac: Failed worker startup rollback regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek child cleanup, credential revocation ve late HELLO reddi.
 # Bagimli Oldugu Katman: Tool
 
@@ -125,6 +125,48 @@ class LocalProcessStartupTests(unittest.TestCase):
                 result = self.adapter._await_handshake("fixture", process)
         self.assertEqual(seen, [False, True])
         self.assertEqual(result.pid, 123)
+
+    def test_native_stop_retains_uncertain_launcher_and_credential(self):
+        self.adapter._native_worker_supervision = True
+        launcher = Mock(pid=456)
+        launcher.wait.return_value = 1
+        self.adapter._children[123] = launcher
+        self.adapter._worker_ids[123] = "fixture"
+        self.adapter._process_tokens[123] = "123:1.000000"
+        with self.assertRaisesRegex(RuntimeError, "PROCESS_NATIVE_WORKER_CUSTODY_UNKNOWN"):
+            self.adapter.terminate(123, "123:1.000000", 3)
+        self.assertIs(self.adapter._children[123], launcher)
+        self.store.release.assert_not_called()
+        launcher.terminate.assert_not_called()
+        launcher.kill.assert_not_called()
+
+    def test_native_stop_clears_only_after_confirmed_reap_and_worker_exit(self):
+        self.adapter._native_worker_supervision = True
+        launcher = Mock(pid=456)
+        launcher.wait.return_value = 70
+        self.adapter._children[123] = launcher
+        self.adapter._worker_ids[123] = "fixture"
+        self.adapter._process_tokens[123] = "123:1.000000"
+        with patch("tools.local_process_adapter.worker_instance_running", side_effect=[True, False]):
+            with self.assertRaisesRegex(RuntimeError, "PROCESS_NATIVE_WORKER_CUSTODY_UNKNOWN"):
+                self.adapter.terminate(123, "123:1.000000", 3)
+            self.assertIn(123, self.adapter._children)
+            self.store.release.assert_not_called()
+            self.adapter.terminate(123, "123:1.000000", 3)
+        self.assertNotIn(123, self.adapter._children)
+        self.store.release.assert_called_once_with("fixture")
+        launcher.kill.assert_not_called()
+        launcher.terminate.assert_not_called()
+
+    def test_native_peer_must_be_direct_child_not_launcher(self):
+        self.adapter._native_worker_supervision = True
+        launcher = Mock(pid=123)
+        launcher.poll.return_value = None
+        with patch("tools.local_process_adapter.worker_instance_running", return_value=True) as check:
+            self.assertFalse(self.adapter._launch_peer_matches(launcher, "123:1.000000"))
+            check.assert_not_called()
+            self.assertTrue(self.adapter._launch_peer_matches(launcher, "456:1.000000"))
+            check.assert_called_once_with(456, "456:1.000000", parent_pid=123)
 
     def test_success_retains_live_child(self):
         with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):

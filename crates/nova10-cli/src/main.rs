@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -172,7 +172,12 @@ fn dispatch(command: &OsString, root: &Path, python: &Path) -> ExitCode {
 
 #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
 fn supervise_worker(root: &Path, python: &Path, profile: &str) -> ExitCode {
-    use nova10_runtime::bundled_worker::{supervise_observation_worker, BundledWorkerKind};
+    use nova10_runtime::bundled_worker::{
+        supervise_observation_worker, BundledWorkerKind, ObservationWorkerError,
+    };
+    // Internal launcher contract: 0 = successful child exit; 70 = failed
+    // child or supervision but direct-child reap confirmed; all others unknown.
+    const CONFIRMED_FAILED_EXIT: u8 = 70;
     let kind = match profile {
         "goal_worker" => BundledWorkerKind::Goal,
         "plugin_worker" => BundledWorkerKind::Plugin,
@@ -180,10 +185,20 @@ fn supervise_worker(root: &Path, python: &Path, profile: &str) -> ExitCode {
     };
     match supervise_observation_worker(root, python, kind) {
         Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::from(1),
+        Ok(_) => ExitCode::from(CONFIRMED_FAILED_EXIT),
         Err(error) => {
             eprintln!("NOVA10_NATIVE_WORKER_SUPERVISION_FAILED: {error:?}");
-            ExitCode::from(1)
+            if matches!(
+                error,
+                ObservationWorkerError::ChildPipeMissing { cleanup: None }
+                    | ObservationWorkerError::Monitor { cleanup: None, .. }
+                    | ObservationWorkerError::Wait { cleanup: None, .. }
+                    | ObservationWorkerError::ParentStopTimeout { cleanup: None }
+            ) {
+                ExitCode::from(CONFIRMED_FAILED_EXIT)
+            } else {
+                ExitCode::from(1)
+            }
         }
     }
 }

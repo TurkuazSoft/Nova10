@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.12
+# Version: 1.32.13
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -27,6 +27,9 @@ from services.worker_ipc_contracts import (
     WorkerRuntimeEnvironment,
 )
 from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
+from tools.native_worker_custody import (
+    ERROR_CUSTODY_UNKNOWN, await_native_cleanup, worker_instance_running,
+)
 from tools.sandbox_execution_context_resolver import (
     SandboxExecutionContextResolver,
 )
@@ -69,12 +72,18 @@ class LocalProcessAdapter(ProcessAdapter):
         ) = None,
         *,
         bundled_commands: Mapping[str, Sequence[str]] | None = None,
+        native_worker_supervision: bool = False,
     ) -> None:
         self._launcher_profiles = dict(launcher_profiles)
         self._bundled_commands = (
             None if bundled_commands is None else
             {profile: tuple(argv) for profile, argv in bundled_commands.items()}
         )
+        if native_worker_supervision and (
+            self._bundled_commands is None or ipc_client is None or ipc_credential_store is None
+        ):
+            raise ValueError(ERROR_CUSTODY_UNKNOWN)
+        self._native_worker_supervision = native_worker_supervision
         self._ipc_credential_store = ipc_credential_store
         self._base_environment = dict(
             base_environment or {}
@@ -144,6 +153,10 @@ class LocalProcessAdapter(ProcessAdapter):
             if argv is None:
                 raise ProcessLaunchRejected(self.ERROR_LAUNCHER_PROFILE)
             arguments = self._wrap_arguments(list(argv), execution_context_ref)
+            if self._native_worker_supervision and arguments != list(argv):
+                # The direct native launcher exit contract cannot be inferred
+                # through an unqualified sandbox or command wrapper.
+                raise ProcessLaunchRejected(ERROR_CUSTODY_UNKNOWN)
         else:
             command = os.environ.get(entrypoint_ref)
             if command is None:
@@ -241,10 +254,13 @@ class LocalProcessAdapter(ProcessAdapter):
         process = pending.process
         try:
             if process is not None:
-                self._force_stop_process_tree(process)
-                if process.poll() is None:
-                    raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
-                self._close_lifetime_pipe(process)
+                if self._native_worker_supervision:
+                    await_native_cleanup(process)
+                else:
+                    self._force_stop_process_tree(process)
+                    if process.poll() is None:
+                        raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
+                    self._close_lifetime_pipe(process)
             elif pending.spawn_requested:
                 # A spawn call without a returned handle is not exit evidence.
                 raise RuntimeError(self.ERROR_PROCESS_CUSTODY_UNKNOWN)
@@ -309,12 +325,7 @@ class LocalProcessAdapter(ProcessAdapter):
             # @contract Existing launcher/descendant policy; not kernel socket binding.
             if process.poll() is not None:
                 return False
-            worker_pid = self._pid_from_token(registration.process_token)
-            return (
-                self._is_launcher_or_descendant(process.pid, worker_pid)
-                and self._identity_matches(worker_pid, registration.process_token)
-                and process.poll() is None
-            )
+            return self._launch_peer_matches(process, registration.process_token)
 
         while time.monotonic() < deadline:
             if process.poll() is not None:
@@ -346,16 +357,7 @@ class LocalProcessAdapter(ProcessAdapter):
                     worker_pid = self._pid_from_token(
                         process_token
                     )
-                    if (
-                        self._is_launcher_or_descendant(
-                            process.pid,
-                            worker_pid,
-                        )
-                        and self._identity_matches(
-                            worker_pid,
-                            process_token,
-                        )
-                    ):
+                    if self._launch_peer_matches(process, process_token):
                         if time.monotonic() >= deadline or process.poll() is not None:
                             break
                         return ProcessLaunchResult(
@@ -376,6 +378,22 @@ class LocalProcessAdapter(ProcessAdapter):
         raise RuntimeError(
             self.ERROR_PROCESS_HANDSHAKE
         ) from last_error
+
+    # @dev-id NOVA10-WORKER-CUSTODY-002
+    # @purpose Bind the normal observation peer to the direct native launcher child.
+    # @contract OS relationship observation, not cryptographic session admission.
+    def _launch_peer_matches(self, launcher: subprocess.Popen, token: str) -> bool:
+        pid = self._pid_from_token(token)
+        if self._native_worker_supervision:
+            matches = pid != launcher.pid and worker_instance_running(
+                pid, token, parent_pid=launcher.pid,
+            )
+        else:
+            matches = (
+                self._is_launcher_or_descendant(launcher.pid, pid)
+                and self._identity_matches(pid, token)
+            )
+        return matches and launcher.poll() is None
 
     @staticmethod
     def _force_stop_process_tree(
@@ -431,6 +449,16 @@ class LocalProcessAdapter(ProcessAdapter):
             # @contract A tracked worker's lease must not be released on token mismatch.
             raise ValueError(self.ERROR_PROCESS_IDENTITY)
         child = self._children.get(pid)
+        if self._native_worker_supervision and tracked_token is not None:
+            if child is None:
+                raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
+            running = worker_instance_running(pid, process_token)
+            if running:
+                if child.poll() is not None:
+                    raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
+                return ProcessStatus(running=True, exit_code=None)
+            self._cleanup_tracked_process(pid, stop_launcher=True)
+            return ProcessStatus(running=False, exit_code=None)
         if child is not None and child.pid == pid:
             exit_code = child.poll()
             if exit_code is not None:
@@ -457,6 +485,12 @@ class LocalProcessAdapter(ProcessAdapter):
         if tracked_token is not None and tracked_token != process_token:
             raise ValueError(self.ERROR_PROCESS_IDENTITY)
         launcher = self._children.get(pid)
+        if self._native_worker_supervision:
+            # No PID-based signal fallback without the original native launcher.
+            if launcher is None or tracked_token is None:
+                raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
+            self._cleanup_tracked_process(pid, stop_launcher=True)
+            return
         direct = launcher is not None and launcher.pid == pid
         worker_id = self._resolve_worker_id(pid, process_token)
         if direct and launcher.poll() is not None:
@@ -514,14 +548,22 @@ class LocalProcessAdapter(ProcessAdapter):
         launcher = self._children.get(pid)
         if worker_id is None:
             worker_id = self._worker_ids.get(pid)
-        if launcher is not None and launcher.poll() is None:
-            if stop_launcher:
-                self._force_stop_process_tree(launcher)
-            if launcher.poll() is None:
-                raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
+        if self._native_worker_supervision:
+            token = self._process_tokens.get(pid)
+            if launcher is None or token is None:
+                raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
+            await_native_cleanup(launcher)
+            if worker_instance_running(pid, token):
+                raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
+        else:
+            if launcher is not None and launcher.poll() is None:
+                if stop_launcher:
+                    self._force_stop_process_tree(launcher)
+                if launcher.poll() is None:
+                    raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
 
-        if launcher is not None:
-            self._close_lifetime_pipe(launcher)
+            if launcher is not None:
+                self._close_lifetime_pipe(launcher)
 
         # Release before forgetting the record so a failed release is retryable.
         if self._ipc_credential_store is not None and worker_id is not None:
