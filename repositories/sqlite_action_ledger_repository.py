@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.7
+# Version: 1.20.8
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -14,6 +14,10 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from repositories.action_ledger_repository import ActionLedgerRepository
+from repositories.active_plan_action_check import (
+    PlanActionObservation,
+    observe_active_plan_action,
+)
 from repositories.goal_assignment_repository import WorkerExecutionAdmission
 from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
 from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
@@ -286,6 +290,10 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
             or envelope.envelope_id != action.authority_envelope_id
             or not authority_check(envelope, current, checked_at)
         ):
+            return None
+        # The same plan check applies to claim, IN_FLIGHT and the final
+        # pre-adapter read. Never authorize a superseded or ambiguous intent.
+        if observe_active_plan_action(connection, current.action_id) is not PlanActionObservation.MATCHED:
             return None
         return current, checked_at
 

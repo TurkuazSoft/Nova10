@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/authority_query.rs
 // Amac: Salt okunur SQLite scope snapshot'ini native policy ile degerlendirmek
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: Local operator diagnostics; no execution or authentication grant
 // Bagimli Oldugu Katman: CLI | Runtime
 
@@ -18,7 +18,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const MAGIC: &[u8] = b"N10AS3";
+const MAGIC: &[u8] = b"N10AS4";
 const MAX_SCOPE_ITEMS: u32 = 64;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -133,6 +133,16 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
         }),
         _ => return None,
     };
+    // Storage projects only a fixed plan observation, never plan payload or authority.
+    let plan_observation = match decoder.text()? {
+        "MISSING" => "MISSING",
+        "AMBIGUOUS" => "AMBIGUOUS",
+        "ENVELOPE_MISMATCH" => "ENVELOPE_MISMATCH",
+        "STEP_MISSING" => "STEP_MISSING",
+        "STEP_MISMATCH" => "STEP_MISMATCH",
+        "MATCHED" => "MATCHED",
+        _ => return None,
+    };
     if action_revision == 0
         || goal_revision == 0
         || (owner_valid && !owner_present)
@@ -168,7 +178,7 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
         goal_state, &envelope_id, action_state, assignment_count, assignment.as_ref(), now,
     );
     Some(format!(
-        "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"assignment_observation\":\"{assignment_observation:?}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"
+        "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"assignment_observation\":\"{assignment_observation:?}\",\"plan_observation\":\"{plan_observation}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"
     ))
 }
 

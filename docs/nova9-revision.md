@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.9
+Version: 0.1.10
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2018,3 +2018,40 @@ Two native unit tests added, NOT RUN; cargo/rustc unavailable and
 Git checkout DNS failed. Windows, Rust compilation, format/lint,
 full CI/security and earlier regressions NOT RUN. No Nova9/main
 writes, merge or release. OBSERVING unchanged.
+
+
+## Transaction-bound active plan check
+
+GOAL: Connect the existing guarded action ledger transition and final
+pre-adapter read to the current unique ACTIVE execution plan, not only
+the earlier plan read in the goal worker. A shared read-only SQLite
+helper requires the persisted action's goal, envelope, sequence,
+capability, resource, risk, plugin, operation, exact payload text and
+delivery mode to match the active plan step. Missing or ambiguous
+plans, missing steps and mismatches reject guarded claim/IN_FLIGHT
+updates and the final pre-adapter check. The helper uses the caller's
+transaction, neither writes nor commits. Existing legacy unguarded
+internal methods are unchanged; no execution path is newly enabled.
+
+The existing Rust action-authority query receives the same plan
+observation in the same SQLite read snapshot. N10AS4 replaces N10AS3,
+and only fixed native-allowlisted observation strings are printed.
+No payload or token export, new CLI, dependency, schema or workflow.
+Host and exporter must be updated together. The result remains
+execution_enabled=false; this does not issue a native grant or fence
+the external effect after the last read. It checks exact current
+step content, not a pinned plan revision when content is identical.
+Live native session custody and the actual dispatch connection
+remain unresolved; observation-only bundled startup is unchanged.
+
+Kanit: Python 3.13.5, actual staged helper and new regression module:
+python -m unittest -v tools.test_active_plan_action_check: 10/10
+PASS (0.071s), including seven individually changed execution fields,
+replacement, missing/ambiguous plan, and concurrent WAL reader/writer
+snapshot. Minimal real temporary SQLite schema. py_compile of those
+two files PASS. Exact Git blobs helper
+acabcb75ed1d87b0742f7006b20942d754f23bc8 and test
+1b2b5f1225ee6b2a5e66e9b239628d0294598433. Full ledger transaction,
+production snapshot/export/CLI, Rust compilation/fmt/clippy, Windows,
+previous suite and full CI/security NOT RUN. Cargo/rustc unavailable;
+Git checkout DNS failed. No Nova9/main writes, merge or release.

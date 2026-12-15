@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_authority_repository.py
 # Amac: Action Ledger, goal ve authority kayitlarini tek snapshot ile okumak
 # Modul - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Read-only scope projection; execution grant veya claim uretmez
 # Bagimli Oldugu Katman: Repository
 
@@ -11,6 +11,11 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
+
+from repositories.active_plan_action_check import (
+    PlanActionObservation,
+    observe_active_plan_action,
+)
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,7 @@ class ActionAuthoritySnapshot:
     active_envelope_count: int
     assignment_count: int = 0
     assignment: AssignmentAuthoritySnapshot | None = None
+    plan_observation: PlanActionObservation = PlanActionObservation.MISSING
 
 
 class SqliteActionAuthorityRepository:
@@ -113,6 +119,7 @@ class SqliteActionAuthorityRepository:
             if row is None:
                 return None
             assignments = connection.execute(self._ASSIGNMENT_SELECT, (row["goal_id"],)).fetchall()
+            plan_observation = observe_active_plan_action(connection, action_id)
         assignment = self._assignment(assignments[0], row["lease_owner"]) if len(assignments) == 1 else None
         return ActionAuthoritySnapshot(
             action_id=row["action_id"], goal_id=row["goal_id"],
@@ -133,6 +140,7 @@ class SqliteActionAuthorityRepository:
             active_envelope_count=self._integer(row["active_envelope_count"]),
             assignment_count=len(assignments),
             assignment=assignment,
+            plan_observation=plan_observation,
         )
 
     @classmethod
