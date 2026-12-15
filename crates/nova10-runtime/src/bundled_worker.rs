@@ -1,15 +1,18 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.2
-// Aciklama: Fixed entrypoint, fresh entropy, owned proof ve heartbeat gozlemi
+// Version: 0.1.3
+// Aciklama: Fixed entrypoint, fresh entropy ve host-driven bounded heartbeat session
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
 //! Diagnostic launcher only. Never grants execution or admits the normal RPC peer.
 
 use crate::{
     child::OwnedChild,
-    process_proof::{AttemptFailure, OwnedPipeOutcome, ProcessProofAttempt, MAX_CHALLENGED_HEARTBEATS},
+    process_proof::{
+        AttemptFailure, ChallengedPipeSession, OwnedPipeOutcome, ProcessProofAttempt,
+        MAX_CHALLENGED_HEARTBEATS,
+    },
 };
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofRegistry},
@@ -79,6 +82,35 @@ pub fn observe_bundled_worker(
     kind: BundledWorkerKind,
     heartbeat_count: usize,
 ) -> Result<OwnedPipeOutcome, BundledWorkerError> {
+    drive_bundled_worker_session(registry, root, python, kind, heartbeat_count, |session| {
+        for _ in 0..heartbeat_count {
+            if session.pulse().is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// Drive a fixed bundled diagnostic child after its proof succeeds. The host
+/// controls when to call tick and pulse; returning from the driver always
+/// finalizes the session and reports explicit cleanup evidence. Returning
+/// before all requested pulses is an incomplete observation, not success.
+///
+/// The callback must be trusted and bounded. There is no independent timer
+/// while it is running. Panics unwind through best-effort Drop cleanup.
+/// Neither the child, bootstrap key nor registry escapes through this API.
+/// This is not the normal RPC transport or an execution-admission mechanism.
+// @dev-id NOVA10-RUNTIME-BUNDLED-003
+// @purpose Connect the fixed bundled launcher to caller-driven observation.
+// @contract One scoped diagnostic session; first proof/pulse failure is retained.
+pub fn drive_bundled_worker_session(
+    registry: &mut ProofRegistry,
+    root: &Path,
+    python: &Path,
+    kind: BundledWorkerKind,
+    heartbeat_count: usize,
+    drive: impl FnOnce(&mut ChallengedPipeSession<'_>),
+) -> Result<OwnedPipeOutcome, BundledWorkerError> {
     if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
         return Err(BundledWorkerError::InvalidHeartbeatBudget);
     }
@@ -123,10 +155,16 @@ pub fn observe_bundled_worker(
         PROOF_TIMEOUT,
     )
     .map_err(BundledWorkerError::Attempt)?;
-    // The result carries both the verdict and direct-child/reader cleanup evidence.
-    Ok(attempt.exchange_owned_challenged_observation(key, heartbeat_count))
+    // Keep both borrowed resources alive until the session has finished.
+    let outcome = match attempt.open_challenged_session(key, heartbeat_count) {
+        Ok(mut session) => {
+            drive(&mut session);
+            session.finish()
+        }
+        Err(outcome) => outcome,
+    };
+    Ok(outcome)
 }
-
 
 const STARTUP_HEARTBEATS: usize = 3;
 
@@ -188,6 +226,20 @@ mod tests {
                 Err(BundledWorkerError::InvalidHeartbeatBudget)
             ));
         }
+    }
+
+    #[test]
+    fn invalid_budget_never_invokes_driver() {
+        let mut registry = ProofRegistry::new(std::time::Instant::now());
+        let result = drive_bundled_worker_session(
+            &mut registry,
+            Path::new("."),
+            Path::new("python"),
+            BundledWorkerKind::Goal,
+            0,
+            |_| panic!("driver must not be invoked before successful proof"),
+        );
+        assert!(matches!(result, Err(BundledWorkerError::InvalidHeartbeatBudget)));
     }
 
     #[test]

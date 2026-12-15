@@ -1635,3 +1635,37 @@ start/stop suites still NOT RUN. Git checkout DNS blocked; raw source
 unavailable; cargo/rustc not on PATH. Windows/Rust/full CI/security
 NOT RUN. Pinned project standards and current Python profile reviewed.
 User local worktree UNKNOWN. OBSERVING retained.
+
+## Scoped native bundled observation driver
+
+GOAL: Existing canonical nova10 run preflight uses the fixed bundled
+worker launcher and caller-driven challenged pipe session together.
+drive_bundled_worker_session owns path resolution, entropy, key,
+spawn, proof and finalization; exposes only a borrowed diagnostic
+session after successful proof. Existing observe_bundled_worker
+delegates to this driver with its original pulse loop, preserving
+preflight behavior and error/cleanup evidence. No alternate CLI or
+normal RPC admission. The trusted caller can tick and pulse between
+host operations within the existing lifetime/idle/pulse budgets.
+Returning early yields incomplete observation; stored pulse/tick
+failure is preserved. Callback panic uses existing best-effort Drop
+cleanup, not an explicit success verdict. Caller must drive time;
+there is no independent timeout while callback is running. The
+registry remains borrowed for session lifetime. Added regression
+cases use fixed launcher for both bundled entrypoints, success,
+early return, exhausted budget, invalid input callback denial and
+interleaved goal/plugin diagnostics with separate scoped registries.
+Canonical preflight remains sequential; the interleave test is not
+production concurrent scheduling or persistent worker authentication.
+
+Kanit: Base 2149d67 exact 13 Python source/test blobs rechecked,
+python -m unittest -q tools.test_worker_start_transaction
+tools.test_resource_reservation_retention -> 27/27 PASS (1.087s).
+This confirms unchanged Python lifecycle scope only. New Rust
+implementation and tests reviewed against existing public signatures,
+not compiled or executed: cargo/rustc unavailable, Git checkout DNS
+blocked. Existing feature CI already selects python_proof ignored
+tests; no workflow or dependency change. Rust fmt/clippy/build,
+new native diagnostic tests, normal RPC/native peer admission,
+full app integration and Windows/full CI/security NOT RUN.
+No production execution grant, Nova9/main changes, merge or release.
