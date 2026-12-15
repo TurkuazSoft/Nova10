@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/authority_snapshot_export.py
 # Amac: Mevcut SQLite scope snapshot'ini native operator sorgusuna aktarmak
 # Modul - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Tek yonlu sinirli binary projection; execution yetkisi degildir
 # Bagimli Oldugu Katman: Tool | Repository
 
@@ -10,7 +10,7 @@ import struct
 
 from repositories.sqlite_action_authority_repository import ActionAuthoritySnapshot
 
-MAGIC = b"N10AS2"
+MAGIC = b"N10AS3"
 MAX_BYTES = 65536
 MAX_SCOPE_ITEMS = 64
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -71,6 +71,29 @@ def encode_snapshot(snapshot: ActionAuthoritySnapshot) -> bytes:
     number(int(snapshot.lease_expires_at is not None))
     if snapshot.lease_expires_at is not None:
         timestamp(snapshot.lease_expires_at)
+    string(snapshot.goal_state)
+    count = snapshot.assignment_count
+    assignment = snapshot.assignment
+    if type(count) is not int or count not in (0, 1, 2) or (count == 1) != (assignment is not None):
+        raise ValueError("NOVA10_AUTHORITY_ASSIGNMENT_INVALID")
+    number(count)
+    if assignment is not None:
+        for value in (assignment.envelope_id, assignment.state):
+            string(value)
+        timestamp(assignment.expires_at)
+        string(assignment.worker_state)
+        string(assignment.desired_state)
+        for flag in (
+            assignment.worker_identity_present, assignment.claim_owner_matches,
+            assignment.resource_links_match, assignment.resource_required,
+            assignment.scheduler_links_match,
+        ):
+            if type(flag) is not bool:
+                raise ValueError("NOVA10_AUTHORITY_ASSIGNMENT_INVALID")
+            number(int(flag))
+        number(int(assignment.resource_expires_at is not None))
+        if assignment.resource_expires_at is not None:
+            timestamp(assignment.resource_expires_at)
     return bytes(data)
 
 

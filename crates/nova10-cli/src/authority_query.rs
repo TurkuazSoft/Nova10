@@ -1,14 +1,14 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/authority_query.rs
 // Amac: Salt okunur SQLite scope snapshot'ini native policy ile degerlendirmek
 // Modul - Rust
-// Version: 0.1.2
+// Version: 0.1.3
 // Aciklama: Local operator diagnostics; no execution or authentication grant
 // Bagimli Oldugu Katman: CLI | Runtime
 
 use nova10_core::{RequestId, MAX_FRAME_BYTES};
 use nova10_runtime::authority::{
-    assess_scope, observe_primary_claim, ActionScope, EnvelopeSnapshot, EnvelopeStatus,
-    ScopeAssessment,
+    assess_scope, observe_assignment, observe_primary_claim, ActionScope, AssignmentSnapshot,
+    EnvelopeSnapshot, EnvelopeStatus, ScopeAssessment,
 };
 use nova10_runtime::pipe_observer::{collect_output, OutputPipe};
 use std::{
@@ -18,7 +18,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const MAGIC: &[u8] = b"N10AS2";
+const MAGIC: &[u8] = b"N10AS3";
 const MAX_SCOPE_ITEMS: u32 = 64;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -114,6 +114,25 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
     } else {
         None
     };
+    let goal_state = decoder.text()?;
+    let assignment_count = decoder.number()?;
+    let assignment = match assignment_count {
+        0 | 2 => None,
+        1 => Some(AssignmentSnapshot {
+            envelope_id: decoder.text()?,
+            state: decoder.text()?,
+            expires_at: decoder.time()?,
+            worker_state: decoder.text()?,
+            desired_state: decoder.text()?,
+            worker_identity_present: decoder.flag()?,
+            claim_owner_matches: decoder.flag()?,
+            resource_links_match: decoder.flag()?,
+            resource_required: decoder.flag()?,
+            scheduler_links_match: decoder.flag()?,
+            resource_expires_at: if decoder.flag()? { Some(decoder.time()?) } else { None },
+        }),
+        _ => return None,
+    };
     if action_revision == 0
         || goal_revision == 0
         || (owner_valid && !owner_present)
@@ -145,8 +164,11 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
         ScopeAssessment::Denied(reason) => format!("DENIED:{reason:?}"),
     };
     let claim = observe_primary_claim(action_state, owner_present, owner_valid, lease_expiry, now);
+    let assignment_observation = observe_assignment(
+        goal_state, &envelope_id, action_state, assignment_count, assignment.as_ref(), now,
+    );
     Some(format!(
-        "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"
+        "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"assignment_observation\":\"{assignment_observation:?}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"
     ))
 }
 

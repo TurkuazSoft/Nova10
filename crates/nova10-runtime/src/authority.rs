@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/authority.rs
 // Amac: Mevcut goal authority kapsam kurallarini native runtime'a tasimak
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Trusted host snapshot icin saf kapsam degerlendirmesi
 // Bagimli Oldugu Katman: Runtime | Core
 
@@ -132,5 +132,167 @@ pub fn observe_primary_claim(
             _ => ClaimObservation::InconsistentLease,
         },
         _ => ClaimObservation::OtherState,
+    }
+}
+
+
+/// Non-secret durable assignment projection. These links are not OS custody.
+pub struct AssignmentSnapshot<'a> {
+    pub envelope_id: &'a str,
+    pub state: &'a str,
+    pub expires_at: SystemTime,
+    pub worker_state: &'a str,
+    pub desired_state: &'a str,
+    pub worker_identity_present: bool,
+    pub claim_owner_matches: bool,
+    pub resource_links_match: bool,
+    pub resource_required: bool,
+    pub scheduler_links_match: bool,
+    pub resource_expires_at: Option<SystemTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignmentObservation {
+    Missing,
+    Ambiguous,
+    GoalInactive,
+    EnvelopeMismatch,
+    AssignmentExpired,
+    AwaitingAcknowledgement,
+    WorkerUnavailable,
+    ResourceMismatch,
+    ResourceExpired,
+    SchedulerMismatch,
+    ClaimOwnerMismatch,
+    Consistent,
+}
+
+// @dev-id NOVA10-RUNTIME-AUTHORITY-003
+// @purpose Correlate an action with its current durable assignment and reservation.
+// @contract Read-only diagnostic; even Consistent is not native session admission.
+pub fn observe_assignment(
+    goal_state: &str,
+    envelope_id: &RequestId,
+    action_state: &str,
+    count: u32,
+    assignment: Option<&AssignmentSnapshot<'_>>,
+    now: SystemTime,
+) -> AssignmentObservation {
+    use AssignmentObservation::*;
+    let current = match (count, assignment) {
+        (0, None) => return Missing,
+        (1, Some(current)) => current,
+        _ => return Ambiguous,
+    };
+    if !matches!(goal_state, "READY" | "RECOVERING" | "RUNNING") {
+        return GoalInactive;
+    }
+    if current.envelope_id != envelope_id.as_str() {
+        return EnvelopeMismatch;
+    }
+    if current.expires_at <= now {
+        return AssignmentExpired;
+    }
+    if !matches!(current.state, "ACKNOWLEDGED" | "RUNNING") {
+        return AwaitingAcknowledgement;
+    }
+    if current.worker_state != "RUNNING"
+        || current.desired_state != "RUNNING"
+        || !current.worker_identity_present
+    {
+        return WorkerUnavailable;
+    }
+    if !current.resource_links_match {
+        return ResourceMismatch;
+    }
+    match (current.resource_required, current.resource_expires_at) {
+        (true, Some(expiry)) if expiry > now => {}
+        (true, Some(_)) => return ResourceExpired,
+        (false, None) => {}
+        _ => return ResourceMismatch,
+    }
+    if !current.scheduler_links_match {
+        return SchedulerMismatch;
+    }
+    if matches!(action_state, "CLAIMED" | "IN_FLIGHT") && !current.claim_owner_matches {
+        return ClaimOwnerMismatch;
+    }
+    Consistent
+}
+
+#[cfg(test)]
+mod assignment_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn snapshot(now: SystemTime) -> AssignmentSnapshot<'static> {
+        AssignmentSnapshot {
+            envelope_id: "envelope",
+            state: "ACKNOWLEDGED",
+            expires_at: now + Duration::from_secs(10),
+            worker_state: "RUNNING",
+            desired_state: "RUNNING",
+            worker_identity_present: true,
+            claim_owner_matches: true,
+            resource_links_match: true,
+            resource_required: true,
+            scheduler_links_match: true,
+            resource_expires_at: Some(now + Duration::from_secs(5)),
+        }
+    }
+
+    #[test]
+    fn assignment_links_are_checked_without_granting_execution() {
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let envelope = RequestId::parse("envelope").unwrap();
+        let observe = |item: &AssignmentSnapshot<'_>| {
+            observe_assignment("RUNNING", &envelope, "CLAIMED", 1, Some(item), now)
+        };
+        let mut item = snapshot(now);
+        assert_eq!(observe(&item), AssignmentObservation::Consistent);
+        item.claim_owner_matches = false;
+        assert_eq!(observe(&item), AssignmentObservation::ClaimOwnerMismatch);
+        item.claim_owner_matches = true;
+        item.scheduler_links_match = false;
+        assert_eq!(observe(&item), AssignmentObservation::SchedulerMismatch);
+        item.scheduler_links_match = true;
+        item.resource_expires_at = Some(now);
+        assert_eq!(observe(&item), AssignmentObservation::ResourceExpired);
+        item.resource_required = false;
+        item.resource_expires_at = None;
+        assert_eq!(observe(&item), AssignmentObservation::Consistent);
+        item.resource_links_match = false;
+        assert_eq!(observe(&item), AssignmentObservation::ResourceMismatch);
+        item = snapshot(now);
+        item.worker_identity_present = false;
+        assert_eq!(observe(&item), AssignmentObservation::WorkerUnavailable);
+        item = snapshot(now);
+        item.state = "ASSIGNED";
+        assert_eq!(observe(&item), AssignmentObservation::AwaitingAcknowledgement);
+        item = snapshot(now);
+        item.expires_at = now;
+        assert_eq!(observe(&item), AssignmentObservation::AssignmentExpired);
+        item = snapshot(now);
+        item.envelope_id = "other";
+        assert_eq!(observe(&item), AssignmentObservation::EnvelopeMismatch);
+    }
+
+    #[test]
+    fn absent_ambiguous_and_inactive_assignments_are_distinguished() {
+        let now = UNIX_EPOCH;
+        let envelope = RequestId::parse("envelope").unwrap();
+        let item = snapshot(now);
+        assert_eq!(
+            observe_assignment("READY", &envelope, "PLANNED", 0, None, now),
+            AssignmentObservation::Missing
+        );
+        assert_eq!(
+            observe_assignment("READY", &envelope, "PLANNED", 2, None, now),
+            AssignmentObservation::Ambiguous
+        );
+        assert_eq!(
+            observe_assignment("CANCELLED", &envelope, "PLANNED", 1, Some(&item), now),
+            AssignmentObservation::GoalInactive
+        );
     }
 }

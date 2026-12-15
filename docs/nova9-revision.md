@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.8
+Version: 0.1.9
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1981,3 +1981,40 @@ blocked. Rust/Python cross-language verification, fmt, clippy,
 Windows, full CI/security and prior regressions NOT RUN.
 No new dependency/schema/workflow, Nova9/main writes, merge
 or release.
+
+
+## Native action-authority assignment correlation
+
+GOAL: Extend the existing read-only action-authority query with the
+current goal assignment, worker state, claim owner and linked resource
+and scheduler reservation. Use the same SQLite read transaction for
+both action/envelope and assignment projections. A bounded query returns
+zero, one or two rows (two means ambiguous, including duplicate linked
+rows); no arbitrary selection. Python projects non-secret link equality
+and identity-presence facts, never exports process or lease tokens.
+Rust evaluates assignment expiry, goal/worker state, matching envelope,
+reservation expiry, scheduler handoff and claim ownership for CLAIMED
+or IN_FLIGHT actions. Output adds assignment_observation and always
+keeps execution_enabled=false. No new entrypoint, effect, claim,
+credential access, schema or dependency. N10AS3 replaces N10AS2:
+host and snapshot exporter must be updated together. Requires the
+existing initialized runtime/assignment/scheduler/lease tables.
+
+Sinirlar: Consistent is a read-only durable-link observation, not
+native custody, an authenticated worker session, lease renewal,
+or execution permission. Link equality and process identity shape
+are projected by trusted Python storage; live OS identity, device
+set, plan/action payload integrity, admission transaction and
+effect fencing are not established by this diagnostic. Actual task
+execution remains disabled.
+
+Kanit: Linux Python 3.13.5, real temporary SQLite minimal tables,
+8/8 isolated SQL tests PASS (0.162s). Exact _ASSIGNMENT_SELECT
+885 chars, SHA-256 83ec83fb2be8f03d4ec68274773dbb2ae7457f19bf48d9318ffa228fa2519690.
+Normal join, wrong scheduler/lease worker, lease mismatch, missing
+worker, terminal assignment, duplicate active rows and CPU-only
+covered. Full production snapshot/export and CLI integration NOT RUN.
+Two native unit tests added, NOT RUN; cargo/rustc unavailable and
+Git checkout DNS failed. Windows, Rust compilation, format/lint,
+full CI/security and earlier regressions NOT RUN. No Nova9/main
+writes, merge or release. OBSERVING unchanged.
