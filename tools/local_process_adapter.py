@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.8
+# Version: 1.32.9
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -75,6 +75,7 @@ class LocalProcessAdapter(ProcessAdapter):
             sandbox_context_resolver
         )
         self._lifecycle_lock = threading.Lock()
+        self._pending_launches: dict[str, subprocess.Popen | None] = {}
         self._children: dict[int, subprocess.Popen] = {}
         self._worker_ids: dict[int, str] = {}
         self._process_tokens: dict[int, str] = {}
@@ -102,7 +103,7 @@ class LocalProcessAdapter(ProcessAdapter):
         # @dev-id NOVA10-WORKER-LAUNCH-002
         # @purpose Prevent credential replacement while an older child is tracked.
         # @contract Lifecycle lock held; cleanup must precede relaunch.
-        if worker_id in self._worker_ids.values():
+        if worker_id in self._pending_launches or worker_id in self._worker_ids.values():
             raise RuntimeError(self.ERROR_WORKER_ALREADY_TRACKED)
         entrypoint_ref = self._launcher_profiles.get(
             launcher_profile_id
@@ -135,19 +136,13 @@ class LocalProcessAdapter(ProcessAdapter):
             execution_context_ref or ""
         )
 
-        if self._ipc_credential_store is not None:
-            credential = self._ipc_credential_store.issue(
-                worker_id
-            )
-            environment[WorkerRuntimeEnvironment.IPC_AUTH_TOKEN] = (
-                credential.auth_token
-            )
-            environment[WorkerRuntimeEnvironment.IPC_REGISTRATION] = (
-                credential.registration_path
-            )
-
-        process = None
+        self._pending_launches[worker_id] = None
         try:
+            if self._ipc_credential_store is not None:
+                credential = self._ipc_credential_store.issue(worker_id)
+                environment[WorkerRuntimeEnvironment.IPC_AUTH_TOKEN] = credential.auth_token
+                environment[WorkerRuntimeEnvironment.IPC_REGISTRATION] = credential.registration_path
+
             process = subprocess.Popen(
                 arguments,
                 env=environment,
@@ -157,6 +152,7 @@ class LocalProcessAdapter(ProcessAdapter):
                 stderr=None,
                 start_new_session=(os.name != "nt"),
             )
+            self._pending_launches[worker_id] = process
             if process.poll() is not None:
                 raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
             create_time = psutil.Process(process.pid).create_time()
@@ -169,23 +165,36 @@ class LocalProcessAdapter(ProcessAdapter):
             if process.poll() is not None:
                 raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
         except BaseException:
-            # @dev-id NOVA10-WORKER-LAUNCH-001
-            # @purpose Roll back every failed or interrupted post-spawn startup.
-            # @contract Direct child cleanup and credential revocation are both attempted.
-            try:
-                if process is not None:
-                    self._force_stop_process_tree(process)
-                    if process.poll() is None:
-                        raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
-            finally:
-                if self._ipc_credential_store is not None:
-                    self._ipc_credential_store.release(worker_id)
+            self._cleanup_pending_launch(worker_id)
             raise
 
         self._children[launch.pid] = process
         self._worker_ids[launch.pid] = worker_id
         self._process_tokens[launch.pid] = launch.process_token
+        del self._pending_launches[worker_id]
         return launch
+
+    def retry_failed_launch_cleanup(self, worker_id: str) -> bool:
+        with self._lifecycle_lock:
+            if worker_id not in self._pending_launches:
+                return False
+            self._cleanup_pending_launch(worker_id)
+            return True
+
+    def _cleanup_pending_launch(self, worker_id: str) -> None:
+        # @dev-id NOVA10-WORKER-LAUNCH-001
+        # @purpose Retain failed startup custody until child and credential cleanup.
+        # @contract Direct child only; lifecycle lock held; not durable exit proof.
+        process = self._pending_launches[worker_id]
+        try:
+            if process is not None:
+                self._force_stop_process_tree(process)
+                if process.poll() is None:
+                    raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
+        finally:
+            if self._ipc_credential_store is not None:
+                self._ipc_credential_store.release(worker_id)
+        del self._pending_launches[worker_id]
 
     def _launch_arguments(
         self,

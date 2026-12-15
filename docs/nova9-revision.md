@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.1
+Version: 0.1.2
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1728,3 +1728,32 @@ from PATH and Git checkout DNS blocked. Existing prior Python
 Full application, Windows, CI/security NOT RUN. No dependency,
 schema/workflow, Nova9/main writes, merge or release.
 OBSERVING and execution denial remain unchanged.
+
+
+## Failed normal worker startup custody
+
+GOAL: LocalProcessAdapter retains a worker-keyed pending launch record
+before credential issue and stores the original Popen object immediately
+after spawn returns. Startup exceptions attempt direct-child cleanup and
+credential revocation; failure of either retains the record and prevents
+duplicate launch before credential issuance. The existing lifecycle lock
+serializes explicit cleanup retries. Successful startup transfers custody
+to the established tracked-worker maps. The existing supervisor stop path
+attempts known local failed-start cleanup for identityless STARTING but
+still rejects durable stop and preserves the reservation. No missing
+record, successful cleanup retry or absent child is treated as durable
+generation-bound exit proof. Popen interruption before handle return,
+descendant custody, cross-instance/process recovery, and RUNNING-write
+failure recovery remain separate issues. No task admission or native RPC
+binding; OBSERVING unchanged.
+
+Kanit: Python 3.13.5 Linux / psutil 7.2.2 isolated harness ran 5/5
+unittest cases (0.010s) with exact candidate _launch,
+retry_failed_launch_cleanup and _cleanup_pending_launch methods,
+4471 chars/FNV-1a32 1358685283. Real sleep subprocesses, mocked
+handshake, credential store and cleanup implementation, minimal domain
+fixtures. Actual production adapter/repository/supervisor integration,
+new committed regression module, Windows and Rust build/CI/security NOT
+RUN. Cargo/rustc absent from PATH; Git checkout DNS unavailable.
+Historical 27/27 Python suite not rerun. No dependency/schema/workflow
+changes, Nova9/main writes, merge or release.
