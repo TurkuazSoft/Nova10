@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: Tek deneme, owned veya borrowed child custody ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -19,7 +19,7 @@ use nova10_ipc::{
     auth_wire::{
         decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError,
     },
-    message_integrity::{IntegrityError, ObservationIntegrity},
+    message_integrity::{IntegrityError, ObservationIntegrity, CHALLENGE_PACKET_BYTES},
     stream::{FrameReader, StreamError},
 };
 use sha2::{Digest, Sha256};
@@ -89,7 +89,7 @@ pub struct OwnedPipeOutcome {
 
 struct OwnedProofIo {
     frames: Receiver<ReadResult>,
-    pulse: Option<SyncSender<Field>>,
+    pulse: Option<SyncSender<[u8; CHALLENGE_PACKET_BYTES]>>,
     release: Sender<()>,
     reader: JoinHandle<()>,
 }
@@ -529,7 +529,7 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         packet[3 * AUTH_FIELD_BYTES..].copy_from_slice(&self.binding);
         drop(key);
         let (sender, frames) = mpsc::sync_channel(1);
-        let (pulse, next_pulse) = mpsc::sync_channel::<Field>(1);
+        let (pulse, next_pulse) = mpsc::sync_channel::<[u8; CHALLENGE_PACKET_BYTES]>(1);
         let (release, hold) = mpsc::channel();
         let reader = thread::Builder::new()
             .spawn(move || {
@@ -542,10 +542,10 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                 let mut reader = FrameReader::new(output);
                 for index in 0..frame_count {
                     if challenged && index > 0 {
-                        let Ok(nonce) = next_pulse.recv() else {
+                        let Ok(challenge_packet) = next_pulse.recv() else {
                             break;
                         };
-                        if let Err(error) = input.write_all(&nonce).and_then(|()| input.flush()) {
+                        if let Err(error) = input.write_all(&challenge_packet).and_then(|()| input.flush()) {
                             let _ = sender.send(Err(StreamError::Io(error.kind())));
                             break;
                         }
@@ -766,8 +766,12 @@ impl ChallengedPipeSession<'_> {
         if getrandom::fill(&mut nonce).is_err() || nonce.iter().all(|&byte| byte == 0) {
             return Err(observation.stop(AttemptCause::HeartbeatEntropy));
         }
+        let challenge_packet = observation
+            .integrity
+            .challenge_packet(Instant::now(), &nonce)
+            .map_err(|error| observation.stop(AttemptCause::Integrity(error)))?;
         pulse
-            .try_send(nonce)
+            .try_send(challenge_packet)
             .map_err(|_| observation.stop(AttemptCause::TransportDisconnected))?;
         observation.wait_for_heartbeat(&io.frames, Some(nonce))?;
         self.accepted += 1;

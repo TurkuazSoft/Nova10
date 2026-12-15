@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.3
-# Aciklama: Original stdin/stdout uzerinde proof ve host challenge MAC heartbeat; execution yok.
+# Version: 0.1.4
+# Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
 import hmac
@@ -13,9 +13,12 @@ from typing import BinaryIO
 PROBE_ARGUMENT = "--native-proof-diagnostic"
 FIELD_BYTES = 32
 BOOTSTRAP_BYTES = FIELD_BYTES * 4
+CHALLENGE_BYTES = FIELD_BYTES * 2
 DOMAIN = b"NOVA10/WORKER-HELLO/1\x00"
 KEY_DOMAIN = b"NOVA10/WORKER-MESSAGE-KEY/1\x00"
 MESSAGE_DOMAIN = b"NOVA10/WORKER-MESSAGE/1\x00"
+HOST_KEY_DOMAIN = b"NOVA10/HOST-CHALLENGE-KEY/1\x00"
+HOST_CHALLENGE_DOMAIN = b"NOVA10/HOST-CHALLENGE/1\x00"
 MAX_HEARTBEATS = 32
 
 
@@ -69,14 +72,27 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
     tag = hmac.digest(key, transcript, "sha256")
     body = b"1\nWORKER_PROOF\n" + session.hex().encode("ascii") + b"\n" + tag.hex().encode("ascii")
     _write_frame(sink, body)
-    # Same transcript, separately derived key and strictly increasing sequence.
+    # Distinct keys for host challenges and worker replies.
     derived = hmac.digest(key, KEY_DOMAIN + transcript, "sha256")
+    host_key = hmac.digest(key, HOST_KEY_DOMAIN + transcript, "sha256")
     seen = set()
     for sequence in range(1, MAX_HEARTBEATS + 1):
-        nonce = _read_exact(source, FIELD_BYTES)
-        if not nonce:
+        # @dev-id NOVA10-WORKER-PROBE-002
+        # @purpose Verify host challenge integrity before answering on the same pipe.
+        # @contract Exact nonce + MAC, implicit sequence, no unsigned fallback.
+        challenge_packet = _read_exact(source, CHALLENGE_BYTES)
+        if not challenge_packet:
             return 0
-        if len(nonce) != FIELD_BYTES or not any(nonce) or nonce in seen:
+        if len(challenge_packet) != CHALLENGE_BYTES:
+            return 3
+        nonce, host_tag = challenge_packet[:FIELD_BYTES], challenge_packet[FIELD_BYTES:]
+        expected = hmac.digest(
+            host_key,
+            HOST_CHALLENGE_DOMAIN + struct.pack(">H", 1) + session
+            + struct.pack(">Q", sequence) + nonce,
+            "sha256",
+        )
+        if not hmac.compare_digest(expected, host_tag) or not any(nonce) or nonce in seen:
             return 3
         seen.add(nonce)
         inner = b"1\nHEARTBEAT\n" + nonce.hex().encode("ascii") + b"\n"

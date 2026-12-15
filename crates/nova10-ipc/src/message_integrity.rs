@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-ipc/src/message_integrity.rs
-// Amac: Deneysel proof sonrasi heartbeat MAC ve sira kontrolu
+// Amac: Deneysel proof sonrasi iki yonlu heartbeat MAC ve sira kontrolu
 // Modul - Rust
-// Version: 0.1.0
-// Aciklama: Tek yonlu domain separation ve terminal hata politikasi
+// Version: 0.1.1
+// Aciklama: Yonlere ozel domain separation ve terminal hata politikasi
 // Bagimli Oldugu Katman: IPC | Crypto
 
 //! Diagnostic integrity only. No pipe binding, confidentiality, dispatch,
@@ -25,6 +25,9 @@ type Field = [u8; AUTH_FIELD_BYTES];
 type HmacSha256 = Hmac<Sha256>;
 const KEY_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE-KEY/1\0";
 const MESSAGE_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE/1\0";
+const HOST_KEY_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE-KEY/1\0";
+const HOST_CHALLENGE_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE/1\0";
+pub const CHALLENGE_PACKET_BYTES: usize = AUTH_FIELD_BYTES * 2;
 /// Experimental limits, not production configuration defaults.
 pub const OBSERVATION_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_OBSERVATION_LIFETIME: Duration = Duration::from_secs(60);
@@ -35,6 +38,9 @@ pub enum IntegrityError {
     SequenceMismatch,
     OversizedFrame,
     InvalidTag,
+    InvalidChallenge,
+    ChallengePending,
+    ChallengeMismatch,
     Envelope(EnvelopeError),
     ForbiddenKind,
     Observation(SessionError),
@@ -49,6 +55,8 @@ pub enum IntegrityError {
 #[must_use]
 pub struct ObservationIntegrity {
     key: Option<Zeroizing<Vec<u8>>>,
+    host_key: Option<Zeroizing<Vec<u8>>>,
+    pending_challenge: Option<Field>,
     session: Field,
     next_sequence: u64,
     observation: WorkerObservation,
@@ -83,8 +91,14 @@ impl ObservationIntegrity {
         mac.update(KEY_DOMAIN);
         mac.update(proof_input);
         let derived = Zeroizing::new(mac.finalize().into_bytes().to_vec());
+        let mut host_mac = HmacSha256::new_from_slice(key).map_err(|_| ProofError::InvalidKey)?;
+        host_mac.update(HOST_KEY_DOMAIN);
+        host_mac.update(proof_input);
+        let host_key = Zeroizing::new(host_mac.finalize().into_bytes().to_vec());
         Ok(Self {
             key: Some(derived),
+            host_key: Some(host_key),
+            pending_challenge: None,
             session,
             next_sequence: 1,
             observation: WorkerObservation::after_verified_proof(),
@@ -92,6 +106,37 @@ impl ObservationIntegrity {
             last_progress: now,
             last_tick: now,
         })
+    }
+
+    // @dev-id NOVA10-IPC-HOST-001
+    // @purpose Authenticate the next host heartbeat challenge using a distinct key.
+    // @contract One outstanding fixed-size challenge; no arbitrary message signing.
+    pub fn challenge_packet(
+        &mut self,
+        now: Instant,
+        nonce: &Field,
+    ) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
+        self.tick(now)?;
+        if self.pending_challenge.is_some() {
+            self.close();
+            return Err(IntegrityError::ChallengePending);
+        }
+        if nonce.iter().all(|&byte| byte == 0) {
+            self.close();
+            return Err(IntegrityError::InvalidChallenge);
+        }
+        let key = self.host_key.as_ref().ok_or(IntegrityError::Closed)?;
+        let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts fixed key");
+        mac.update(HOST_CHALLENGE_DOMAIN);
+        mac.update(&PROTOCOL_VERSION.to_be_bytes());
+        mac.update(&self.session);
+        mac.update(&self.next_sequence.to_be_bytes());
+        mac.update(nonce);
+        let mut packet = [0; CHALLENGE_PACKET_BYTES];
+        packet[..AUTH_FIELD_BYTES].copy_from_slice(nonce);
+        packet[AUTH_FIELD_BYTES..].copy_from_slice(&mac.finalize().into_bytes());
+        self.pending_challenge = Some(*nonce);
+        Ok(packet)
     }
 
     // @dev-id NOVA10-IPC-014
@@ -110,6 +155,7 @@ impl ObservationIntegrity {
         if result.is_err() || self.next_sequence == MAX_OBSERVED_MESSAGES as u64 {
             self.close();
         } else {
+            self.pending_challenge = None;
             self.next_sequence += 1;
             self.last_progress = now;
         }
@@ -127,6 +173,13 @@ impl ObservationIntegrity {
         message_mac(key, &self.session, sequence, frame)
             .verify_slice(tag)
             .map_err(|_| IntegrityError::InvalidTag)?;
+        if let Some(nonce) = self.pending_challenge {
+            let id: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+            let expected = format!("{PROTOCOL_VERSION}\nHEARTBEAT\n{id}\n");
+            if !crate::decode_frame(frame).is_ok_and(|body| body == expected) {
+                return Err(IntegrityError::ChallengeMismatch);
+            }
+        }
         self.observation
             .observe(frame)
             .map_err(|error| match error {
@@ -170,6 +223,8 @@ impl ObservationIntegrity {
 
     pub fn close(&mut self) {
         self.key = None;
+        self.host_key = None;
+        self.pending_challenge = None;
     }
 }
 
@@ -207,6 +262,69 @@ mod tests {
 
     fn heartbeat() -> Vec<u8> {
         encode_frame("1\nHEARTBEAT\nhb-1\n").unwrap()
+    }
+
+    #[test]
+    fn host_challenge_matches_independent_python_vector() {
+        let mut receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        let packet = receiver.challenge_packet(now, &[4; 32]).unwrap();
+        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            hex,
+            concat!(
+                "0404040404040404040404040404040404040404040404040404040404040404",
+                "cccc5c95b6a3a1d3eb53d135c71ca2f0e4b7eab4892d1c547d99436d4dcd8518"
+            )
+        );
+        let frame = encode_frame(&format!("1\nHEARTBEAT\n{}\n", "04".repeat(32))).unwrap();
+        let reply = tag(&receiver, 1, &frame);
+        receiver.verify_heartbeat(now, 1, &frame, &reply).unwrap();
+        assert!(receiver.pending_challenge.is_none());
+        assert_ne!(receiver.challenge_packet(now, &[5; 32]).unwrap(), packet);
+    }
+
+    #[test]
+    fn second_outstanding_challenge_closes_both_keys() {
+        let mut receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        receiver.challenge_packet(now, &[4; 32]).unwrap();
+        assert_eq!(
+            receiver.challenge_packet(now, &[5; 32]),
+            Err(IntegrityError::ChallengePending)
+        );
+        assert!(receiver.key.is_none() && receiver.host_key.is_none());
+        assert!(receiver.pending_challenge.is_none());
+    }
+
+    #[test]
+    fn valid_worker_mac_for_wrong_challenge_closes_both_keys() {
+        let mut receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        receiver.challenge_packet(now, &[4; 32]).unwrap();
+        let frame = encode_frame(&format!("1\nHEARTBEAT\n{}\n", "05".repeat(32))).unwrap();
+        let reply = tag(&receiver, 1, &frame);
+        assert_eq!(
+            receiver.verify_heartbeat(now, 1, &frame, &reply),
+            Err(IntegrityError::ChallengeMismatch)
+        );
+        assert!(receiver.key.is_none() && receiver.host_key.is_none());
+    }
+
+    #[test]
+    fn host_challenge_rejects_zero_nonce_and_expiry() {
+        let mut zero = receiver(1, 2, 3);
+        assert_eq!(
+            zero.challenge_packet(zero.started, &[0; 32]),
+            Err(IntegrityError::InvalidChallenge)
+        );
+        assert!(zero.host_key.is_none());
+        let mut expired = receiver(1, 2, 3);
+        assert_eq!(
+            expired.challenge_packet(expired.started + OBSERVATION_IDLE_TIMEOUT, &[4; 32]),
+            Err(IntegrityError::IdleTimeout)
+        );
+        assert!(expired.host_key.is_none());
     }
 
     #[test]

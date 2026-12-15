@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.7
+Version: 0.1.8
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1936,3 +1936,48 @@ blob IDs. Full repo checkout unavailable (Git DNS), Rust toolchain
 absent. Bundled worker/server integration, previous test suite,
 Windows, Rust and full CI/security NOT RUN. No Nova9/main
 writes, merge or release.
+
+
+## Native host-to-worker challenge authentication
+
+GOAL: Extend the existing original-pipe diagnostic session with
+direction-specific host challenge integrity, without enabling
+normal RPC execution. Rust derives a separate zeroizing host
+challenge key from the verified bootstrap transcript. The
+bounded challenged session sends a fixed 64-byte nonce + HMAC
+packet, bound to protocol version, session and next sequence.
+Python verifies it before emitting the existing authenticated
+heartbeat reply. Rust allows one outstanding challenge, verifies
+the exact nonce response and clears both keys on terminal error
+or close. Invalid/unsigned/truncated challenges, replay and
+cross-session messages cannot renew a challenged observation.
+The unchallenged synthetic integrity fixture remains unchanged;
+it is not a fallback in the bundled challenged path. Existing
+diagnostic argument, deadlines, budget and direct-child cleanup
+remain. Old diagnostic worker/host pairs with 32-byte unsigned
+challenges are intentionally incompatible; ship matched versions.
+
+Sinirlar: Shared bootstrap key is still sent on original private
+pipes. This does not establish independent host identity, protect
+against same-user compromise, guarantee descendant containment,
+bind the normal TCP RPC peer or grant action authority. No actual
+task execution, model/provider access or native durable receipt.
+No second transport or CLI. OBSERVING and default-deny unchanged.
+
+Kanit: Linux Python 3.13.5, staged actual goal_worker.py and
+plugin_worker.py plus changed probe/test sources.
+python -m unittest -v tools.test_native_worker_pipe: 7/7 PASS
+(0.306s), 14 real entrypoint subprocess cases, fragmented IO,
+bad MAC/key/context/sequence, replay, zero nonce, unsigned and
+truncated packets, 32-pulse budget. py_compile two changed
+Python files PASS. Git blob IDs:
+probe 743ef62382a46b6e7e4d3debbb2632cda56e47e4;
+test 156822bbfe90b18c8d87758d1a3164bfb5f2d8b5;
+goal a33e2b9981dedbbd0d4591dae6a9be60be23246b;
+plugin 4b105f124673d0930b20b746a476177c25fdf95d.
+Four Rust unit tests added including independent Python HMAC
+vector, NOT RUN. Cargo/rustc unavailable; Git checkout DNS
+blocked. Rust/Python cross-language verification, fmt, clippy,
+Windows, full CI/security and prior regressions NOT RUN.
+No new dependency/schema/workflow, Nova9/main writes, merge
+or release.
