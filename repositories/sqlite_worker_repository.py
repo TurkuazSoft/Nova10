@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.2
+# Version: 1.17.3
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -17,6 +17,7 @@ from typing import Callable, Optional, Sequence
 from repositories.worker_repository import WorkerRepository
 from services.runtime_contracts import (
     DesiredWorkerState,
+    ResourceLease,
     RestartPolicy,
     WorkerRecord,
     WorkerState,
@@ -163,6 +164,77 @@ class SqliteWorkerRepository(WorkerRepository):
                 ),
             )
             return cursor.rowcount == 1
+
+    # @dev-id NOVA10-WORKER-START-001
+    # @purpose Commit the start intent and exclusive device reservation together.
+    # @contract No OS launch inside the transaction; stale snapshots cannot reserve.
+    def begin_start(
+        self, observed: WorkerRecord,
+        prepare: Callable[[], tuple[datetime, ResourceLease | None]],
+    ) -> WorkerRecord | None:
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            current = self._map(row)
+            if (current != observed or current.state not in {
+                    WorkerState.REGISTERED, WorkerState.STOPPED,
+                    WorkerState.CRASHED, WorkerState.BACKOFF,
+                } or current.pid is not None or current.process_token is not None
+                    or current.current_resource_lease_id is not None
+                    or type(current.revision) is not int or current.revision < 1):
+                return None
+            now, lease = prepare()
+            if (now.utcoffset() is None or current.updated_at.utcoffset() is None
+                    or now < current.updated_at):
+                raise ValueError("WORKER_START_TIME_INVALID")
+            if current.next_restart_at is not None and current.next_restart_at > now:
+                raise ValueError("RESTART_BACKOFF")
+            devices = tuple(sorted(set(current.assigned_device_ids)))
+            if (bool(devices) != (lease is not None)
+                    or (lease is not None and (
+                        not lease.lease_id or lease.worker_id != current.worker_id
+                        or lease.device_ids != devices or lease.issued_at != now
+                        or lease.expires_at.utcoffset() is None or lease.expires_at <= now))):
+                raise ValueError("WORKER_START_LEASE_INVALID")
+            if connection.execute(
+                "SELECT 1 FROM runtime_resource_leases WHERE worker_id = ?",
+                (current.worker_id,),
+            ).fetchone() is not None:
+                raise RuntimeError("RESOURCE_LEASE_BUSY")
+            if lease is not None:
+                try:
+                    connection.execute(
+                        "INSERT INTO runtime_resource_leases "
+                        "(lease_id, worker_id, issued_at, expires_at) VALUES (?, ?, ?, ?)",
+                        (lease.lease_id, lease.worker_id, lease.issued_at.isoformat(),
+                         lease.expires_at.isoformat()),
+                    )
+                    connection.executemany(
+                        "INSERT INTO runtime_resource_lease_devices (device_id, lease_id) VALUES (?, ?)",
+                        ((device, lease.lease_id) for device in devices),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise RuntimeError("RESOURCE_LEASE_BUSY") from exc
+            starting = replace(current, state=WorkerState.STARTING,
+                               desired_state=DesiredWorkerState.RUNNING,
+                               current_resource_lease_id=lease.lease_id if lease else None,
+                               updated_at=now, revision=current.revision + 1)
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET state = ?, desired_state = ?, "
+                "current_resource_lease_id = ?, updated_at = ?, revision = ? "
+                "WHERE worker_id = ? AND revision = ?",
+                (starting.state.value, starting.desired_state.value,
+                 starting.current_resource_lease_id, now.isoformat(), starting.revision,
+                 current.worker_id, current.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            return starting
 
     # @dev-id NOVA10-WORKER-HEARTBEAT-001
     # @purpose Refresh an observed worker and its exact lease atomically.

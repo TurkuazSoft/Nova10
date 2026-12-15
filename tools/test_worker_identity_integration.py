@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_identity_integration.py
 # Amac: SQLite worker identity ve process lifecycle entegrasyon regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek child, durable worker record ve credential store ile identity conflict.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -13,9 +13,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
+from repositories.sqlite_resource_lease_repository import SqliteResourceLeaseRepository
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
+from services.resource_lease_service import ResourceLeaseService
 from services.runtime_contracts import RestartPolicy, WorkerState
 from services.runtime_supervisor_service import RuntimeSupervisorService
+from tools.id_generator import IdGenerator
 from tools.local_process_adapter import LocalProcessAdapter
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 
@@ -27,6 +30,8 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         root = Path(directory.name)
         self.repo = SqliteWorkerRepository(str(root / "workers.sqlite"), 1000)
         self.repo.initialize()
+        lease_repository = SqliteResourceLeaseRepository(str(root / "workers.sqlite"), 1000)
+        lease_repository.initialize()
         self.store = WorkerIpcCredentialStore(str(root / "credentials"))
         self.adapter = LocalProcessAdapter(
             {"goal": "fixture"}, ipc_credential_store=self.store,
@@ -34,9 +39,7 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         )
         clock = Mock()
         clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        self.lease = Mock()
-        self.lease.acquire.return_value = Mock(lease_id="fixture-lease")
-        self.lease.validate.return_value = True
+        self.lease = Mock(wraps=ResourceLeaseService(lease_repository, IdGenerator(), clock, 60))
         self.supervisor = RuntimeSupervisorService(
             self.repo, self.adapter, Mock(), self.lease, clock, 2, 60,
         )
@@ -62,7 +65,7 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         record = self.repo.get_worker("fixture")
         self.assertIs(record.state, state)
         self.assertEqual(record.pid, self.running.pid)
-        self.assertEqual(record.current_resource_lease_id, "fixture-lease")
+        self.assertEqual(record.current_resource_lease_id, self.running.current_resource_lease_id)
         self.assertIsNone(self.child.poll())
         self.assertIs(self.adapter._children[record.pid], self.child)
         self.assertTrue(self.credential_path.is_file())

@@ -1513,3 +1513,44 @@ CI/security NOT RUN in this turn. Git checkout DNS failure;
 cargo/rustc absent. Pinned DevStandards and Python profile
 reviewed in continuing task. Local user worktree UNKNOWN.
 No Nova9/main writes, merge or release; OBSERVING retained.
+
+## Atomic worker start intent and reservation
+
+GOAL: Canonical Supervisor ensure_running must commit STARTING
+and exclusive device reservation in one SQLite transaction before
+launch. New WorkerRepository.begin_start fails closed for unsupported
+storage. SQLite checks original worker snapshot, eligible state, no
+existing identity or lease pointer, backoff and time; validates fresh
+lease proposal (exact normalized device set and owner). Existing
+reservation for the worker is not overwritten. Device conflict and
+worker update failure roll back all inserted rows. Clock sampled
+inside transaction; no OS call in transaction. ResourceLeaseService
+propose_lease prepares without storage side effects. After launch,
+RUNNING write failure attempts termination and retains STARTING and
+reservation. Identityless STARTING cannot be cleared by ordinary
+graceful_stop/reconcile (may require explicit verified recovery).
+Existing launch exception _after_exit, legacy report_exit/release,
+cross-process lifecycle coordination and native custody remain
+unresolved; this is not atomic OS launch/exit or full recovery.
+No new CLI, dependency/schema/workflow, Nova9/main/release writes.
+
+Kanit: Local Python isolated fixture, python -m unittest -v test_atomic:
+8/8 PASS (0.095s). Exact candidate begin_start method (4004 ASCII
+characters, FNV-1a32 951037035, SHA256
+32f167aa5da9b20481745012e32c8e4b776d1a05dca352440c9c0615dada9ab1)
+executed against real SQLite transactions using minimal worker
+schema/mapper/domain fixture. Three additional isolated tests of
+exact candidate ensure_running method (2721 ASCII characters,
+FNV-1a32 1358925704) with the same SQLite method, mocked process,
+lease proposal, and save: 3/3 PASS (0.041s), including write failure
+before launch and termination attempt on failed RUNNING write.
+Local harness py_compile PASS. Not full source module validation,
+not actual OS subprocess launch, not candidate repository suite.
+Added production-module regression tools/test_worker_start_transaction.py
+and adapted previous identity test to actual lease repository; these
+are NOT RUN in current environment. Identityless STARTING stop/reconcile
+guard, proposal service and complete integrated call path NOT RUN.
+Full checkout Git DNS failure and cargo/rustc unavailable. Rust/Windows/
+full CI/security NOT RUN. Pinned project standards core/architecture/
+security/testing/git/scope and current Python profile reviewed.
+Local user worktree UNKNOWN. OBSERVING and execution deny retained.

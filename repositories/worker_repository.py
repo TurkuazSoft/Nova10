@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/worker_repository.py
 # Amac: Runtime worker kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.5.1
+# Version: 1.5.2
 # Aciklama: Service katmanini worker storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Callable, Optional, Sequence
 
-from services.runtime_contracts import WorkerRecord, WorkerState
+from services.runtime_contracts import ResourceLease, WorkerRecord, WorkerState
 
 
 class WorkerRepository(ABC):
@@ -28,6 +28,13 @@ class WorkerRepository(ABC):
 
     @abstractmethod
     def update_worker(self, worker: WorkerRecord, expected_revision: int) -> bool:
+        raise NotImplementedError
+
+    def begin_start(
+        self, observed: WorkerRecord,
+        prepare: Callable[[], tuple[datetime, ResourceLease | None]],
+    ) -> WorkerRecord | None:
+        # Unsupported storage cannot fall back to a split reservation/start write.
         raise NotImplementedError
 
     def refresh_observed_heartbeat(

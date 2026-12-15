@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.3
+# Version: 1.10.4
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -140,19 +140,18 @@ class RuntimeSupervisorService:
         }:
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
 
-        lease = self._resource_lease_service.acquire(
-            worker.worker_id,
-            worker.assigned_device_ids,
-        )
-        starting = replace(
-            worker,
-            desired_state=DesiredWorkerState.RUNNING,
-            state=WorkerState.STARTING,
-            current_resource_lease_id=lease.lease_id if lease else None,
-            updated_at=now,
-            revision=worker.revision + 1,
-        )
-        self._save(starting, worker.revision)
+        self._resource_lease_service.purge_expired()
+
+        def prepare():
+            at = self._clock.now()
+            return at, self._resource_lease_service.propose_lease(
+                worker.worker_id, worker.assigned_device_ids, at,
+            )
+
+        starting = self._repository.begin_start(worker, prepare)
+        if starting is None:
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+        now = starting.updated_at
 
         try:
             launch = self._process_adapter.launch(
@@ -180,7 +179,15 @@ class RuntimeSupervisorService:
             updated_at=now,
             revision=starting.revision + 1,
         )
-        self._save(running, starting.revision)
+        try:
+            self._save(running, starting.revision)
+        except BaseException:
+            # Do not leave a successfully launched child untracked if the
+            # durable RUNNING write fails. Retain the reservation for recovery.
+            self._process_adapter.terminate(
+                launch.pid, launch.process_token, self._shutdown_grace_seconds,
+            )
+            raise
         return running
 
     def set_assigned_devices(
@@ -289,6 +296,9 @@ class RuntimeSupervisorService:
             # @dev-id NOVA10-SUPERVISOR-STOP-001
             # @purpose Resume durable stop intent before lease or restart handling.
             # @contract STOPPING never returns to RUNNING through reconciliation.
+            if worker.state is WorkerState.STARTING and (worker.pid is None or worker.process_token is None):
+                # Launch may still be in progress; absence of identity is not exit proof.
+                continue
             if worker.state is WorkerState.STOPPING:
                 reconciled.append(self.graceful_stop(worker.worker_id))
                 continue
@@ -358,6 +368,9 @@ class RuntimeSupervisorService:
     def graceful_stop(self, worker_id: str) -> WorkerRecord:
         worker = self.get_worker(worker_id)
         now = self._clock.now()
+
+        if worker.state is WorkerState.STARTING and (worker.pid is None or worker.process_token is None):
+            raise ValueError(self.ERROR_INVALID_WORKER_STATE)
 
         if (worker.pid is None) != (worker.process_token is None):
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/resource_lease_service.py
 # Amac: Worker device lease acquire, renew, validate ve release is kurallarini yonetmek
 # Service - Python
-# Version: 1.7.2
+# Version: 1.7.3
 # Aciklama: GPU ve diger exclusive device kaynaklarinin tek worker ownership, scheduler availability ve TTL yenileme kurallarini yonetir.
 
 # Bagimli Oldugu Katman: Service
@@ -34,6 +34,20 @@ class ResourceLeaseService:
     def expiry_at(self, now: datetime) -> datetime:
         return now + timedelta(seconds=self._lease_ttl_seconds)
 
+    def propose_lease(
+        self, worker_id: str, device_ids: Sequence[str], now: datetime,
+    ) -> ResourceLease | None:
+        """Prepare a reservation without changing storage."""
+        if not device_ids:
+            return None
+        return ResourceLease(
+            lease_id=self._id_generator.new_id(),
+            worker_id=worker_id,
+            device_ids=tuple(sorted(set(device_ids))),
+            issued_at=now,
+            expires_at=self.expiry_at(now),
+        )
+
     def acquire(
         self,
         worker_id: str,
@@ -53,13 +67,9 @@ class ResourceLeaseService:
                 return renewed
             raise RuntimeError(self.ERROR_RESOURCE_BUSY)
 
-        lease = ResourceLease(
-            lease_id=self._id_generator.new_id(),
-            worker_id=worker_id,
-            device_ids=normalized,
-            issued_at=now,
-            expires_at=self.expiry_at(now),
-        )
+        lease = self.propose_lease(worker_id, normalized, now)
+        if lease is None:
+            return None
         if not self._repository.acquire(lease):
             raise RuntimeError(self.ERROR_RESOURCE_BUSY)
         return lease
