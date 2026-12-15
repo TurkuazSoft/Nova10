@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_local_process_startup.py
 # Amac: Failed worker startup rollback regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek child cleanup, credential revocation ve late HELLO reddi.
 # Bagimli Oldugu Katman: Tool
 
@@ -53,9 +53,11 @@ class LocalProcessStartupTests(unittest.TestCase):
 
     def test_spawn_failure(self):
         with patch("tools.local_process_adapter.subprocess.Popen", side_effect=OSError("fixture")):
-            with self.assertRaises(OSError):
+            with self.assertRaisesRegex(RuntimeError, self.adapter.ERROR_PROCESS_CUSTODY_UNKNOWN):
                 self.launch()
         self.assert_rolled_back()
+        self.assertTrue(self.adapter._pending_launches["fixture"].spawn_requested)
+        self.assertIsNone(self.adapter._pending_launches["fixture"].process)
 
     def test_identity_failure_reaps_real_child(self):
         with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
@@ -104,6 +106,25 @@ class LocalProcessStartupTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, self.adapter.ERROR_PROCESS_HANDSHAKE):
                     self.adapter._await_handshake("fixture", child)
         clock.sleep.assert_not_called()
+
+    def test_startup_guard_rejects_unrelated_registration(self):
+        self.adapter._ipc_client = Mock()
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        seen = []
+
+        def request(**kwargs):
+            guard = kwargs["registration_guard"]
+            seen.append(guard(SimpleNamespace(process_token="456:1.000000")))
+            seen.append(guard(SimpleNamespace(process_token="123:1.000000")))
+            return {"worker_id": "fixture", "process_token": "123:1.000000"}
+
+        self.adapter._ipc_client.request.side_effect = request
+        with patch.object(self.adapter, "_is_launcher_or_descendant", side_effect=lambda parent, pid: parent == pid):
+            with patch.object(self.adapter, "_identity_matches", return_value=True):
+                result = self.adapter._await_handshake("fixture", process)
+        self.assertEqual(seen, [False, True])
+        self.assertEqual(result.pid, 123)
 
     def test_success_retains_live_child(self):
         with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):

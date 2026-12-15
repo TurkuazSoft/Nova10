@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.5
+Version: 0.1.6
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1860,3 +1860,37 @@ three added integration cases NOT RUN; Git checkout DNS blocked.
 Cargo/rustc absent from PATH; Rust/Windows/full CI/security NOT
 RUN. Existing historical tests not rerun. OBSERVING unchanged;
 no Nova9/main writes, merge or release.
+
+
+## Normal IPC target instance binding
+
+GOAL: The existing local startup handshake validates registration
+PID/creation-time and launcher relationship before the client connects
+and transmits its bearer credential. The same checks after HELLO remain.
+Normal requests carry the registration process token, and the bundled
+observation-only server requires the token to match its own process
+instance before dispatch (including SHUTDOWN). Legacy internal server
+mode accepts an omitted token but rejects an explicitly wrong one.
+SHUTDOWN replies now include the process token and the client validates
+it along with worker ID and acceptance. Raw observation test clients
+were updated. Old normal RPC peers without the target field are
+intentionally incompatible; update bundled host and workers together.
+
+Risk boundary: this rejects inconsistent target identities but does
+not prove TCP listener ownership, prevent a forged registration with
+a matching token, remove all check/connect races, or provide native
+cryptographic admission. The existing Python bearer credential and
+launcher/descendant model remain; native proof children are still
+diagnostic only. OBSERVING and execution deny are unchanged. No new
+entrypoint, dependencies, schema or workflow changes.
+
+Kanit: Python 3.13.5 isolated unittest harness ran 7/7 PASS
+(0.001s), exact candidate _validate_request method (1187 chars,
+FNV-1a32 2816259953) with minimal field/server fixtures.
+Covers current, missing/stale/malformed target, auth/protocol order,
+and legacy omitted/incorrect target. New real loopback/client and
+startup-guard regression cases added but NOT RUN. Updated one older
+spawn failure test to match the existing conservative unknown-custody
+contract. Full checkout blocked by Git DNS; cargo/rustc absent.
+Full application, Rust, Windows and CI/security NOT RUN; historical
+test results not rerun. No Nova9/main writes, merge or release.

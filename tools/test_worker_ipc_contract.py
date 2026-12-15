@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_ipc_contract.py
 # Amac: Strict JSON ve IPC protocol regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek loopback server, client ve credential store ile malformed mesaj kontrolleri.
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -61,7 +61,7 @@ class WorkerIpcContractTests(unittest.TestCase):
     def message(self, **changes):
         return {"protocol_version": 1, "request_id": "fixture", "worker_id": "fixture",
                 "auth_token": self.credential.auth_token, "operation": "worker.hello",
-                "payload": {}, **changes}
+                "process_token": self.registration["process_token"], "payload": {}, **changes}
 
     def test_lifecycle_and_execution_denial(self):
         self.assertEqual(self.request()["worker_id"], "fixture")
@@ -139,6 +139,37 @@ class WorkerIpcContractTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, self.client.ERROR_PROCESS_IDENTITY):
                 self.client.request("fixture", "worker.heartbeat", {}, expected_process_token="other")
             connect.assert_not_called()
+
+    def test_registration_guard_rejects_before_connect(self):
+        guard = Mock(return_value=False)
+        with patch("tools.worker_ipc_client.socket.create_connection") as connect:
+            with self.assertRaisesRegex(RuntimeError, self.client.ERROR_PROCESS_IDENTITY):
+                self.client.request("fixture", "worker.hello", {}, registration_guard=guard)
+            connect.assert_not_called()
+        self.assertEqual(guard.call_args.args[0].process_token, self.registration["process_token"])
+
+    def test_stale_or_missing_target_cannot_shutdown_worker(self):
+        for target in ("other", None, True):
+            message = self.message(operation="worker.shutdown", process_token=target)
+            reply = self.raw_request(json.dumps(message).encode())
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["error_code"], self.server.ERROR_PROCESS_IDENTITY)
+        message = self.message(operation="worker.shutdown")
+        del message["process_token"]
+        reply = self.raw_request(json.dumps(message).encode())
+        self.assertFalse(reply["ok"])
+        self.assertEqual(reply["error_code"], self.server.ERROR_PROCESS_IDENTITY)
+        self.assertTrue(self.thread.is_alive())
+        self.assertEqual(self.request()["worker_id"], "fixture")
+
+    def test_shutdown_response_must_match_process_token(self):
+        # The real server may stop; a mismatched reply must not count as acceptance.
+        original = self.server._response
+        def response(request_id, ok, result, error_code):
+            return original(request_id, ok, {**result, "process_token": "other"}, error_code)
+        with patch.object(self.server, "_response", side_effect=response):
+            with self.assertRaisesRegex(RuntimeError, self.client.ERROR_PROCESS_IDENTITY):
+                self.request("worker.shutdown")
 
     def test_nonfinite_outgoing_payload_rejected(self):
         reader, writer = socket.socketpair()

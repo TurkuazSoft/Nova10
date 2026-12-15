@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_client.py
 # Amac: Control-plane tarafindan authenticated worker IPC request gondermek
 # Tool - Python
-# Version: 1.17.3
+# Version: 1.17.4
 # Aciklama: Credential ve registration dosyalarini dogrular, loopback socket acip bounded JSON request/response uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -9,6 +9,7 @@
 import socket
 import time
 from pathlib import Path
+from typing import Callable
 from uuid import uuid4
 
 from services.worker_ipc_contracts import (
@@ -49,6 +50,7 @@ class WorkerIpcClient:
         expected_process_token: str | None = None,
         *,
         deadline: float | None = None,
+        registration_guard: Callable[[WorkerIpcRegistration], bool] | None = None,
     ) -> dict:
         credential = self._credential_store.get(
             worker_id
@@ -73,12 +75,19 @@ class WorkerIpcClient:
                 self.ERROR_PROCESS_IDENTITY
             ) from detail
 
+        # @dev-id NOVA10-IPC-START-001
+        # @purpose Check a host-owned launch before sending the bearer credential.
+        # @contract Trusted caller guard; not socket peer authentication.
+        if registration_guard is not None and registration_guard(registration) is not True:
+            raise RuntimeError(self.ERROR_PROCESS_IDENTITY)
+
         request_id = str(uuid4())
         request = {
             WorkerIpcField.PROTOCOL_VERSION: self._protocol_version,
             WorkerIpcField.REQUEST_ID: request_id,
             WorkerIpcField.WORKER_ID: worker_id,
             WorkerIpcField.AUTH_TOKEN: credential.auth_token,
+            WorkerIpcField.PROCESS_TOKEN: registration.process_token,
             WorkerIpcField.OPERATION: operation,
             WorkerIpcField.PAYLOAD: payload,
         }
@@ -134,7 +143,7 @@ class WorkerIpcClient:
             if operation == WorkerIpcOperation.SHUTDOWN.value:
                 if result.get(WorkerIpcField.ACCEPTED) is not True:
                     raise RuntimeError(self.ERROR_RESPONSE)
-            elif result.get(WorkerIpcField.PROCESS_TOKEN) != registration.process_token:
+            if result.get(WorkerIpcField.PROCESS_TOKEN) != registration.process_token:
                 raise RuntimeError(self.ERROR_PROCESS_IDENTITY)
         return result
 

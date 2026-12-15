@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.21
+# Version: 1.9.22
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -43,6 +43,7 @@ class _WorkerTcpServerV6(_WorkerTcpServer):
 
 class WorkerIpcServer:
     ERROR_AUTH = "WORKER_IPC_AUTH_FAILED"
+    ERROR_PROCESS_IDENTITY = "WORKER_IPC_PROCESS_IDENTITY_MISMATCH"
     ERROR_PROTOCOL = "WORKER_IPC_PROTOCOL_INVALID"
     ERROR_REQUEST = "WORKER_IPC_REQUEST_INVALID"
     ERROR_OPERATION = "WORKER_IPC_OPERATION_UNSUPPORTED"
@@ -188,6 +189,14 @@ class WorkerIpcServer:
         ):
             raise ValueError(self.ERROR_AUTH)
 
+        # @dev-id NOVA10-WORKER-IPC-002
+        # @purpose Reject requests intended for a different process instance.
+        # @contract Instance consistency only; the token is not native admission.
+        if self._observation_only or WorkerIpcField.PROCESS_TOKEN in request:
+            target = request.get(WorkerIpcField.PROCESS_TOKEN)
+            if not isinstance(target, str) or target != self._process_token:
+                raise ValueError(self.ERROR_PROCESS_IDENTITY)
+
     def _dispatch(
         self,
         operation: str,
@@ -206,6 +215,7 @@ class WorkerIpcServer:
             return {
                 WorkerIpcField.WORKER_ID: self._worker_id,
                 WorkerIpcField.ACCEPTED: True,
+                WorkerIpcField.PROCESS_TOKEN: self._process_token,
             }
 
         # @dev-id NOVA10-WORKER-IPC-001

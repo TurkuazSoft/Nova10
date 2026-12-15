@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_observation.py
 # Amac: Normal bundled worker observation startup regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek entrypoint ve TCP lifecycle; execution modulleri staging disinda.
 # Bagimli Oldugu Katman: Controller | Tool | Service
 
@@ -84,6 +84,7 @@ class BundledWorkerObservationTests(unittest.TestCase):
                 Field.PROTOCOL_VERSION: endpoint[Field.PROTOCOL_VERSION],
                 Field.REQUEST_ID: request_id, Field.WORKER_ID: self.worker_id,
                 Field.AUTH_TOKEN: self.credential.auth_token,
+                Field.PROCESS_TOKEN: endpoint[Field.PROCESS_TOKEN],
                 Field.OPERATION: operation.value, Field.PAYLOAD: {},
             })
             response = wire.receive(connection)

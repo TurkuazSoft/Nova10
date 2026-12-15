@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.10
+# Version: 1.32.11
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -23,6 +23,7 @@ from services.runtime_contracts import (
 from services.worker_ipc_contracts import (
     WorkerIpcField,
     WorkerIpcOperation,
+    WorkerIpcRegistration,
     WorkerRuntimeEnvironment,
 )
 from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
@@ -291,6 +292,19 @@ class LocalProcessAdapter(ProcessAdapter):
 
         last_error: Exception | None = None
 
+        def registration_guard(registration: WorkerIpcRegistration) -> bool:
+            # @dev-id NOVA10-WORKER-HANDSHAKE-001
+            # @purpose Reject unrelated registration before credential transmission.
+            # @contract Existing launcher/descendant policy; not kernel socket binding.
+            if process.poll() is not None:
+                return False
+            worker_pid = self._pid_from_token(registration.process_token)
+            return (
+                self._is_launcher_or_descendant(process.pid, worker_pid)
+                and self._identity_matches(worker_pid, registration.process_token)
+                and process.poll() is None
+            )
+
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(
@@ -304,6 +318,7 @@ class LocalProcessAdapter(ProcessAdapter):
                     payload={},
                     expected_process_token=None,
                     deadline=deadline,
+                    registration_guard=registration_guard,
                 )
                 process_token = result.get(
                     WorkerIpcField.PROCESS_TOKEN

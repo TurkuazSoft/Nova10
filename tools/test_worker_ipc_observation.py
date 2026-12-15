@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_ipc_observation.py
 # Amac: Bundled worker IPC gozlem sinirinin gercek loopback regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Lifecycle allowlist ve native admission olmadan RPC reddi.
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -57,6 +57,7 @@ class ObservationIpcTests(unittest.TestCase):
             wire.send(connection, {
                 Field.PROTOCOL_VERSION: version, Field.REQUEST_ID: request_id,
                 Field.WORKER_ID: "fixture", Field.AUTH_TOKEN: token,
+                Field.PROCESS_TOKEN: endpoint[Field.PROCESS_TOKEN],
                 Field.OPERATION: operation, Field.PAYLOAD: payload if payload is not None else {},
             })
             response = wire.receive(connection)
