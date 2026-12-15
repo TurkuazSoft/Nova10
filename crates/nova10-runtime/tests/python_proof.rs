@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/python_proof.rs
 // Amac: Gercek Rust/Python proof uyumluluk testi
 // Modul - Rust
-// Version: 0.1.6
+// Version: 0.1.7
 // Aciklama: Private pipe fixture, bounded wait ve tek kullanimli MAC verdict
 // Bagimli Oldugu Katman: Runtime | IPC | Test
 
@@ -1075,4 +1075,59 @@ fn incomplete_owned_session_does_not_stop_another_session() {
     assert_eq!(outcome.verdict, Ok(()));
     assert!(outcome.child.is_ok());
     assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires trusted Python; mandatory feature CI"]
+fn host_session_scope_rejects_duplicate_and_finishes_both_children() {
+    use nova10_runtime::{
+        bundled_worker::{
+            BundledWorkerError, BundledWorkerKind, BundledWorkerSessionError,
+            BundledWorkerSessions, preflight_bundled_workers,
+        },
+        pipe_observer::ReaderStop,
+    };
+
+    let python = PathBuf::from(env::var_os(PYTHON_ENV).expect("set absolute test Python path"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .canonicalize()
+        .unwrap();
+    let mut sessions = BundledWorkerSessions::default();
+    let goal = BundledWorkerKind::Goal;
+    let plugin = BundledWorkerKind::Plugin;
+    sessions.open(&root, &python, goal, 2).unwrap();
+    sessions.pulse(goal).unwrap();
+    assert!(matches!(
+        sessions.open(&root, &python, goal, 2),
+        Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+    ));
+    sessions.open(&root, &python, plugin, 2).unwrap();
+    sessions.tick(goal).unwrap();
+    sessions.pulse(plugin).unwrap();
+    sessions.pulse(plugin).unwrap();
+
+    // Goal is incomplete; Plugin still receives independent cleanup evidence.
+    let [goal_outcome, plugin_outcome] = sessions.finish_all();
+    let goal_outcome = goal_outcome.unwrap();
+    let plugin_outcome = plugin_outcome.unwrap();
+    assert_eq!(
+        goal_outcome.verdict.unwrap_err().cause,
+        AttemptCause::IncompleteHeartbeatObservation
+    );
+    assert_eq!(plugin_outcome.verdict, Ok(()));
+    assert_eq!(goal_outcome.observed_heartbeats, 1);
+    assert_eq!(plugin_outcome.observed_heartbeats, 2);
+    for outcome in [goal_outcome, plugin_outcome] {
+        assert!(outcome.child.is_ok());
+        assert_eq!(outcome.reader, Some(ReaderStop::Joined));
+    }
+    assert!(sessions.finish_all().into_iter().all(|outcome| outcome.is_none()));
+    assert!(matches!(
+        sessions.open(&root, &python, plugin, 2),
+        Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+    ));
+    assert!(preflight_bundled_workers(&root, &python).is_ok());
 }

@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.0
+Version: 0.1.1
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -1702,3 +1702,29 @@ Git checkout DNS unavailable. No Python source change; previous
 27/27 Python regression at 2149d67 is historical, not rerun here.
 No schema/dependency/workflow changes, Nova9/main writes,
 merge or release. OBSERVING and execution denial unchanged.
+
+
+## Host-owned bounded diagnostic session set
+
+GOAL: The existing native startup preflight delegates session custody
+to BundledWorkerSessions, with one fixed slot for Goal and Plugin,
+one shared proof registry and no duplicate attempt within the scope.
+Open, tick, pulse and finish operate on the selected worker only;
+finish_all independently reports both retained child/reader outcomes.
+A completed or failed attempt cannot be replaced within the scope,
+even if cleanup was uncertain. A new scope is not a cross-process
+reservation or proof of previous cleanup. The canonical preflight
+remains sequential, with the same three pulses and fail-closed
+checks; the session set also allows the trusted host to interleave
+bounded diagnostic children. No alternative CLI, persistent host
+timer, normal worker RPC binding or production task admission.
+
+Kanit: Source review at b9a136e; new unit and ignored feature-CI
+integration tests cover missing slots, duplicate/failed attempts,
+interleaving, incomplete peer cleanup, completed scope and canonical
+preflight. Rust fmt/build/clippy/tests NOT RUN: cargo/rustc absent
+from PATH and Git checkout DNS blocked. Existing prior Python
+27/27 results are historical and not rerun; no Python changes.
+Full application, Windows, CI/security NOT RUN. No dependency,
+schema/workflow, Nova9/main writes, merge or release.
+OBSERVING and execution denial remain unchanged.

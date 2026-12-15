@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.4
-// Aciklama: Fixed entrypoint, fresh entropy ve owned bounded heartbeat session
+// Version: 0.1.5
+// Aciklama: Fixed entrypoint ve host-owned bounded worker session set
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
 //! Diagnostic launcher only. Never grants execution or admits the normal RPC peer.
@@ -36,6 +36,13 @@ pub enum BundledWorkerKind {
 }
 
 impl BundledWorkerKind {
+    fn slot(self) -> usize {
+        match self {
+            Self::Goal => 0,
+            Self::Plugin => 1,
+        }
+    }
+
     fn entrypoint(self) -> &'static str {
         match self {
             Self::Goal => "goal_worker.py",
@@ -53,6 +60,8 @@ pub enum BundledWorkerError {
     InvalidKey,
     InvalidHeartbeatBudget,
     IncompleteObservation,
+    SessionAlreadyStarted,
+    SessionNotOpen,
     Spawn(io::ErrorKind),
     Attempt(AttemptFailure),
 }
@@ -197,6 +206,99 @@ pub fn open_bundled_worker_session(
         .map_err(BundledWorkerSessionError::Proof)
 }
 
+/// One bounded diagnostic scope owned by the host. Each fixed worker kind
+/// may be attempted once, even if setup or cleanup fails. This avoids silently
+/// replacing an uncertain child within the same scope. No normal RPC admission.
+#[must_use]
+pub struct BundledWorkerSessions {
+    registry: ProofRegistry,
+    attempted: [bool; 2],
+    sessions: [Option<ChallengedPipeSession<'static>>; 2],
+}
+
+impl Default for BundledWorkerSessions {
+    fn default() -> Self {
+        Self {
+            registry: ProofRegistry::new(std::time::Instant::now()),
+            attempted: [false; 2],
+            sessions: [None, None],
+        }
+    }
+}
+
+impl BundledWorkerSessions {
+    // @dev-id NOVA10-RUNTIME-BUNDLED-005
+    // @purpose Keep fixed Goal/Plugin custody in one host scope.
+    // @reason Reject duplicate attempts, including after uncertain cleanup.
+    // @contract One attempt per kind; caller drives deadlines; no execution grant.
+    pub fn open(
+        &mut self,
+        root: &Path,
+        python: &Path,
+        kind: BundledWorkerKind,
+        heartbeat_count: usize,
+    ) -> Result<(), BundledWorkerSessionError> {
+        let slot = kind.slot();
+        if self.attempted[slot] {
+            return Err(BundledWorkerError::SessionAlreadyStarted.into());
+        }
+        self.attempted[slot] = true;
+        let session = open_bundled_worker_session(
+            &mut self.registry, root, python, kind, heartbeat_count,
+        )?;
+        self.sessions[slot] = Some(session);
+        Ok(())
+    }
+
+    fn session_mut(
+        &mut self,
+        kind: BundledWorkerKind,
+    ) -> Result<&mut ChallengedPipeSession<'static>, BundledWorkerError> {
+        self.sessions[kind.slot()]
+            .as_mut()
+            .ok_or(BundledWorkerError::SessionNotOpen)
+    }
+
+    pub fn tick(&mut self, kind: BundledWorkerKind) -> Result<(), BundledWorkerError> {
+        self.session_mut(kind)?
+            .tick()
+            .map_err(BundledWorkerError::Attempt)
+    }
+
+    pub fn pulse(&mut self, kind: BundledWorkerKind) -> Result<(), BundledWorkerError> {
+        self.session_mut(kind)?
+            .pulse()
+            .map_err(BundledWorkerError::Attempt)
+    }
+
+    /// Explicitly finalize a selected child; an incomplete observation is
+    /// reported as such, even when direct child/reader cleanup succeeds.
+    pub fn finish(
+        &mut self,
+        kind: BundledWorkerKind,
+    ) -> Result<OwnedPipeOutcome, BundledWorkerError> {
+        self.sessions[kind.slot()]
+            .take()
+            .map(ChallengedPipeSession::finish)
+            .ok_or(BundledWorkerError::SessionNotOpen)
+    }
+
+    /// Finish every retained child without short-circuiting on a peer failure.
+    /// Results are ordered Goal, Plugin; None means no retained session.
+    /// Dropping this scope without explicit finish is only best-effort cleanup.
+    #[must_use]
+    pub fn finish_all(&mut self) -> [Option<OwnedPipeOutcome>; 2] {
+        [
+            self.sessions[BundledWorkerKind::Goal.slot()]
+                .take()
+                .map(ChallengedPipeSession::finish),
+            self.sessions[BundledWorkerKind::Plugin.slot()]
+                .take()
+                .map(ChallengedPipeSession::finish),
+        ]
+    }
+}
+
 const STARTUP_HEARTBEATS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,13 +315,21 @@ pub fn preflight_bundled_workers(
     root: &Path,
     python: &Path,
 ) -> Result<(), BundledWorkerPreflightError> {
-    let mut registry = ProofRegistry::new(std::time::Instant::now());
+    let mut sessions = BundledWorkerSessions::default();
     for worker in [BundledWorkerKind::Goal, BundledWorkerKind::Plugin] {
         let failure = |cause| BundledWorkerPreflightError { worker, cause };
-        let outcome = observe_bundled_worker(
-            &mut registry, root, python, worker, STARTUP_HEARTBEATS,
-        )
-        .map_err(failure)?;
+        let outcome = match sessions.open(root, python, worker, STARTUP_HEARTBEATS) {
+            Ok(()) => {
+                for _ in 0..STARTUP_HEARTBEATS {
+                    if sessions.pulse(worker).is_err() {
+                        break;
+                    }
+                }
+                sessions.finish(worker).map_err(failure)?
+            }
+            Err(BundledWorkerSessionError::Setup(error)) => return Err(failure(error)),
+            Err(BundledWorkerSessionError::Proof(outcome)) => outcome,
+        };
         outcome
             .verdict
             .map_err(|error| failure(BundledWorkerError::Attempt(error)))?;
@@ -236,6 +346,28 @@ pub fn preflight_bundled_workers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_scope_rejects_missing_and_repeated_attempts() {
+        let mut sessions = BundledWorkerSessions::default();
+        let kind = BundledWorkerKind::Goal;
+        assert_eq!(sessions.tick(kind), Err(BundledWorkerError::SessionNotOpen));
+        assert_eq!(sessions.pulse(kind), Err(BundledWorkerError::SessionNotOpen));
+        assert!(matches!(sessions.finish(kind), Err(BundledWorkerError::SessionNotOpen)));
+        assert!(matches!(
+            sessions.open(Path::new("."), Path::new("python"), kind, 0),
+            Err(BundledWorkerSessionError::Setup(BundledWorkerError::InvalidHeartbeatBudget))
+        ));
+        assert!(matches!(
+            sessions.open(Path::new("."), Path::new("python"), kind, 1),
+            Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+        ));
+        assert!(matches!(
+            sessions.open(Path::new("."), Path::new("python"), BundledWorkerKind::Plugin, 0),
+            Err(BundledWorkerSessionError::Setup(BundledWorkerError::InvalidHeartbeatBudget))
+        ));
+        assert!(sessions.finish_all().into_iter().all(|outcome| outcome.is_none()));
+    }
 
     #[test]
     fn relative_install_root_is_rejected() {
