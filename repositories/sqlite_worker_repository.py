@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.3
+# Version: 1.17.4
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -34,6 +34,7 @@ class SqliteWorkerRepository(WorkerRepository):
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(path)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA synchronous = FULL")
         connection.execute(f"PRAGMA busy_timeout = {self._busy_timeout_ms}")
@@ -235,6 +236,58 @@ class SqliteWorkerRepository(WorkerRepository):
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")
             return starting
+
+    # @dev-id NOVA10-WORKER-STOP-003
+    # @purpose Commit the stopped record and release its exact reservation together.
+    # @contract Caller confirms process exit; storage rejects stale or conflicting snapshots.
+    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord) -> bool:
+        if (observed.state not in {WorkerState.STOPPING, WorkerState.REGISTERED, WorkerState.STOPPED}
+                or (observed.pid is None) != (observed.process_token is None)
+                or (observed.state is not WorkerState.STOPPING and observed.pid is not None)
+                or type(observed.revision) is not int or observed.revision < 1
+                or type(stopped.revision) is not int
+                or stopped.updated_at.utcoffset() is None
+                or observed.updated_at.utcoffset() is None
+                or stopped.updated_at < observed.updated_at
+                or stopped != replace(observed, state=WorkerState.STOPPED,
+                                      desired_state=DesiredWorkerState.STOPPED,
+                                      current_resource_lease_id=None, pid=None,
+                                      process_token=None, heartbeat_at=None,
+                                      next_restart_at=None, updated_at=stopped.updated_at,
+                                      revision=observed.revision + 1)):
+            return False
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if row is None or self._map(row) != observed:
+                return False
+            lease = connection.execute(
+                "SELECT lease_id FROM runtime_resource_leases WHERE worker_id = ?",
+                (observed.worker_id,),
+            ).fetchone()
+            if lease is not None:
+                if lease["lease_id"] != observed.current_resource_lease_id:
+                    return False
+                cursor = connection.execute(
+                    "DELETE FROM runtime_resource_leases WHERE lease_id = ? AND worker_id = ?",
+                    (lease["lease_id"], observed.worker_id),
+                )
+                if cursor.rowcount != 1:
+                    raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET state = ?, desired_state = ?, "
+                "current_resource_lease_id = NULL, pid = NULL, process_token = NULL, "
+                "heartbeat_at = NULL, next_restart_at = NULL, updated_at = ?, revision = ? "
+                "WHERE worker_id = ? AND revision = ?",
+                (stopped.state.value, stopped.desired_state.value, stopped.updated_at.isoformat(),
+                 stopped.revision, observed.worker_id, observed.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            return True
 
     # @dev-id NOVA10-WORKER-HEARTBEAT-001
     # @purpose Refresh an observed worker and its exact lease atomically.

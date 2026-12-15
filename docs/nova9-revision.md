@@ -1554,3 +1554,41 @@ Full checkout Git DNS failure and cargo/rustc unavailable. Rust/Windows/
 full CI/security NOT RUN. Pinned project standards core/architecture/
 security/testing/git/scope and current Python profile reviewed.
 Local user worktree UNKNOWN. OBSERVING and execution deny retained.
+
+## Atomic graceful stop and exact reservation release
+
+GOAL: Canonical RuntimeSupervisorService.graceful_stop writes
+STOPPED and releases its exact device reservation in one SQLite
+transaction, after the existing process status/termination path.
+WorkerRepository.complete_stop defaults to unsupported. SQLite
+checks full observed snapshot, allowed source state, complete
+identity pair, exact stopped candidate and +1 revision; rejects
+different owner lease pointer, never deletes by worker name alone.
+If no lease row exists, final stop may proceed. Foreign keys
+enabled in worker repository connections for device cascade.
+Both deletes and worker write roll back together; stale snapshot
+returns False. Same process-status/termination contract and
+identityless STARTING guard retained. No OS call inside transaction.
+Legacy _after_exit, report_exit, launch exception paths and native
+custody not changed; no proof of cross-process lifecycle serialization.
+
+Kanit: Python local isolated harness with real temporary SQLite,
+minimal worker mapping/schema and actual candidate method text.
+python -m unittest -v test_stop: 10/10 PASS (0.106s); exact method
+3079 ASCII characters, FNV-1a32 1855292778, SHA256
+4ebb03aa6e293d58a80c0d4a1472b5ed4421bc52ca14fe41b518ea979e256f2e.
+Four additional selected unittest methods in test_supervisor:
+4/4 PASS (0.057s). Exact graceful_stop 2662 ASCII characters,
+FNV-1a32 1198267062, SHA256
+f7e5b63697df6d4ab548c116e1c2be8d63d7a165db69cfafd31b5d2bdc599929.
+Includes one real child with mock process adapter, STOPPED write
+failure and retry without second termination, unknown status,
+conflicting registered reservation and identityless STARTING.
+Harness py_compile 2/2 PASS. Not full production modules or
+actual adapter test. Full repository regression extended and prior
+stop/identity/host fixtures updated, NOT RUN. Production connection
+foreign-key change not tested in complete repository. Previous
+atomic start full test suite also NOT RUN. Git clone DNS failed,
+raw source download unavailable, cargo/rustc not on PATH.
+Pinned standards and Python profile reviewed. No schema/dependency/
+workflow, Nova9/main writes, merge or release; OBSERVING retained.

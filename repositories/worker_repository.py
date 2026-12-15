@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/worker_repository.py
 # Amac: Runtime worker kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.5.2
+# Version: 1.5.3
 # Aciklama: Service katmanini worker storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -35,6 +35,10 @@ class WorkerRepository(ABC):
         prepare: Callable[[], tuple[datetime, ResourceLease | None]],
     ) -> WorkerRecord | None:
         # Unsupported storage cannot fall back to a split reservation/start write.
+        raise NotImplementedError
+
+    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord) -> bool:
+        # Unsupported storage cannot split release from the durable stop write.
         raise NotImplementedError
 
     def refresh_observed_heartbeat(

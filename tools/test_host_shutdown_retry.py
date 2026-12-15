@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_host_shutdown_retry.py
 # Amac: Host shutdown ve coklu worker cleanup regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Host/Supervisor lifecycle, gercek SQLite, child fixture ve revision kontrolleri.
 # Bagimli Oldugu Katman: Service | Tool
 
@@ -14,10 +14,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
+from repositories.sqlite_resource_lease_repository import SqliteResourceLeaseRepository
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.bootstrap_contracts import RuntimeHostState
 from services.runtime_contracts import (
-    DesiredWorkerState, ProcessStatus, RestartPolicy, StartupRecoveryReport, WorkerState,
+    DesiredWorkerState, ProcessStatus, ResourceLease, RestartPolicy, StartupRecoveryReport, WorkerState,
 )
 from services.runtime_host_service import RuntimeHostService
 from services.runtime_supervisor_service import RuntimeSupervisorService
@@ -67,12 +68,14 @@ class HostShutdownRetryTests(unittest.TestCase):
     def test_real_children_other_worker_stops_despite_failure(self):
         repo = self.sqlite_repository()
         lease = Mock()
+        reservations = SqliteResourceLeaseRepository(repo._database_path, 1000)
+        reservations.initialize()
         process = Mock()
         supervisor = RuntimeSupervisorService(repo, process, Mock(), lease, self.clock, 2, 60)
         children = {}
         for name in ("first", "second"):
             worker = supervisor.register_worker(name, "goal", "goal", RestartPolicy.ALWAYS,
-                                                (), 1, 10, 3, 60, 1)
+                                                (f"device-{name}",), 1, 10, 3, 60, 1)
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
             self.addCleanup(self.reap, child)
             children[child.pid] = child
@@ -81,6 +84,8 @@ class HostShutdownRetryTests(unittest.TestCase):
                               pid=child.pid, process_token=f"fixture-{child.pid}",
                               current_resource_lease_id=f"lease-{name}",
                               revision=worker.revision + 1)
+            now = self.clock.now()
+            self.assertTrue(reservations.acquire(ResourceLease(f"lease-{name}", name, (f"device-{name}",), now, now + timedelta(seconds=60))))
             self.assertTrue(repo.update_worker(running, worker.revision))
             self.clock.now.return_value += timedelta(seconds=1)
         failed_pid = repo.get_worker("first").pid
@@ -104,14 +109,16 @@ class HostShutdownRetryTests(unittest.TestCase):
         self.assertIsNone(children[failed_pid].poll())
         self.assertIs(repo.get_worker("second").state, WorkerState.STOPPED)
         self.assertIsNotNone(children[second_pid].poll())
-        lease.release.assert_called_once_with("second")
+        self.assertIsNone(reservations.get_by_worker("second"))
+        self.assertIsNotNone(reservations.get_by_worker("first"))
         fail_first = False
         # Reopen the durable repository before retrying the failed stop.
         supervisor._repository = SqliteWorkerRepository(repo._database_path, 1000)
         self.assertIs(self.host.stop().state, RuntimeHostState.STOPPED)
         self.assertIs(repo.get_worker("first").state, WorkerState.STOPPED)
         self.assertIsNotNone(children[failed_pid].poll())
-        self.assertEqual([c.args[0] for c in lease.release.call_args_list], ["second", "first"])
+        self.assertEqual(reservations.list_reserved_device_ids(), frozenset())
+        lease.release.assert_not_called()
         self.assertEqual([c.args[0] for c in process.terminate.call_args_list], [failed_pid, second_pid, failed_pid])
 
     def sqlite_repository(self):

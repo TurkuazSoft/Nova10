@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.4
+# Version: 1.10.5
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -377,7 +377,6 @@ class RuntimeSupervisorService:
 
         if (worker.state in {WorkerState.STOPPED, WorkerState.REGISTERED}
                 and worker.pid is None):
-            self._resource_lease_service.release(worker.worker_id)
             stopped = replace(
                 worker,
                 desired_state=DesiredWorkerState.STOPPED,
@@ -390,7 +389,8 @@ class RuntimeSupervisorService:
                 updated_at=now,
                 revision=worker.revision + 1,
             )
-            self._save(stopped, worker.revision)
+            if not self._repository.complete_stop(worker, stopped):
+                raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
             return stopped
 
         stopping = worker
@@ -416,7 +416,6 @@ class RuntimeSupervisorService:
                     self._shutdown_grace_seconds,
                 )
 
-        self._resource_lease_service.release(stopping.worker_id)
         stopped = replace(
             stopping,
             state=WorkerState.STOPPED,
@@ -428,7 +427,8 @@ class RuntimeSupervisorService:
             updated_at=self._clock.now(),
             revision=stopping.revision + 1,
         )
-        self._save(stopped, stopping.revision)
+        if not self._repository.complete_stop(stopping, stopped):
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
         return stopped
 
     def graceful_shutdown(self) -> Sequence[WorkerRecord]:

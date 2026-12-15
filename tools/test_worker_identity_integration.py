@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_identity_integration.py
 # Amac: SQLite worker identity ve process lifecycle entegrasyon regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek child, durable worker record ve credential store ile identity conflict.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -32,6 +32,7 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         self.repo.initialize()
         lease_repository = SqliteResourceLeaseRepository(str(root / "workers.sqlite"), 1000)
         lease_repository.initialize()
+        self.lease_repository = lease_repository
         self.store = WorkerIpcCredentialStore(str(root / "credentials"))
         self.adapter = LocalProcessAdapter(
             {"goal": "fixture"}, ipc_credential_store=self.store,
@@ -69,6 +70,7 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.child.poll())
         self.assertIs(self.adapter._children[record.pid], self.child)
         self.assertTrue(self.credential_path.is_file())
+        self.assertEqual(self.lease_repository.get_by_worker("fixture").lease_id, record.current_resource_lease_id)
         self.lease.release.assert_not_called()
         return record
 
@@ -86,7 +88,8 @@ class WorkerIdentityIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(self.child.poll())
         self.assertFalse(self.credential_path.exists())
         self.assertEqual(self.adapter._children, {})
-        self.lease.release.assert_called_once_with("fixture")
+        self.assertIsNone(self.lease_repository.get_by_worker("fixture"))
+        self.lease.release.assert_not_called()
 
     def test_normal_launch_and_stop(self):
         self.assert_still_owned(WorkerState.RUNNING)

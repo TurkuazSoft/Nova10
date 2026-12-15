@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_supervisor_stop_retry.py
 # Amac: Supervisor stop intent ve kaynak release retry regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Durable revision, status/terminate failure ve STOPPING reconciliation.
 # Bagimli Oldugu Katman: Service | Tool
 
@@ -34,6 +34,7 @@ class SupervisorStopRetryTests(unittest.TestCase):
         self.repo = Mock()
         self.repo.get_worker.side_effect = lambda _: self.worker
         self.repo.update_worker.side_effect = self.save
+        self.repo.complete_stop.side_effect = lambda observed, stopped: self.save(stopped, observed.revision)
         self.repo.list_by_states.side_effect = lambda states: [self.worker] if self.worker.state in states else []
         self.process = Mock()
         self.process.status.return_value = ProcessStatus(True, None)
@@ -72,17 +73,18 @@ class SupervisorStopRetryTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.stop()
         self.assert_stopping()
-        self.lease.release.assert_not_called()
+        self.repo.complete_stop.assert_not_called()
         self.stop()
         self.assert_stopped()
         self.assertEqual(self.process.terminate.call_count, 2)
 
     def test_release_failure_retries_without_reterminating(self):
-        self.lease.release.side_effect = [OSError("fixture"), None]
+        self.repo.complete_stop.side_effect = [OSError("fixture"), True]
         with self.assertRaises(OSError):
             self.stop()
         self.assert_stopping()
         self.process.status.return_value = ProcessStatus(False, 0)
+        self.repo.complete_stop.side_effect = lambda observed, stopped: self.save(stopped, observed.revision)
         self.stop()
         self.assert_stopped()
         self.process.terminate.assert_called_once_with(123, "123:1.000000", 2)
@@ -93,14 +95,14 @@ class SupervisorStopRetryTests(unittest.TestCase):
             self.stop()
         self.assert_stopping()
         self.process.terminate.assert_not_called()
-        self.lease.release.assert_not_called()
+        self.repo.complete_stop.assert_not_called()
 
     def test_partial_identity_rejected(self):
         self.worker = replace(self.worker, process_token=None)
         with self.assertRaises(ValueError):
             self.stop()
         self.assertEqual(self.worker.revision, 1)
-        self.lease.release.assert_not_called()
+        self.repo.complete_stop.assert_not_called()
         self.process.terminate.assert_not_called()
 
     def test_reconcile_stopping_before_lost_lease(self):
@@ -110,7 +112,7 @@ class SupervisorStopRetryTests(unittest.TestCase):
         self.assertEqual(self.service.reconcile_all(), [self.worker])
         self.assert_stopped()
         self.lease.validate.assert_not_called()
-        self.lease.release.assert_called_once_with("fixture")
+        self.repo.complete_stop.assert_called_once()
 
     def test_shutdown_includes_pending_stop(self):
         self.process.terminate.side_effect = [PermissionError("fixture"), None]

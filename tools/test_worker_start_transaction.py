@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 from repositories.sqlite_resource_lease_repository import SqliteResourceLeaseRepository
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.resource_lease_service import ResourceLeaseService
-from services.runtime_contracts import ProcessLaunchResult, RestartPolicy, WorkerState
+from services.runtime_contracts import DesiredWorkerState, ProcessLaunchResult, ProcessStatus, RestartPolicy, WorkerState
 from services.runtime_supervisor_service import RuntimeSupervisorService
 from tools.id_generator import IdGenerator
 
@@ -160,6 +160,64 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertEqual(self.supervisor.reconcile_all(), [])
         self.assertEqual(self.workers.get_worker(worker.worker_id), starting)
         self.assertEqual(self.counts(), (1, 1))
+        self.process.terminate.assert_not_called()
+
+
+    def stopped_candidate(self, observed):
+        return replace(observed, state=WorkerState.STOPPED,
+                       desired_state=DesiredWorkerState.STOPPED,
+                       pid=None, process_token=None, heartbeat_at=None,
+                       current_resource_lease_id=None, next_restart_at=None,
+                       updated_at=self.clock.now(), revision=observed.revision + 1)
+
+    def stopping_worker(self):
+        worker = self.worker()
+        running = self.supervisor.ensure_running(worker.worker_id)
+        stopping = replace(running, state=WorkerState.STOPPING,
+                           desired_state=DesiredWorkerState.STOPPED,
+                           revision=running.revision + 1)
+        self.assertTrue(self.workers.update_worker(stopping, running.revision))
+        return stopping
+
+    def test_stop_releases_exact_reservation_and_device_rows(self):
+        stopping = self.stopping_worker()
+        stopped = self.stopped_candidate(stopping)
+        self.assertTrue(self.workers.complete_stop(stopping, stopped))
+        self.assertEqual(self.workers.get_worker(stopping.worker_id), stopped)
+        self.assertEqual(self.counts(), (0, 0))
+        self.assertFalse(self.workers.complete_stop(stopping, stopped))
+
+    def test_stop_refuses_mismatched_reservation_pointer(self):
+        stopping = self.stopping_worker()
+        changed = replace(stopping, current_resource_lease_id="other",
+                          revision=stopping.revision + 1)
+        self.assertTrue(self.workers.update_worker(changed, stopping.revision))
+        self.assertFalse(self.workers.complete_stop(changed, self.stopped_candidate(changed)))
+        self.assertEqual(self.workers.get_worker(changed.worker_id), changed)
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_concurrent_stop_only_one_commit(self):
+        stopping = self.stopping_worker()
+        stopped = self.stopped_candidate(stopping)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.workers.complete_stop(stopping, stopped), range(2)))
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_stop_commit_failure_keeps_reservation_until_retry(self):
+        stopping = self.stopping_worker()
+        self.process.status.return_value = ProcessStatus(False, 0)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_stop BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'STOPPED' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.graceful_stop(stopping.worker_id)
+        self.assertEqual(self.workers.get_worker(stopping.worker_id), stopping)
+        self.assertEqual(self.counts(), (1, 1))
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TRIGGER fixture_reject_stop")
+        self.assertIs(self.supervisor.graceful_stop(stopping.worker_id).state, WorkerState.STOPPED)
+        self.assertEqual(self.counts(), (0, 0))
         self.process.terminate.assert_not_called()
 
 
