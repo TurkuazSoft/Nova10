@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_host_lifetime.py
 # Amac: Native host lifetime pipe kaybinda uygulama kapanisini istemek
 # Tool - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Tek yonlu EOF/error stop bildirimi; komut veya yetki kanali degildir.
 # Bagimli Oldugu Katman: Tool | OS
 
@@ -29,3 +29,13 @@ def start_host_lifetime_watch(stop_event: Event, fd: int) -> Thread:
     thread = Thread(target=watch, name="nova10-native-host-lifetime", daemon=True)
     thread.start()
     return thread
+
+
+def worker_lifetime_stop_event(mode: str | None, fd: int) -> Event | None:
+    if mode is None:
+        return None
+    if mode != "1":
+        raise ValueError("NOVA10_WORKER_LIFETIME_MODE_INVALID")
+    stop = Event()
+    start_host_lifetime_watch(stop, fd)
+    return stop

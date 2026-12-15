@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/worker_ipc_contracts.py
 # Amac: Worker Runtime IPC protocol, credential ve registration kontratlarini tanimlamak
 # Service - Python
-# Version: 1.11.3
+# Version: 1.11.4
 # Aciklama: Control-plane ile goal/plugin worker arasindaki authenticated local request/response ve goal assignment mesaj tiplerini tanimlar.
 
 # Bagimli Oldugu Katman: Service
@@ -74,6 +74,7 @@ class WorkerRuntimeEnvironment:
     EXECUTION_CONTEXT = "NOVA10_EXECUTION_CONTEXT_REF"
     IPC_AUTH_TOKEN = "NOVA10_IPC_AUTH_TOKEN"
     IPC_REGISTRATION = "NOVA10_IPC_REGISTRATION_PATH"
+    PARENT_LIFETIME_PIPE = "NOVA10_WORKER_PARENT_LIFETIME_PIPE"
     CONFIG_DIRECTORY = "NOVA10_CONFIG_DIR"
     DEFAULT_CONFIG_DIRECTORY = "config"
 

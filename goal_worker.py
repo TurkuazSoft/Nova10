@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.6
+# Version: 1.16.7
 # Aciklama: Observation-only IPC startup; execution composition native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
@@ -33,6 +33,7 @@ from tools.application_paths import (
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.worker_ipc_server import WorkerIpcServer
+from tools.native_host_lifetime import worker_lifetime_stop_event
 from tools.yaml_config_loader import YamlConfigLoader
 
 
@@ -65,6 +66,12 @@ def _build_execution_rpc(worker_id: str, config_directory: str):
 
 
 def main() -> int:
+    lifetime_mode = os.environ.get(WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE)
+    stop_event = worker_lifetime_stop_event(
+        lifetime_mode, sys.stdin.fileno() if lifetime_mode is not None else -1,
+    )
+    if stop_event is not None and stop_event.is_set():
+        return 0
     worker_id = required_environment(WorkerRuntimeEnvironment.WORKER_ID)
     auth_token = required_environment(
         WorkerRuntimeEnvironment.IPC_AUTH_TOKEN
@@ -101,7 +108,7 @@ def main() -> int:
         # Native diagnostic success is not a grant for the normal RPC transport.
         observation_only=True,
     )
-    server.run()
+    server.run(stop_event=stop_event)
     return 0
 
 

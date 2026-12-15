@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.22
+# Version: 1.9.23
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -78,7 +78,9 @@ class WorkerIpcServer:
         self._server = None
         self._process_token = self._current_process_token()
 
-    def run(self) -> None:
+    def run(self, stop_event: threading.Event | None = None) -> None:
+        if stop_event is not None and stop_event.is_set():
+            return
         runtime = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -96,14 +98,26 @@ class WorkerIpcServer:
             Handler,
         )
         try:
+            if stop_event is not None and stop_event.is_set():
+                return
             self._write_registration(
                 self._server.server_address[0],
                 self._server.server_address[1],
             )
+            if stop_event is not None:
+                # shutdown must run outside serve_forever's thread. Starting
+                # the watcher before serve_forever also covers early EOF.
+                def stop_on_parent_loss() -> None:
+                    stop_event.wait()
+                    self._server.shutdown()
+
+                threading.Thread(target=stop_on_parent_loss, daemon=True).start()
             self._server.serve_forever(
                 poll_interval=0.2
             )
         finally:
+            if stop_event is not None:
+                stop_event.set()
             self._server.server_close()
             self._registration_path.unlink(
                 missing_ok=True

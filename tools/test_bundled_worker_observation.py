@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_observation.py
 # Amac: Normal bundled worker observation startup regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek entrypoint ve TCP lifecycle; execution modulleri staging disinda.
 # Bagimli Oldugu Katman: Controller | Tool | Service
 
@@ -34,6 +34,7 @@ class BundledWorkerObservationTests(unittest.TestCase):
         "services/bootstrap_contracts.py", "services/plugin_worker_context_service.py",
         "services/worker_ipc_contracts.py", "services/worker_runtime_config_service.py",
         "tools/application_paths.py", "tools/native_worker_probe.py",
+        "tools/native_host_lifetime.py",
         "tools/plugin_worker_context_store.py", "tools/worker_ipc_credential_store.py",
         "tools/worker_ipc_server.py", "tools/worker_ipc_wire.py", "tools/yaml_config_loader.py",
     )
@@ -126,6 +127,31 @@ class BundledWorkerObservationTests(unittest.TestCase):
 
     def test_plugin_worker_without_provider_or_secret_modules(self):
         self.exercise_worker("plugin_worker.py", Operation.PLUGIN_EXECUTE)
+
+    def test_parent_lifetime_pipe_closes_both_observation_entrypoints(self):
+        self.env[Env.PARENT_LIFETIME_PIPE] = "1"
+        for entrypoint in ("goal_worker.py", "plugin_worker.py"):
+            with self.subTest(entrypoint=entrypoint):
+                with subprocess.Popen(
+                    self.command(entrypoint), cwd=self.root, env=self.env,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        deadline = time.monotonic() + 5
+                        while not self.registration.is_file():
+                            if process.poll() is not None or time.monotonic() >= deadline:
+                                self.fail("observation worker did not register")
+                            time.sleep(0.02)
+                        endpoint = json.loads(self.registration.read_text(encoding="utf-8"))
+                        self.assertIs(self.request(endpoint, Operation.HELLO)[Field.OK], True)
+                        process.stdin.close()
+                        process.wait(timeout=5)
+                        self.assertEqual(process.returncode, 0)
+                        self.assertFalse(self.registration.exists())
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait(timeout=5)
 
     def test_invalid_registration_is_rejected(self):
         self.env[Env.IPC_REGISTRATION] = str(self.data / "wrong.registration.json")

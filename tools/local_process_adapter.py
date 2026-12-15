@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.11
+# Version: 1.32.12
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -164,6 +164,14 @@ class LocalProcessAdapter(ProcessAdapter):
             execution_context_ref or ""
         )
 
+        # @dev-id NOVA10-WORKER-LIFETIME-001
+        # @purpose Tie bundled observation workers to their launching application.
+        # @contract Private empty stdin pipe; legacy launchers retain DEVNULL.
+        bundled = self._bundled_commands is not None
+        environment.pop(WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE, None)
+        if bundled:
+            environment[WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE] = "1"
+
         pending = _PendingLaunch(starting)
         self._pending_launches[worker_id] = pending
         try:
@@ -177,12 +185,14 @@ class LocalProcessAdapter(ProcessAdapter):
                 arguments,
                 env=environment,
                 shell=False,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE if bundled else subprocess.DEVNULL,
                 stdout=None,
                 stderr=None,
                 start_new_session=(os.name != "nt"),
             )
             pending.process = process
+            if bundled and process.stdin is None:
+                raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
             if process.poll() is not None:
                 raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
             create_time = psutil.Process(process.pid).create_time()
@@ -234,6 +244,7 @@ class LocalProcessAdapter(ProcessAdapter):
                 self._force_stop_process_tree(process)
                 if process.poll() is None:
                     raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
+                self._close_lifetime_pipe(process)
             elif pending.spawn_requested:
                 # A spawn call without a returned handle is not exit evidence.
                 raise RuntimeError(self.ERROR_PROCESS_CUSTODY_UNKNOWN)
@@ -509,12 +520,21 @@ class LocalProcessAdapter(ProcessAdapter):
             if launcher.poll() is None:
                 raise RuntimeError(self.ERROR_PROCESS_CLEANUP)
 
+        if launcher is not None:
+            self._close_lifetime_pipe(launcher)
+
         # Release before forgetting the record so a failed release is retryable.
         if self._ipc_credential_store is not None and worker_id is not None:
             self._ipc_credential_store.release(worker_id)
         self._children.pop(pid, None)
         self._worker_ids.pop(pid, None)
         self._process_tokens.pop(pid, None)
+
+    def _close_lifetime_pipe(self, process: subprocess.Popen) -> None:
+        # Only close after confirmed launcher exit; tracking remains retryable
+        # if closing the pipe or removing credentials fails.
+        if self._bundled_commands is not None and process.stdin is not None:
+            process.stdin.close()
 
     @classmethod
     def _token_pid_matches(

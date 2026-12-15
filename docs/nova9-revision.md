@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.11
+Version: 0.1.12
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2099,3 +2099,42 @@ during run and run --once; NOT RUN. No real runtime composition,
 Rust build/fmt/clippy, full regression, Windows or CI/security
 test run. Cargo/rustc unavailable; Git checkout DNS failed.
 No Nova9 repository or main writes, merge or release.
+
+
+## Bundled worker parent lifetime chain
+
+GOAL: Extend the existing cooperative native application lifetime
+chain to ordinary bundled Goal and Plugin observation workers.
+The existing LocalProcessAdapter retains each worker's empty stdin
+pipe with its Popen and sets the internal lifetime mode only for
+bundled commands. Legacy launchers retain DEVNULL and cannot inherit
+the internal marker accidentally. Both normal entrypoints reuse
+the existing lifetime watcher; pipe loss or unexpected bytes request
+the existing TCP server shutdown, with registration cleanup.
+The adapter closes its writer only after confirmed launcher exit
+and preserves existing credential cleanup and ownership tracking.
+Normal authenticated shutdown is unchanged. The diagnostic entrypoint
+still returns before normal runtime imports; no execution grant,
+new public CLI, transport, dependency, schema or workflow.
+
+Sinirlar: The Python adapter remains the direct worker owner; the
+Rust host owns the application in experimental mode, not the worker
+handles. This is a cooperative lifetime chain, not native worker
+admission, OS containment, authenticated proof or guaranteed
+shutdown. Wrapper stdin forwarding, inherited pipe writers,
+hung processes, cross-instance credential cleanup and Windows
+pipe semantics require qualification. No runtime mode now starts
+workers automatically; OBSERVING and default deny remain unchanged.
+The normal bundled commands now require matching updated entrypoints.
+
+Kanit: Python 3.13.5, staged exact helper and test:
+python -m unittest -v tools.test_worker_lifetime_watch: 4/4 PASS
+(0.051s), real pipe EOF, unexpected bytes, invalid/absent mode.
+py_compile on these two files PASS. Helper blob
+f131d6436f0099740a067f211f3a4871b32cba0c and test blob
+cc492235517bf0706905912f40251931bc6d5bd3. Added two
+integration tests covering both actual entrypoints and adapter
+cleanup, NOT RUN. Full repo checkout unavailable (Git DNS),
+cargo/rustc unavailable; complete app/worker integration,
+Windows, Rust and full CI/security NOT RUN. No Nova9/main
+writes, merge or release.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_lifecycle.py
 # Amac: Gercek bundled worker lifecycle ve duplicate launch regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Canonical commands, actual IPC, owned child ve credential cleanup.
 # Bagimli Oldugu Katman: Tool | Controller | Service
 
@@ -93,6 +93,20 @@ class BundledWorkerLifecycleTests(unittest.TestCase):
         self.assert_observing("plugin", plugin, Operation.PLUGIN_EXECUTE)
         self.stop("plugin", plugin)
         self.assertEqual(self.adapter._children, {})
+
+    def test_lifetime_pipe_loss_uses_existing_cleanup(self):
+        for profile in ("goal_worker", "plugin_worker"):
+            with self.subTest(profile=profile):
+                launch = self.launch(profile, "lifetime-fixture")
+                credential = self.store.get("lifetime-fixture")
+                child = self.adapter._children[launch.pid]
+                self.assertIsNotNone(child.stdin)
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=5), 0)
+                self.assertFalse(self.adapter.status(launch.pid, launch.process_token).running)
+                self.assertNotIn(launch.pid, self.adapter._children)
+                self.assertFalse(Path(credential.registration_path).exists())
+                self.assertFalse(Path(credential.credential_path).exists())
 
     def test_duplicate_launch_preserves_existing_credential_and_child(self):
         goal = self.launch("goal_worker", "goal")
