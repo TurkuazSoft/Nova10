@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.6
+# Version: 0.1.7
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -415,6 +415,75 @@ class WorkerStartTransactionTests(unittest.TestCase):
             self.supervisor.report_exit(worker.worker_id, -1)
         self.assertEqual(self.workers.get_worker(worker.worker_id), starting)
         self.assertEqual(self.counts(), (1, 1))
+
+
+    def native_running_worker(self, *, restart_policy=RestartPolicy.ALWAYS):
+        worker = self.worker(restart_policy=restart_policy)
+        session_id = uuid4().hex
+        self.supervisor._native_worker_supervision = True
+        self.process.native_session_id_for.return_value = session_id
+        running = self.supervisor.ensure_running(worker.worker_id)
+        return running, session_id
+
+    def test_native_exit_requires_matching_receipt_and_uses_confirmed_code(self):
+        running, session_id = self.native_running_worker(restart_policy=RestartPolicy.ON_FAILURE)
+        self.process.status.return_value = ProcessStatus(False, 0)
+        self.process.native_exit_session_id_for.return_value = None
+        with self.assertRaisesRegex(ValueError, "WORKER_PROCESS_EXIT_UNCONFIRMED"):
+            self.supervisor.report_exit(running.worker_id, 70)
+        self.assertEqual(self.workers.get_worker(running.worker_id), running)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.native_exit_session_id_for.return_value = uuid4().hex
+        with self.assertRaisesRegex(RuntimeError, "WORKER_CONCURRENT_UPDATE"):
+            self.supervisor.report_exit(running.worker_id, 70)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.acknowledge_native_exit.assert_not_called()
+        self.process.native_exit_session_id_for.return_value = session_id
+        stopped = self.supervisor.report_exit(running.worker_id, 70)
+        self.assertIs(stopped.state, WorkerState.STOPPED)
+        self.assertEqual(stopped.last_exit_code, 0)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(running, session_id)
+
+    def test_native_exit_transaction_failure_does_not_acknowledge(self):
+        running, session_id = self.native_running_worker()
+        self.process.status.return_value = ProcessStatus(False, 70)
+        self.process.native_exit_session_id_for.return_value = session_id
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_native_exit BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'BACKOFF' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.report_exit(running.worker_id, 0)
+        self.assertEqual(self.workers.get_worker(running.worker_id), running)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.acknowledge_native_exit.assert_not_called()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TRIGGER fixture_reject_native_exit")
+        recovered = self.supervisor.report_exit(running.worker_id, 0)
+        self.assertIs(recovered.state, WorkerState.BACKOFF)
+        self.assertEqual(recovered.last_exit_code, 70)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(running, session_id)
+
+    def test_native_stop_rejects_missing_and_wrong_session_at_storage_boundary(self):
+        running, session_id = self.native_running_worker()
+        stopping = replace(running, state=WorkerState.STOPPING,
+                           desired_state=DesiredWorkerState.STOPPED,
+                           revision=running.revision + 1)
+        self.assertTrue(self.workers.update_worker(stopping, running.revision))
+        stopped = self.stopped_candidate(stopping)
+        self.assertFalse(self.workers.complete_stop(stopping, stopped))
+        self.assertFalse(self.workers.complete_stop(stopping, stopped, native_session_id=uuid4().hex))
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.status.return_value = ProcessStatus(False, 0)
+        self.process.native_exit_session_id_for.return_value = None
+        with self.assertRaisesRegex(ValueError, "WORKER_PROCESS_EXIT_UNCONFIRMED"):
+            self.supervisor.graceful_stop(stopping.worker_id)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.native_exit_session_id_for.return_value = session_id
+        self.assertEqual(self.supervisor.graceful_stop(stopping.worker_id), stopped)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(stopping, session_id)
 
 
 if __name__ == "__main__":

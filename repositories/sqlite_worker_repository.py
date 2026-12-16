@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.8
+# Version: 1.17.9
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -308,7 +308,8 @@ class SqliteWorkerRepository(WorkerRepository):
     # @dev-id NOVA10-WORKER-STOP-003
     # @purpose Commit the stopped record and release its exact reservation together.
     # @contract Caller confirms process exit; storage rejects stale or conflicting snapshots.
-    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord) -> bool:
+    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord,
+                      *, native_session_id: str | None = None) -> bool:
         if (observed.state not in {WorkerState.STOPPING, WorkerState.REGISTERED, WorkerState.STOPPED}
                 or (observed.pid is None) != (observed.process_token is None)
                 or (observed.state is not WorkerState.STOPPING and observed.pid is not None)
@@ -334,6 +335,14 @@ class SqliteWorkerRepository(WorkerRepository):
                 (observed.worker_id,),
             ).fetchone()
             if row is None or self._map(row) != observed:
+                return False
+            # Verify the same native generation inside the exit/release transaction.
+            # Historical sessions on identityless records are not active exits.
+            if observed.pid is None:
+                if native_session_id is not None:
+                    return False
+            elif not session_matches(connection, observed.worker_id, observed.pid,
+                                     observed.process_token, observed.revision, native_session_id):
                 return False
             lease = connection.execute(
                 "SELECT lease_id FROM runtime_resource_leases WHERE worker_id = ?",
@@ -364,7 +373,8 @@ class SqliteWorkerRepository(WorkerRepository):
     # @purpose Commit exit recovery and reservation release together.
     # @contract An observed exit or explicitly rejected launch is required by the caller.
     def complete_exit(self, observed: WorkerRecord, updated: WorkerRecord,
-                      *, launch_rejected: bool = False) -> bool:
+                      *, launch_rejected: bool = False,
+                      native_session_id: str | None = None) -> bool:
         if (type(launch_rejected) is not bool
                 or observed.state not in {WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING}
                 or type(observed.revision) is not int or observed.revision < 1
@@ -406,6 +416,14 @@ class SqliteWorkerRepository(WorkerRepository):
                 (observed.worker_id,),
             ).fetchone()
             if row is None or self._map(row) != observed:
+                return False
+            # Verify the same native generation inside the exit/release transaction.
+            # Historical sessions on identityless records are not active exits.
+            if observed.pid is None:
+                if native_session_id is not None:
+                    return False
+            elif not session_matches(connection, observed.worker_id, observed.pid,
+                                     observed.process_token, observed.revision, native_session_id):
                 return False
             lease = connection.execute(
                 "SELECT lease_id FROM runtime_resource_leases WHERE worker_id = ?",

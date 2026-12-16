@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.27
+Version: 0.1.28
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2748,3 +2748,50 @@ restart or failed supervisor persistence. No execution admission or
 schema change. Git DNS and local Rust compiler still unavailable.
 Actual Rust launcher, Windows, full CI/security NOT RUN. No workflow,
 Nova9/main, merge or release change.
+
+
+## Native terminal receipt and durable transition correlation
+
+GOAL: Complete the native exit path without a second launcher or execution
+grant. A confirmed launcher result was consumed by the first status
+lookup. A failed SQLite transition could therefore turn a clean exit
+into an unknown failure on retry, and persisted native generations had
+no terminal session check. The existing local adapter retains one
+immutable receipt per worker (worker ID, PID, process token, session
+ID, launcher exit classification) after reap, worker absence and
+credential cleanup. Repeated status and terminate reuse that exact
+receipt. The supervisor acknowledges it only after a successful
+transaction. A new launch replaces the old local receipt; a stale
+acknowledgment cannot delete a different generation.
+
+The existing SQLite complete_stop/complete_exit transaction checks
+the same recorded session alongside the worker snapshot before
+releasing the lease. Legacy workers without a native session retain
+their existing path. Native report_exit uses the confirmed launcher
+classification rather than a caller's claimed code, except for explicit
+internal stale heartbeat/lost lease policy failures. Missing or
+mismatched native correlation fails closed. Identityless rejected
+launches and already stopped records do not require a historical receipt.
+No new schema, protocol, dependency, release or authority.
+
+Kanit: Linux Python 3.13.5. New receipt module and test module were
+executed locally: 6/6 PASS; both blobs match the local tested source
+(499ae71970417e5d927087d68ffdab1f73b87934 and
+260ffd15fdfb08f0a4172abb72969b039e916a4a). Unchanged custody module
+68f8570d578852c644e0e49be5850502e9f8f409. py_compile of those three
+staged files PASS. Extracted adapter methods from eb88cf0, fingerprints
+2103/badec68a and 1506/905e3f3d, exercised against real synthetic
+launcher processes: 5/7 PASS before (two repeated-status failures);
+7/7 PASS after the proposed method changes (4.904s). No actual Rust.
+The added full adapter and SQLite/supervisor tests are NOT RUN;
+the integrated production changes remain draft.
+
+BLOCKERS: Git DNS and local Rust compiler still unavailable; full
+repository and Windows/CI/security verification pending. Receipts are
+host-local, not a crash-proof journal. A controller restart without a
+receipt cannot establish a durable native exit; incomplete STARTING
+records without a matching persisted session also remain blocked.
+No automated recovery or execution capability is enabled. The existing
+lease expiry mechanism is unchanged; this gate protects explicit
+terminal release, not every possible resource reassignment. No Nova9,
+main, workflow, merge or release change.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/worker_repository.py
 # Amac: Runtime worker kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.5.6
+# Version: 1.5.7
 # Aciklama: Service katmanini worker storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -45,12 +45,14 @@ class WorkerRepository(ABC):
     def has_native_session(self, worker_id: str) -> bool:
         return False
 
-    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord) -> bool:
+    def complete_stop(self, observed: WorkerRecord, stopped: WorkerRecord,
+                      *, native_session_id: str | None = None) -> bool:
         # Unsupported storage cannot split release from the durable stop write.
         raise NotImplementedError
 
     def complete_exit(self, observed: WorkerRecord, updated: WorkerRecord,
-                      *, launch_rejected: bool = False) -> bool:
+                      *, launch_rejected: bool = False,
+                      native_session_id: str | None = None) -> bool:
         # Unsupported storage cannot split exit recovery and reservation release.
         raise NotImplementedError
 

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.16
+# Version: 1.32.17
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -31,6 +31,7 @@ from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
 from tools.native_worker_custody import (
     ERROR_CUSTODY_UNKNOWN, await_native_cleanup, native_peer_current, worker_instance_running,
 )
+from tools.native_worker_exit_receipt import NativeExitReceipt, NativeExitReceipts
 from tools.sandbox_execution_context_resolver import (
     SandboxExecutionContextResolver,
 )
@@ -103,6 +104,7 @@ class LocalProcessAdapter(ProcessAdapter):
         self._worker_ids: dict[int, str] = {}
         self._process_tokens: dict[int, str] = {}
         self._native_sessions: dict[int, str] = {}
+        self._native_exit_receipts = NativeExitReceipts()
 
     def launch(
         self,
@@ -224,6 +226,7 @@ class LocalProcessAdapter(ProcessAdapter):
             self._cleanup_pending_launch(worker_id)
             raise
 
+        self._native_exit_receipts.discard_previous(worker_id)
         self._children[launch.pid] = process
         self._worker_ids[launch.pid] = worker_id
         self._process_tokens[launch.pid] = launch.process_token
@@ -473,6 +476,19 @@ class LocalProcessAdapter(ProcessAdapter):
                 return None
             return self._native_sessions.get(pid)
 
+    def native_exit_session_id_for(self, observed: WorkerRecord) -> str | None:
+        with self._lifecycle_lock:
+            receipt = self._native_exit_receipts.for_worker(
+                observed.worker_id, observed.pid, observed.process_token,
+            )
+            return receipt.session_id if receipt is not None else None
+
+    def acknowledge_native_exit(self, observed: WorkerRecord, session_id: str) -> None:
+        with self._lifecycle_lock:
+            self._native_exit_receipts.acknowledge(
+                observed.worker_id, observed.pid, observed.process_token, session_id,
+            )
+
     def status(self, pid: int, process_token: str) -> ProcessStatus:
         with self._lifecycle_lock:
             return self._status(pid, process_token)
@@ -495,6 +511,10 @@ class LocalProcessAdapter(ProcessAdapter):
                 return ProcessStatus(running=True, exit_code=None)
             exit_code = self._cleanup_tracked_process(pid, stop_launcher=True)
             return ProcessStatus(running=False, exit_code=exit_code)
+        if self._native_worker_supervision and tracked_token is None:
+            receipt = self._native_exit_receipts.for_process(pid, process_token)
+            if receipt is not None:
+                return ProcessStatus(running=False, exit_code=receipt.exit_code)
         if child is not None and child.pid == pid:
             exit_code = child.poll()
             if exit_code is not None:
@@ -524,6 +544,8 @@ class LocalProcessAdapter(ProcessAdapter):
         if self._native_worker_supervision:
             # No PID-based signal fallback without the original native launcher.
             if launcher is None or tracked_token is None:
+                if tracked_token is None and self._native_exit_receipts.for_process(pid, process_token) is not None:
+                    return
                 raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
             self._cleanup_tracked_process(pid, stop_launcher=True)
             return
@@ -606,6 +628,12 @@ class LocalProcessAdapter(ProcessAdapter):
         # Release before forgetting the record so a failed release is retryable.
         if self._ipc_credential_store is not None and worker_id is not None:
             self._ipc_credential_store.release(worker_id)
+        if self._native_worker_supervision and worker_id is not None:
+            session_id = self._native_sessions.get(pid)
+            if session_id is not None:
+                self._native_exit_receipts.record(NativeExitReceipt(
+                    worker_id, pid, token, session_id, exit_code,
+                ))
         self._children.pop(pid, None)
         self._worker_ids.pop(pid, None)
         self._process_tokens.pop(pid, None)

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.12
+# Version: 1.10.13
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -381,10 +381,24 @@ class RuntimeSupervisorService:
                     self._shutdown_grace_seconds,
                 )
                 reconciled.append(
-                    self._after_exit(worker, -1, self.ERROR_HEARTBEAT_STALE)
+                    self._after_exit(worker, -1, self.ERROR_HEARTBEAT_STALE, policy_failure=True)
                 )
 
         return reconciled
+
+    # @dev-id NOVA10-SUPERVISOR-EXIT-002
+    # @purpose Require the local confirmed exit to match the durable native generation.
+    # @reason PID absence alone cannot establish native launcher cleanup after restart.
+    # @contract No execution authority; SQLite checks the returned ID atomically.
+    def _confirmed_exit_session(self, worker: WorkerRecord) -> str | None:
+        if worker.pid is None:
+            return None
+        if self._native_worker_supervision or self._repository.has_native_session(worker.worker_id) is True:
+            session_id = self._process_adapter.native_exit_session_id_for(worker)
+            if not isinstance(session_id, str) or not session_id:
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            return session_id
+        return None
 
     def graceful_stop(self, worker_id: str) -> WorkerRecord:
         worker = self.get_worker(worker_id)
@@ -462,8 +476,17 @@ class RuntimeSupervisorService:
             updated_at=self._clock.now(),
             revision=stopping.revision + 1,
         )
-        if not self._repository.complete_stop(stopping, stopped):
+        session_id = self._confirmed_exit_session(stopping)
+        if session_id is None:
+            committed = self._repository.complete_stop(stopping, stopped)
+        else:
+            committed = self._repository.complete_stop(
+                stopping, stopped, native_session_id=session_id,
+            )
+        if not committed:
             raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+        if session_id is not None:
+            self._process_adapter.acknowledge_native_exit(stopping, session_id)
         return stopped
 
     def graceful_shutdown(self) -> Sequence[WorkerRecord]:
@@ -505,6 +528,7 @@ class RuntimeSupervisorService:
             worker,
             -1,
             self.ERROR_RESOURCE_LEASE_LOST,
+            policy_failure=True,
         )
 
     def _after_exit(
@@ -514,11 +538,13 @@ class RuntimeSupervisorService:
         error_code: str | None,
         *,
         launch_rejected: bool = False,
+        policy_failure: bool = False,
     ) -> WorkerRecord:
         # @dev-id NOVA10-SUPERVISOR-EXIT-001
         # @purpose Never treat an unconfirmed process exit as resource release.
         # @contract Ordinary exit paths require the recorded process to be absent.
         observed = worker
+        session_id = None
         if worker.state not in {WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING}:
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
         if launch_rejected:
@@ -532,6 +558,12 @@ class RuntimeSupervisorService:
             status = self._process_adapter.status(worker.pid, worker.process_token)
             if status.running:
                 raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            session_id = self._confirmed_exit_session(worker)
+            if session_id is not None:
+                if status.exit_code is None:
+                    raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+                if not policy_failure:
+                    exit_code = status.exit_code
         now = self._clock.now()
 
         if worker.desired_state is DesiredWorkerState.STOPPED:
@@ -589,8 +621,16 @@ class RuntimeSupervisorService:
             updated_at=now,
             revision=worker.revision + 1,
         )
-        if not self._repository.complete_exit(observed, updated, launch_rejected=launch_rejected):
+        if session_id is None:
+            committed = self._repository.complete_exit(observed, updated, launch_rejected=launch_rejected)
+        else:
+            committed = self._repository.complete_exit(
+                observed, updated, launch_rejected=launch_rejected, native_session_id=session_id,
+            )
+        if not committed:
             raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+        if session_id is not None:
+            self._process_adapter.acknowledge_native_exit(observed, session_id)
         return updated
 
     def _save(self, worker: WorkerRecord, expected_revision: int) -> None:

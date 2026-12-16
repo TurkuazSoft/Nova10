@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/process_adapter.py
 # Amac: Worker process baslatma, durum sorgulama ve sonlandirma islemlerini izole etmek
 # Tool - Python
-# Version: 1.6.5
+# Version: 1.6.6
 # Aciklama: Raw shell yerine launcher profile, sandbox execution context ve pid+process_token kimligi kullanan process adapter kontratidir.
 
 # Bagimli Oldugu Katman: Tool
@@ -39,6 +39,13 @@ class ProcessAdapter(ABC):
     def native_session_id_for(self, observed: WorkerRecord) -> str | None:
         """Local observation generation; not an admission or durable handle."""
         return None
+
+    def native_exit_session_id_for(self, observed: WorkerRecord) -> str | None:
+        """Host-local confirmed exit correlation; never a task grant."""
+        return None
+
+    def acknowledge_native_exit(self, observed: WorkerRecord, session_id: str) -> None:
+        """Forget a matching receipt only after the durable transition commits."""
 
     @abstractmethod
     def launch(

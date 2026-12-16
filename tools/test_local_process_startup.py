@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_local_process_startup.py
 # Amac: Failed worker startup rollback regresyonu
 # Test - Python
-# Version: 0.1.4
+# Version: 0.1.5
 # Aciklama: Gercek child cleanup, credential revocation ve late HELLO reddi.
 # Bagimli Oldugu Katman: Tool
 
@@ -217,6 +217,26 @@ class LocalProcessStartupTests(unittest.TestCase):
                 self.adapter.status(123, "123:1.000000")
         self.assertIs(self.adapter._children[123], launcher)
         self.store.release.assert_not_called()
+
+    def test_native_exit_receipt_survives_repeated_status_until_ack(self):
+        self.adapter._native_worker_supervision = True
+        launcher = Mock(pid=456)
+        launcher.wait.return_value = 70
+        self.adapter._children[123] = launcher
+        self.adapter._worker_ids[123] = "fixture"
+        self.adapter._process_tokens[123] = "123:1.000000"
+        self.adapter._native_sessions[123] = "fixture-session"
+        observed = SimpleNamespace(worker_id="fixture", pid=123, process_token="123:1.000000")
+        with patch("tools.local_process_adapter.worker_instance_running", return_value=False):
+            self.assertEqual(self.adapter.status(123, observed.process_token).exit_code, 70)
+        self.assertEqual(self.adapter.status(123, observed.process_token).exit_code, 70)
+        self.assertEqual(self.adapter.native_exit_session_id_for(observed), "fixture-session")
+        self.adapter.terminate(123, observed.process_token, 3)
+        self.adapter.acknowledge_native_exit(observed, "other-session")
+        self.assertEqual(self.adapter.native_exit_session_id_for(observed), "fixture-session")
+        self.adapter.acknowledge_native_exit(observed, "fixture-session")
+        self.assertIsNone(self.adapter.native_exit_session_id_for(observed))
+        self.store.release.assert_called_once_with("fixture")
 
     def test_success_retains_live_child(self):
         with patch("tools.local_process_adapter.subprocess.Popen", side_effect=self.spawn):
