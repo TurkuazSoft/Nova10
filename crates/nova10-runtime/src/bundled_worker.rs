@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.6
+// Version: 0.1.7
 // Aciklama: Fixed entrypoint ve host-owned bounded worker session set
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -29,6 +29,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const PROBE_ARGUMENT: &str = "--native-proof-diagnostic";
+const STARTUP_ARGUMENT: &str = "--native-observation-startup";
 const PROOF_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +104,7 @@ const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(20);
 pub enum ObservationWorkerError {
     Setup(BundledWorkerError),
     ParentLifetimeModeMissing,
-    ChildPipeMissing { cleanup: Option<io::ErrorKind> },
+    StartupProof(AttemptFailure),
     Monitor { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
     Wait { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
     ParentStopTimeout { cleanup: Option<io::ErrorKind> },
@@ -131,27 +132,37 @@ pub fn supervise_observation_worker(
         return Err(ObservationWorkerError::Setup(BundledWorkerError::InvalidInterpreter));
     }
     let script = resolve_entrypoint(root, kind).map_err(ObservationWorkerError::Setup)?;
-    // Keep the existing selected interpreter/environment and sandbox wrapper.
-    // Only the fixed observation script is launched, without diagnostic flags.
-    let mut child = Command::new(python)
+    let mut session = [0; AUTH_FIELD_BYTES];
+    let mut challenge = [0; AUTH_FIELD_BYTES];
+    let mut key = Zeroizing::new(vec![0; AUTH_FIELD_BYTES]);
+    for field in [&mut session[..], &mut challenge[..], key.as_mut_slice()] {
+        getrandom::fill(field)
+            .map_err(|_| ObservationWorkerError::Setup(BundledWorkerError::Entropy))?;
+    }
+    let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec()))
+        .map_err(|_| ObservationWorkerError::Setup(BundledWorkerError::InvalidKey))?;
+    // Preserve the normal interpreter environment. Proof travels on the same
+    // child's original pipes, before it imports the observation server.
+    let child = Command::new(python)
         .args(["-E", "-s", "-B", "-u"])
         .arg(&script)
+        .arg(STARTUP_ARGUMENT)
         .current_dir(script.parent().ok_or(ObservationWorkerError::Setup(
             BundledWorkerError::InvalidRoot,
         ))?)
         .env(PARENT_LIFETIME_ENV, "1")
         .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
+        .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
         .map_err(|error| ObservationWorkerError::Setup(BundledWorkerError::Spawn(error.kind())))?;
-    let mut lifetime = child.stdin.take();
     let mut child = OwnedChild::adopt(child);
-    if lifetime.is_none() {
-        return Err(ObservationWorkerError::ChildPipeMissing {
-            cleanup: cleanup_observation_child(&mut child),
-        });
-    }
+    let mut registry = ProofRegistry::new(Instant::now());
+    let attempt = ProcessProofAttempt::begin(
+        &mut registry, &mut child, session, challenge, launch_key, PROOF_TIMEOUT,
+    ).map_err(ObservationWorkerError::StartupProof)?;
+    let mut lifetime = Some(attempt.confirm_startup(key)
+        .map_err(ObservationWorkerError::StartupProof)?);
 
     let (notify, parent_loss) = mpsc::channel();
     // A single blocking read belongs to this short-lived launcher process.

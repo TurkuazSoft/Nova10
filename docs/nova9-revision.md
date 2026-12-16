@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.17
+Version: 0.1.18
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2358,3 +2358,48 @@ authority export/CLI decoder, Rust build/fmt/clippy, Windows,
 migration and full CI/security NOT RUN. Rust compiler missing,
 Git checkout DNS unavailable. No new dependency/schema/workflow,
 Nova9/main writes, merge or release.
+
+
+## Native proof on the normal observation worker
+
+GOAL: Verify the same normal Goal/Plugin child that subsequently
+opens the observation RPC server. The fixed native supervisor
+passes an internal startup argument and uses fresh bootstrap
+material and the existing one-use process-bound proof registry on
+that child's original pipes. After proof verification Rust sends
+a domain-separated signed startup confirmation, consumes the
+temporary integrity keys and receives the original stdin writer
+back from the bounded IO thread. The worker validates the
+confirmation before importing normal runtime modules, redirects
+application stdout to stderr and continues with the existing
+lifetime-only pipe and observation server. No substitute
+diagnostic process proves the normal child. Existing diagnostic
+challenge mode is retained. Startup proof errors use existing
+direct-child cleanup semantics. No new dependency, schema,
+workflow, user command or execution grant.
+
+Sinirlar: This is one-shot launch confirmation, not a persistent
+MAC session, independent OS attestation, TCP admission or
+execution capability. The bootstrap secret is in the child;
+a compromised trusted binary or same-user pipe access is not
+contained. Parent-loss monitoring begins after the bounded
+startup proof; the Python cleanup timeout may expire if the
+launcher is still handling startup. Native worker session IDs
+remain local observation correlation only. No changes to
+automatic dispatch, effect execution or legacy behavior.
+The Rust handoff, cleanup and actual bundled startup must be
+qualified before enabling execution.
+
+Kanit: Linux Python 3.13.5, actual staged native_worker_probe.py
+and test_native_startup_proof.py, python -m unittest -v
+tools.test_native_startup_proof: 6/6 PASS (3.416s); py_compile
+both PASS. Independent signed confirmation vector, truncated
+packet, wrong MAC/context/key, diagnostic domain mismatch and
+three real synthetic subprocess cases. Exact tested Git blobs
+7f7589201db5823384445b80cd282a29ae487d4b and
+cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+Rust independent-vector test and existing CLI relay fixture
+updated; NOT RUN. Rust/cargo missing, Git checkout DNS failed;
+real Rust/Python handoff, actual Goal/Plugin TCP startup,
+Windows, prior diagnostic suite and CI/security NOT RUN.
+No Nova9/main writes, merge or release.

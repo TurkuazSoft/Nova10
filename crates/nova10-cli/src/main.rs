@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.4
+// Version: 0.1.5
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -190,7 +190,7 @@ fn supervise_worker(root: &Path, python: &Path, profile: &str) -> ExitCode {
             eprintln!("NOVA10_NATIVE_WORKER_SUPERVISION_FAILED: {error:?}");
             if matches!(
                 error,
-                ObservationWorkerError::ChildPipeMissing { cleanup: None }
+                ObservationWorkerError::StartupProof(nova10_runtime::process_proof::AttemptFailure { cleanup_error: None, .. })
                     | ObservationWorkerError::Monitor { cleanup: None, .. }
                     | ObservationWorkerError::Wait { cleanup: None, .. }
                     | ObservationWorkerError::ParentStopTimeout { cleanup: None }

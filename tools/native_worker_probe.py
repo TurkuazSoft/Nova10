@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.4
+# Version: 0.1.5
 # Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -11,6 +11,7 @@ import sys
 from typing import BinaryIO
 
 PROBE_ARGUMENT = "--native-proof-diagnostic"
+STARTUP_ARGUMENT = "--native-observation-startup"
 FIELD_BYTES = 32
 BOOTSTRAP_BYTES = FIELD_BYTES * 4
 CHALLENGE_BYTES = FIELD_BYTES * 2
@@ -19,6 +20,7 @@ KEY_DOMAIN = b"NOVA10/WORKER-MESSAGE-KEY/1\x00"
 MESSAGE_DOMAIN = b"NOVA10/WORKER-MESSAGE/1\x00"
 HOST_KEY_DOMAIN = b"NOVA10/HOST-CHALLENGE-KEY/1\x00"
 HOST_CHALLENGE_DOMAIN = b"NOVA10/HOST-CHALLENGE/1\x00"
+STARTUP_DOMAIN = b"NOVA10/HOST-STARTUP-CONFIRM/1\x00"
 MAX_HEARTBEATS = 32
 
 
@@ -51,30 +53,37 @@ def _write_frame(sink: BinaryIO, body: bytes) -> None:
     sink.flush()
 
 
-# @dev-id NOVA10-WORKER-PROBE-001
-# @purpose Answer the existing native diagnostic transcript on original pipes.
-# @reason Exercise the bundled entrypoint without opening production resources.
-# @contract No config, socket, dispatch or capability grant; host owns timeout.
-def exchange(source: BinaryIO, sink: BinaryIO) -> int:
+def _bootstrap(source: BinaryIO, sink: BinaryIO):
     packet = _read_exact(source, BOOTSTRAP_BYTES)
     if len(packet) != BOOTSTRAP_BYTES:
-        return 3
+        return None
     key = packet[:FIELD_BYTES]
     context = packet[FIELD_BYTES:]
     session = context[:FIELD_BYTES]
     challenge = context[FIELD_BYTES:2 * FIELD_BYTES]
     binding = context[2 * FIELD_BYTES:]
     if not all(any(field) for field in (key, session, challenge, binding)):
-        return 3
+        return None
     if len({session, challenge, binding}) != 3:
-        return 3
+        return None
     transcript = DOMAIN + struct.pack(">HB", 1, 1) + context
     tag = hmac.digest(key, transcript, "sha256")
     body = b"1\nWORKER_PROOF\n" + session.hex().encode("ascii") + b"\n" + tag.hex().encode("ascii")
     _write_frame(sink, body)
-    # Distinct keys for host challenges and worker replies.
-    derived = hmac.digest(key, KEY_DOMAIN + transcript, "sha256")
-    host_key = hmac.digest(key, HOST_KEY_DOMAIN + transcript, "sha256")
+    return session, hmac.digest(key, KEY_DOMAIN + transcript, "sha256"), hmac.digest(
+        key, HOST_KEY_DOMAIN + transcript, "sha256",
+    )
+
+
+# @dev-id NOVA10-WORKER-PROBE-001
+# @purpose Answer the existing native diagnostic transcript on original pipes.
+# @reason Exercise the bundled entrypoint without opening production resources.
+# @contract No config, socket, dispatch or capability grant; host owns timeout.
+def exchange(source: BinaryIO, sink: BinaryIO) -> int:
+    bootstrap = _bootstrap(source, sink)
+    if bootstrap is None:
+        return 3
+    session, derived, host_key = bootstrap
     seen = set()
     for sequence in range(1, MAX_HEARTBEATS + 1):
         # @dev-id NOVA10-WORKER-PROBE-002
@@ -106,6 +115,35 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
         _write_frame(sink, outer)
     # Keep the same child alive until native identity verification finishes.
     return 3 if _read_exact(source, 1) else 0
+
+
+# @dev-id NOVA10-WORKER-STARTUP-PROOF-001
+# @purpose Require a separate signed host confirmation before normal observation.
+# @contract One shot; no heartbeat or task admission, stdin becomes lifetime-only.
+def startup_exchange(source: BinaryIO, sink: BinaryIO) -> int:
+    bootstrap = _bootstrap(source, sink)
+    if bootstrap is None:
+        return 3
+    session, _, host_key = bootstrap
+    packet = _read_exact(source, CHALLENGE_BYTES)
+    if len(packet) != CHALLENGE_BYTES:
+        return 3
+    nonce, tag = packet[:FIELD_BYTES], packet[FIELD_BYTES:]
+    expected = hmac.digest(
+        host_key, STARTUP_DOMAIN + struct.pack(">H", 1) + session + nonce, "sha256",
+    )
+    return 0 if any(nonce) and hmac.compare_digest(expected, tag) else 3
+
+
+def confirm_startup() -> int:
+    try:
+        result = startup_exchange(sys.stdin.buffer, sys.stdout.buffer)
+    except OSError:
+        return 3
+    if result == 0:
+        # The original stdout is a private proof pipe, not an application log.
+        sys.stdout = sys.stderr
+    return result
 
 
 def main() -> int:

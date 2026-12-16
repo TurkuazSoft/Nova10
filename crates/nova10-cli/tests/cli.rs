@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.4
+// Version: 0.1.5
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -141,13 +141,17 @@ mod native_startup {
             std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
         );
         let fixture = FixtureRoot::new();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        fs::create_dir(fixture.0.join("tools")).unwrap();
+        fs::copy(source.join("tools/native_worker_probe.py"),
+                 fixture.0.join("tools/native_worker_probe.py")).unwrap();
         for (profile, file) in [
             ("goal_worker", "goal_worker.py"),
             ("plugin_worker", "plugin_worker.py"),
         ] {
             fs::write(
                 fixture.0.join(file),
-                "import sys\nassert sys.stdin.buffer.read(1) == b''\nprint('WORKER_STOPPED', flush=True)\n",
+                "import sys\nfrom tools.native_worker_probe import confirm_startup\nassert confirm_startup() == 0\nassert sys.stdin.buffer.read(1) == b''\nprint('WORKER_STOPPED', flush=True)\n",
             )
             .unwrap();
             let mut launcher = Command::new(BIN)
@@ -157,13 +161,13 @@ mod native_startup {
                 .arg(&python)
                 .env("NOVA10_WORKER_PARENT_LIFETIME_PIPE", "1")
                 .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
             drop(launcher.stdin.take());
             let mut launcher = {
-                // Keep stdout separate so the owned handle reaps on panic.
-                let output = launcher.stdout.take().unwrap();
+                // Worker logs after proof go to stderr; retain the launcher handle.
+                let output = launcher.stderr.take().unwrap();
                 (nova10_runtime::child::OwnedChild::adopt(launcher), output)
             };
             let start = Instant::now();

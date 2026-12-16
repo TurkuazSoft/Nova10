@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.4
+// Version: 0.1.5
 // Aciklama: Tek deneme, owned veya borrowed child custody ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -25,7 +25,7 @@ use nova10_ipc::{
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
-    process::ExitStatus,
+    process::{ChildStdin, ExitStatus},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -90,7 +90,8 @@ pub struct OwnedPipeOutcome {
 struct OwnedProofIo {
     frames: Receiver<ReadResult>,
     pulse: Option<SyncSender<[u8; CHALLENGE_PACKET_BYTES]>>,
-    release: Sender<()>,
+    release: Sender<[u8; CHALLENGE_PACKET_BYTES]>,
+    handoff: Receiver<Result<ChildStdin, io::ErrorKind>>,
     reader: JoinHandle<()>,
 }
 
@@ -142,6 +143,7 @@ fn finish_owned_io(
     drop(io.frames);
     drop(io.pulse);
     drop(io.release);
+    drop(io.handoff);
     let child = child.terminate_and_reap().map_err(|error| error.kind());
     let mut reader = Some(io.reader);
     let reader = join_reader_with_budget(&mut reader);
@@ -429,6 +431,77 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
     // @dev-id NOVA10-RUNTIME-SESSION-001
     // @purpose Keep original proof pipes and the same child between host-driven pulses.
     // @contract Bounded observation only; host drives tick; verified session owns or borrows child.
+    // @dev-id NOVA10-RUNTIME-STARTUP-001
+    // @purpose Verify the actual normal worker on its original pipes before
+    // returning the lifetime writer to the direct native owner.
+    // @contract Borrowed child only; one proof, one signed confirmation,
+    // bounded IO, no ongoing MAC session or execution admission.
+    pub(crate) fn confirm_startup(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+    ) -> Result<ChildStdin, AttemptFailure> {
+        let io = match self.start_owned_io(key, 1, false) {
+            Ok(io) => io,
+            Err(cause) => return Err(self.abort(cause)),
+        };
+        let failure = |cause| AttemptFailure {
+            cause,
+            revocation_error: None,
+            cleanup_error: None,
+        };
+        let verified = (|| {
+            let frame = self.receive_proof_frame(&io.frames)?;
+            let integrity = self.verify_frame_with(
+                &frame, ProofRegistry::verify_once_for_observation,
+            )?;
+            let mut nonce = [0; AUTH_FIELD_BYTES];
+            if getrandom::fill(&mut nonce).is_err() {
+                return Err(failure(AttemptCause::HeartbeatEntropy));
+            }
+            let packet = integrity.startup_confirmation(Instant::now(), &nonce)
+                .map_err(|error| failure(AttemptCause::Integrity(error)))?;
+            let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
+            if remaining.is_zero() {
+                return Err(failure(AttemptCause::ProofTimeout));
+            }
+            io.release.send(packet)
+                .map_err(|_| failure(AttemptCause::TransportDisconnected))?;
+            let writer = io.handoff.recv_timeout(remaining)
+                .map_err(|error| failure(match error {
+                    RecvTimeoutError::Timeout => AttemptCause::ProofTimeout,
+                    RecvTimeoutError::Disconnected => AttemptCause::TransportDisconnected,
+                }))?
+                .map_err(|kind| failure(AttemptCause::Transport(StreamError::Io(kind))))?;
+            if self.issued_at.elapsed() >= self.lifetime {
+                return Err(failure(AttemptCause::ProofTimeout));
+            }
+            identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot)
+                .map_err(|error| failure(AttemptCause::Identity(error)))?;
+            Ok(writer)
+        })();
+        match verified {
+            Err(original) => {
+                let child = self.child.as_mut().expect("proof child").child_mut();
+                let outcome = finish_owned_io(child, io, Err(original), 0);
+                let mut result = outcome.verdict.expect_err("startup failed");
+                result.cleanup_error = outcome.child.err().or(result.cleanup_error);
+                Err(result)
+            }
+            Ok(writer) => {
+                let mut reader = Some(io.reader);
+                let joined = join_reader_with_budget(&mut reader);
+                if joined != ReaderStop::Joined {
+                    drop(writer);
+                    return Err(stop_child(
+                        self.child.as_mut().expect("proof child").child_mut(),
+                        AttemptCause::ReaderCleanup(joined), None,
+                    ));
+                }
+                Ok(writer)
+            }
+        }
+    }
+
     pub fn open_challenged_session(
         mut self,
         key: Zeroizing<Vec<u8>>,
@@ -530,7 +603,8 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         drop(key);
         let (sender, frames) = mpsc::sync_channel(1);
         let (pulse, next_pulse) = mpsc::sync_channel::<[u8; CHALLENGE_PACKET_BYTES]>(1);
-        let (release, hold) = mpsc::channel();
+        let (release, hold) = mpsc::channel::<[u8; CHALLENGE_PACKET_BYTES]>();
+        let (handoff_sender, handoff) = mpsc::channel();
         let reader = thread::Builder::new()
             .spawn(move || {
                 let sent = input.write_all(&packet).and_then(|()| input.flush());
@@ -556,15 +630,22 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                         break;
                     }
                 }
-                // Keep stdin open until the host finishes its live checks.
-                let _ = hold.recv();
-                drop(input);
+                // Diagnostic finish drops the sender. Startup proof instead
+                // sends one signed confirmation and takes back the original writer.
+                if let Ok(confirmation) = hold.recv() {
+                    let result = input.write_all(&confirmation)
+                        .and_then(|()| input.flush())
+                        .map(|()| input)
+                        .map_err(|error| error.kind());
+                    let _ = handoff_sender.send(result);
+                }
             })
             .map_err(|error| AttemptCause::ReaderStart(error.kind()))?;
         Ok(OwnedProofIo {
             frames,
             pulse: challenged.then_some(pulse),
             release,
+            handoff,
             reader,
         })
     }

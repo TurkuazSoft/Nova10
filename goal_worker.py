@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/goal_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 goal worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.16.7
+# Version: 1.16.8
 # Aciklama: Observation-only IPC startup; execution composition native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
@@ -12,11 +12,19 @@ import sys
 # Diagnostic mode must finish before importing runtime/config/adapter modules.
 # It never starts the normal worker or grants execution.
 if __name__ == "__main__":
-    from tools.native_worker_probe import PROBE_ARGUMENT, main as native_probe_main
+    from tools.native_worker_probe import (
+        PROBE_ARGUMENT, STARTUP_ARGUMENT, confirm_startup, main as native_probe_main,
+    )
 
     if sys.argv[1:] == [PROBE_ARGUMENT]:
         raise SystemExit(native_probe_main())
-    if sys.argv[1:]:
+    if sys.argv[1:] == [STARTUP_ARGUMENT]:
+        if os.environ.get("NOVA10_WORKER_PARENT_LIFETIME_PIPE") != "1":
+            raise SystemExit(3)
+        result = confirm_startup()
+        if result != 0:
+            raise SystemExit(result)
+    elif sys.argv[1:]:
         raise SystemExit(2)
 
 from services.worker_runtime_config_service import (

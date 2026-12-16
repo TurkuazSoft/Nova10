@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-ipc/src/message_integrity.rs
 // Amac: Deneysel proof sonrasi iki yonlu heartbeat MAC ve sira kontrolu
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Yonlere ozel domain separation ve terminal hata politikasi
 // Bagimli Oldugu Katman: IPC | Crypto
 
@@ -27,6 +27,7 @@ const KEY_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE-KEY/1\0";
 const MESSAGE_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE/1\0";
 const HOST_KEY_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE-KEY/1\0";
 const HOST_CHALLENGE_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE/1\0";
+const STARTUP_DOMAIN: &[u8] = b"NOVA10/HOST-STARTUP-CONFIRM/1\0";
 pub const CHALLENGE_PACKET_BYTES: usize = AUTH_FIELD_BYTES * 2;
 /// Experimental limits, not production configuration defaults.
 pub const OBSERVATION_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -106,6 +107,33 @@ impl ObservationIntegrity {
             last_progress: now,
             last_tick: now,
         })
+    }
+
+    // @dev-id NOVA10-IPC-STARTUP-001
+    // @purpose Confirm the verified startup proof before normal observation.
+    // @contract Consumes the verifier; not a heartbeat or task capability.
+    pub fn startup_confirmation(
+        mut self,
+        now: Instant,
+        nonce: &Field,
+    ) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
+        self.tick(now)?;
+        if self.pending_challenge.is_some() || self.next_sequence != 1
+            || nonce.iter().all(|&byte| byte == 0)
+        {
+            return Err(IntegrityError::InvalidChallenge);
+        }
+        let key = self.host_key.as_ref().ok_or(IntegrityError::Closed)?;
+        let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts fixed key");
+        mac.update(STARTUP_DOMAIN);
+        mac.update(&PROTOCOL_VERSION.to_be_bytes());
+        mac.update(&self.session);
+        mac.update(nonce);
+        let mut packet = [0; CHALLENGE_PACKET_BYTES];
+        packet[..AUTH_FIELD_BYTES].copy_from_slice(nonce);
+        packet[AUTH_FIELD_BYTES..].copy_from_slice(&mac.finalize().into_bytes());
+        self.close();
+        Ok(packet)
     }
 
     // @dev-id NOVA10-IPC-HOST-001
@@ -262,6 +290,18 @@ mod tests {
 
     fn heartbeat() -> Vec<u8> {
         encode_frame("1\nHEARTBEAT\nhb-1\n").unwrap()
+    }
+
+    #[test]
+    fn startup_confirmation_matches_independent_python_vector() {
+        let receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        let packet = receiver.startup_confirmation(now, &[4; 32]).unwrap();
+        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex, concat!(
+            "0404040404040404040404040404040404040404040404040404040404040404",
+            "569713a78fc842f109de892cb33f0c1104eb521a8992f1c85b9cbf17cc431e69"
+        ));
     }
 
     #[test]
