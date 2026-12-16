@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.26
+Version: 0.1.27
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2715,3 +2715,36 @@ Staged blob manifest:
 | `tools/worker_ipc_server.py` | `138af2190122b2a75b4986e9a6ca7fae14baa870` |
 | `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
 | `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
+
+
+## Confirmed native launcher exit outcome in process status
+
+GOAL: Complete the existing exit classification path into the Python
+RuntimeSupervisor. The adapter previously discarded the confirmed native
+launcher result and returned ProcessStatus(running=False, exit_code=None).
+Reconciliation then substituted -1 even for clean exit, so ON_FAILURE could
+restart a cleanly exited worker. The tracked cleanup now returns the native
+launcher result (0 or 70), only after the existing reap, worker absence
+and credential cleanup checks. Status propagates that result. Legacy
+cleanup remains unchanged. Code 70 is the launcher classification, not the
+original Python exit code. Unknown custody remains an error.
+
+Kanit: Linux Python 3.13, focused extracted-method harness: actual status
+and cleanup methods from blob fc3a342707c8764de42bd02ba1135befbfcb8728
+were copied and matched by length and FNV-1a fingerprints (2086/07dc5c17
+and 1364/0b1583d1). The unchanged native_worker_custody.py file matched
+Git blob 68f8570d578852c644e0e49be5850502e9f8f409. Real subprocesses
+simulated launcher exit 0, 70, and 1; real reaped child identities were
+used, with injected credential failure and worker-still-running checks.
+Before: 2/5 PASS, 3/5 FAIL. After applying the same method changes:
+5/5 PASS (3.376s); harness and custody module py_compile PASS.
+The actual repository adapter regressions have been added but the full
+adapter test module was NOT RUN (dependencies not staged). This is not
+a full adapter/supervisor or actual Rust integration test.
+
+Sinirlar: Result is returned on successful tracked status cleanup only;
+no durable exit-result journal or new recovery guarantee across controller
+restart or failed supervisor persistence. No execution admission or
+schema change. Git DNS and local Rust compiler still unavailable.
+Actual Rust launcher, Windows, full CI/security NOT RUN. No workflow,
+Nova9/main, merge or release change.

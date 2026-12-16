@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.15
+# Version: 1.32.16
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -493,8 +493,8 @@ class LocalProcessAdapter(ProcessAdapter):
                 if not native_peer_current(child, pid, process_token):
                     raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
                 return ProcessStatus(running=True, exit_code=None)
-            self._cleanup_tracked_process(pid, stop_launcher=True)
-            return ProcessStatus(running=False, exit_code=None)
+            exit_code = self._cleanup_tracked_process(pid, stop_launcher=True)
+            return ProcessStatus(running=False, exit_code=exit_code)
         if child is not None and child.pid == pid:
             exit_code = child.poll()
             if exit_code is not None:
@@ -580,7 +580,8 @@ class LocalProcessAdapter(ProcessAdapter):
 
     def _cleanup_tracked_process(
         self, pid: int, stop_launcher: bool, *, worker_id: str | None = None,
-    ) -> None:
+    ) -> int | None:
+        exit_code = None
         launcher = self._children.get(pid)
         if worker_id is None:
             worker_id = self._worker_ids.get(pid)
@@ -588,7 +589,8 @@ class LocalProcessAdapter(ProcessAdapter):
             token = self._process_tokens.get(pid)
             if launcher is None or token is None:
                 raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
-            await_native_cleanup(launcher)
+            # Preserve the confirmed launcher outcome for restart policy.
+            exit_code = await_native_cleanup(launcher)
             if worker_instance_running(pid, token):
                 raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
         else:
@@ -608,6 +610,7 @@ class LocalProcessAdapter(ProcessAdapter):
         self._worker_ids.pop(pid, None)
         self._process_tokens.pop(pid, None)
         self._native_sessions.pop(pid, None)
+        return exit_code
 
     def _close_lifetime_pipe(self, process: subprocess.Popen) -> None:
         # Only close after confirmed launcher exit; tracking remains retryable
