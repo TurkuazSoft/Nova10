@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.24
+# Version: 1.9.25
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -99,38 +99,41 @@ class WorkerIpcServer:
             == WORKER_IPC_IPV6_LOOPBACK
             else _WorkerTcpServer
         )
-        self._server = server_class(
-            (self._bind_host, 0),
-            Handler,
-        )
+        # @dev-id NOVA10-WORKER-IPC-003
+        # @purpose Close native observation on every startup and shutdown outcome.
+        # @reason A failed bind must not retain live progress or delete an unpublished record.
+        server = None
+        registered = False
         try:
+            server = server_class((self._bind_host, 0), Handler)
+            self._server = server
             if stop_event is not None and stop_event.is_set():
                 return
-            self._write_registration(
-                self._server.server_address[0],
-                self._server.server_address[1],
-            )
+            self._write_registration(*server.server_address[:2])
+            registered = True
+            server.runtime_progress = runtime_progress
             if stop_event is not None:
                 # shutdown must run outside serve_forever's thread. Starting
                 # the watcher before serve_forever also covers early EOF.
                 def stop_on_parent_loss() -> None:
                     stop_event.wait()
-                    self._server.shutdown()
+                    if runtime_progress is not None:
+                        runtime_progress.close()
+                    server.shutdown()
 
                 threading.Thread(target=stop_on_parent_loss, daemon=True).start()
-            self._server.runtime_progress = runtime_progress
-            self._server.serve_forever(
-                poll_interval=0.2
-            )
+            server.serve_forever(poll_interval=0.2)
         finally:
             if runtime_progress is not None:
                 runtime_progress.close()
             if stop_event is not None:
                 stop_event.set()
-            self._server.server_close()
-            self._registration_path.unlink(
-                missing_ok=True
-            )
+            try:
+                if server is not None:
+                    server.server_close()
+            finally:
+                if registered:
+                    self._registration_path.unlink(missing_ok=True)
 
     def _handle(self, connection: socket.socket) -> None:
         connection.settimeout(

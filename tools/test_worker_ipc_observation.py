@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_ipc_observation.py
 # Amac: Bundled worker IPC gozlem sinirinin gercek loopback regresyonu
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Lifecycle allowlist ve native admission olmadan RPC reddi.
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -12,16 +12,17 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from services.worker_ipc_contracts import WorkerIpcField as Field, WorkerIpcOperation as Operation
-from tools.worker_ipc_server import WorkerIpcServer
+from tools.native_runtime_progress import RuntimeProgress
+from tools.worker_ipc_server import WorkerIpcServer, _WorkerTcpServer
 from tools.worker_ipc_wire import WorkerIpcWire
 
 
 class ObservationIpcTests(unittest.TestCase):
-    def start_worker(self, observation_only=True):
+    def start_worker(self, observation_only=True, **run_kwargs):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         registration = Path(directory.name) / "registration.json"
@@ -32,7 +33,7 @@ class ObservationIpcTests(unittest.TestCase):
             protocol_version=1, request_timeout_seconds=2, max_payload_bytes=4096,
             operation_handler=handler, observation_only=observation_only,
         )
-        thread = threading.Thread(target=worker.run, daemon=True)
+        thread = threading.Thread(target=worker.run, kwargs=run_kwargs, daemon=True)
         thread.start()
         deadline = time.monotonic() + 5
         while not registration.is_file():
@@ -110,6 +111,69 @@ class ObservationIpcTests(unittest.TestCase):
         self.assertIs(result[Field.OK], True)
         self.assertEqual(result[Field.RESULT], {"fixture": True})
         handler.assert_called_once_with(Operation.PLUGIN_HEALTH.value, {})
+
+
+    def test_native_parent_stop_closes_progress_and_registration(self):
+        stop = threading.Event()
+        progress = RuntimeProgress()
+        _, handler, endpoint, thread, registration = self.start_worker(
+            stop_event=stop, runtime_progress=progress,
+        )
+        self.assertTrue(progress.wait_next(2))
+        self.assertIs(self.request(endpoint, Operation.GOAL_START.value)[Field.OK], False)
+        stop.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(registration.exists())
+        self.assertFalse(progress.wait_next(0.02))
+        handler.assert_not_called()
+
+    def native_start_fixture(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        registration = Path(directory.name) / "registration.json"
+        registration.write_bytes(b"previous-registration")
+        worker = WorkerIpcServer(
+            worker_id="fixture", auth_token="synthetic-test-token",
+            registration_path=str(registration), bind_host="127.0.0.1",
+            protocol_version=1, request_timeout_seconds=2, max_payload_bytes=4096,
+            observation_only=True,
+        )
+        return worker, registration, threading.Event(), RuntimeProgress()
+
+    def assert_failed_start_closed(self, registration, stop, progress):
+        self.assertTrue(stop.is_set())
+        self.assertEqual(registration.read_bytes(), b"previous-registration")
+        self.assertTrue(progress._closed)
+        self.assertFalse(progress.wait_next(0.02))
+
+    def test_native_bind_failure_closes_progress_and_preserves_record(self):
+        worker, registration, stop, progress = self.native_start_fixture()
+        with patch("tools.worker_ipc_server._WorkerTcpServer", side_effect=OSError("bind failed")):
+            with self.assertRaisesRegex(OSError, "bind failed"):
+                worker.run(stop_event=stop, runtime_progress=progress)
+        self.assert_failed_start_closed(registration, stop, progress)
+
+    def test_native_stop_during_bind_preserves_unpublished_record(self):
+        worker, registration, stop, progress = self.native_start_fixture()
+
+        def bind_then_stop(*args):
+            server = _WorkerTcpServer(*args)
+            stop.set()
+            return server
+
+        with patch("tools.worker_ipc_server._WorkerTcpServer", side_effect=bind_then_stop):
+            worker.run(stop_event=stop, runtime_progress=progress)
+        self.assert_failed_start_closed(registration, stop, progress)
+        self.assertEqual(worker._server.socket.fileno(), -1)
+
+    def test_native_registration_failure_preserves_unpublished_record(self):
+        worker, registration, stop, progress = self.native_start_fixture()
+        with patch.object(worker, "_write_registration", side_effect=OSError("registration failed")):
+            with self.assertRaisesRegex(OSError, "registration failed"):
+                worker.run(stop_event=stop, runtime_progress=progress)
+        self.assert_failed_start_closed(registration, stop, progress)
+        self.assertEqual(worker._server.socket.fileno(), -1)
 
 
 if __name__ == "__main__":

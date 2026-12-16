@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.20
+Version: 0.1.21
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2500,3 +2500,32 @@ NOT RUN. Local checkout DNS failed; Rust compiler/cargo not
 available. Actual native binary, Windows, full CI/security and
 complete application integration NOT RUN. No Nova9/main writes,
 merge or release.
+
+
+## Native observation startup cleanup
+
+GOAL: Preserve the existing nova10 observation-only worker lifecycle.
+Bind failure now closes progress and signals stop. Registration cleanup
+only removes a record successfully published by this run; cancellation
+during bind or failed publication no longer removes an earlier record.
+Parent loss closes progress before waiting for server shutdown.
+No execution grant, schema, dependency, protocol or entrypoint change.
+
+Kanit: exact source blobs staged on Linux Python 3.13.5 (psutil 7.2.2)
+because Git checkout DNS failed. Before fix, regression suite reproduced
+one failure and two errors in nine tests. After fix:
+python -m unittest -v tools.test_worker_ipc_observation: 9/9 PASS
+(1.478s); actual loopback RPC, parent stop and fault injection.
+python -m py_compile tools/*.py services/*.py: PASS for five staged
+Python files. Exact tested blobs: worker_ipc_server.py
+138af2190122b2a75b4986e9a6ca7fae14baa870;
+test_worker_ipc_observation.py 63586183f722e0fead69b4d6c82c79c72c423919;
+unchanged runtime progress 972d24ec9a32da834cdaf020e8dfdc74fe7b088f,
+wire f34cb59310a8d190917525f2e5a8e3cdeda91ce1,
+contracts faf68c6c69c16d03a7a010948762d7ddd93edd6f.
+No full checkout, Rust toolchain, bundled entrypoint or Windows runtime
+test; full CI/security deferred under existing development policy.
+Registration ownership after successful publication is not a general
+concurrent-writer protection. Next: actual bundled Goal/Plugin and native
+host integration, keeping execution denied until native admission.
+No Nova9/main writes, merge or release.
