@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.25
+Version: 0.1.26
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2657,3 +2657,61 @@ are draft changes NOT RUN in this environment. Git remote DNS fails;
 cargo/rustc absent. Rust launcher exit mapping was read, not executed.
 The real native integration gate, Windows, full CI/security remain
 NOT RUN/BLOCKED. No Nova9/main writes, workflow change, merge or release.
+
+
+## Bundled Python observation acceptance checkpoint
+
+GOAL: Resolve the previously unexecuted actual Goal/Plugin entrypoint
+regressions from cf4ff62 without altering production code or introducing
+an alternative launcher. The complete 16-file observation dependency set
+and five existing test files were staged from exact Git blobs. All 21
+local file hashes were matched against the recursive tree of
+cf4ff62c2aebb142ae4bdb50738c1754a9343e64. Linux Python 3.13.5, installed
+PyYAML 6.0.3 and psutil 7.2.2. Temporary Nova10 state only; no Nova9 data,
+real providers or secrets.
+
+Kanit:
+- python -m unittest -v tools.test_bundled_worker_observation:
+  7/7 PASS (9.429s), actual Goal and Plugin subprocesses, loopback TCP,
+  signed pulse, invalid runtime MAC exit 3, normal EOF exit 0,
+  registration removal, denied execution and invalid path/context.
+- python -m unittest -v tools.test_native_startup_proof
+  tools.test_native_runtime_pulse tools.test_native_runtime_progress
+  tools.test_worker_ipc_observation tools.test_bundled_worker_observation:
+  43/43 PASS (24.466s), including the seven bundled cases.
+- python -m py_compile *.py tools/*.py services/*.py: PASS (20 files).
+
+This supersedes the bundled Python NOT RUN status in the previous
+checkpoint. The exact tested revision is cf4ff62; this follow-up changes
+documentation only. The host fixture is Python, not a compiled Rust
+launcher. The real Rust-Python lifecycle gate in
+tools/test_bundled_worker_lifecycle.py remains BLOCKED: local Git DNS
+resolution failed and cargo/rustc are absent. Windows and full CI/security
+NOT RUN. Native execution admission remains denied. No production code,
+dependency, schema, workflow, Nova9/main, merge or release change.
+
+Staged blob manifest:
+
+| Path | Git blob SHA |
+| --- | --- |
+| `config/worker_runtime.yml` | `251eb8c526d63eaf9238c18a33102d2ab41be8f4` |
+| `goal_worker.py` | `c64f68fe9b07aaf2dea719b97be173f629c92369` |
+| `plugin_worker.py` | `7727540bd1e5f972d08c0007c12721d5efb1e54f` |
+| `services/bootstrap_contracts.py` | `bbebfa57212b6459af5b7fa3148ebf26172e5b8e` |
+| `services/plugin_worker_context_service.py` | `ef37cf6edcc818aebe789cba7676b9e819c66a8c` |
+| `services/worker_ipc_contracts.py` | `faf68c6c69c16d03a7a010948762d7ddd93edd6f` |
+| `services/worker_runtime_config_service.py` | `c08347f0135e884997473fccde33af71624b1378` |
+| `tools/application_paths.py` | `851bbd9afee9e022f4a2f386954d744ff9d3f938` |
+| `tools/native_host_lifetime.py` | `f131d6436f0099740a067f211f3a4871b32cba0c` |
+| `tools/native_runtime_progress.py` | `ec1e531144558124a69c6cf4b8e352bf4c48a954` |
+| `tools/native_worker_probe.py` | `cff6ce7dac514839ecc2119cb43414cd0c5584df` |
+| `tools/plugin_worker_context_store.py` | `4672a326ef19293fcf4e2a603ed24b3235a89fc6` |
+| `tools/test_bundled_worker_observation.py` | `40f8b6211282375c27104db4e42c38733afe2240` |
+| `tools/test_native_runtime_progress.py` | `b38ff5d16147e113017c92ad84522ea535659b5c` |
+| `tools/test_native_runtime_pulse.py` | `3d788a9e77707b1a69f77b1ecab717f99c6aae68` |
+| `tools/test_native_startup_proof.py` | `cba900d8e539d31e6f4573a857ca0e0ac56cde6e` |
+| `tools/test_worker_ipc_observation.py` | `63586183f722e0fead69b4d6c82c79c72c423919` |
+| `tools/worker_ipc_credential_store.py` | `03beb21884a60f7b9613210aa6d8be402159ac6e` |
+| `tools/worker_ipc_server.py` | `138af2190122b2a75b4986e9a6ca7fae14baa870` |
+| `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
+| `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
