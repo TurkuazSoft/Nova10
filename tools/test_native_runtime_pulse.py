@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_native_runtime_pulse.py
 # Amac: Normal worker surekli native pulse kontrati
 # Test - Python
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Gercek subprocess, bagimsiz HMAC, replay ve EOF.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryFile
 
 from tools.native_worker_probe import runtime_exchange
 from tools.test_native_startup_proof import BOOTSTRAP, CONTEXT, KEY, confirmation, expected_proof
@@ -112,6 +113,32 @@ class NativeRuntimePulseTests(unittest.TestCase):
                 if process.poll() is None:
                     process.kill()
                     process.wait(timeout=5)
+
+
+    def test_native_watch_rejects_regular_file_input_before_proof(self):
+        script = ('from tools.native_worker_probe import start_runtime_watch; '
+                  'from tools.native_runtime_progress import RuntimeProgress; '
+                  'raise SystemExit(3 if start_runtime_watch(RuntimeProgress()) is None else 0)')
+        with TemporaryFile(mode='w+b') as source:
+            source.write(BOOTSTRAP + confirmation())
+            source.seek(0)
+            result = subprocess.run([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                                    cwd=ROOT, stdin=source, capture_output=True,
+                                    timeout=5, check=False)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(result.stdout, b'')
+
+    def test_native_watch_rejects_regular_file_output_before_proof(self):
+        script = ('from tools.native_worker_probe import start_runtime_watch; '
+                  'from tools.native_runtime_progress import RuntimeProgress; '
+                  'raise SystemExit(3 if start_runtime_watch(RuntimeProgress()) is None else 0)')
+        with TemporaryFile(mode='w+b') as sink:
+            result = subprocess.run([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                                    cwd=ROOT, input=BOOTSTRAP + confirmation(), stdout=sink,
+                                    stderr=subprocess.PIPE, timeout=5, check=False)
+            sink.seek(0)
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertEqual(sink.read(), b'')
 
 
 if __name__ == '__main__':

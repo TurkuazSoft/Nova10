@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.21
+Version: 0.1.22
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2529,3 +2529,31 @@ Registration ownership after successful publication is not a general
 concurrent-writer protection. Next: actual bundled Goal/Plugin and native
 host integration, keeping execution denied until native admission.
 No Nova9/main writes, merge or release.
+
+
+## Native observation pipe transport validation
+
+GOAL: Keep the canonical nova10 bundled Goal/Plugin observation startup
+on the existing pipe transport. The Rust launcher already configures
+Stdio::piped() for both worker streams. Normal Python startup now checks
+that stdin and stdout are pipe-backed before reading bootstrap bytes or
+emitting proof. Missing streams and regular-file redirection fail closed.
+The diagnostic exchange, HMAC transcript, TCP protocol and default-deny
+execution boundary are unchanged. No schema, dependency or CLI change.
+Pipe type alone is not proof of native parent identity, pipe ownership
+or task admission; named pipes are not distinguished from anonymous pipes.
+
+Kanit: Linux Python 3.13.5; four exact Git source blobs staged locally
+because Git checkout DNS failed. Two new real subprocess regressions
+failed on the previous code (regular file stdin and stdout accepted).
+After correction, python -m unittest -v tools.test_native_startup_proof
+tools.test_native_runtime_pulse: 16/16 PASS (9.499s). Python py_compile:
+PASS on all four staged files. Tested blob hashes:
+native_worker_probe.py a77c613b635bd55475320cb4546a1f79efe092d5;
+test_native_runtime_pulse.py 4a969b966cab85db8b56e752085fdfcde0631664;
+unchanged native_runtime_progress.py 972d24ec9a32da834cdaf020e8dfdc74fe7b088f;
+unchanged test_native_startup_proof.py cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+Windows pipe compatibility, real bundled Goal/Plugin TCP lifecycle,
+Rust host integration, full CI/security NOT RUN. Existing development
+policy defers full CI; no execution grant, Nova9/main change, merge or
+release. Next: actual bundled entrypoint and native host integration.

@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.7
+# Version: 0.1.8
 # Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
 from contextlib import ExitStack
 import hmac
 import os
+import stat
 import struct
 import sys
 from threading import Event, Thread
@@ -182,13 +183,22 @@ def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap,
     return 3
 
 
+# @dev-id NOVA10-NATIVEPIPE-001
+# @purpose Require pipe-backed transport for the normal observation worker.
+# @reason A replay file or redirected proof output cannot represent a live host pipe.
+# @contract Transport type only; does not authenticate the OS peer or grant execution.
 def start_runtime_watch(progress: "RuntimeProgress") -> Event | None:
     # Avoid buffered stdin/stdout locks held by a daemon during interpreter
     # shutdown. These duplicate descriptors have exactly one reader/writer.
+    if sys.stdin is None or sys.stdout is None:
+        return None
     with ExitStack() as stack:
         try:
-            source = stack.enter_context(os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0))
-            sink = stack.enter_context(os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0))
+            source_fd, sink_fd = sys.stdin.fileno(), sys.stdout.fileno()
+            if not all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (source_fd, sink_fd)):
+                return None
+            source = stack.enter_context(os.fdopen(os.dup(source_fd), "rb", buffering=0))
+            sink = stack.enter_context(os.fdopen(os.dup(sink_fd), "wb", buffering=0))
             bootstrap = _confirmed_bootstrap(source, sink)
         except (OSError, ValueError):
             return None
