@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.5
+# Version: 0.1.6
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from repositories.sqlite_resource_lease_repository import SqliteResourceLeaseRepository
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
@@ -149,6 +150,34 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertIs(running.state, WorkerState.RUNNING)
         self.assertEqual(self.workers.get_worker(worker.worker_id), running)
         self.assertEqual(running.revision, worker.revision + 3)
+
+    def test_native_start_and_heartbeat_require_same_durable_session(self):
+        worker = self.worker()
+        session_id = uuid4().hex
+        self.supervisor._native_worker_supervision = True
+        self.process.native_session_id_for.return_value = session_id
+        running = self.supervisor.ensure_running(worker.worker_id)
+        self.assertTrue(self.workers.has_native_session(worker.worker_id))
+        self.clock.now.return_value += timedelta(seconds=2)
+        self.assertIsNone(self.workers.refresh_observed_heartbeat(
+            running, lambda: (self.clock.now(), self.clock.now() + timedelta(seconds=60)),
+        ))
+        self.process.native_session_id_for.return_value = uuid4().hex
+        self.assertIsNone(self.supervisor.heartbeat_for_snapshot(running))
+        self.assertEqual(self.workers.get_worker(worker.worker_id), running)
+        self.process.native_session_id_for.return_value = session_id
+        updated = self.supervisor.heartbeat_for_snapshot(running)
+        self.assertEqual(updated.revision, running.revision + 1)
+
+    def test_native_start_without_session_stays_starting(self):
+        worker = self.worker()
+        self.supervisor._native_worker_supervision = True
+        self.process.native_session_id_for.return_value = None
+        with self.assertRaisesRegex(ValueError, self.supervisor.ERROR_PROCESS_EXIT_UNCONFIRMED):
+            self.supervisor.ensure_running(worker.worker_id)
+        self.assertIs(self.workers.get_worker(worker.worker_id).state, WorkerState.STARTING)
+        self.assertFalse(self.workers.has_native_session(worker.worker_id))
+        self.process.terminate.assert_called_once_with(123, "fixture", 2)
 
     def test_running_save_failure_attempts_termination_and_retains_reservation(self):
         worker = self.worker()

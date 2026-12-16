@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.11
+# Version: 1.10.12
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -47,6 +47,7 @@ class RuntimeSupervisorService:
         clock: SystemClock,
         shutdown_grace_seconds: int,
         backoff_max_seconds: int,
+        *, native_worker_supervision: bool = False,
     ) -> None:
         self._repository = repository
         self._process_adapter = process_adapter
@@ -55,6 +56,7 @@ class RuntimeSupervisorService:
         self._clock = clock
         self._shutdown_grace_seconds = shutdown_grace_seconds
         self._backoff_max_seconds = backoff_max_seconds
+        self._native_worker_supervision = native_worker_supervision
 
     def register_worker(
         self,
@@ -179,7 +181,15 @@ class RuntimeSupervisorService:
             self._save(recorded, starting.revision)
             if not self.observation_is_current(recorded):
                 raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
-            running = self._repository.complete_start(recorded, self._clock.now)
+            if self._native_worker_supervision:
+                session_id = self._process_adapter.native_session_id_for(recorded)
+                if session_id is None:
+                    raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+                running = self._repository.complete_start(
+                    recorded, self._clock.now, native_session_id=session_id,
+                )
+            else:
+                running = self._repository.complete_start(recorded, self._clock.now)
             if running is None:
                 raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
         except BaseException:
@@ -250,6 +260,13 @@ class RuntimeSupervisorService:
             now = self._clock.now()
             return now, self._resource_lease_service.expiry_at(now)
 
+        if self._native_worker_supervision:
+            session_id = self._process_adapter.native_session_id_for(observed)
+            if session_id is None:
+                return None
+            return self._repository.refresh_observed_heartbeat(
+                observed, timing, native_session_id=session_id,
+            )
         return self._repository.refresh_observed_heartbeat(observed, timing)
 
     def heartbeat(self, worker_id: str) -> WorkerRecord:
@@ -258,6 +275,11 @@ class RuntimeSupervisorService:
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
         if not self.observation_is_current(worker):
             raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+        if self._native_worker_supervision or self._repository.has_native_session(worker_id) is True:
+            updated = self.heartbeat_for_snapshot(worker)
+            if updated is None:
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            return updated
 
         if (
             worker.assigned_device_ids

@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.15
+Version: 0.1.16
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2275,3 +2275,45 @@ Two full heartbeat/SQLite regression cases added and the existing
 native startup test adjusted; NOT RUN. Full integration, Rust
 build/fmt/clippy, Windows, prior regression suites and CI/security
 NOT RUN. No Nova9/main writes, merge or release.
+
+
+## Durable native observation generation
+
+GOAL: Correlate the original locally tracked native observation
+with the existing SQLite start and heartbeat transitions. The
+adapter assigns a random UUID4 observation ID per native launch;
+it is not a credential or a Rust-issued proof. The supervisor
+requires a current local ID before finalizing native startup.
+The existing complete_start transaction stores the latest worker
+ID, PID, process token, start revision and observation ID together
+with RUNNING. The additive table is initialized idempotently.
+Heartbeat renewal checks that exact record inside the existing
+SQLite write transaction before changing worker or resource lease.
+Missing, stale or different observation IDs cannot renew a
+recorded native session. Direct heartbeat uses the guarded
+transaction in native mode or for a recorded native session.
+The latest record is retained after exit and replaced (or removed
+on a successful non-native start) by the next completed start.
+No new public CLI, dependency or workflow.
+
+Sinirlar: This is durable observation correlation, not authenticated
+native session ownership, execution admission or cleanup receipt.
+A crash before complete_start may leave no session record; a
+restarted process cannot recover the local ID/handle. Historical
+records are not proof of current liveness. Existing stop/exit
+recovery and legacy internal mutation interfaces are unchanged;
+no cross-OS/SQLite atomic effect fence or task execution is enabled.
+Schema addition is local to Nova10; migration of a real existing
+installation and full integration are unqualified.
+
+Kanit: Python 3.13.5, actual staged helper/test, real temporary
+SQLite: python -m unittest -v tools.test_native_worker_session
+6/6 PASS (0.099s), py_compile both PASS. Exact Git blobs
+cebf2cc1e4130d931917ec741a2cac3754fdd4ab and
+065900574e1bba48cba4135a763a120960384da1.
+Tests cover legacy, matching generation, reopen, replacement,
+rollback and invalid/duplicate ID. Two full supervisor/SQLite
+integration tests added NOT RUN; full checkout DNS unavailable,
+cargo unavailable. Full repository integration, Windows, Rust
+build/fmt/clippy, prior suites and CI/security NOT RUN.
+No Nova9/main writes, merge or release.

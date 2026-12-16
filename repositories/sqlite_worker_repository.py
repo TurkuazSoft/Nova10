@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.7
+# Version: 1.17.8
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from repositories.worker_repository import WorkerRepository
+from repositories.native_worker_session import SESSION_SCHEMA, record_session, session_matches
 from services.runtime_contracts import (
     DesiredWorkerState,
     ResourceLease,
@@ -73,7 +74,7 @@ class SqliteWorkerRepository(WorkerRepository):
             ON runtime_workers(state);
         """
         with closing(self._connect()) as connection, connection:
-            connection.executescript(schema)
+            connection.executescript(schema + SESSION_SCHEMA)
             columns = {
                 row["name"]
                 for row in connection.execute(
@@ -240,7 +241,8 @@ class SqliteWorkerRepository(WorkerRepository):
     # @dev-id NOVA10-WORKER-START-003
     # @purpose Finalize a recorded startup only with its current reservation.
     # @contract Exact snapshot and lease validation under one write transaction.
-    def complete_start(self, observed: WorkerRecord, timing: Callable[[], datetime]) -> WorkerRecord | None:
+    def complete_start(self, observed: WorkerRecord, timing: Callable[[], datetime],
+                       *, native_session_id: str | None = None) -> WorkerRecord | None:
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -293,7 +295,15 @@ class SqliteWorkerRepository(WorkerRepository):
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            record_session(connection, current.worker_id, current.pid,
+                           current.process_token, running.revision, native_session_id)
             return running
+
+    def has_native_session(self, worker_id: str) -> bool:
+        with closing(self._connect()) as connection:
+            return connection.execute(
+                "SELECT 1 FROM runtime_native_worker_sessions WHERE worker_id = ?", (worker_id,),
+            ).fetchone() is not None
 
     # @dev-id NOVA10-WORKER-STOP-003
     # @purpose Commit the stopped record and release its exact reservation together.
@@ -430,6 +440,7 @@ class SqliteWorkerRepository(WorkerRepository):
     def refresh_observed_heartbeat(
         self, observed: WorkerRecord,
         timing: Callable[[], tuple[datetime, datetime]],
+        *, native_session_id: str | None = None,
     ) -> WorkerRecord | None:
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -448,6 +459,10 @@ class SqliteWorkerRepository(WorkerRepository):
                 or type(current.pid) is not int or current.pid <= 0
                 or not current.process_token
             ):
+                return None
+
+            if not session_matches(connection, current.worker_id, current.pid,
+                                   current.process_token, current.revision, native_session_id):
                 return None
 
             # Sample time only after acquiring the transaction write lock.

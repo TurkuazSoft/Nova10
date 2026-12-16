@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.14
+# Version: 1.32.15
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -14,6 +14,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Mapping, Sequence
+from uuid import uuid4
 
 import psutil
 
@@ -101,6 +102,7 @@ class LocalProcessAdapter(ProcessAdapter):
         self._children: dict[int, subprocess.Popen] = {}
         self._worker_ids: dict[int, str] = {}
         self._process_tokens: dict[int, str] = {}
+        self._native_sessions: dict[int, str] = {}
 
     def launch(
         self,
@@ -217,6 +219,7 @@ class LocalProcessAdapter(ProcessAdapter):
                 launch = self._await_handshake(worker_id, process)
             if process.poll() is not None:
                 raise RuntimeError(self.ERROR_PROCESS_HANDSHAKE)
+            session_id = uuid4().hex if self._native_worker_supervision else None
         except BaseException:
             self._cleanup_pending_launch(worker_id)
             raise
@@ -224,6 +227,8 @@ class LocalProcessAdapter(ProcessAdapter):
         self._children[launch.pid] = process
         self._worker_ids[launch.pid] = worker_id
         self._process_tokens[launch.pid] = launch.process_token
+        if session_id is not None:
+            self._native_sessions[launch.pid] = session_id
         del self._pending_launches[worker_id]
         return launch
 
@@ -454,6 +459,20 @@ class LocalProcessAdapter(ProcessAdapter):
                 and native_peer_current(launcher, pid, token)
             )
 
+    def native_session_id_for(self, observed: WorkerRecord) -> str | None:
+        if not self._native_worker_supervision:
+            return None
+        with self._lifecycle_lock:
+            pid, token = observed.pid, observed.process_token
+            if type(pid) is not int or not isinstance(token, str):
+                return None
+            launcher = self._children.get(pid)
+            if (launcher is None or self._worker_ids.get(pid) != observed.worker_id
+                    or self._process_tokens.get(pid) != token
+                    or not native_peer_current(launcher, pid, token)):
+                return None
+            return self._native_sessions.get(pid)
+
     def status(self, pid: int, process_token: str) -> ProcessStatus:
         with self._lifecycle_lock:
             return self._status(pid, process_token)
@@ -588,6 +607,7 @@ class LocalProcessAdapter(ProcessAdapter):
         self._children.pop(pid, None)
         self._worker_ids.pop(pid, None)
         self._process_tokens.pop(pid, None)
+        self._native_sessions.pop(pid, None)
 
     def _close_lifetime_pipe(self, process: subprocess.Popen) -> None:
         # Only close after confirmed launcher exit; tracking remains retryable
