@@ -1,19 +1,22 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.6
+# Version: 1.31.7
 # Aciklama: Observation-only IPC startup; adapter ve secret resolution native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
 
 import os
 import sys
+from threading import Event
+
+_native_stop_event = None
 
 # Diagnostic mode must finish before importing runtime/config/adapter modules.
 # It never starts the normal worker or grants execution.
 if __name__ == "__main__":
     from tools.native_worker_probe import (
-        PROBE_ARGUMENT, STARTUP_ARGUMENT, confirm_startup, main as native_probe_main,
+        PROBE_ARGUMENT, STARTUP_ARGUMENT, start_runtime_watch, main as native_probe_main,
     )
 
     if sys.argv[1:] == [PROBE_ARGUMENT]:
@@ -21,9 +24,9 @@ if __name__ == "__main__":
     if sys.argv[1:] == [STARTUP_ARGUMENT]:
         if os.environ.get("NOVA10_WORKER_PARENT_LIFETIME_PIPE") != "1":
             raise SystemExit(3)
-        result = confirm_startup()
-        if result != 0:
-            raise SystemExit(result)
+        _native_stop_event = start_runtime_watch()
+        if _native_stop_event is None:
+            raise SystemExit(3)
     elif sys.argv[1:]:
         raise SystemExit(2)
 
@@ -115,11 +118,13 @@ def _build_execution_rpc(config_directory: str, context: PluginWorkerContext):
     return PluginWorkerRpcService(adapter)
 
 
-def main() -> int:
-    lifetime_mode = os.environ.get(WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE)
-    stop_event = worker_lifetime_stop_event(
-        lifetime_mode, sys.stdin.fileno() if lifetime_mode is not None else -1,
-    )
+def main(*, native_stop_event: Event | None = None) -> int:
+    stop_event = native_stop_event
+    if stop_event is None:
+        lifetime_mode = os.environ.get(WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE)
+        stop_event = worker_lifetime_stop_event(
+            lifetime_mode, sys.stdin.fileno() if lifetime_mode is not None else -1,
+        )
     if stop_event is not None and stop_event.is_set():
         return 0
     worker_id = required_environment(WorkerRuntimeEnvironment.WORKER_ID)
@@ -178,4 +183,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(native_stop_event=_native_stop_event))

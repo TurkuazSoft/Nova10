@@ -1,0 +1,75 @@
+# Dosya Yolu: REPO_ROOT/tools/test_native_runtime_pulse.py
+# Amac: Normal worker surekli native pulse kontrati
+# Test - Python
+# Version: 0.1.0
+# Aciklama: Gercek subprocess, bagimsiz HMAC, replay ve EOF.
+# Bagimli Oldugu Katman: Tool | Native IPC
+
+import hmac
+import io
+import struct
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from tools.native_worker_probe import runtime_exchange
+from tools.test_native_startup_proof import BOOTSTRAP, CONTEXT, KEY, confirmation, expected_proof
+
+ROOT = Path(__file__).resolve().parents[1]
+SESSION = CONTEXT[:32]
+TRANSCRIPT = b'NOVA10/WORKER-HELLO/1\0\0\1\1' + CONTEXT
+HOST = hmac.digest(KEY, b'NOVA10/HOST-CHALLENGE-KEY/1\0' + TRANSCRIPT, 'sha256')
+WORKER = hmac.digest(KEY, b'NOVA10/WORKER-MESSAGE-KEY/1\0' + TRANSCRIPT, 'sha256')
+LIVE_HOST = hmac.digest(HOST, b'NOVA10/RUNTIME-HOST-KEY/1\0' + SESSION, 'sha256')
+LIVE_WORKER = hmac.digest(WORKER, b'NOVA10/RUNTIME-WORKER-KEY/1\0' + SESSION, 'sha256')
+
+
+def pulse(sequence, nonce):
+    context = b'\0\1' + SESSION + struct.pack('>Q', sequence) + nonce
+    return (nonce + hmac.digest(LIVE_HOST, b'NOVA10/RUNTIME-CHALLENGE/1\0' + context, 'sha256'),
+            hmac.digest(LIVE_WORKER, b'NOVA10/RUNTIME-REPLY/1\0' + context, 'sha256'))
+
+
+class NativeRuntimePulseTests(unittest.TestCase):
+    def exchange(self, packets):
+        sink = io.BytesIO()
+        code = runtime_exchange(io.BytesIO(packets), sink, (SESSION, WORKER, HOST))
+        return code, sink.getvalue()
+
+    def test_many_pulses_not_limited_by_diagnostic_budget(self):
+        pairs = [pulse(i, i.to_bytes(32, 'big')) for i in range(1, 101)]
+        self.assertEqual(self.exchange(b''.join(p[0] for p in pairs)),
+                         (0, b''.join(p[1] for p in pairs)))
+
+    def test_replay_and_out_of_order(self):
+        packet, reply = pulse(1, bytes([4]) * 32)
+        self.assertEqual(self.exchange(packet + packet), (3, reply))
+        self.assertEqual(self.exchange(pulse(2, bytes([5]) * 32)[0]), (3, b''))
+
+    def test_invalid_mac_zero_nonce_and_truncated(self):
+        packet, _ = pulse(1, bytes([4]) * 32)
+        for invalid in (packet[:-1], packet[:-1] + bytes([packet[-1] ^ 1]),
+                        pulse(1, bytes(32))[0]):
+            self.assertEqual(self.exchange(invalid), (3, b''))
+
+    def test_diagnostic_and_startup_packets_are_not_runtime_pulses(self):
+        self.assertEqual(self.exchange(confirmation()), (3, b''))
+        self.assertEqual(self.exchange(confirmation(diagnostic=True)), (3, b''))
+
+    def test_real_subprocess_lifetime_watch(self):
+        packet, reply = pulse(1, bytes([4]) * 32)
+        script = ('from tools.native_worker_probe import start_runtime_watch; '
+                  'stop = start_runtime_watch(); assert stop is not None; '
+                  'assert stop.wait(5); print("STOPPED", flush=True)')
+        for data, expected in ((packet, reply), (packet[:-1], b''), (b'', b'')):
+            result = subprocess.run([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                                    cwd=ROOT, input=BOOTSTRAP + confirmation() + data,
+                                    capture_output=True, timeout=8, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected_proof() + expected)
+            self.assertEqual(result.stderr, b'STOPPED\n')
+
+
+if __name__ == '__main__':
+    unittest.main()

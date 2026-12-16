@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_observation.py
 # Amac: Normal bundled worker observation startup regresyonu
 # Test - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Gercek entrypoint ve TCP lifecycle; execution modulleri staging disinda.
 # Bagimli Oldugu Katman: Controller | Tool | Service
 
@@ -24,6 +24,8 @@ from services.worker_ipc_contracts import (
 )
 from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.worker_ipc_wire import WorkerIpcWire
+from tools.test_native_runtime_pulse import pulse
+from tools.test_native_startup_proof import BOOTSTRAP, confirmation, expected_proof
 
 
 class BundledWorkerObservationTests(unittest.TestCase):
@@ -152,6 +154,39 @@ class BundledWorkerObservationTests(unittest.TestCase):
                         if process.poll() is None:
                             process.kill()
                             process.wait(timeout=5)
+
+    def test_native_runtime_pulse_on_both_actual_observation_workers(self):
+        self.env[Env.PARENT_LIFETIME_PIPE] = "1"
+        packet, reply = pulse(1, bytes([4]) * 32)
+        for entrypoint, denied in (("goal_worker.py", Operation.GOAL_START),
+                                   ("plugin_worker.py", Operation.PLUGIN_EXECUTE)):
+            with self.subTest(entrypoint=entrypoint):
+                with subprocess.Popen(
+                    self.command(entrypoint) + ["--native-observation-startup"],
+                    cwd=self.root, env=self.env, stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ) as process:
+                    try:
+                        process.stdin.write(BOOTSTRAP + confirmation() + packet)
+                        process.stdin.flush()
+                        deadline = time.monotonic() + 5
+                        while not self.registration.is_file():
+                            if process.poll() is not None or time.monotonic() >= deadline:
+                                self.fail("native observation worker did not register")
+                            time.sleep(0.02)
+                        endpoint = json.loads(self.registration.read_text(encoding="utf-8"))
+                        self.assertIs(self.request(endpoint, Operation.HELLO)[Field.OK], True)
+                        self.assertIs(self.request(endpoint, denied)[Field.OK], False)
+                        process.stdin.close()
+                        process.stdin = None
+                        stdout, _ = process.communicate(timeout=5)
+                        self.assertEqual(process.returncode, 0)
+                        self.assertEqual(stdout, expected_proof() + reply)
+                        self.assertFalse(self.registration.exists())
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate(timeout=5)
 
     def test_invalid_registration_is_rejected(self):
         self.env[Env.IPC_REGISTRATION] = str(self.data / "wrong.registration.json")

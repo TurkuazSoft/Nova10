@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.18
+Version: 0.1.19
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2403,3 +2403,53 @@ updated; NOT RUN. Rust/cargo missing, Git checkout DNS failed;
 real Rust/Python handoff, actual Goal/Plugin TCP startup,
 Windows, prior diagnostic suite and CI/security NOT RUN.
 No Nova9/main writes, merge or release.
+
+
+## Continuous native observation on original worker pipes
+
+GOAL: Keep the actual normal Goal/Plugin observation child under
+signed liveness checks after startup rather than treating a
+one-shot proof as continuous authority. The existing verified
+startup derives separate runtime host/worker HMAC keys, retains
+both original pipes and an OS process snapshot. The same native
+supervisor sends one fixed-size random challenge at a time, with
+implicit strictly increasing u64 sequence, checks the reply and
+original child identity, and repeats after two seconds. Five
+seconds without a valid reply is terminal: the supervisor drops
+the pipe channel and attempts direct-child cleanup. On parent
+loss it stops sending pulses and requests normal shutdown via
+EOF; the existing five-second grace and reap remain. Normal
+workers retain their original binary streams in a daemon watcher
+and use its stop event instead of a competing lifetime reader.
+Old diagnostic limits and non-native worker startup remain.
+No task messages, new user command, dependency, schema or
+workflow; execution remains denied.
+
+Sinirlar: Liveness is not encryption, live TCP admission,
+independent attestation, OS containment or task authority.
+Runtime keys are per launch and do not rotate during the
+session; sequence cannot wrap. The watcher may respond while
+the application itself is stalled. No autonomous worker-side
+heartbeat deadline; the owning Rust supervisor enforces time.
+A blocked pipe thread is not guaranteed joined on termination;
+the short-lived native launcher exits after direct-child cleanup.
+Parent loss during an in-flight read may require forced cleanup.
+A process may exit before the next check; no effect fence.
+Neither the persistent SQLite observation generation nor the
+legacy guarded action denial is changed.
+
+Kanit: Linux Python 3.13.5: actual staged helper and new test
+with unchanged startup test; python -m unittest -v
+tools.test_native_startup_proof tools.test_native_runtime_pulse:
+11/11 PASS (6.368s), including 100 sequential MAC exchanges,
+replay, out-of-order, tamper, partial, zero nonce, domain
+mismatch and three real synthetic subprocess cases. py_compile
+changed helper and new test PASS. Exact tested blobs
+5063b8e882b6256b90f3a428b83ea78fc563420b and
+09a1a7a22f64b23fb3dc33da8ef7c3e162574de2; unchanged startup test
+cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+Rust vector and real bundled observation integration test added,
+CLI fixture adjusted, NOT RUN. Rust compiler/cargo unavailable,
+Git checkout DNS failed. Real Rust/Python handoff, actual worker
+TCP lifecycle, Windows, diagnostic regression, fmt/clippy and
+full CI/security NOT RUN. No Nova9/main writes, merge or release.

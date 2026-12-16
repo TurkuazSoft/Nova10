@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-ipc/src/message_integrity.rs
 // Amac: Deneysel proof sonrasi iki yonlu heartbeat MAC ve sira kontrolu
 // Modul - Rust
-// Version: 0.1.2
+// Version: 0.1.3
 // Aciklama: Yonlere ozel domain separation ve terminal hata politikasi
 // Bagimli Oldugu Katman: IPC | Crypto
 
@@ -28,6 +28,10 @@ const MESSAGE_DOMAIN: &[u8] = b"NOVA10/WORKER-MESSAGE/1\0";
 const HOST_KEY_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE-KEY/1\0";
 const HOST_CHALLENGE_DOMAIN: &[u8] = b"NOVA10/HOST-CHALLENGE/1\0";
 const STARTUP_DOMAIN: &[u8] = b"NOVA10/HOST-STARTUP-CONFIRM/1\0";
+const RUNTIME_HOST_KEY_DOMAIN: &[u8] = b"NOVA10/RUNTIME-HOST-KEY/1\0";
+const RUNTIME_WORKER_KEY_DOMAIN: &[u8] = b"NOVA10/RUNTIME-WORKER-KEY/1\0";
+const RUNTIME_CHALLENGE_DOMAIN: &[u8] = b"NOVA10/RUNTIME-CHALLENGE/1\0";
+const RUNTIME_REPLY_DOMAIN: &[u8] = b"NOVA10/RUNTIME-REPLY/1\0";
 pub const CHALLENGE_PACKET_BYTES: usize = AUTH_FIELD_BYTES * 2;
 /// Experimental limits, not production configuration defaults.
 pub const OBSERVATION_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -64,6 +68,81 @@ pub struct ObservationIntegrity {
     started: Instant,
     last_progress: Instant,
     last_tick: Instant,
+}
+
+/// Normal observation continuity only. Separate keys from diagnostic
+/// observation; sequence never wraps. The trusted native owner enforces
+/// per-pulse deadlines and child identity. No task frames or capability API.
+#[must_use]
+pub struct RuntimeIntegrity {
+    host_key: Zeroizing<Vec<u8>>,
+    worker_key: Zeroizing<Vec<u8>>,
+    session: Field,
+    sequence: u64,
+    pending: Option<Field>,
+    closed: bool,
+}
+
+fn runtime_key(key: &[u8], domain: &[u8], session: &Field) -> Zeroizing<Vec<u8>> {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts fixed key");
+    mac.update(domain);
+    mac.update(session);
+    Zeroizing::new(mac.finalize().into_bytes().to_vec())
+}
+
+fn runtime_mac(key: &[u8], domain: &[u8], session: &Field, sequence: u64, nonce: &Field) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts fixed key");
+    mac.update(domain);
+    mac.update(&PROTOCOL_VERSION.to_be_bytes());
+    mac.update(session);
+    mac.update(&sequence.to_be_bytes());
+    mac.update(nonce);
+    mac
+}
+
+impl RuntimeIntegrity {
+    // @dev-id NOVA10-IPC-RUNTIME-PULSE-001
+    // @purpose Sign one liveness challenge for the original normal worker.
+    // @contract Caller bounds IO; any invalid transition is terminal.
+    pub fn challenge(&mut self, nonce: Field) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
+        if self.closed {
+            return Err(IntegrityError::Closed);
+        }
+        if self.pending.is_some() || nonce.iter().all(|&byte| byte == 0) {
+            self.closed = true;
+            return Err(IntegrityError::InvalidChallenge);
+        }
+        let tag = runtime_mac(
+            &self.host_key, RUNTIME_CHALLENGE_DOMAIN, &self.session, self.sequence, &nonce,
+        ).finalize().into_bytes();
+        let mut packet = [0; CHALLENGE_PACKET_BYTES];
+        packet[..AUTH_FIELD_BYTES].copy_from_slice(&nonce);
+        packet[AUTH_FIELD_BYTES..].copy_from_slice(&tag);
+        self.pending = Some(nonce);
+        Ok(packet)
+    }
+
+    pub fn verify_reply(&mut self, reply: &[u8]) -> Result<(), IntegrityError> {
+        if self.closed {
+            return Err(IntegrityError::Closed);
+        }
+        let Some(nonce) = self.pending.take() else {
+            self.closed = true;
+            return Err(IntegrityError::ChallengeMismatch);
+        };
+        if runtime_mac(
+            &self.worker_key, RUNTIME_REPLY_DOMAIN, &self.session, self.sequence, &nonce,
+        ).verify_slice(reply).is_err() {
+            self.closed = true;
+            return Err(IntegrityError::InvalidTag);
+        }
+        let Some(next) = self.sequence.checked_add(1) else {
+            self.closed = true;
+            return Err(IntegrityError::SequenceMismatch);
+        };
+        self.sequence = next;
+        Ok(())
+    }
 }
 
 fn message_mac(key: &[u8], session: &Field, sequence: u64, frame: &[u8]) -> HmacSha256 {
@@ -134,6 +213,25 @@ impl ObservationIntegrity {
         packet[AUTH_FIELD_BYTES..].copy_from_slice(&mac.finalize().into_bytes());
         self.close();
         Ok(packet)
+    }
+
+    /// Derive distinct runtime liveness keys from a verified startup proof.
+    /// Consumes diagnostic integrity and preserves all diagnostic limits.
+    pub fn runtime_confirmation(
+        self, now: Instant, nonce: &Field,
+    ) -> Result<([u8; CHALLENGE_PACKET_BYTES], RuntimeIntegrity), IntegrityError> {
+        let host_key = self.host_key.as_ref().ok_or(IntegrityError::Closed)?;
+        let worker_key = self.key.as_ref().ok_or(IntegrityError::Closed)?;
+        let peer = RuntimeIntegrity {
+            host_key: runtime_key(host_key, RUNTIME_HOST_KEY_DOMAIN, &self.session),
+            worker_key: runtime_key(worker_key, RUNTIME_WORKER_KEY_DOMAIN, &self.session),
+            session: self.session,
+            sequence: 1,
+            pending: None,
+            closed: false,
+        };
+        let packet = self.startup_confirmation(now, nonce)?;
+        Ok((packet, peer))
     }
 
     // @dev-id NOVA10-IPC-HOST-001
@@ -302,6 +400,28 @@ mod tests {
             "0404040404040404040404040404040404040404040404040404040404040404",
             "569713a78fc842f109de892cb33f0c1104eb521a8992f1c85b9cbf17cc431e69"
         ));
+    }
+
+    #[test]
+    fn runtime_pulse_matches_independent_python_vector_and_rejects_replay() {
+        let receiver = receiver(1, 2, 3);
+        let now = receiver.started;
+        let (_, mut peer) = receiver.runtime_confirmation(now, &[4; 32]).unwrap();
+        let packet = peer.challenge([4; 32]).unwrap();
+        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex, concat!(
+            "0404040404040404040404040404040404040404040404040404040404040404",
+            "3a88bb1f158c7c99581254d562c281a862659236dc4729007646ef4393254ac5"
+        ));
+        let expected = runtime_mac(
+            &peer.worker_key, RUNTIME_REPLY_DOMAIN, &peer.session, 1, &[4; 32],
+        ).finalize().into_bytes();
+        let hex: String = expected.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hex, "75fcf0ebc0f9ec2df07a978477126116bf2d2f26abaa23dfaa26668191ddf778");
+        peer.verify_reply(&expected).unwrap();
+        peer.challenge([5; 32]).unwrap();
+        assert_eq!(peer.verify_reply(&expected), Err(IntegrityError::InvalidTag));
+        assert_eq!(peer.challenge([6; 32]), Err(IntegrityError::Closed));
     }
 
     #[test]

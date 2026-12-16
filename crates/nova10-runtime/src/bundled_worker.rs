@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/bundled_worker.rs
 // Amac: Native host-owned bundled worker diagnostic lifecycle
 // Modul - Rust
-// Version: 0.1.7
+// Version: 0.1.8
 // Aciklama: Fixed entrypoint ve host-owned bounded worker session set
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -9,6 +9,7 @@
 
 use crate::{
     child::OwnedChild,
+    identity::{self, IdentityError},
     process_proof::{
         AttemptFailure, ChallengedPipeSession, OwnedPipeOutcome, ProcessProofAttempt,
         MAX_CHALLENGED_HEARTBEATS,
@@ -17,11 +18,12 @@ use crate::{
 use nova10_ipc::{
     auth_proof::{LaunchKey, ProofRegistry},
     auth_transcript::AUTH_FIELD_BYTES,
+    message_integrity::{IntegrityError, RuntimeIntegrity},
 };
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -99,6 +101,8 @@ fn resolve_entrypoint(root: &Path, kind: BundledWorkerKind) -> Result<PathBuf, B
 const PARENT_LIFETIME_ENV: &str = "NOVA10_WORKER_PARENT_LIFETIME_PIPE";
 const WORKER_STOP_GRACE: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const RUNTIME_PULSE_INTERVAL: Duration = Duration::from_secs(2);
+const RUNTIME_PULSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum ObservationWorkerError {
@@ -108,6 +112,55 @@ pub enum ObservationWorkerError {
     Monitor { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
     Wait { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
     ParentStopTimeout { cleanup: Option<io::ErrorKind> },
+    RuntimePulse { cause: RuntimePulseFailure, cleanup: Option<io::ErrorKind> },
+}
+
+#[derive(Debug)]
+pub enum RuntimePulseFailure {
+    Entropy,
+    Integrity(IntegrityError),
+    Io(io::ErrorKind),
+    Identity(IdentityError),
+    Timeout,
+    Disconnected,
+}
+
+struct RuntimePulsePipe {
+    send: mpsc::SyncSender<()>,
+    replies: mpsc::Receiver<Result<(), RuntimePulseFailure>>,
+}
+
+impl RuntimePulsePipe {
+    // @dev-id NOVA10-RUNTIME-PULSE-001
+    // @purpose Keep blocking pipe IO off the native custody loop.
+    // @contract One outstanding request; owner enforces deadline and cleanup.
+    fn start(mut input: ChildStdin, mut output: ChildStdout, mut peer: RuntimeIntegrity)
+        -> io::Result<Self> {
+        let (send, requests) = mpsc::sync_channel::<()>(1);
+        let (results, replies) = mpsc::channel();
+        thread::Builder::new().name("nova10-runtime-pulse".into()).spawn(move || {
+            while requests.recv().is_ok() {
+                let result = (|| {
+                    let mut nonce = [0; AUTH_FIELD_BYTES];
+                    getrandom::fill(&mut nonce).map_err(|_| RuntimePulseFailure::Entropy)?;
+                    let packet = peer.challenge(nonce).map_err(RuntimePulseFailure::Integrity)?;
+                    input.write_all(&packet).and_then(|()| input.flush())
+                        .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
+                    let mut reply = [0; AUTH_FIELD_BYTES];
+                    output.read_exact(&mut reply)
+                        .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
+                    peer.verify_reply(&reply).map_err(RuntimePulseFailure::Integrity)
+                })();
+                let failed = result.is_err();
+                if results.send(result).is_err() || failed {
+                    break;
+                }
+            }
+            // EOF requests normal worker shutdown. A blocked read is bounded
+            // by the owning supervisor, which can terminate the original child.
+        })?;
+        Ok(Self { send, replies })
+    }
 }
 
 fn cleanup_observation_child(child: &mut OwnedChild) -> Option<io::ErrorKind> {
@@ -119,7 +172,7 @@ fn cleanup_observation_child(child: &mut OwnedChild) -> Option<io::ErrorKind> {
 // @reason Preserve the existing TCP worker and durable Python lifecycle while
 // moving direct process custody to the native launcher.
 // @contract Fixed entrypoint; no task RPC, capability, sandbox or authentication
-// grant. Private lifetime pipe only, no forwarding of arbitrary input.
+// grant. Original pipes carry fixed MAC liveness only, no arbitrary input.
 pub fn supervise_observation_worker(
     root: &Path,
     python: &Path,
@@ -161,8 +214,14 @@ pub fn supervise_observation_worker(
     let attempt = ProcessProofAttempt::begin(
         &mut registry, &mut child, session, challenge, launch_key, PROOF_TIMEOUT,
     ).map_err(ObservationWorkerError::StartupProof)?;
-    let mut lifetime = Some(attempt.confirm_startup(key)
-        .map_err(ObservationWorkerError::StartupProof)?);
+    let (input, output, peer, snapshot) = attempt.confirm_startup(key)
+        .map_err(ObservationWorkerError::StartupProof)?;
+    let mut pulse = Some(RuntimePulsePipe::start(input, output, peer).map_err(|error| {
+        ObservationWorkerError::RuntimePulse {
+            cause: RuntimePulseFailure::Io(error.kind()),
+            cleanup: cleanup_observation_child(&mut child),
+        }
+    })?);
 
     let (notify, parent_loss) = mpsc::channel();
     // A single blocking read belongs to this short-lived launcher process.
@@ -174,7 +233,7 @@ pub fn supervise_observation_worker(
             let _ = notify.send(());
         })
     {
-        drop(lifetime.take());
+        drop(pulse.take());
         return Err(ObservationWorkerError::Monitor {
             error: error.kind(),
             cleanup: cleanup_observation_child(&mut child),
@@ -182,12 +241,14 @@ pub fn supervise_observation_worker(
     }
 
     let mut stop_started = None;
+    let mut next_pulse = Instant::now();
+    let mut pending = None;
     loop {
         match child.poll_exit() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) => {}
             Err(error) => {
-                drop(lifetime.take());
+                drop(pulse.take());
                 return Err(ObservationWorkerError::Wait {
                     error: error.kind(),
                     cleanup: cleanup_observation_child(&mut child),
@@ -199,13 +260,49 @@ pub fn supervise_observation_worker(
         {
             // EOF, unexpected bytes or monitor failure all mean stop. No data
             // is ever copied into the worker's private lifetime pipe.
-            drop(lifetime.take());
+            drop(pulse.take());
             stop_started = Some(Instant::now());
         }
         if stop_started.is_some_and(|started| started.elapsed() >= WORKER_STOP_GRACE) {
             return Err(ObservationWorkerError::ParentStopTimeout {
                 cleanup: cleanup_observation_child(&mut child),
             });
+        }
+        if let Some(channel) = pulse.as_ref() {
+            let now = Instant::now();
+            let result = (|| {
+                if let Some(started) = pending {
+                    if now.duration_since(started) >= RUNTIME_PULSE_TIMEOUT {
+                        return Err(RuntimePulseFailure::Timeout);
+                    }
+                    match channel.replies.try_recv() {
+                        Ok(reply) => {
+                            reply?;
+                            identity::verify(&mut child, &snapshot)
+                                .map_err(RuntimePulseFailure::Identity)?;
+                            pending = None;
+                            next_pulse = now + RUNTIME_PULSE_INTERVAL;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            return Err(RuntimePulseFailure::Disconnected);
+                        }
+                    }
+                } else if now >= next_pulse {
+                    identity::verify(&mut child, &snapshot)
+                        .map_err(RuntimePulseFailure::Identity)?;
+                    channel.send.try_send(()).map_err(|_| RuntimePulseFailure::Disconnected)?;
+                    pending = Some(now);
+                }
+                Ok(())
+            })();
+            if let Err(cause) = result {
+                drop(pulse.take());
+                return Err(ObservationWorkerError::RuntimePulse {
+                    cause,
+                    cleanup: cleanup_observation_child(&mut child),
+                });
+            }
         }
         thread::sleep(WORKER_POLL_INTERVAL);
     }

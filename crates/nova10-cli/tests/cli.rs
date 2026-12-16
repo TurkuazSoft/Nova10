@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.5
+// Version: 0.1.6
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -151,7 +151,7 @@ mod native_startup {
         ] {
             fs::write(
                 fixture.0.join(file),
-                "import sys\nfrom tools.native_worker_probe import confirm_startup\nassert confirm_startup() == 0\nassert sys.stdin.buffer.read(1) == b''\nprint('WORKER_STOPPED', flush=True)\n",
+                "from tools.native_worker_probe import start_runtime_watch\nstop = start_runtime_watch()\nassert stop is not None\nassert stop.wait(10)\nprint('WORKER_STOPPED', flush=True)\n",
             )
             .unwrap();
             let mut launcher = Command::new(BIN)

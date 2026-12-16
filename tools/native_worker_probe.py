@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.5
+# Version: 0.1.6
 # Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
 import hmac
 import struct
 import sys
+from threading import Event, Thread
 from typing import BinaryIO
 
 PROBE_ARGUMENT = "--native-proof-diagnostic"
@@ -22,6 +23,11 @@ HOST_KEY_DOMAIN = b"NOVA10/HOST-CHALLENGE-KEY/1\x00"
 HOST_CHALLENGE_DOMAIN = b"NOVA10/HOST-CHALLENGE/1\x00"
 STARTUP_DOMAIN = b"NOVA10/HOST-STARTUP-CONFIRM/1\x00"
 MAX_HEARTBEATS = 32
+RUNTIME_HOST_KEY_DOMAIN = b"NOVA10/RUNTIME-HOST-KEY/1\x00"
+RUNTIME_WORKER_KEY_DOMAIN = b"NOVA10/RUNTIME-WORKER-KEY/1\x00"
+RUNTIME_CHALLENGE_DOMAIN = b"NOVA10/RUNTIME-CHALLENGE/1\x00"
+RUNTIME_REPLY_DOMAIN = b"NOVA10/RUNTIME-REPLY/1\x00"
+MAX_RUNTIME_SEQUENCE = (1 << 64) - 1
 
 
 def _frame(body: bytes) -> bytes:
@@ -120,19 +126,76 @@ def exchange(source: BinaryIO, sink: BinaryIO) -> int:
 # @dev-id NOVA10-WORKER-STARTUP-PROOF-001
 # @purpose Require a separate signed host confirmation before normal observation.
 # @contract One shot; no heartbeat or task admission, stdin becomes lifetime-only.
-def startup_exchange(source: BinaryIO, sink: BinaryIO) -> int:
+def _confirmed_bootstrap(source: BinaryIO, sink: BinaryIO):
     bootstrap = _bootstrap(source, sink)
     if bootstrap is None:
-        return 3
-    session, _, host_key = bootstrap
+        return None
+    session, worker_key, host_key = bootstrap
     packet = _read_exact(source, CHALLENGE_BYTES)
     if len(packet) != CHALLENGE_BYTES:
-        return 3
+        return None
     nonce, tag = packet[:FIELD_BYTES], packet[FIELD_BYTES:]
     expected = hmac.digest(
         host_key, STARTUP_DOMAIN + struct.pack(">H", 1) + session + nonce, "sha256",
     )
-    return 0 if any(nonce) and hmac.compare_digest(expected, tag) else 3
+    return (session, worker_key, host_key) if any(nonce) and hmac.compare_digest(expected, tag) else None
+
+
+def startup_exchange(source: BinaryIO, sink: BinaryIO) -> int:
+    return 0 if _confirmed_bootstrap(source, sink) is not None else 3
+
+
+# @dev-id NOVA10-WORKER-RUNTIME-PULSE-001
+# @purpose Respond on the same original pipes after startup; no task messages.
+# @contract One fixed-size challenge/reply at a time, EOF/error requests stop.
+def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap) -> int:
+    session, worker_key, host_key = bootstrap
+    host_key = hmac.digest(host_key, RUNTIME_HOST_KEY_DOMAIN + session, "sha256")
+    worker_key = hmac.digest(worker_key, RUNTIME_WORKER_KEY_DOMAIN + session, "sha256")
+    for sequence in range(1, MAX_RUNTIME_SEQUENCE + 1):
+        packet = _read_exact(source, CHALLENGE_BYTES)
+        if not packet:
+            return 0
+        if len(packet) != CHALLENGE_BYTES:
+            return 3
+        nonce, tag = packet[:FIELD_BYTES], packet[FIELD_BYTES:]
+        context = struct.pack(">H", 1) + session + struct.pack(">Q", sequence) + nonce
+        expected = hmac.digest(host_key, RUNTIME_CHALLENGE_DOMAIN + context, "sha256")
+        if not any(nonce) or not hmac.compare_digest(expected, tag):
+            return 3
+        reply = hmac.digest(worker_key, RUNTIME_REPLY_DOMAIN + context, "sha256")
+        pending = memoryview(reply)
+        while pending:
+            written = sink.write(pending)
+            if written is None or not 0 < written <= len(pending):
+                raise OSError("NATIVE_PIPE_WRITE_NO_PROGRESS")
+            pending = pending[written:]
+        sink.flush()
+    return 3
+
+
+def start_runtime_watch() -> Event | None:
+    source, sink = sys.stdin.buffer, sys.stdout.buffer
+    try:
+        bootstrap = _confirmed_bootstrap(source, sink)
+    except OSError:
+        return None
+    if bootstrap is None:
+        return None
+    # Keep the proof output alive exclusively in the watcher.
+    sys.stdout = sys.stderr
+    stop = Event()
+
+    def watch():
+        try:
+            runtime_exchange(source, sink, bootstrap)
+        except OSError:
+            pass
+        finally:
+            stop.set()
+
+    Thread(target=watch, name="nova10-native-runtime-pulse", daemon=True).start()
+    return stop
 
 
 def confirm_startup() -> int:

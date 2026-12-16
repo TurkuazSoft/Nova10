@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.5
+// Version: 0.1.6
 // Aciklama: Tek deneme, owned veya borrowed child custody ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -19,13 +19,13 @@ use nova10_ipc::{
     auth_wire::{
         decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError,
     },
-    message_integrity::{IntegrityError, ObservationIntegrity, CHALLENGE_PACKET_BYTES},
+    message_integrity::{IntegrityError, ObservationIntegrity, RuntimeIntegrity, CHALLENGE_PACKET_BYTES},
     stream::{FrameReader, StreamError},
 };
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
-    process::{ChildStdin, ExitStatus},
+    process::{ChildStdin, ChildStdout, ExitStatus},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -91,7 +91,7 @@ struct OwnedProofIo {
     frames: Receiver<ReadResult>,
     pulse: Option<SyncSender<[u8; CHALLENGE_PACKET_BYTES]>>,
     release: Sender<[u8; CHALLENGE_PACKET_BYTES]>,
-    handoff: Receiver<Result<ChildStdin, io::ErrorKind>>,
+    handoff: Receiver<Result<(ChildStdin, ChildStdout), io::ErrorKind>>,
     reader: JoinHandle<()>,
 }
 
@@ -433,13 +433,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
     // @contract Bounded observation only; host drives tick; verified session owns or borrows child.
     // @dev-id NOVA10-RUNTIME-STARTUP-001
     // @purpose Verify the actual normal worker on its original pipes before
-    // returning the lifetime writer to the direct native owner.
-    // @contract Borrowed child only; one proof, one signed confirmation,
-    // bounded IO, no ongoing MAC session or execution admission.
+    // returning the original pipes and separate runtime liveness verifier.
+    // @contract Borrowed child only; bounded startup IO, no execution admission.
     pub(crate) fn confirm_startup(
         mut self,
         key: Zeroizing<Vec<u8>>,
-    ) -> Result<ChildStdin, AttemptFailure> {
+    ) -> Result<(ChildStdin, ChildStdout, RuntimeIntegrity, ProcessSnapshot), AttemptFailure> {
         let io = match self.start_owned_io(key, 1, false) {
             Ok(io) => io,
             Err(cause) => return Err(self.abort(cause)),
@@ -458,7 +457,7 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             if getrandom::fill(&mut nonce).is_err() {
                 return Err(failure(AttemptCause::HeartbeatEntropy));
             }
-            let packet = integrity.startup_confirmation(Instant::now(), &nonce)
+            let (packet, peer) = integrity.runtime_confirmation(Instant::now(), &nonce)
                 .map_err(|error| failure(AttemptCause::Integrity(error)))?;
             let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
             if remaining.is_zero() {
@@ -466,7 +465,7 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             }
             io.release.send(packet)
                 .map_err(|_| failure(AttemptCause::TransportDisconnected))?;
-            let writer = io.handoff.recv_timeout(remaining)
+            let pipes = io.handoff.recv_timeout(remaining)
                 .map_err(|error| failure(match error {
                     RecvTimeoutError::Timeout => AttemptCause::ProofTimeout,
                     RecvTimeoutError::Disconnected => AttemptCause::TransportDisconnected,
@@ -477,7 +476,7 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             }
             identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot)
                 .map_err(|error| failure(AttemptCause::Identity(error)))?;
-            Ok(writer)
+            Ok((pipes, peer))
         })();
         match verified {
             Err(original) => {
@@ -487,17 +486,17 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                 result.cleanup_error = outcome.child.err().or(result.cleanup_error);
                 Err(result)
             }
-            Ok(writer) => {
+            Ok((pipes, peer)) => {
                 let mut reader = Some(io.reader);
                 let joined = join_reader_with_budget(&mut reader);
                 if joined != ReaderStop::Joined {
-                    drop(writer);
+                    drop(pipes);
                     return Err(stop_child(
                         self.child.as_mut().expect("proof child").child_mut(),
                         AttemptCause::ReaderCleanup(joined), None,
                     ));
                 }
-                Ok(writer)
+                Ok((pipes.0, pipes.1, peer, self.snapshot))
             }
         }
     }
@@ -588,7 +587,7 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             return Err(AttemptCause::ProofTimeout);
         }
         identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot).map_err(AttemptCause::Identity)?;
-        let (mut input, output) = self
+        let (mut input, mut output) = self
             .child
             .as_mut()
             .expect("proof child")
@@ -613,8 +612,9 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                     let _ = sender.send(Err(StreamError::Io(error.kind())));
                     return;
                 }
-                let mut reader = FrameReader::new(output);
-                for index in 0..frame_count {
+                {
+                    let mut reader = FrameReader::new(&mut output);
+                    for index in 0..frame_count {
                     if challenged && index > 0 {
                         let Ok(challenge_packet) = next_pulse.recv() else {
                             break;
@@ -630,12 +630,13 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                         break;
                     }
                 }
-                // Diagnostic finish drops the sender. Startup proof instead
-                // sends one signed confirmation and takes back the original writer.
+                }
+                // Diagnostic finish drops the sender. Normal startup returns
+                // both original endpoints after the signed confirmation.
                 if let Ok(confirmation) = hold.recv() {
                     let result = input.write_all(&confirmation)
                         .and_then(|()| input.flush())
-                        .map(|()| input)
+                        .map(|()| (input, output))
                         .map_err(|error| error.kind());
                     let _ = handoff_sender.send(result);
                 }
