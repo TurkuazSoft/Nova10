@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.28
+Version: 0.1.29
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2795,3 +2795,41 @@ No automated recovery or execution capability is enabled. The existing
 lease expiry mechanism is unchanged; this gate protects explicit
 terminal release, not every possible resource reassignment. No Nova9,
 main, workflow, merge or release change.
+
+
+## Native terminal transaction focused SQLite verification
+
+GOAL: Validate the terminal transition and restart policy of b1ca1f3
+without extending the execution boundary. Actual repository
+complete_stop/complete_exit and supervisor _confirmed_exit_session,
+_after_exit and graceful_stop method text was staged in a focused test
+harness. Native session module Git blob matched exactly:
+dc1406f00f7dc207262e1a6f31352fb063aaf7fe. Extracted method text length
+and FNV-1a fingerprints matched the remote source:
+- Repository terminal methods plus following annotation:
+  8953 / 5e58f796 (blob addc085f8a51b195f5f1eeac4ca63472ee069d8e).
+- Supervisor _after_exit: 4309 / 976408e9.
+- Supervisor _confirmed_exit_session: 508 / 4334e6ac.
+- Supervisor graceful_stop: 4087 / 2ced23a2.
+  Supervisor blob c93896355e1cf242cad0ee73689d154f7aaf9b56.
+
+Kanit: Linux Python 3.13.5, real temporary SQLite database with fixture
+schema, mapping, stop-intent persistence and simulated process adapter.
+python -m unittest -v test_transactions: 14/14 PASS (0.145s).
+The scenarios cover clean/failed exit overriding claimed code,
+ON_FAILURE restart selection, missing/wrong session, live/unknown
+process, legacy-mode protection of a recorded native session,
+policy failure, stale snapshot, stop transaction guard, failed exit
+commit with rollback and retry, and three graceful-stop cases
+including one termination only across a failed commit and retry.
+python -m py_compile test_transactions.py native_session.py: PASS.
+
+Sinirlar: This is extracted-method verification, not the full repository
+test module, production schema/mapping, real process adapter or Rust host.
+The harness is temporary and not a new product entrypoint. The complete
+tools.test_worker_start_transaction and tools.test_local_process_startup
+suites remain NOT RUN. Git clone DNS failure was reproduced and cargo
+is absent. Host restart recovery without an exit receipt and uncertain
+STARTING cleanup remain fail closed; no changes to receipt persistence,
+lease expiry, authority, CI or production code. No Nova9/main writes,
+merge or release. Next: real repository and native host integration.
