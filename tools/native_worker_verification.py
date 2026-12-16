@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_verification.py
 # Amac: Native worker odakli dogrulamada zorunlu test sonucunu denetlemek
 # Tool - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Eksik, atlanan ve basarisiz testleri reddeder; urun giris noktasi degildir.
 # Bagimli Oldugu Katman: Tool | Test
 
@@ -17,6 +17,7 @@ REQUIRED_SUITES = (
     "tools.test_worker_start_transaction",
     "tools.test_local_process_startup",
     "tools.test_native_worker_exit_receipt",
+    "tools.test_native_worker_mode_guard",
 )
 
 

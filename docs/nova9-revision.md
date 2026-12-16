@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.34
+Version: 0.1.35
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -3115,3 +3115,42 @@ merge or release change in this documentation-only checkpoint.
 | `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
 | `tools/worker_socket_identity.py` | `f5ad22b8e08cea778e1c85d8ad7b44c6fda6d6e1` |
 | `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
+
+
+## Reject legacy control of active durable native workers
+
+GOAL: Preserve the native custody boundary when an application is
+reopened without native supervision. Previously a legacy supervisor
+could accept a native RUNNING record as current, write STOPPING before
+checking custody, or invoke the legacy terminate path on stale heartbeat
+or expired resource lease before the terminal session check rejected
+release. Now the service rejects a recorded active native generation
+in legacy mode before process adapter calls or stop-intent mutation.
+Observation returns false; heartbeat, exit, stop and reconciliation
+remain fail closed. Historical sessions on identityless terminal records
+do not block ordinary idempotent stop. No new execution authority.
+
+Kanit: Real production SQLite repository, lease repository, session
+module, runtime supervisor and service dependencies; simulated process
+adapters in the new test module. Source before:
+1a4865e1fd50f01f427cf6a38674fd3a4e844fd8.
+Baseline 2/10 PASS, 8/10 FAIL (0.226s).
+After: python -m unittest -v tools.test_native_worker_mode_guard:
+10/10 PASS (0.269s). Tested new source blob
+c7c5338ba7aa2224448169969114abb39deb4b5a; test blob
+8fa17e5eedddbf21432d0621b0a20065d4b50514.
+The preceding 38-file integration harness was also rerun with the
+changed production supervisor: python -m unittest -v
+test_sqlite_real_modules, 6/6 PASS (13.945s). Real bundled Python
+worker processes, SQLite and IPC; synthetic Python launcher, not Rust.
+py_compile of changed service and new test PASS. The new regression
+module is included in the existing focused verification helper.
+The updated focused native gate and complete repository suite are NOT RUN.
+
+Sinirlar: The guard protects recorded native sessions in the trusted
+service path; it is not an OS security boundary, a cross-controller
+atomic lock, crash recovery without a receipt, or proof for an unbound
+STARTING record. Existing fail-closed reconciliation may stop the batch
+at an error. Actual Rust build remains BLOCKED: local cargo/rustc/pwsh
+not found and git ls-remote DNS failure (128). No workflow, schema,
+dependencies, Nova9/main, merge or release change.

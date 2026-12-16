@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.15
+# Version: 1.10.16
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -257,7 +257,24 @@ class RuntimeSupervisorService:
         self._save(updated, worker.revision)
         return updated
 
+    # @dev-id NOVA10-SUPERVISOR-MODE-001
+    # @purpose Prevent legacy control of an active durable native generation.
+    # @contract Reject before process adapter calls; terminal history is not custody.
+    def _legacy_native_conflict(self, worker: WorkerRecord) -> bool:
+        return (
+            not self._native_worker_supervision
+            and (worker.state in {WorkerState.STARTING, WorkerState.RUNNING, WorkerState.STOPPING}
+                 or worker.pid is not None or worker.process_token is not None)
+            and self._repository.has_native_session(worker.worker_id) is True
+        )
+
+    def _require_worker_mode(self, worker: WorkerRecord) -> None:
+        if self._legacy_native_conflict(worker):
+            raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+
     def observation_is_current(self, observed: WorkerRecord) -> bool:
+        if self._legacy_native_conflict(observed):
+            return False
         return self._process_adapter.observation_is_current(observed)
 
     def heartbeat_for_snapshot(self, observed: WorkerRecord) -> WorkerRecord | None:
@@ -350,6 +367,7 @@ class RuntimeSupervisorService:
                             worker, -1, self.ERROR_PROCESS_LAUNCH_FAILED, policy_failure=True,
                         ))
                 continue
+            self._require_worker_mode(worker)
             if worker.state is WorkerState.STOPPING:
                 reconciled.append(self.graceful_stop(worker.worker_id))
                 continue
@@ -420,6 +438,7 @@ class RuntimeSupervisorService:
 
     def graceful_stop(self, worker_id: str) -> WorkerRecord:
         worker = self.get_worker(worker_id)
+        self._require_worker_mode(worker)
         now = self._clock.now()
 
         if worker.state is WorkerState.STARTING and (worker.pid is None or worker.process_token is None):
@@ -536,6 +555,7 @@ class RuntimeSupervisorService:
         return self._resource_adapter.capture()
 
     def _handle_lost_resource_lease(self, worker: WorkerRecord) -> WorkerRecord:
+        self._require_worker_mode(worker)
         if worker.pid is not None and worker.process_token is not None:
             self._process_adapter.terminate(
                 worker.pid,
@@ -561,6 +581,7 @@ class RuntimeSupervisorService:
         # @dev-id NOVA10-SUPERVISOR-EXIT-001
         # @purpose Never treat an unconfirmed process exit as resource release.
         # @contract Ordinary exit paths require the recorded process to be absent.
+        self._require_worker_mode(worker)
         observed = worker
         session_id = None
         if worker.state not in {WorkerState.RUNNING, WorkerState.STARTING, WorkerState.STOPPING}:
