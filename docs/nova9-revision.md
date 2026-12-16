@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.29
+Version: 0.1.30
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2833,3 +2833,46 @@ is absent. Host restart recovery without an exit receipt and uncertain
 STARTING cleanup remain fail closed; no changes to receipt persistence,
 lease expiry, authority, CI or production code. No Nova9/main writes,
 merge or release. Next: real repository and native host integration.
+
+
+## Focused bundled-worker verification in the existing foundation script
+
+GOAL: Make the remaining actual native integration gate reproducible
+without running the deferred full CI or accepting a skipped lifecycle
+fixture. Use the existing verification script on a trusted Windows or
+Linux checkout of the active revision:
+
+```powershell
+pwsh -NoProfile -File scripts/verify-foundation.ps1 -BundledWorkerLifecycleOnly
+```
+
+Requires the pinned Rust toolchain, PowerShell 7+, Python 3.10+ with
+the existing PyYAML and psutil dependencies, and a trusted source
+checkout. An explicit absolute PythonPath can be supplied. The focused
+mode runs verification-helper regressions, the existing experimental-auth
+CLI test target including ignored cases, and a locked build of the
+nova10 binary. It uses Cargo's compiler-artifact executable path,
+not a guessed target directory or an older standalone executable.
+The existing actual bundled native lifecycle fixture and four relevant
+Python modules (bundled observation, start/exit SQLite transaction,
+local process startup, exit receipt) must all run and pass. Missing,
+empty, skipped or unsuccessful test suites cannot be accepted. Native
+host environment is restored in finally; the focused mode is mutually
+exclusive with full platform qualification flags. The default foundation
+path and CI workflow remain unchanged. No product CLI, execution
+admission, dependency or schema change.
+
+Kanit: Linux Python 3.13.5.
+python -m unittest -v tools.test_native_worker_verification: 8/8 PASS
+(0.005s). python -m py_compile of the two new Python files: PASS.
+The tests use actual unittest results with synthetic fixture suites
+and test the required host-path precondition. Exact tested blobs:
+native_worker_verification.py c94a4607cea1dbee9035fcf2fe1b137033f7ab11;
+test_native_worker_verification.py a407b0421f342a40e28ced7ae680d6997bdcf07e.
+
+BLOCKERS: Git DNS failure was reproduced. cargo/rustc and pwsh are
+not available in the local environment. The PowerShell mode, actual
+Rust build, bundled lifecycle, full repository integration and CI
+remain NOT RUN. The focused mode is not a replacement for the existing
+mandatory full platform/security delivery gates. No main/Nova9 writes,
+merge, release or new workflow.
