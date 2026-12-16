@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.23
+Version: 0.1.24
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2587,3 +2587,35 @@ Python integration, full CI and Windows behavior remain NOT RUN.
 Next: execute this exact gate on a built native host, resolve actual
 integration failures before moving to task admission. No Nova9/main
 writes, new branch, merge or release.
+
+
+## Interactive native pipe protocol verification
+
+GOAL: Exercise the actual normal Python pipe watcher in the same
+request/response ordering as the native host, rather than only sending
+a preassembled input stream. The new regression launches a synthetic
+Python child importing the actual watcher and progress module, waits
+for the proof before host confirmation, verifies five consecutive
+MAC replies individually, then verifies clean EOF and replay-triggered
+termination in separate child processes. Replay emits no additional
+reply and does not require host EOF. No execution authority, production
+source, protocol, CLI, dependency or schema change.
+
+Kanit: Linux Python 3.13.5. Four files copied from GitHub and their
+original Git blob hashes matched the exact revision 2515551 before
+testing. Existing suite 16/16 PASS (9.945s). With new interactive case,
+python -m unittest -v tools.test_native_startup_proof
+tools.test_native_runtime_pulse: 17/17 PASS (11.387s).
+python -m py_compile tools/*.py: PASS for four staged files.
+Exact tested blobs:
+test_native_runtime_pulse.py 3d788a9e77707b1a69f77b1ecab717f99c6aae68;
+native_worker_probe.py a77c613b635bd55475320cb4546a1f79efe092d5;
+native_runtime_progress.py 972d24ec9a32da834cdaf020e8dfdc74fe7b088f;
+test_native_startup_proof.py cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+
+Sinirlar: Synthetic Python host/child tests are not the actual Rust
+launcher or bundled Goal/Plugin lifecycle. Git clone still fails DNS,
+cargo/rustc are absent. The native product integration gate from
+2515551 remains BLOCKED/NOT RUN; Windows, full CI/security NOT RUN.
+Do not treat this regression as completion of native task admission.
+No Nova9/main writes, merge, release or CI workflow change.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_native_runtime_pulse.py
 # Amac: Normal worker surekli native pulse kontrati
 # Test - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Gercek subprocess, bagimsiz HMAC, replay ve EOF.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -12,6 +12,8 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from queue import Queue
+from threading import Thread
 from tempfile import TemporaryFile
 
 from tools.native_worker_probe import runtime_exchange
@@ -114,6 +116,57 @@ class NativeRuntimePulseTests(unittest.TestCase):
                     process.kill()
                     process.wait(timeout=5)
 
+
+    def test_interactive_host_sequence_and_terminal_replay(self):
+        script = ('from tools.native_worker_probe import start_runtime_watch\n'
+                  'from tools.native_runtime_progress import RuntimeProgress\n'
+                  'progress = RuntimeProgress()\n'
+                  'stop = start_runtime_watch(progress)\n'
+                  'assert stop is not None\n'
+                  'while not stop.wait(0.01): progress.advance()\n'
+                  'print("STOPPED", flush=True)\n')
+        proof = expected_proof()
+        pairs = [pulse(i, i.to_bytes(32, 'big')) for i in range(1, 6)]
+        for replay in (False, True):
+            with self.subTest(replay=replay), subprocess.Popen(
+                [sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as process:
+                results = Queue()
+
+                def read_replies():
+                    for size in (len(proof), *(len(reply) for _, reply in pairs)):
+                        results.put(process.stdout.read(size))
+
+                reader = Thread(target=read_replies, daemon=True)
+                reader.start()
+                try:
+                    process.stdin.write(BOOTSTRAP)
+                    process.stdin.flush()
+                    self.assertEqual(results.get(timeout=5), proof)
+                    process.stdin.write(confirmation())
+                    process.stdin.flush()
+                    for packet, reply in pairs:
+                        process.stdin.write(packet)
+                        process.stdin.flush()
+                        self.assertEqual(results.get(timeout=5), reply)
+                    reader.join(timeout=1)
+                    self.assertFalse(reader.is_alive())
+                    if replay:
+                        # A replay terminates the watcher without requiring host EOF.
+                        process.stdin.write(pairs[-1][0])
+                        process.stdin.flush()
+                    else:
+                        process.stdin.close()
+                    self.assertEqual(process.wait(timeout=5), 0)
+                    self.assertEqual(process.stdout.read(), b'')
+                    self.assertEqual(process.stderr.read(), b'STOPPED\n')
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+                    reader.join(timeout=1)
 
     def test_native_watch_rejects_regular_file_input_before_proof(self):
         script = ('from tools.native_worker_probe import start_runtime_watch; '
