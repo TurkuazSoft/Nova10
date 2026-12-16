@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/authority_snapshot_export.py
 # Amac: Mevcut SQLite scope snapshot'ini native operator sorgusuna aktarmak
 # Modul - Python
-# Version: 0.1.3
+# Version: 0.1.4
 # Aciklama: Tek yonlu sinirli binary projection; execution yetkisi degildir
 # Bagimli Oldugu Katman: Tool | Repository
 
@@ -10,7 +10,7 @@ import struct
 
 from repositories.sqlite_action_authority_repository import ActionAuthoritySnapshot
 
-MAGIC = b"N10AS4"
+MAGIC = b"N10AS5"
 MAX_BYTES = 65536
 MAX_SCOPE_ITEMS = 64
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -95,6 +95,7 @@ def encode_snapshot(snapshot: ActionAuthoritySnapshot) -> bytes:
         if assignment.resource_expires_at is not None:
             timestamp(assignment.resource_expires_at)
     string(snapshot.plan_observation.value)
+    string(snapshot.native_session_observation.value)
     return bytes(data)
 
 

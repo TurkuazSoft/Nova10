@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_ledger_repository.py
 # Amac: Action Ledger verisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.20.8
+# Version: 1.20.9
 # Aciklama: WAL, unique idempotency, optimistic revision, goal bazli action listesi, bounded recent observability ve stale lease sorgulari ile SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -19,6 +19,7 @@ from repositories.active_plan_action_check import (
     observe_active_plan_action,
 )
 from repositories.goal_assignment_repository import WorkerExecutionAdmission
+from repositories.native_worker_session import NativeSessionObservation, observe_native_session
 from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
 from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
 from services.action_contracts import ActionRecord, ActionState, DeliveryMode
@@ -264,6 +265,14 @@ class SqliteActionLedgerRepository(ActionLedgerRepository):
         snapshot = SqliteGoalAssignmentRepository.read_execution_snapshot(
             connection, admission.assignment_id
         )
+        # @dev-id NOVA10-ACTION-NATIVE-001
+        # @purpose Prevent the legacy guarded path from admitting native workers.
+        # @contract Even RECORDED is not authenticated native execution authority.
+        # The caller's existing transaction includes this read and the action CAS.
+        if snapshot is None or observe_native_session(
+            connection, snapshot.worker_id,
+        ) is not NativeSessionObservation.ABSENT:
+            return None
         checked_at = admission.validate(snapshot)
         if (
             snapshot is None

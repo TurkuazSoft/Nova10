@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_action_authority_repository.py
 # Amac: Action Ledger, goal ve authority kayitlarini tek snapshot ile okumak
 # Modul - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Read-only scope projection; execution grant veya claim uretmez
 # Bagimli Oldugu Katman: Repository
 
@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+from repositories.native_worker_session import NativeSessionObservation, observe_native_session
 from repositories.active_plan_action_check import (
     PlanActionObservation,
     observe_active_plan_action,
@@ -57,6 +58,7 @@ class ActionAuthoritySnapshot:
     assignment_count: int = 0
     assignment: AssignmentAuthoritySnapshot | None = None
     plan_observation: PlanActionObservation = PlanActionObservation.MISSING
+    native_session_observation: NativeSessionObservation = NativeSessionObservation.UNASSIGNED
 
 
 class SqliteActionAuthorityRepository:
@@ -120,6 +122,10 @@ class SqliteActionAuthorityRepository:
                 return None
             assignments = connection.execute(self._ASSIGNMENT_SELECT, (row["goal_id"],)).fetchall()
             plan_observation = observe_active_plan_action(connection, action_id)
+            native_session_observation = (
+                observe_native_session(connection, assignments[0]["worker_id"])
+                if len(assignments) == 1 else NativeSessionObservation.UNASSIGNED
+            )
         assignment = self._assignment(assignments[0], row["lease_owner"]) if len(assignments) == 1 else None
         return ActionAuthoritySnapshot(
             action_id=row["action_id"], goal_id=row["goal_id"],
@@ -141,6 +147,7 @@ class SqliteActionAuthorityRepository:
             assignment_count=len(assignments),
             assignment=assignment,
             plan_observation=plan_observation,
+            native_session_observation=native_session_observation,
         )
 
     @classmethod

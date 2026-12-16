@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.16
+Version: 0.1.17
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2317,3 +2317,44 @@ integration tests added NOT RUN; full checkout DNS unavailable,
 cargo unavailable. Full repository integration, Windows, Rust
 build/fmt/clippy, prior suites and CI/security NOT RUN.
 No Nova9/main writes, merge or release.
+
+
+## Native session boundary in existing action admission
+
+GOAL: Connect the durable worker observation generation to the
+existing guarded action transition and native authority query.
+The shared read-only SQLite observation distinguishes absent
+record, missing worker, inactive history, inconsistent generation,
+and matching recorded generation. The guarded Action Ledger
+claim, IN_FLIGHT and pre-adapter read all reject a native record,
+even when it matches, until a real native admission exists. Only
+a genuinely absent record follows the existing legacy guarded
+path; an unavailable session schema is an error, not absence.
+This is an additional denial, not a new execution path. The
+existing action-authority operator query now projects the same
+observation within its SQLite snapshot (UNASSIGNED for zero or
+ambiguous assignments). N10AS5 exports only the fixed state, not
+the session ID or process token. Rust rejects invalid states and
+assignment-count inconsistencies. Execution remains disabled.
+
+Sinirlar: The guard cannot authenticate a live native owner or
+recover original handles. A recorded UUID is not a capability.
+The legacy unguarded internal interfaces and observation-only
+canonical startup are unchanged; do not claim complete isolation
+or executable task admission. Old databases must initialize the
+existing additive session schema before these reads; paired
+Python/Rust binaries must use the same snapshot version.
+
+Kanit: Linux Python 3.13.5. Real temporary SQLite:
+python -m unittest -v tools.test_native_session_observation
+tools.test_native_worker_session: 14/14 PASS (0.182s), eight new
+observation cases and six prior session cases. py_compile on
+changed helper/test PASS. Exact tested Git blobs:
+dc1406f00f7dc207262e1a6f31352fb063aaf7fe and
+cb24af71c3a59f6421145846dfe708ec1b244c11.
+Missing schema, record mismatch, history, stop intent and WAL
+read snapshot are covered. Actual integrated ledger transitions,
+authority export/CLI decoder, Rust build/fmt/clippy, Windows,
+migration and full CI/security NOT RUN. Rust compiler missing,
+Git checkout DNS unavailable. No new dependency/schema/workflow,
+Nova9/main writes, merge or release.
