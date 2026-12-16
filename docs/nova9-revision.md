@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.33
+Version: 0.1.34
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -3030,3 +3030,88 @@ BLOCKERS: local Git remote resolution failed (exit 128), cargo/rustc/pwsh
 not available. Full repository tests, Rust integration, Windows and
 CI/security NOT RUN. No schema, dependency, native admission, workflow,
 main/Nova9, merge or release changes. This is a draft development commit.
+
+
+## Integrated Python worker recovery with production SQLite modules
+
+GOAL: Verify the combined STARTING, RUNNING, receipt, rollback and
+reconciliation paths, replacing extracted-method evidence for these
+scenarios with full production modules. The 38 staged source/config
+files below match the exact Git tree of
+7b024e9d9c1d6c8e723e06ab064af309b1988b35. SQLite repository,
+resource lease repository, RuntimeSupervisorService, ResourceLeaseService,
+LocalProcessAdapter, native custody/receipt modules, worker IPC and both
+actual bundled Python worker entrypoints were executed together.
+
+Kanit: Linux Python 3.13.5, SQLite 3.46.1, psutil 7.2.2, PyYAML 6.0.3.
+Local-only temporary fixture launcher owns a real Python worker with a
+stdin lifetime pipe and reports the child's reaped exit classification.
+It is a synthetic stand-in, not the Rust host, and the workers run
+their existing legacy observation startup, not native MAC startup.
+No native authentication proof or execution grant is tested. The
+fixture used temporary data roots, generated local credentials, a
+deterministic test clock, simulated device IDs and no real providers.
+
+python -m unittest -v test_sqlite_real_modules: 6/6 PASS (14.361s).
+
+- Actual Goal/Plugin startup, durable session, TCP heartbeat and task
+  denial, persisted heartbeat, graceful stop and device release.
+- Failed RUNNING write: real child cleanup, exit receipt, reconcile
+  to BACKOFF and new launch with a different session.
+- Failed terminal write: real SQLite rollback, receipt/lease preserved
+  until successful retry.
+- Wrong durable generation: fail closed, original receipt retained.
+- Fresh controller without receipt: expired device reservation retained.
+- NEVER policy: recovered failed start remains STOPPED.
+
+python -m py_compile of 37 staged production Python files and both
+local-only fixture files: PASS. This is a temporary integration
+harness using real production modules and schema, not execution of
+the complete tools.test_worker_start_transaction module. Actual Rust
+launcher, native MAC lifecycle, Windows, full CI/security and complete
+repository checkout remain NOT RUN/BLOCKED. Local cargo/rustc/pwsh
+unavailable; git ls-remote failed with DNS resolution error (128).
+Do not enable native task admission on the basis of this evidence.
+No production code, dependency, schema, workflow, Nova9/main,
+merge or release change in this documentation-only checkpoint.
+
+| Path | Git blob SHA |
+| --- | --- |
+| `config/worker_runtime.yml` | `251eb8c526d63eaf9238c18a33102d2ab41be8f4` |
+| `goal_worker.py` | `c64f68fe9b07aaf2dea719b97be173f629c92369` |
+| `plugin_worker.py` | `7727540bd1e5f972d08c0007c12721d5efb1e54f` |
+| `repositories/native_worker_session.py` | `dc1406f00f7dc207262e1a6f31352fb063aaf7fe` |
+| `repositories/resource_lease_repository.py` | `5bd76eb8db56ab1a48eb17c57028df0581022d07` |
+| `repositories/sqlite_resource_lease_repository.py` | `409f926bb27029753ad2ec0a2099ac33ae3903e7` |
+| `repositories/sqlite_worker_repository.py` | `62a08d29cadd58169181097da36f57ac1580bab1` |
+| `repositories/worker_repository.py` | `c915f3b4f26bf99328725183d339b98a8cd15408` |
+| `services/bootstrap_contracts.py` | `bbebfa57212b6459af5b7fa3148ebf26172e5b8e` |
+| `services/plugin_worker_context_service.py` | `ef37cf6edcc818aebe789cba7676b9e819c66a8c` |
+| `services/resource_lease_service.py` | `3ce91a5e90a313f515d93d9826b5205f1548ff11` |
+| `services/runtime_contracts.py` | `f6fa0dc3eacff2c3aac8ba25b56f4fe5104c04e8` |
+| `services/runtime_supervisor_service.py` | `1a4865e1fd50f01f427cf6a38674fd3a4e844fd8` |
+| `services/sandbox_runtime_contracts.py` | `2b93f38372eeaa9eac2a02726d23fb5d1f5d85be` |
+| `services/worker_ipc_contracts.py` | `faf68c6c69c16d03a7a010948762d7ddd93edd6f` |
+| `services/worker_runtime_config_service.py` | `c08347f0135e884997473fccde33af71624b1378` |
+| `tools/application_paths.py` | `851bbd9afee9e022f4a2f386954d744ff9d3f938` |
+| `tools/bundled_worker_commands.py` | `345398b5b9599206e0351a43588f670f992b7f1b` |
+| `tools/id_generator.py` | `5ecd7f5da3b40b73d5089f6cfb9f4d18462e2690` |
+| `tools/local_process_adapter.py` | `23a222df0aaa04f5382688830c2feef7a9175024` |
+| `tools/native_host_lifetime.py` | `f131d6436f0099740a067f211f3a4871b32cba0c` |
+| `tools/native_runtime_progress.py` | `ec1e531144558124a69c6cf4b8e352bf4c48a954` |
+| `tools/native_worker_custody.py` | `68f8570d578852c644e0e49be5850502e9f8f409` |
+| `tools/native_worker_exit_receipt.py` | `499ae71970417e5d927087d68ffdab1f73b87934` |
+| `tools/native_worker_probe.py` | `cff6ce7dac514839ecc2119cb43414cd0c5584df` |
+| `tools/plugin_sandbox_adapter.py` | `df625388407e03aacbfa69a5a854ca58c800a967` |
+| `tools/plugin_worker_context_store.py` | `4672a326ef19293fcf4e2a603ed24b3235a89fc6` |
+| `tools/process_adapter.py` | `da2cfe6e3011aa9dace18912884193a7563e6591` |
+| `tools/resource_inventory_adapter.py` | `4f1338bff5ebec41362211b2579e6845514b0075` |
+| `tools/sandbox_execution_context_resolver.py` | `a1d30155ec89d7a2a2ef738cfe8e2ab860c569ea` |
+| `tools/sandbox_runtime_adapter.py` | `a394e10a7f753fcb7a24928ff773285d39198572` |
+| `tools/system_clock.py` | `dd1f0a6506661bb7aa024a243091d88e7d6ee65c` |
+| `tools/worker_ipc_client.py` | `1f4b190ef5aa193ed42160cd03e1e0e5fe39176c` |
+| `tools/worker_ipc_credential_store.py` | `03beb21884a60f7b9613210aa6d8be402159ac6e` |
+| `tools/worker_ipc_server.py` | `138af2190122b2a75b4986e9a6ca7fae14baa870` |
+| `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
+| `tools/worker_socket_identity.py` | `f5ad22b8e08cea778e1c85d8ad7b44c6fda6d6e1` |
+| `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
