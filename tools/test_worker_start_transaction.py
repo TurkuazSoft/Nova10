@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.7
+# Version: 0.1.8
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -484,6 +484,102 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertEqual(self.supervisor.graceful_stop(stopping.worker_id), stopped)
         self.assertEqual(self.counts(), (0, 0))
         self.process.acknowledge_native_exit.assert_called_once_with(stopping, session_id)
+
+
+    def test_native_failed_running_commit_retains_generation_for_confirmed_stop(self):
+        worker = self.worker()
+        session_id = uuid4().hex
+        self.supervisor._native_worker_supervision = True
+        self.process.native_session_id_for.return_value = session_id
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_native_running BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'RUNNING' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.ensure_running(worker.worker_id)
+        record = self.workers.get_worker(worker.worker_id)
+        self.assertIs(record.state, WorkerState.STARTING)
+        self.assertEqual((record.pid, record.process_token), (123, "fixture"))
+        self.assertTrue(self.workers.has_native_session(worker.worker_id))
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.terminate.assert_called_once_with(123, "fixture", 2)
+        self.process.status.return_value = ProcessStatus(False, 0)
+        self.process.native_exit_session_id_for.return_value = uuid4().hex
+        with self.assertRaisesRegex(RuntimeError, "WORKER_CONCURRENT_UPDATE"):
+            self.supervisor.graceful_stop(worker.worker_id)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.acknowledge_native_exit.assert_not_called()
+        self.process.native_exit_session_id_for.return_value = session_id
+        self.assertIs(self.supervisor.graceful_stop(worker.worker_id).state, WorkerState.STOPPED)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once()
+
+    def test_native_start_binding_is_required_for_finalization(self):
+        starting = self.start(self.worker())
+        recorded = replace(starting, pid=123, process_token="fixture", heartbeat_at=None,
+                           revision=starting.revision + 1)
+        session_id = uuid4().hex
+        self.assertFalse(self.workers.record_native_start(starting, recorded, session_id="invalid"))
+        self.assertTrue(self.workers.record_native_start(starting, recorded, session_id=session_id))
+        self.assertFalse(self.workers.record_native_start(starting, recorded, session_id=uuid4().hex))
+        self.assertIsNone(self.workers.complete_start(recorded, self.clock.now))
+        self.assertIsNone(self.workers.complete_start(recorded, self.clock.now, native_session_id=uuid4().hex))
+        self.assertEqual(self.workers.get_worker(recorded.worker_id), recorded)
+        self.assertIs(self.workers.complete_start(recorded, self.clock.now,
+                                                  native_session_id=session_id).state, WorkerState.RUNNING)
+
+    def test_unbound_native_start_cannot_finalize(self):
+        starting = self.start(self.worker())
+        recorded = replace(starting, pid=123, process_token="fixture", heartbeat_at=None,
+                           revision=starting.revision + 1)
+        self.assertTrue(self.workers.update_worker(recorded, starting.revision))
+        self.assertIsNone(self.workers.complete_start(recorded, self.clock.now,
+                                                      native_session_id=uuid4().hex))
+        self.assertEqual(self.workers.get_worker(recorded.worker_id), recorded)
+
+    def test_native_start_session_insert_failure_rolls_back_identity(self):
+        starting = self.start(self.worker())
+        recorded = replace(starting, pid=123, process_token="fixture", heartbeat_at=None,
+                           revision=starting.revision + 1)
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_native_session BEFORE INSERT ON runtime_native_worker_sessions "
+                               "BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.workers.record_native_start(starting, recorded, session_id=uuid4().hex)
+        self.assertEqual(self.workers.get_worker(starting.worker_id), starting)
+        self.assertFalse(self.workers.has_native_session(starting.worker_id))
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_native_start_session_change_before_finalization_is_rejected(self):
+        worker = self.worker()
+        session_id = uuid4().hex
+        self.supervisor._native_worker_supervision = True
+        self.process.native_session_id_for.side_effect = [session_id, uuid4().hex]
+        with self.assertRaisesRegex(ValueError, "WORKER_PROCESS_EXIT_UNCONFIRMED"):
+            self.supervisor.ensure_running(worker.worker_id)
+        self.assertIs(self.workers.get_worker(worker.worker_id).state, WorkerState.STARTING)
+        self.assertTrue(self.workers.has_native_session(worker.worker_id))
+        self.process.terminate.assert_called_once_with(123, "fixture", 2)
+        self.assertEqual(self.counts(), (1, 1))
+
+    def test_new_start_retires_previous_generation_atomically(self):
+        running, session_id = self.native_running_worker()
+        self.process.status.return_value = ProcessStatus(False, 0)
+        self.process.native_exit_session_id_for.return_value = session_id
+        stopped = self.supervisor.graceful_stop(running.worker_id)
+        self.assertTrue(self.workers.has_native_session(stopped.worker_id))
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_session_retirement BEFORE DELETE ON runtime_native_worker_sessions "
+                               "BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.start(stopped)
+        self.assertEqual(self.workers.get_worker(stopped.worker_id), stopped)
+        self.assertTrue(self.workers.has_native_session(stopped.worker_id))
+        self.assertEqual(self.counts(), (0, 0))
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TRIGGER fixture_reject_session_retirement")
+        self.assertIs(self.start(stopped).state, WorkerState.STARTING)
+        self.assertFalse(self.workers.has_native_session(stopped.worker_id))
+        self.assertEqual(self.counts(), (1, 1))
 
 
 if __name__ == "__main__":

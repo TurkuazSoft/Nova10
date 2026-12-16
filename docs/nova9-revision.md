@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.31
+Version: 0.1.32
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2950,3 +2950,49 @@ revision. Source manifest for reproducibility:
 | `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
 | `tools/worker_socket_identity.py` | `f5ad22b8e08cea778e1c85d8ad7b44c6fda6d6e1` |
 | `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
+
+
+## Atomic native STARTING identity and generation
+
+GOAL: Close the failed-finalization gap in the existing worker lifecycle.
+Previously PID/token were persisted in STARTING but the native session
+was created only by the final RUNNING transaction. When that transaction
+failed, even confirmed local reap/credential cleanup could not match the
+durable session, leaving the reservation blocked. Now the native process
+identity and UUID session are committed together in STARTING, with exact
+snapshot CAS and no lease release. RUNNING finalization requires the
+already-bound generation; it cannot create, replace or downgrade it.
+The supervisor rechecks live correlation before finalizing. The previous
+historical session is retired atomically on the next accepted start;
+legacy start remains supported without a session. STARTING with a session
+is still INACTIVE in durable observation and never execution admission.
+
+Kanit: Linux Python 3.13, focused extracted-method harness with actual
+worker schema/mapping, SQLite transaction methods, native session module,
+runtime contracts, and simulated process/lease adapter. Source method
+length/FNV-1a fingerprints before change: start 7414/ed296e5d,
+ensure_running 3716/b38390a7, storage support 6423/fe063354, map 3000/f75ea2fb.
+After: start 10045/df6c7849, ensure_running 4301/d78153c6; exact matches
+checked before commit. Native session, runtime contracts and process
+adapter files matched Git blobs dc1406f00f7dc207262e1a6f31352fb063aaf7fe,
+f6fa0dc3eacff2c3aac8ba25b56f4fe5104c04e8 and
+da2cfe6e3011aa9dace18912884193a7563e6591. Existing terminal method text
+matched fingerprints recorded in the preceding transaction verification.
+
+Baseline: 3/7 PASS, 4/7 FAIL. After: 7/7 PASS on the same scenarios.
+Four additional negative/rollback scenarios: total 11/11 PASS (0.221s).
+Includes failed RUNNING write followed by wrong and correct exit
+correlation, missing/mismatched generation, duplicate session rollback,
+no downgrade, legacy start, stale/invalid snapshot, and atomic historical
+session retirement. Focused harness and staged Python modules py_compile
+PASS. Six repository-level regression tests added to the existing
+tools.test_worker_start_transaction module; that full module is NOT RUN.
+
+Sinirlar: New local correlation enables explicit stop only when identity
+and native session were successfully recorded and confirmed exit receipt
+is available. Failure before that atomic write, missing session, controller
+restart without receipt, and old incomplete STARTING records remain
+fail closed; no automatic recovery or new task authority. Git checkout
+DNS failure, cargo/rustc/pwsh unavailable; full repository integration,
+real Rust/Windows and CI/security remain NOT RUN. No schema, dependency,
+workflow, main/Nova9, merge or release changes.

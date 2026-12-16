@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/worker_repository.py
 # Amac: Runtime worker kalici storage erisim kontratini tanimlamak
 # Repo - Python
-# Version: 1.5.7
+# Version: 1.5.8
 # Aciklama: Service katmanini worker storage implementasyonundan ayirir.
 
 # Bagimli Oldugu Katman: Repo
@@ -35,6 +35,11 @@ class WorkerRepository(ABC):
         prepare: Callable[[], tuple[datetime, ResourceLease | None]],
     ) -> WorkerRecord | None:
         # Unsupported storage cannot fall back to a split reservation/start write.
+        raise NotImplementedError
+
+    def record_native_start(self, observed: WorkerRecord, recorded: WorkerRecord,
+                            *, session_id: str) -> bool:
+        # Unsupported storage cannot split process identity from native session.
         raise NotImplementedError
 
     def complete_start(self, observed: WorkerRecord, timing: Callable[[], datetime],

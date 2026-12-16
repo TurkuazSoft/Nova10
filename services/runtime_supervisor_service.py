@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.13
+# Version: 1.10.14
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -178,12 +178,21 @@ class RuntimeSupervisorService:
                 starting, pid=launch.pid, process_token=launch.process_token,
                 heartbeat_at=None, revision=starting.revision + 1,
             )
-            self._save(recorded, starting.revision)
-            if not self.observation_is_current(recorded):
-                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            session_id = None
             if self._native_worker_supervision:
                 session_id = self._process_adapter.native_session_id_for(recorded)
                 if session_id is None:
+                    # Preserve the known identity, but do not finalize without a session.
+                    self._save(recorded, starting.revision)
+                    raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+                if not self._repository.record_native_start(starting, recorded, session_id=session_id):
+                    raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+            else:
+                self._save(recorded, starting.revision)
+            if not self.observation_is_current(recorded):
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
+            if self._native_worker_supervision:
+                if self._process_adapter.native_session_id_for(recorded) != session_id:
                     raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
                 running = self._repository.complete_start(
                     recorded, self._clock.now, native_session_id=session_id,

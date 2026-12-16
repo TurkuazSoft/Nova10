@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_worker_repository.py
 # Amac: Runtime worker state bilgisini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.9
+# Version: 1.17.10
 # Aciklama: Worker lifecycle, execution context, heartbeat, process identity, resource lease, restart budget ve device affinity icin SQLite implementasyonudur.
 
 # Bagimli Oldugu Katman: Repo
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from repositories.worker_repository import WorkerRepository
-from repositories.native_worker_session import SESSION_SCHEMA, record_session, session_matches
+from repositories.native_worker_session import SESSION_SCHEMA, record_session, session_matches, valid_session_id
 from services.runtime_contracts import (
     DesiredWorkerState,
     ResourceLease,
@@ -236,7 +236,50 @@ class SqliteWorkerRepository(WorkerRepository):
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            # Retire the previous generation only after a new start is committed.
+            connection.execute(
+                "DELETE FROM runtime_native_worker_sessions WHERE worker_id = ?", (current.worker_id,),
+            )
             return starting
+
+    # @dev-id NOVA10-WORKER-START-004
+    # @purpose Bind native process identity and session before RUNNING finalization.
+    # @contract Exact STARTING snapshot; no execution grant or independent lease release.
+    def record_native_start(self, observed: WorkerRecord, recorded: WorkerRecord,
+                            *, session_id: str) -> bool:
+        if (observed.state is not WorkerState.STARTING
+                or observed.desired_state is not DesiredWorkerState.RUNNING
+                or observed.pid is not None or observed.process_token is not None
+                or type(observed.revision) is not int or observed.revision < 1
+                or type(recorded.pid) is not int or recorded.pid <= 0
+                or not isinstance(recorded.process_token, str) or not recorded.process_token
+                or type(recorded.revision) is not int
+                or not valid_session_id(session_id)
+                or recorded != replace(observed, pid=recorded.pid,
+                                      process_token=recorded.process_token, heartbeat_at=None,
+                                      revision=observed.revision + 1)):
+            return False
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM runtime_workers WHERE worker_id = ?", (observed.worker_id,),
+            ).fetchone()
+            if row is None or self._map(row) != observed:
+                return False
+            if not session_matches(connection, observed.worker_id, recorded.pid,
+                                   recorded.process_token, recorded.revision, None):
+                return False
+            cursor = connection.execute(
+                "UPDATE runtime_workers SET pid = ?, process_token = ?, heartbeat_at = NULL, "
+                "revision = ? WHERE worker_id = ? AND revision = ?",
+                (recorded.pid, recorded.process_token, recorded.revision,
+                 observed.worker_id, observed.revision),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("WORKER_CONCURRENT_UPDATE")
+            record_session(connection, recorded.worker_id, recorded.pid,
+                           recorded.process_token, recorded.revision, session_id)
+            return True
 
     # @dev-id NOVA10-WORKER-START-003
     # @purpose Finalize a recorded startup only with its current reservation.
@@ -257,6 +300,9 @@ class SqliteWorkerRepository(WorkerRepository):
                     or type(current.pid) is not int or current.pid <= 0
                     or not isinstance(current.process_token, str) or not current.process_token
                     or current.heartbeat_at is not None):
+                return None
+            if not session_matches(connection, current.worker_id, current.pid,
+                                   current.process_token, current.revision, native_session_id):
                 return None
             now = timing()
             if (now.utcoffset() is None or current.updated_at.utcoffset() is None
@@ -295,8 +341,6 @@ class SqliteWorkerRepository(WorkerRepository):
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("WORKER_CONCURRENT_UPDATE")
-            record_session(connection, current.worker_id, current.pid,
-                           current.process_token, running.revision, native_session_id)
             return running
 
     def has_native_session(self, worker_id: str) -> bool:
