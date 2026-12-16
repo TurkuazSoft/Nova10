@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_local_process_startup.py
 # Amac: Failed worker startup rollback regresyonu
 # Test - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Gercek child cleanup, credential revocation ve late HELLO reddi.
 # Bagimli Oldugu Katman: Tool
 
@@ -162,7 +162,8 @@ class LocalProcessStartupTests(unittest.TestCase):
         self.adapter._native_worker_supervision = True
         launcher = Mock(pid=123)
         launcher.poll.return_value = None
-        with patch("tools.local_process_adapter.worker_instance_running", return_value=True) as check:
+        launcher.stdin.closed = False
+        with patch("tools.native_worker_custody.worker_instance_running", return_value=True) as check:
             self.assertFalse(self.adapter._launch_peer_matches(launcher, "123:1.000000"))
             check.assert_not_called()
             self.assertTrue(self.adapter._launch_peer_matches(launcher, "456:1.000000"))

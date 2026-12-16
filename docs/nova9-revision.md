@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.14
+Version: 0.1.15
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2234,3 +2234,44 @@ NOT RUN. Actual Rust binary/worker integration, full adapter
 tests, Windows, Rust build/fmt/clippy and full CI/security NOT RUN.
 Cargo/rustc unavailable and Git checkout DNS blocked.
 No Nova9/main writes, merge or release.
+
+
+## Native observation continuity at start and heartbeat
+
+GOAL: Keep the current original native launcher and direct worker
+relationship in the actual durable startup and heartbeat paths.
+The existing native peer check now also requires a live launcher
+and an open retained lifetime writer, both before and after the
+OS worker check. LocalProcessAdapter requires the tracked worker
+id, PID/token and original launcher under its lifecycle lock.
+Native RUNNING status rejects live but detached/stopping workers.
+The supervisor rechecks the observation before final STARTING to
+RUNNING, before returning an existing RUNNING worker, and before
+heartbeat renewal. The heartbeat service checks before connection,
+through the existing registration guard before credential send,
+and after the reply before the existing SQLite CAS renewal.
+A negative observation never proves process exit. Legacy adapters
+retain their existing contract. No execution grant, new CLI,
+schema, dependency or workflow.
+
+Sinirlar: Current custody is an in-process OS observation, not
+authenticated native admission, a durable receipt or atomic
+cross-OS/SQLite effect fence. The pipe's open writer does not prove
+that its reader is alive. Race windows remain; existing snapshot
+CAS is preserved. Untracked restart cleanup and independent
+native session authorization are still unresolved. Native check
+exceptions propagate at the supervisor; the heartbeat polling
+path ignores pre/post-IPC observation failures. No new dispatch
+or worker startup is enabled by OBSERVING.
+
+Kanit: Linux Python 3.13.5, actual staged native_worker_custody.py
+and test_native_worker_current.py, 6/6 unittest PASS (6.601s),
+py_compile both PASS. Real synthetic launcher/direct child, closed
+writer, wrong instance, launcher-as-peer, injected exit race and
+access denial. Tested blobs:
+68f8570d578852c644e0e49be5850502e9f8f409 and
+71dcad6692c5dbb67d41f1f1525e910b57cc1b4f.
+Two full heartbeat/SQLite regression cases added and the existing
+native startup test adjusted; NOT RUN. Full integration, Rust
+build/fmt/clippy, Windows, prior regression suites and CI/security
+NOT RUN. No Nova9/main writes, merge or release.

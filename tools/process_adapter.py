@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/process_adapter.py
 # Amac: Worker process baslatma, durum sorgulama ve sonlandirma islemlerini izole etmek
 # Tool - Python
-# Version: 1.6.3
+# Version: 1.6.4
 # Aciklama: Raw shell yerine launcher profile, sandbox execution context ve pid+process_token kimligi kullanan process adapter kontratidir.
 
 # Bagimli Oldugu Katman: Tool
@@ -31,6 +31,10 @@ class ProcessAdapter(ABC):
     def retry_failed_launch_cleanup(self, worker_id: str) -> bool:
         """Retry known local startup cleanup; never establishes durable exit proof."""
         return False
+
+    def observation_is_current(self, observed: WorkerRecord) -> bool:
+        """Compatibility hook: legacy adapters add no native custody restriction."""
+        return True
 
     @abstractmethod
     def launch(

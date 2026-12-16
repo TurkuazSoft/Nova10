@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_custody.py
 # Amac: Native worker launcher cikis sonucunu ve dogrudan child kimligini denetlemek
 # Tool - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Cooperative stop ve confirmed direct-child reap kontrati; yetki vermez.
 # Bagimli Oldugu Katman: Tool | OS
 
@@ -43,3 +43,17 @@ def worker_instance_running(pid: int, token: str, *, parent_pid: int | None = No
         )
     except psutil.NoSuchProcess:
         return False
+
+
+# @dev-id NOVA10-WORKER-CUSTODY-003
+# @purpose Observe the current native owner and its direct worker before renewal.
+# @contract No mutation, no authentication grant, no exit evidence from denial.
+def native_peer_current(launcher: subprocess.Popen, pid: int, token: str) -> bool:
+    if (launcher.stdin is None or launcher.stdin.closed
+            or launcher.poll() is not None or pid == launcher.pid):
+        return False
+    return (
+        worker_instance_running(pid, token, parent_pid=launcher.pid)
+        and launcher.poll() is None
+        and not launcher.stdin.closed
+    )

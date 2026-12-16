@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.10
+# Version: 1.10.11
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -122,6 +122,8 @@ class RuntimeSupervisorService:
         if worker.state is WorkerState.QUARANTINED:
             raise ValueError(self.ERROR_WORKER_QUARANTINED)
         if worker.state is WorkerState.RUNNING:
+            if not self.observation_is_current(worker):
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
             if worker.assigned_device_ids and (
                 worker.current_resource_lease_id is None
                 or not self._resource_lease_service.validate(
@@ -175,6 +177,8 @@ class RuntimeSupervisorService:
                 heartbeat_at=None, revision=starting.revision + 1,
             )
             self._save(recorded, starting.revision)
+            if not self.observation_is_current(recorded):
+                raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
             running = self._repository.complete_start(recorded, self._clock.now)
             if running is None:
                 raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
@@ -234,7 +238,13 @@ class RuntimeSupervisorService:
         self._save(updated, worker.revision)
         return updated
 
+    def observation_is_current(self, observed: WorkerRecord) -> bool:
+        return self._process_adapter.observation_is_current(observed)
+
     def heartbeat_for_snapshot(self, observed: WorkerRecord) -> WorkerRecord | None:
+        # Recheck after the IPC reply, before the existing durable CAS/lease gate.
+        if not self.observation_is_current(observed):
+            return None
         # The storage transaction samples time and validates the original snapshot.
         def timing() -> tuple[datetime, datetime]:
             now = self._clock.now()
@@ -246,6 +256,8 @@ class RuntimeSupervisorService:
         worker = self.get_worker(worker_id)
         if worker.state is not WorkerState.RUNNING:
             raise ValueError(self.ERROR_INVALID_WORKER_STATE)
+        if not self.observation_is_current(worker):
+            raise ValueError(self.ERROR_PROCESS_EXIT_UNCONFIRMED)
 
         if (
             worker.assigned_device_ids

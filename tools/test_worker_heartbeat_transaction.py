@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_heartbeat_transaction.py
 # Amac: Worker heartbeat ve resource lease atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek bundled worker, IPC, SQLite, stale reply ve rollback kontrolleri.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -152,6 +152,39 @@ class WorkerHeartbeatTransactionTests(unittest.TestCase):
         with patch.object(self.client, "request", side_effect=request):
             self.assertEqual(self.heartbeat.poll(), ())
         self.assertEqual(self.workers.get_worker("goal"), stopping)
+        self.assertEqual(self.leases.get_by_worker("goal"), lease)
+        self.stop("goal")
+
+    def test_native_mode_does_not_renew_non_native_worker(self):
+        old = self.launch("goal", ("fixture-device",))
+        lease = self.leases.get_by_worker("goal")
+        self.advance(5)
+        # This fixture owns a normal Python worker, not a native launcher.
+        with patch.object(self.adapter, "_native_worker_supervision", True):
+            with patch.object(self.client, "request") as request:
+                self.assertEqual(self.heartbeat.poll(), ())
+                request.assert_not_called()
+        self.assertEqual(self.workers.get_worker("goal"), old)
+        self.assertEqual(self.leases.get_by_worker("goal"), lease)
+        self.stop("goal")
+
+    def test_lost_observation_after_valid_reply_cannot_renew_lease(self):
+        old = self.launch("goal", ("fixture-device",))
+        lease = self.leases.get_by_worker("goal")
+        original_request = self.client.request
+        current = True
+
+        def request(*args, **kwargs):
+            nonlocal current
+            result = original_request(*args, **kwargs)
+            current = False
+            return result
+
+        self.advance(5)
+        with patch.object(self.adapter, "observation_is_current", side_effect=lambda worker: current):
+            with patch.object(self.client, "request", side_effect=request):
+                self.assertEqual(self.heartbeat.poll(), ())
+        self.assertEqual(self.workers.get_worker("goal"), old)
         self.assertEqual(self.leases.get_by_worker("goal"), lease)
         self.stop("goal")
 

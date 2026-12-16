@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/local_process_adapter.py
 # Amac: Runtime Supervisor icin gercek local worker process lifecycle adaptorunu saglamak
 # Tool - Python
-# Version: 1.32.13
+# Version: 1.32.14
 # Aciklama: Launcher profile environment referanslarini shell kullanmadan baslatir; JSON argv veya command string kabul eder ve pid + create_time token ile PID reuse riskini azaltir.
 
 # Bagimli Oldugu Katman: Tool
@@ -28,7 +28,7 @@ from services.worker_ipc_contracts import (
 )
 from tools.process_adapter import ProcessAdapter, ProcessLaunchRejected
 from tools.native_worker_custody import (
-    ERROR_CUSTODY_UNKNOWN, await_native_cleanup, worker_instance_running,
+    ERROR_CUSTODY_UNKNOWN, await_native_cleanup, native_peer_current, worker_instance_running,
 )
 from tools.sandbox_execution_context_resolver import (
     SandboxExecutionContextResolver,
@@ -385,9 +385,7 @@ class LocalProcessAdapter(ProcessAdapter):
     def _launch_peer_matches(self, launcher: subprocess.Popen, token: str) -> bool:
         pid = self._pid_from_token(token)
         if self._native_worker_supervision:
-            matches = pid != launcher.pid and worker_instance_running(
-                pid, token, parent_pid=launcher.pid,
-            )
+            return native_peer_current(launcher, pid, token)
         else:
             matches = (
                 self._is_launcher_or_descendant(launcher.pid, pid)
@@ -437,6 +435,25 @@ class LocalProcessAdapter(ProcessAdapter):
             except Exception:
                 pass
 
+    # @dev-id NOVA10-WORKER-CUSTODY-004
+    # @purpose Require the original tracked native launch before a durable refresh.
+    # @contract A negative observation is not evidence of exit or execution authority.
+    def observation_is_current(self, observed: WorkerRecord) -> bool:
+        if not self._native_worker_supervision:
+            return True
+        pid, token = observed.pid, observed.process_token
+        if (type(pid) is not int or pid <= 0
+                or not isinstance(token, str) or not token):
+            return False
+        with self._lifecycle_lock:
+            launcher = self._children.get(pid)
+            return (
+                launcher is not None
+                and self._worker_ids.get(pid) == observed.worker_id
+                and self._process_tokens.get(pid) == token
+                and native_peer_current(launcher, pid, token)
+            )
+
     def status(self, pid: int, process_token: str) -> ProcessStatus:
         with self._lifecycle_lock:
             return self._status(pid, process_token)
@@ -454,7 +471,7 @@ class LocalProcessAdapter(ProcessAdapter):
                 raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
             running = worker_instance_running(pid, process_token)
             if running:
-                if child.poll() is not None:
+                if not native_peer_current(child, pid, process_token):
                     raise RuntimeError(ERROR_CUSTODY_UNKNOWN)
                 return ProcessStatus(running=True, exit_code=None)
             self._cleanup_tracked_process(pid, stop_launcher=True)
