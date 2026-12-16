@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.32
+Version: 0.1.33
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2996,3 +2996,37 @@ fail closed; no automatic recovery or new task authority. Git checkout
 DNS failure, cargo/rustc/pwsh unavailable; full repository integration,
 real Rust/Windows and CI/security remain NOT RUN. No schema, dependency,
 workflow, main/Nova9, merge or release changes.
+
+
+## Reconciliation of locally confirmed failed native starts
+
+GOAL: Complete the previously recorded STARTING generation path through
+the existing reconciliation loop. Only a native-supervised STARTING
+record with a valid PID/token, a durable session row and a local exit
+receipt can enter the existing terminal gate. The gate rechecks process
+status and correlates the exact session inside the SQLite transaction.
+An incomplete start is a launch policy failure even if stopping the
+launcher produced exit 0. Existing restart/backoff policy is used, not
+an immediate relaunch. Missing receipts, legacy starts and incomplete
+identity remain untouched; no PID-only signals or new execution grant.
+Wrong session, stale snapshot and transaction failure propagate without
+acknowledging the receipt. A lost receipt after controller restart is
+not recoverable through this change.
+
+Kanit: Linux Python 3.13.5. A temporary extracted reconcile_all method
+harness used mocked repository, terminal gate, clock and process adapter.
+The old and new method length/FNV-1a fingerprints were compared with
+the remote method: 2794/cac1b681 and 3457/844b11f5 respectively.
+BASELINE=1 python test_reconcile.py: 8 PASS, 2 FAIL.
+python test_reconcile.py: 10/10 PASS (0.004s).
+python -m py_compile test_reconcile.py: PASS. These are control-flow
+tests only; no actual terminal gate or SQLite transaction was executed
+in this harness. Five SQLite transaction regressions were added to the
+existing test_worker_start_transaction module, NOT RUN. The existing
+fixture was also corrected to pass restart_policy to register_worker,
+rather than attempting to change an immutable field through update_worker.
+
+BLOCKERS: local Git remote resolution failed (exit 128), cargo/rustc/pwsh
+not available. Full repository tests, Rust integration, Windows and
+CI/security NOT RUN. No schema, dependency, native admission, workflow,
+main/Nova9, merge or release changes. This is a draft development commit.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_worker_start_transaction.py
 # Amac: Worker STARTING ve resource reservation atomic transaction regresyonu
 # Test - Python
-# Version: 0.1.8
+# Version: 0.1.9
 # Aciklama: SQLite transaction, stale snapshot, conflict ve launch sequencing.
 # Bagimli Oldugu Katman: Repository | Service | Tool
 
@@ -49,8 +49,8 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.supervisor = RuntimeSupervisorService(self.workers, self.process, Mock(), self.service,
                                                    self.clock, 2, 60)
 
-    def worker(self, name="a", devices=("gpu-a",), **changes):
-        worker = self.supervisor.register_worker(name, "goal", "goal", RestartPolicy.ALWAYS,
+    def worker(self, name="a", devices=("gpu-a",), *, restart_policy=RestartPolicy.ALWAYS, **changes):
+        worker = self.supervisor.register_worker(name, "goal", "goal", restart_policy,
                                                  devices, 1, 10, 3, 60, 1)
         if changes:
             changed = replace(worker, revision=worker.revision + 1, **changes)
@@ -580,6 +580,82 @@ class WorkerStartTransactionTests(unittest.TestCase):
         self.assertIs(self.start(stopped).state, WorkerState.STARTING)
         self.assertFalse(self.workers.has_native_session(stopped.worker_id))
         self.assertEqual(self.counts(), (1, 1))
+
+
+    def native_starting_worker(self, *, restart_policy=RestartPolicy.ON_FAILURE):
+        starting = self.start(self.worker(restart_policy=restart_policy))
+        recorded = replace(starting, pid=123, process_token="fixture",
+                           heartbeat_at=None, revision=starting.revision + 1)
+        session_id = uuid4().hex
+        self.assertTrue(self.workers.record_native_start(starting, recorded, session_id=session_id))
+        self.supervisor._native_worker_supervision = True
+        self.process.native_exit_session_id_for.return_value = session_id
+        self.process.status.return_value = ProcessStatus(False, 0)
+        return recorded, session_id
+
+    def test_reconcile_failed_native_start_with_confirmed_receipt(self):
+        recorded, session_id = self.native_starting_worker()
+        result = self.supervisor.reconcile_all()
+        self.assertEqual(len(result), 1)
+        recovered = result[0]
+        self.assertIs(recovered.state, WorkerState.BACKOFF)
+        self.assertEqual(recovered.last_exit_code, -1)
+        self.assertEqual(recovered.last_error_code, "WORKER_PROCESS_LAUNCH_FAILED")
+        self.assertEqual(self.workers.get_worker(recorded.worker_id), recovered)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(recorded, session_id)
+        self.process.terminate.assert_not_called()
+        self.process.launch.assert_not_called()
+        self.assertEqual(self.supervisor.reconcile_all(), [])
+
+    def test_reopened_native_start_without_local_receipt_remains_blocked(self):
+        recorded, _ = self.native_starting_worker()
+        reopened = SqliteWorkerRepository(self.path, 1000)
+        adapter = Mock()
+        adapter.native_exit_session_id_for.return_value = None
+        supervisor = RuntimeSupervisorService(reopened, adapter, Mock(), self.service,
+                                              self.clock, 2, 60, native_worker_supervision=True)
+        self.clock.now.return_value += timedelta(seconds=61)
+        self.assertEqual(supervisor.reconcile_all(), [])
+        self.assertEqual(reopened.get_worker(recorded.worker_id), recorded)
+        self.assertEqual(self.counts(), (1, 1))
+        adapter.status.assert_not_called()
+        adapter.terminate.assert_not_called()
+        adapter.acknowledge_native_exit.assert_not_called()
+
+    def test_reconcile_native_start_rejects_wrong_generation(self):
+        recorded, _ = self.native_starting_worker()
+        self.process.native_exit_session_id_for.return_value = uuid4().hex
+        with self.assertRaisesRegex(RuntimeError, "WORKER_CONCURRENT_UPDATE"):
+            self.supervisor.reconcile_all()
+        self.assertEqual(self.workers.get_worker(recorded.worker_id), recorded)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.acknowledge_native_exit.assert_not_called()
+
+    def test_reconcile_native_start_rollback_retains_receipt_until_retry(self):
+        recorded, session_id = self.native_starting_worker()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("CREATE TRIGGER fixture_reject_reconcile BEFORE UPDATE ON runtime_workers "
+                               "WHEN NEW.state = 'BACKOFF' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.supervisor.reconcile_all()
+        self.assertEqual(self.workers.get_worker(recorded.worker_id), recorded)
+        self.assertEqual(self.counts(), (1, 1))
+        self.process.acknowledge_native_exit.assert_not_called()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TRIGGER fixture_reject_reconcile")
+        self.assertIs(self.supervisor.reconcile_all()[0].state, WorkerState.BACKOFF)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(recorded, session_id)
+
+    def test_reconcile_native_start_never_policy_stops_without_relaunch(self):
+        recorded, session_id = self.native_starting_worker(restart_policy=RestartPolicy.NEVER)
+        recovered = self.supervisor.reconcile_all()[0]
+        self.assertIs(recovered.state, WorkerState.STOPPED)
+        self.assertIsNone(recovered.next_restart_at)
+        self.assertEqual(self.counts(), (0, 0))
+        self.process.acknowledge_native_exit.assert_called_once_with(recorded, session_id)
+        self.process.launch.assert_not_called()
 
 
 if __name__ == "__main__":

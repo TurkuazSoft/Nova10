@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/runtime_supervisor_service.py
 # Amac: Worker lifecycle, heartbeat, restart budget, resource lease ve graceful shutdown is kurallarini yonetmek
 # Service - Python
-# Version: 1.10.14
+# Version: 1.10.15
 # Aciklama: Durable worker state, scheduler device assignment, process identity ve exclusive resource lease ile self-healing runtime supervision saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -338,8 +338,17 @@ class RuntimeSupervisorService:
             # @contract STOPPING never returns to RUNNING through reconciliation.
             if worker.state is WorkerState.STARTING:
                 # @dev-id NOVA10-SUPERVISOR-START-002
-                # @purpose Preserve uncertain starts across host restart.
-                # @contract Neither a saved PID nor OS liveness proves completed admission.
+                # @purpose Reconcile failed starts only with the original local exit receipt.
+                # @contract No adoption, PID-only cleanup or release of uncertain starts.
+                if (self._native_worker_supervision
+                        and type(worker.pid) is int and worker.pid > 0
+                        and isinstance(worker.process_token, str) and worker.process_token
+                        and self._repository.has_native_session(worker.worker_id) is True):
+                    session_id = self._process_adapter.native_exit_session_id_for(worker)
+                    if isinstance(session_id, str) and session_id:
+                        reconciled.append(self._after_exit(
+                            worker, -1, self.ERROR_PROCESS_LAUNCH_FAILED, policy_failure=True,
+                        ))
                 continue
             if worker.state is WorkerState.STOPPING:
                 reconciled.append(self.graceful_stop(worker.worker_id))
