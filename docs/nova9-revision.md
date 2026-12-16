@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.22
+Version: 0.1.23
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2557,3 +2557,33 @@ Windows pipe compatibility, real bundled Goal/Plugin TCP lifecycle,
 Rust host integration, full CI/security NOT RUN. Existing development
 policy defers full CI; no execution grant, Nova9/main change, merge or
 release. Next: actual bundled entrypoint and native host integration.
+
+
+## Native launcher product lifecycle integration gate
+
+GOAL: Validate the existing nova10 native launcher through the real
+LocalProcessAdapter, WorkerIpcClient and bundled Goal/Plugin entrypoints
+rather than adding another runtime interface. The existing lifecycle
+suite now includes an opt-in real native binary case. Both workers use
+isolated temporary state and actual loopback requests, verify direct
+launcher-child topology, reject execution, keep observing beyond the
+pulse deadline, reject duplicate launch, stop independently, clean up
+credentials and relaunch the same ID after confirmed exit. Native
+fixture cleanup uses the existing custody contract, not launcher kill.
+This is a test addition only; no runtime permission or protocol change.
+Survival over the pulse deadline is not independent MAC telemetry.
+
+Explicit local verification:
+  cargo build --locked -p nova10-cli --features experimental-auth
+  Set NOVA10_TEST_NATIVE_HOST to the absolute built nova10 binary
+  (nova10.exe on Windows), then:
+  python -m unittest -v tools.test_bundled_worker_lifecycle.BundledWorkerLifecycleTests.test_real_native_bundled_workers_lifecycle
+
+Use existing requirements.txt in an isolated test Python environment.
+The new case is SKIP when no explicit binary is supplied, not PASS.
+No runtime test was executed in this session: local Git clone cannot
+resolve github.com and cargo/rustc are absent. The actual native binary,
+Python integration, full CI and Windows behavior remain NOT RUN.
+Next: execute this exact gate on a built native host, resolve actual
+integration failures before moving to task admission. No Nova9/main
+writes, new branch, merge or release.

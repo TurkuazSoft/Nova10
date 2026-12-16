@@ -1,17 +1,20 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_lifecycle.py
 # Amac: Gercek bundled worker lifecycle ve duplicate launch regresyonu
 # Test - Python
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Canonical commands, actual IPC, owned child ve credential cleanup.
 # Bagimli Oldugu Katman: Tool | Controller | Service
 
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+import psutil
 
 from services.worker_ipc_contracts import WorkerIpcOperation as Operation
 from services.worker_ipc_contracts import WorkerRuntimeEnvironment as Env
@@ -27,6 +30,7 @@ from tools.yaml_config_loader import YamlConfigLoader
 
 class BundledWorkerLifecycleTests(unittest.TestCase):
     def setUp(self):
+        self.native_host = os.environ.get("NOVA10_TEST_NATIVE_HOST")
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         state = str(Path(directory.name).resolve())
@@ -56,6 +60,22 @@ class BundledWorkerLifecycleTests(unittest.TestCase):
         self.addCleanup(self.reap_remaining)
 
     def reap_remaining(self):
+        if self.adapter._native_worker_supervision:
+            # Native ownership must not be bypassed by killing the launcher.
+            # Attempt all cleanups, preserving ambiguous outcomes as failures.
+            errors = []
+            for worker_id in list(self.adapter._pending_launches):
+                try:
+                    self.adapter.retry_failed_launch_cleanup(worker_id)
+                except Exception as exc:
+                    errors.append(type(exc).__name__)
+            for pid, token in list(self.adapter._process_tokens.items()):
+                try:
+                    self.adapter.terminate(pid, token, 3)
+                except Exception as exc:
+                    errors.append(type(exc).__name__)
+            self.assertFalse(errors, f"native fixture cleanup failed: {errors}")
+            return
         for child in list(self.adapter._children.values()):
             if child.poll() is None:
                 child.kill()
@@ -83,6 +103,61 @@ class BundledWorkerLifecycleTests(unittest.TestCase):
         self.assertFalse(Path(credential.credential_path).exists())
         self.assertNotIn(launch.pid, self.adapter._children)
         self.assertFalse(self.adapter.status(launch.pid, launch.process_token).running)
+
+    def test_real_native_bundled_workers_lifecycle(self):
+        if self.native_host is None:
+            self.skipTest("requires explicit NOVA10_TEST_NATIVE_HOST binary")
+        config_dir = default_config_directory()
+        profiles = {profile: ref for profile, (ref, _) in WORKER_ENTRYPOINTS.items()}
+        config = WorkerRuntimeConfigService(YamlConfigLoader()).load(config_dir)
+        self.adapter = LocalProcessAdapter(
+            profiles, ipc_credential_store=self.store, ipc_client=self.client,
+            startup_handshake_timeout_seconds=config.startup_handshake_timeout_seconds,
+            bundled_commands=bundled_worker_commands(
+                config_dir, profiles, native_worker_host=self.native_host,
+            ),
+            native_worker_supervision=True,
+        )
+        goal = self.launch("goal_worker", "goal")
+        plugin = self.launch("plugin_worker", "plugin")
+        self.assertNotEqual(goal.pid, plugin.pid)
+        for launch in (goal, plugin):
+            launcher = self.adapter._children[launch.pid]
+            self.assertNotEqual(launcher.pid, launch.pid)
+            self.assertEqual(psutil.Process(launch.pid).ppid(), launcher.pid)
+            self.assertIsNone(launcher.poll())
+
+        credential = self.store.get("goal")
+        with self.assertRaisesRegex(RuntimeError, "PROCESS_WORKER_ALREADY_TRACKED"):
+            self.launch("goal_worker", "goal")
+        self.assertEqual(self.store.get("goal"), credential)
+
+        # Keep both real workers alive beyond the native pulse deadline and
+        # recheck TCP lifecycle/denial. Survival is not direct MAC telemetry.
+        for _ in range(3):
+            time.sleep(2.5)
+            self.assert_observing("goal", goal, Operation.GOAL_START)
+            self.assert_observing("plugin", plugin, Operation.PLUGIN_EXECUTE)
+
+        # Exercise normal adapter termination, then independent parent EOF.
+        self.stop("goal", goal)
+        self.assert_observing("plugin", plugin, Operation.PLUGIN_EXECUTE)
+        plugin_credential = self.store.get("plugin")
+        launcher = self.adapter._children[plugin.pid]
+        self.assertIsNotNone(launcher.stdin)
+        launcher.stdin.close()
+        self.assertEqual(launcher.wait(timeout=12), 0)
+        self.assertFalse(self.adapter.status(plugin.pid, plugin.process_token).running)
+        self.assertFalse(Path(plugin_credential.registration_path).exists())
+        self.assertFalse(Path(plugin_credential.credential_path).exists())
+        self.assertEqual(self.adapter._children, {})
+        self.assertEqual(self.adapter._native_sessions, {})
+
+        # Reuse the same durable worker ID only after confirmed cleanup.
+        replacement = self.launch("plugin_worker", "plugin")
+        self.assertNotEqual(self.store.get("plugin").auth_token, plugin_credential.auth_token)
+        self.assert_observing("plugin", replacement, Operation.PLUGIN_EXECUTE)
+        self.stop("plugin", replacement)
 
     def test_both_bundled_workers_lifecycle(self):
         goal = self.launch("goal_worker", "goal")
