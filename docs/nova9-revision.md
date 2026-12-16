@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.30
+Version: 0.1.31
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2876,3 +2876,77 @@ Rust build, bundled lifecycle, full repository integration and CI
 remain NOT RUN. The focused mode is not a replacement for the existing
 mandatory full platform/security delivery gates. No main/Nova9 writes,
 merge, release or new workflow.
+
+
+## Full Python process adapter and bundled lifecycle verification
+
+GOAL: Replace the earlier extracted adapter method evidence with actual
+repository module tests. Reused previously verified staged files and
+retrieved the missing sources through the repository connector. All 36
+local source/config/test files matched the exact tree of
+c2cd22fa614f40d13edf4ba99984f78f7a577e1c. The original full LocalProcessAdapter
+module was executed, not an extracted-method harness. Temporary fixture
+state only; no Nova9 data, providers or real credentials.
+
+Kanit: Linux Python 3.13.5, psutil 7.2.2, PyYAML 6.0.3.
+- python -m unittest -v tools.test_local_process_startup
+  tools.test_native_worker_exit_receipt:
+  21/21 PASS (15 adapter tests + 6 receipt tests; 0.079s).
+  Actual subprocess launch/rollback and injected fault paths; native
+  launcher exit outcomes in these tests are mocked.
+- python -m unittest -v tools.test_bundled_worker_lifecycle:
+  8 discovered, 7 PASS, 1 SKIP (12.895s). Actual bundled Python
+  Goal/Plugin processes with real TCP IPC and socket-owner checks,
+  concurrent launch/cleanup and relaunch, registration and credential
+  removal, denied task execution and lifetime EOF. The single real
+  native-host test is SKIP/BLOCKED, not PASS.
+- python -m py_compile of all 35 staged Python files: PASS.
+
+Total for these invocations: 29 discovered, 28 PASS, 1 SKIP.
+This supersedes the full adapter startup NOT RUN status in preceding
+checkpoints. The complete SQLite worker start transaction module has not
+been staged or run. Actual Rust integration, PowerShell mode, Windows,
+full CI and security remain unverified. Git DNS failure was reproduced,
+and cargo/rustc/pwsh are unavailable. No production source, authority,
+schema, dependency or workflow change. No Nova9/main writes, merge or
+release. This is a documentation-only commit following the tested
+revision. Source manifest for reproducibility:
+
+| Path | Git blob SHA |
+| --- | --- |
+| `config/worker_runtime.yml` | `251eb8c526d63eaf9238c18a33102d2ab41be8f4` |
+| `goal_worker.py` | `c64f68fe9b07aaf2dea719b97be173f629c92369` |
+| `plugin_worker.py` | `7727540bd1e5f972d08c0007c12721d5efb1e54f` |
+| `services/bootstrap_contracts.py` | `bbebfa57212b6459af5b7fa3148ebf26172e5b8e` |
+| `services/plugin_worker_context_service.py` | `ef37cf6edcc818aebe789cba7676b9e819c66a8c` |
+| `services/runtime_contracts.py` | `f6fa0dc3eacff2c3aac8ba25b56f4fe5104c04e8` |
+| `services/sandbox_runtime_contracts.py` | `2b93f38372eeaa9eac2a02726d23fb5d1f5d85be` |
+| `services/worker_ipc_contracts.py` | `faf68c6c69c16d03a7a010948762d7ddd93edd6f` |
+| `services/worker_runtime_config_service.py` | `c08347f0135e884997473fccde33af71624b1378` |
+| `tools/application_paths.py` | `851bbd9afee9e022f4a2f386954d744ff9d3f938` |
+| `tools/bundled_worker_commands.py` | `345398b5b9599206e0351a43588f670f992b7f1b` |
+| `tools/local_process_adapter.py` | `23a222df0aaa04f5382688830c2feef7a9175024` |
+| `tools/native_host_lifetime.py` | `f131d6436f0099740a067f211f3a4871b32cba0c` |
+| `tools/native_runtime_progress.py` | `ec1e531144558124a69c6cf4b8e352bf4c48a954` |
+| `tools/native_worker_custody.py` | `68f8570d578852c644e0e49be5850502e9f8f409` |
+| `tools/native_worker_exit_receipt.py` | `499ae71970417e5d927087d68ffdab1f73b87934` |
+| `tools/native_worker_probe.py` | `cff6ce7dac514839ecc2119cb43414cd0c5584df` |
+| `tools/plugin_sandbox_adapter.py` | `df625388407e03aacbfa69a5a854ca58c800a967` |
+| `tools/plugin_worker_context_store.py` | `4672a326ef19293fcf4e2a603ed24b3235a89fc6` |
+| `tools/process_adapter.py` | `da2cfe6e3011aa9dace18912884193a7563e6591` |
+| `tools/sandbox_execution_context_resolver.py` | `a1d30155ec89d7a2a2ef738cfe8e2ab860c569ea` |
+| `tools/sandbox_runtime_adapter.py` | `a394e10a7f753fcb7a24928ff773285d39198572` |
+| `tools/test_bundled_worker_lifecycle.py` | `9671f57d5c5d35b72d595f1c520369f522b452b2` |
+| `tools/test_bundled_worker_observation.py` | `40f8b6211282375c27104db4e42c38733afe2240` |
+| `tools/test_local_process_startup.py` | `f4132bdcee4cf7d8e786a72cdae9bc7ff168fd60` |
+| `tools/test_native_runtime_progress.py` | `b38ff5d16147e113017c92ad84522ea535659b5c` |
+| `tools/test_native_runtime_pulse.py` | `3d788a9e77707b1a69f77b1ecab717f99c6aae68` |
+| `tools/test_native_startup_proof.py` | `cba900d8e539d31e6f4573a857ca0e0ac56cde6e` |
+| `tools/test_native_worker_exit_receipt.py` | `260ffd15fdfb08f0a4172abb72969b039e916a4a` |
+| `tools/test_worker_ipc_observation.py` | `63586183f722e0fead69b4d6c82c79c72c423919` |
+| `tools/worker_ipc_client.py` | `1f4b190ef5aa193ed42160cd03e1e0e5fe39176c` |
+| `tools/worker_ipc_credential_store.py` | `03beb21884a60f7b9613210aa6d8be402159ac6e` |
+| `tools/worker_ipc_server.py` | `138af2190122b2a75b4986e9a6ca7fae14baa870` |
+| `tools/worker_ipc_wire.py` | `f34cb59310a8d190917525f2e5a8e3cdeda91ce1` |
+| `tools/worker_socket_identity.py` | `f5ad22b8e08cea778e1c85d8ad7b44c6fda6d6e1` |
+| `tools/yaml_config_loader.py` | `ab9c2d8c3139fe46bb34dbb7c6e43a89c1ba91d0` |
