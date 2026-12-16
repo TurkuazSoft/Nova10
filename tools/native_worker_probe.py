@@ -1,15 +1,20 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.6
+# Version: 0.1.7
 # Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
+from contextlib import ExitStack
 import hmac
+import os
 import struct
 import sys
 from threading import Event, Thread
-from typing import BinaryIO
+from typing import BinaryIO, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tools.native_runtime_progress import RuntimeProgress
 
 PROBE_ARGUMENT = "--native-proof-diagnostic"
 STARTUP_ARGUMENT = "--native-observation-startup"
@@ -148,7 +153,8 @@ def startup_exchange(source: BinaryIO, sink: BinaryIO) -> int:
 # @dev-id NOVA10-WORKER-RUNTIME-PULSE-001
 # @purpose Respond on the same original pipes after startup; no task messages.
 # @contract One fixed-size challenge/reply at a time, EOF/error requests stop.
-def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap) -> int:
+def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap,
+                     *, require_progress: Callable[[], bool] | None = None) -> int:
     session, worker_key, host_key = bootstrap
     host_key = hmac.digest(host_key, RUNTIME_HOST_KEY_DOMAIN + session, "sha256")
     worker_key = hmac.digest(worker_key, RUNTIME_WORKER_KEY_DOMAIN + session, "sha256")
@@ -163,6 +169,8 @@ def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap) -> int:
         expected = hmac.digest(host_key, RUNTIME_CHALLENGE_DOMAIN + context, "sha256")
         if not any(nonce) or not hmac.compare_digest(expected, tag):
             return 3
+        if require_progress is not None and not require_progress():
+            return 3
         reply = hmac.digest(worker_key, RUNTIME_REPLY_DOMAIN + context, "sha256")
         pending = memoryview(reply)
         while pending:
@@ -174,27 +182,38 @@ def runtime_exchange(source: BinaryIO, sink: BinaryIO, bootstrap) -> int:
     return 3
 
 
-def start_runtime_watch() -> Event | None:
-    source, sink = sys.stdin.buffer, sys.stdout.buffer
-    try:
-        bootstrap = _confirmed_bootstrap(source, sink)
-    except OSError:
-        return None
-    if bootstrap is None:
-        return None
-    # Keep the proof output alive exclusively in the watcher.
+def start_runtime_watch(progress: "RuntimeProgress") -> Event | None:
+    # Avoid buffered stdin/stdout locks held by a daemon during interpreter
+    # shutdown. These duplicate descriptors have exactly one reader/writer.
+    with ExitStack() as stack:
+        try:
+            source = stack.enter_context(os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=0))
+            sink = stack.enter_context(os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0))
+            bootstrap = _confirmed_bootstrap(source, sink)
+        except (OSError, ValueError):
+            return None
+        if bootstrap is None:
+            return None
+        resources = stack.pop_all()
     sys.stdout = sys.stderr
     stop = Event()
 
     def watch():
         try:
-            runtime_exchange(source, sink, bootstrap)
+            with resources:
+                runtime_exchange(source, sink, bootstrap, require_progress=progress.wait_next)
         except OSError:
             pass
         finally:
+            progress.close()
             stop.set()
 
-    Thread(target=watch, name="nova10-native-runtime-pulse", daemon=True).start()
+    try:
+        Thread(target=watch, name="nova10-native-runtime-pulse", daemon=True).start()
+    except RuntimeError:
+        resources.close()
+        progress.close()
+        return None
     return stop
 
 

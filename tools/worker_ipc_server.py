@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/worker_ipc_server.py
 # Amac: Goal ve plugin worker processleri icin authenticated loopback IPC server saglamak
 # Tool - Python
-# Version: 1.9.23
+# Version: 1.9.24
 # Aciklama: Worker token, process identity, bounded JSON frame ve built-in hello/heartbeat/shutdown operasyonlarini uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -24,6 +24,7 @@ from services.worker_ipc_contracts import (
     WorkerIpcOperation,
 )
 from tools.worker_ipc_wire import WorkerIpcWire
+from tools.native_runtime_progress import RuntimeProgress, RuntimeProgressMixin
 
 
 def current_process_token() -> str:
@@ -32,7 +33,7 @@ def current_process_token() -> str:
     return f"{pid}:{create_time:.6f}"
 
 
-class _WorkerTcpServer(socketserver.ThreadingTCPServer):
+class _WorkerTcpServer(RuntimeProgressMixin, socketserver.ThreadingTCPServer):
     allow_reuse_address = False
     daemon_threads = True
 
@@ -78,8 +79,13 @@ class WorkerIpcServer:
         self._server = None
         self._process_token = self._current_process_token()
 
-    def run(self, stop_event: threading.Event | None = None) -> None:
+    def run(self, stop_event: threading.Event | None = None, *,
+            runtime_progress: RuntimeProgress | None = None) -> None:
+        if runtime_progress is not None and (not self._observation_only or stop_event is None):
+            raise ValueError(self.ERROR_NATIVE_ADMISSION)
         if stop_event is not None and stop_event.is_set():
+            if runtime_progress is not None:
+                runtime_progress.close()
             return
         runtime = self
 
@@ -112,10 +118,13 @@ class WorkerIpcServer:
                     self._server.shutdown()
 
                 threading.Thread(target=stop_on_parent_loss, daemon=True).start()
+            self._server.runtime_progress = runtime_progress
             self._server.serve_forever(
                 poll_interval=0.2
             )
         finally:
+            if runtime_progress is not None:
+                runtime_progress.close()
             if stop_event is not None:
                 stop_event.set()
             self._server.server_close()

@@ -1,16 +1,18 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_observation.py
 # Amac: Normal bundled worker observation startup regresyonu
 # Test - Python
-# Version: 0.1.3
+# Version: 0.1.4
 # Aciklama: Gercek entrypoint ve TCP lifecycle; execution modulleri staging disinda.
 # Bagimli Oldugu Katman: Controller | Tool | Service
 
 import json
 import os
+from queue import Queue
 import shutil
 import socket
 import subprocess
 import sys
+from threading import Thread
 import time
 import unittest
 from pathlib import Path
@@ -36,7 +38,7 @@ class BundledWorkerObservationTests(unittest.TestCase):
         "services/bootstrap_contracts.py", "services/plugin_worker_context_service.py",
         "services/worker_ipc_contracts.py", "services/worker_runtime_config_service.py",
         "tools/application_paths.py", "tools/native_worker_probe.py",
-        "tools/native_host_lifetime.py",
+        "tools/native_host_lifetime.py", "tools/native_runtime_progress.py",
         "tools/plugin_worker_context_store.py", "tools/worker_ipc_credential_store.py",
         "tools/worker_ipc_server.py", "tools/worker_ipc_wire.py", "tools/yaml_config_loader.py",
     )
@@ -177,11 +179,19 @@ class BundledWorkerObservationTests(unittest.TestCase):
                         endpoint = json.loads(self.registration.read_text(encoding="utf-8"))
                         self.assertIs(self.request(endpoint, Operation.HELLO)[Field.OK], True)
                         self.assertIs(self.request(endpoint, denied)[Field.OK], False)
+                        # Wait for the signed reply before closing the host pipe.
+                        expected = expected_proof() + reply
+                        result = Queue(maxsize=1)
+                        reader = Thread(target=lambda: result.put(process.stdout.read(len(expected))),
+                                        daemon=True)
+                        reader.start()
+                        self.assertEqual(result.get(timeout=5), expected)
+                        reader.join(timeout=1)
                         process.stdin.close()
                         process.stdin = None
                         stdout, _ = process.communicate(timeout=5)
                         self.assertEqual(process.returncode, 0)
-                        self.assertEqual(stdout, expected_proof() + reply)
+                        self.assertEqual(stdout, b"")
                         self.assertFalse(self.registration.exists())
                     finally:
                         if process.poll() is None:

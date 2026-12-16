@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/tests/cli.rs
 // Amac: CLI davranis testi
 // Modul - Rust
-// Version: 0.1.6
+// Version: 0.1.7
 // Aciklama: CLI davranis testi
 // Bagimli Oldugu Katman: Test
 
@@ -143,15 +143,16 @@ mod native_startup {
         let fixture = FixtureRoot::new();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         fs::create_dir(fixture.0.join("tools")).unwrap();
-        fs::copy(source.join("tools/native_worker_probe.py"),
-                 fixture.0.join("tools/native_worker_probe.py")).unwrap();
+        for relative in ["tools/native_worker_probe.py", "tools/native_runtime_progress.py"] {
+            fs::copy(source.join(relative), fixture.0.join(relative)).unwrap();
+        }
         for (profile, file) in [
             ("goal_worker", "goal_worker.py"),
             ("plugin_worker", "plugin_worker.py"),
         ] {
             fs::write(
                 fixture.0.join(file),
-                "from tools.native_worker_probe import start_runtime_watch\nstop = start_runtime_watch()\nassert stop is not None\nassert stop.wait(10)\nprint('WORKER_STOPPED', flush=True)\n",
+                "import time\nfrom tools.native_worker_probe import start_runtime_watch\nfrom tools.native_runtime_progress import RuntimeProgress\nprogress = RuntimeProgress()\nstop = start_runtime_watch(progress)\nassert stop is not None\ndeadline = time.monotonic() + 10\nwhile not stop.wait(0.01):\n    assert time.monotonic() < deadline\n    progress.advance()\nprint('WORKER_STOPPED', flush=True)\n",
             )
             .unwrap();
             let mut launcher = Command::new(BIN)

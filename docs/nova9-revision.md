@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.19
+Version: 0.1.20
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2453,3 +2453,50 @@ CLI fixture adjusted, NOT RUN. Rust compiler/cargo unavailable,
 Git checkout DNS failed. Real Rust/Python handoff, actual worker
 TCP lifecycle, Windows, diagnostic regression, fmt/clippy and
 full CI/security NOT RUN. No Nova9/main writes, merge or release.
+
+
+## Native liveness requires fresh normal server progress
+
+GOAL: Prevent a responsive daemon pipe watcher from masking an
+unresponsive normal observation server loop. After validating a
+runtime challenge MAC, the normal worker waits for a fresh
+progress generation from the existing IPC serve_forever loop.
+The mixin advances only from service_actions, after bind and
+registration. An old generation, closed server or three seconds
+without new progress yields no MAC reply and requests worker stop.
+The existing native owner retains its five-second response
+deadline. The same observation server is used; no new public
+CLI, alternate server, task operation, dependency or schema.
+The normal pipe watcher uses duplicated unbuffered descriptors
+rather than holding Python buffered stream locks during process
+shutdown. Existing diagnostic and non-native paths retain their
+protocol and behavior. The bundled TCP fixture now waits for the
+actual signed reply before closing the parent pipe.
+
+Sinirlar: This is loop progress, not proof of goal execution,
+individual TCP handler health, authorization or independent
+containment. A compromised worker could falsely advance its
+counter. Slow native startup/serving may fail closed at the
+three-second progress deadline; timeout tuning remains to be
+qualified on Windows and actual installations. No task execution
+grant; the durable native generation and action denial are
+unchanged. Rust production code is unchanged in this checkpoint.
+
+Kanit: Linux Python 3.13.5, actual staged modules and tests:
+python -m unittest -v tools.test_native_startup_proof
+tools.test_native_runtime_pulse tools.test_native_runtime_progress:
+20/20 PASS (11.506s). Six startup, eight runtime pulse and six
+progress cases: actual synthetic subprocesses, stalled main loop,
+100 sequential HMAC exchanges, actual bound/serving loopback TCP
+fixture, stale generation, close and buffered-lock shutdown.
+py_compile staged files PASS. Exact tested Git blobs:
+native_worker_probe.py d129f5d3c3b70d8547a9ace80181c4130d745a74;
+test_native_runtime_pulse.py 7be2b660e510802ba9138514cc02b0712387ea2f;
+native_runtime_progress.py 972d24ec9a32da834cdaf020e8dfdc74fe7b088f;
+test_native_runtime_progress.py 3dad331cba607afe1150f6f5d7eecb71761d21cc;
+unchanged test_native_startup_proof.py cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+Full bundled Goal/Plugin TCP and Rust CLI fixtures adjusted,
+NOT RUN. Local checkout DNS failed; Rust compiler/cargo not
+available. Actual native binary, Windows, full CI/security and
+complete application integration NOT RUN. No Nova9/main writes,
+merge or release.

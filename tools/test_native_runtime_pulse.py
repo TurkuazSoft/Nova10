@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_native_runtime_pulse.py
 # Amac: Normal worker surekli native pulse kontrati
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek subprocess, bagimsiz HMAC, replay ve EOF.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -59,9 +59,13 @@ class NativeRuntimePulseTests(unittest.TestCase):
 
     def test_real_subprocess_lifetime_watch(self):
         packet, reply = pulse(1, bytes([4]) * 32)
-        script = ('from tools.native_worker_probe import start_runtime_watch; '
-                  'stop = start_runtime_watch(); assert stop is not None; '
-                  'assert stop.wait(5); print("STOPPED", flush=True)')
+        script = ('from tools.native_worker_probe import start_runtime_watch\n'
+                  'from tools.native_runtime_progress import RuntimeProgress\n'
+                  'progress = RuntimeProgress()\n'
+                  'stop = start_runtime_watch(progress)\n'
+                  'assert stop is not None\n'
+                  'while not stop.wait(0.01): progress.advance()\n'
+                  'print("STOPPED", flush=True)\n')
         for data, expected in ((packet, reply), (packet[:-1], b''), (b'', b'')):
             result = subprocess.run([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
                                     cwd=ROOT, input=BOOTSTRAP + confirmation() + data,
@@ -69,6 +73,45 @@ class NativeRuntimePulseTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected_proof() + expected)
             self.assertEqual(result.stderr, b'STOPPED\n')
+
+    def test_valid_mac_without_fresh_progress_has_no_reply(self):
+        packet, _ = pulse(1, bytes([4]) * 32)
+        sink = io.BytesIO()
+        self.assertEqual(runtime_exchange(io.BytesIO(packet), sink, (SESSION, WORKER, HOST),
+                                          require_progress=lambda: False), 3)
+        self.assertEqual(sink.getvalue(), b'')
+
+    def test_real_child_with_stalled_main_loop_has_no_reply(self):
+        packet, _ = pulse(1, bytes([4]) * 32)
+        script = ('from tools.native_worker_probe import start_runtime_watch; '
+                  'from tools.native_runtime_progress import RuntimeProgress; '
+                  'progress = RuntimeProgress(); progress.advance(); '
+                  'stop = start_runtime_watch(progress); assert stop is not None; '
+                  'assert stop.wait(5); print("STOPPED", flush=True)')
+        result = subprocess.run([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                                cwd=ROOT, input=BOOTSTRAP + confirmation() + packet,
+                                capture_output=True, timeout=8, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected_proof())
+        self.assertEqual(result.stderr, b'STOPPED\n')
+
+    def test_real_child_can_exit_while_pipe_reader_is_blocked(self):
+        script = ('from tools.native_worker_probe import start_runtime_watch; '
+                  'from tools.native_runtime_progress import RuntimeProgress; '
+                  'stop = start_runtime_watch(RuntimeProgress()); assert stop is not None')
+        with subprocess.Popen([sys.executable, '-E', '-s', '-B', '-u', '-c', script],
+                              cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as process:
+            try:
+                process.stdin.write(BOOTSTRAP + confirmation())
+                process.stdin.flush()
+                self.assertEqual(process.wait(timeout=5), 0)
+                self.assertEqual(process.stdout.read(), expected_proof())
+                self.assertEqual(process.stderr.read(), b'')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
 
 
 if __name__ == '__main__':

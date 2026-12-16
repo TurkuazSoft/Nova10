@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/plugin_worker.py
 # Amac: Runtime Supervisor tarafindan baslatilan concrete Nova10 plugin worker process entrypoint'ini saglamak
 # Controller - Python
-# Version: 1.31.7
+# Version: 1.31.8
 # Aciklama: Observation-only IPC startup; adapter ve secret resolution native admission sonrasina ayrilir.
 
 # Bagimli Oldugu Katman: Controller
@@ -11,6 +11,7 @@ import sys
 from threading import Event
 
 _native_stop_event = None
+_native_progress = None
 
 # Diagnostic mode must finish before importing runtime/config/adapter modules.
 # It never starts the normal worker or grants execution.
@@ -24,7 +25,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == [STARTUP_ARGUMENT]:
         if os.environ.get("NOVA10_WORKER_PARENT_LIFETIME_PIPE") != "1":
             raise SystemExit(3)
-        _native_stop_event = start_runtime_watch()
+        from tools.native_runtime_progress import RuntimeProgress
+
+        _native_progress = RuntimeProgress()
+        _native_stop_event = start_runtime_watch(_native_progress)
         if _native_stop_event is None:
             raise SystemExit(3)
     elif sys.argv[1:]:
@@ -49,6 +53,7 @@ from tools.worker_ipc_credential_store import WorkerIpcCredentialStore
 from tools.plugin_worker_context_store import PluginWorkerContextStore
 from tools.worker_ipc_server import WorkerIpcServer
 from tools.native_host_lifetime import worker_lifetime_stop_event
+from tools.native_runtime_progress import RuntimeProgress
 from tools.yaml_config_loader import YamlConfigLoader
 
 
@@ -118,7 +123,8 @@ def _build_execution_rpc(config_directory: str, context: PluginWorkerContext):
     return PluginWorkerRpcService(adapter)
 
 
-def main(*, native_stop_event: Event | None = None) -> int:
+def main(*, native_stop_event: Event | None = None,
+         native_progress: RuntimeProgress | None = None) -> int:
     stop_event = native_stop_event
     if stop_event is None:
         lifetime_mode = os.environ.get(WorkerRuntimeEnvironment.PARENT_LIFETIME_PIPE)
@@ -178,9 +184,12 @@ def main(*, native_stop_event: Event | None = None) -> int:
         # Native diagnostic success is not a grant for the normal RPC transport.
         observation_only=True,
     )
-    server.run(stop_event=stop_event)
+    if native_progress is None:
+        server.run(stop_event=stop_event)
+    else:
+        server.run(stop_event=stop_event, runtime_progress=native_progress)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(native_stop_event=_native_stop_event))
+    raise SystemExit(main(native_stop_event=_native_stop_event, native_progress=_native_progress))
