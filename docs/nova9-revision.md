@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/nova9-revision.md
 Amac: Nova9 uygulama kaynak tabanini ve Rust urun donusumunu izlemek
 Modul - Markdown
-Version: 0.1.24
+Version: 0.1.25
 Aciklama: Kullanici onayli kaynak aktarimi; test ve yayin onayi degildir
 Bagimli Oldugu Katman: Documentation
 -->
@@ -2619,3 +2619,41 @@ cargo/rustc are absent. The native product integration gate from
 2515551 remains BLOCKED/NOT RUN; Windows, full CI/security NOT RUN.
 Do not treat this regression as completion of native task admission.
 No Nova9/main writes, merge, release or CI workflow change.
+
+
+## Native watcher failure exit propagation
+
+GOAL: Preserve the native launcher's existing distinction between clean
+exit and confirmed failed child exit. The normal Python watcher had
+discarded the runtime exchange result, causing the actual entrypoints
+to return zero after a rejected or truncated pulse. The watcher now
+records its terminal outcome under the existing progress condition
+before setting stop. Both entrypoints propagate exit code 3 on watcher
+failure, including an early stop before config setup. Clean EOF and
+ordinary server shutdown retain exit zero. First terminal transition
+wins: a later cleanup cannot erase a recorded failure; a failure arriving
+after deliberate server closure cannot reclassify that closure. A
+concurrent shutdown can therefore win over a pending pulse rejection.
+The Rust CLI already maps a nonzero reaped child exit to 70; no Rust
+protocol, custody or authority change. No task admission, new dependency
+or schema. This is exit classification, not containment proof.
+
+Kanit: Linux Python 3.13.5, local staged source. Original watcher blob
+a77c613b635bd55475320cb4546a1f79efe092d5 verified; the new subprocess
+regression reproduced two failures (invalid MAC and truncated record
+returned zero) before the watcher fix. After correction:
+python -m unittest -v tools.test_native_startup_proof
+tools.test_native_runtime_progress: 16/16 PASS (4.450s).
+python -m py_compile tools/*.py: PASS for four staged files.
+Tested blobs:
+native_runtime_progress.py ec1e531144558124a69c6cf4b8e352bf4c48a954;
+native_worker_probe.py cff6ce7dac514839ecc2119cb43414cd0c5584df;
+test_native_runtime_progress.py b38ff5d16147e113017c92ad84522ea535659b5c;
+unchanged test_native_startup_proof.py cba900d8e539d31e6f4573a857ca0e0ac56cde6e.
+Real subprocess and loopback fixtures, not full product runtime.
+
+Sinirlar: Both actual bundled entrypoints and their new negative test
+are draft changes NOT RUN in this environment. Git remote DNS fails;
+cargo/rustc absent. Rust launcher exit mapping was read, not executed.
+The real native integration gate, Windows, full CI/security remain
+NOT RUN/BLOCKED. No Nova9/main writes, workflow change, merge or release.

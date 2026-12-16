@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/native_worker_probe.py
 # Amac: Bundled worker entrypoint icin tek seferlik native proof diagnostic
 # Tool - Python
-# Version: 0.1.8
+# Version: 0.1.9
 # Aciklama: Original stdin/stdout uzerinde proof ve iki yonlu MAC heartbeat; execution yok.
 # Bagimli Oldugu Katman: Tool | Native IPC
 
@@ -209,13 +209,16 @@ def start_runtime_watch(progress: "RuntimeProgress") -> Event | None:
     stop = Event()
 
     def watch():
+        failed = True
         try:
             with resources:
-                runtime_exchange(source, sink, bootstrap, require_progress=progress.wait_next)
+                failed = runtime_exchange(
+                    source, sink, bootstrap, require_progress=progress.wait_next,
+                ) != 0
         except OSError:
-            pass
+            failed = True
         finally:
-            progress.close()
+            progress.finish_watch(failed=failed)
             stop.set()
 
     try:

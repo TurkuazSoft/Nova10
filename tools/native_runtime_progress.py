@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/tools/native_runtime_progress.py
 # Amac: Native liveness yanitini normal IPC sunucu ilerlemesine baglamak
 # Tool - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Monoton generation, bounded wait ve terminal close; yetki vermez.
 # Bagimli Oldugu Katman: Tool | OS
 
 from threading import Condition
 
 PROGRESS_TIMEOUT_SECONDS = 3.0
+RUNTIME_FAILURE_EXIT_CODE = 3
 
 
 class RuntimeProgress:
@@ -15,6 +16,7 @@ class RuntimeProgress:
         self._condition = Condition()
         self._generation = 0
         self._closed = False
+        self._watch_failed = False
 
     def advance(self) -> None:
         with self._condition:
@@ -38,6 +40,22 @@ class RuntimeProgress:
         with self._condition:
             self._closed = True
             self._condition.notify_all()
+
+    # @dev-id NOVA10-RUNTIME-PROGRESS-002
+    # @purpose Preserve a watcher failure before publishing its stop event.
+    # @reason Clean server shutdown can also interrupt a pending pulse.
+    # @contract First terminal transition wins; a later close cannot erase failure.
+    def finish_watch(self, *, failed: bool) -> None:
+        with self._condition:
+            if not self._closed:
+                self._watch_failed = failed
+                self._closed = True
+                self._condition.notify_all()
+
+    @property
+    def exit_code(self) -> int:
+        with self._condition:
+            return RUNTIME_FAILURE_EXIT_CODE if self._watch_failed else 0
 
 
 class RuntimeProgressMixin:

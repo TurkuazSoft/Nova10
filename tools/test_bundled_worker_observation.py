@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_bundled_worker_observation.py
 # Amac: Normal bundled worker observation startup regresyonu
 # Test - Python
-# Version: 0.1.4
+# Version: 0.1.5
 # Aciklama: Gercek entrypoint ve TCP lifecycle; execution modulleri staging disinda.
 # Bagimli Oldugu Katman: Controller | Tool | Service
 
@@ -197,6 +197,35 @@ class BundledWorkerObservationTests(unittest.TestCase):
                         if process.poll() is None:
                             process.kill()
                             process.communicate(timeout=5)
+
+    def test_native_watch_rejection_is_failed_exit_for_both_workers(self):
+        self.env[Env.PARENT_LIFETIME_PIPE] = "1"
+        for entrypoint in ("goal_worker.py", "plugin_worker.py"):
+            with self.subTest(entrypoint=entrypoint), subprocess.Popen(
+                self.command(entrypoint) + ["--native-observation-startup"],
+                cwd=self.root, env=self.env, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as process:
+                try:
+                    process.stdin.write(BOOTSTRAP + confirmation())
+                    process.stdin.flush()
+                    deadline = time.monotonic() + 5
+                    while not self.registration.is_file():
+                        if process.poll() is not None or time.monotonic() >= deadline:
+                            self.fail("native observation worker did not register")
+                        time.sleep(0.02)
+                    endpoint = json.loads(self.registration.read_text(encoding="utf-8"))
+                    self.assertIs(self.request(endpoint, Operation.HELLO)[Field.OK], True)
+                    # Invalid runtime MAC; leave the host pipe open.
+                    process.stdin.write(confirmation())
+                    process.stdin.flush()
+                    self.assertEqual(process.wait(timeout=5), 3)
+                    self.assertEqual(process.stdout.read(), expected_proof())
+                    self.assertFalse(self.registration.exists())
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
 
     def test_invalid_registration_is_rejected(self):
         self.env[Env.IPC_REGISTRATION] = str(self.data / "wrong.registration.json")
