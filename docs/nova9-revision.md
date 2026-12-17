@@ -3222,3 +3222,33 @@ non-Windows, payload and operation restrictions. Actual repository smoke,
 ledger cases, Windows EXE, native worker, and Nemotron NOT RUN (local
 git ls-remote DNS failure; full CI deferred per revision policy). No
 production change, new capability, new dependency, main merge or release.
+
+## AURA worker routing integration and native blocker
+
+The current bundled plugin_worker.py starts WorkerIpcServer with
+observation_only=True and does not invoke _build_execution_rpc.
+WorkerIpcServer rejects non-lifecycle operations until native admission.
+This is an intentional production authority boundary, not a missing
+setting to toggle. Native worker execution and actual NOVA10-to-AURA
+dispatch are BLOCKED until the existing host-owned native admission,
+worker identity, isolation and lifecycle acceptance gates are satisfied.
+
+Reuse the existing fake ledger smoke (no new entrypoint). Fake mode
+now uses a deterministic manifest worker ID, synthetic worker record
+only in the disposable SQLite database, real PluginRuntimeRecoveryService,
+WorkerProxyPluginAdapterFactory, PluginWorkerBridgeService and
+PluginWorkerRpcService with a test-only in-process transport and fake
+EXE runner. Authority mismatch must cause no RPC or provider call;
+success/denied/malformed cases traverse the existing proxy and RPC
+serialization. A fourth synthetic transport refusal case must produce
+EFFECT_UNKNOWN, no provider invocation or replay, one ledger attempt.
+Manual mode still uses the existing independently pinned direct read-only
+EXE and never a fabricated worker identity. No network/socket, native
+admission or production plugin activation by the fixture. No changes
+to worker permissions, schema, native code, real user config or Nova9.
+
+Tests NOT RUN: local git ls-remote failed with GitHub DNS (128), cargo
+not found. AURA prior target-change CI SUCCESS is separate evidence.
+NOVA10 full CI deferred under the existing revision-phase policy.
+Next: existing native admission path and real Windows acceptance;
+Nemotron/model tool calling remains blocked by that boundary.

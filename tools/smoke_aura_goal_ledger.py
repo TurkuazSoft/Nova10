@@ -1,8 +1,8 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.3-preview
-# Aciklama: Geçici SQLite ve sahte runner; istege bagli gercek AURA exe testi
+# Version: 1.34.4-preview
+# Aciklama: Gecici SQLite, sentetik worker RPC; istege bagli yerel AURA EXE testi
 # Bagimli Oldugu Katman: Tests
 
 import argparse
@@ -21,6 +21,7 @@ from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRep
 from repositories.sqlite_goal_plan_repository import SqliteGoalPlanRepository
 from repositories.sqlite_plugin_repository import SqlitePluginRepository
 from repositories.sqlite_principal_repository import SqlitePrincipalRepository
+from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.action_contracts import ActionState
 from services.bootstrap_config_service import BootstrapConfigService
 from services.virtual_display_config_service import VirtualDisplayConfigService
@@ -34,6 +35,11 @@ from services.goal_plan_contracts import GoalPlanRequest, GoalPlanStepRequest
 from services.plugin_contracts import (
     PluginRecord, PluginRuntimeMode, PluginState, PluginVersionRecord,
 )
+from services.plugin_runtime_recovery_service import PluginRuntimeRecoveryService
+from services.plugin_worker_bridge_service import PluginWorkerBridgeService
+from services.plugin_worker_rpc_service import PluginWorkerRpcService
+from services.runtime_contracts import DesiredWorkerState, RestartPolicy, WorkerRecord, WorkerState
+from services.worker_ipc_contracts import WorkerIpcOperation
 from tools.action_adapter_registry import ActionAdapterRegistry
 from tools.application_paths import resolve_runtime_path
 from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
@@ -46,6 +52,8 @@ from tools.runtime_composition_root import RuntimeCompositionRoot
 from tools.smoke_aura_windows_bridge import FakeRunner
 from tools.system_clock import SystemClock
 from tools.yaml_config_loader import YamlConfigLoader
+from tools.worker_proxy_plugin_adapter_factory import WorkerProxyPluginAdapterFactory
+from tools.plugin_runtime_adapter import PluginRuntimeAdapter
 
 CONFIG_FILES = (
     "goal_registry.yml", "action_ledger.yml", "runtime_supervisor.yml",
@@ -68,6 +76,8 @@ RESOURCE = "aura:desktop:local"
 PRINCIPAL_ID = "aura-ledger-smoke-owner"
 PROFILE_ID = "owner-aura-readonly"
 WORKER_ID = "aura-ledger-test-worker"
+FIXTURE_PROCESS_TOKEN = "synthetic-aura-fixture-token"
+FIXTURE_TRANSPORT_DENIED = "AURA_LEDGER_FIXTURE_TRANSPORT_DENIED"
 
 
 # @dev-id NOVA10-AURA-LEDGER-FIXTURE-010
@@ -128,6 +138,7 @@ def _install_fake_provider(root: Path, database: Path):
     assert len(manifest.capabilities) == 1
     assert manifest.capabilities[0].capability_id == CAPABILITY
     now = SystemClock().now()
+    plugin_worker_id = f"plugin:{manifest.plugin_id}:{manifest.version}"
     SqlitePluginRepository(str(database), 5000).install_plugin(
         PluginRecord(
             plugin_id=PLUGIN_ID,
@@ -139,7 +150,7 @@ def _install_fake_provider(root: Path, database: Path):
             sandbox_profile_id=manifest.sandbox_profile_id,
             config_ref="env:AURA_ISOLATED_TEST_ONLY",
             sandbox_ref="sandbox:aura-isolated",
-            worker_id="plugin:aura-isolated",
+            worker_id=plugin_worker_id,
             manifest_hash=ChecksumTool().sha256_text(data),
             last_error_code=None,
             created_at=now,
@@ -164,12 +175,66 @@ def _admission_request(capability: str, resource: str):
         resource_scope=frozenset({resource}),
         risk_ceiling=1,
     )
+    return plugin_worker_id
 
 
-def _handler(database: Path, adapter: AuraWindowsPluginAdapter):
-    clock = SystemClock()
+class _FixturePluginIpc:
+    """In-process test transport only; never an actual worker or admission token."""
+
+    def __init__(self, worker_id: str, rpc: PluginWorkerRpcService, *, deny: bool):
+        self.worker_id = worker_id
+        self.rpc = rpc
+        self.deny = deny
+        self.calls = []
+
+    def request(self, *, worker_id, operation, payload, expected_process_token):
+        if (worker_id != self.worker_id
+                or expected_process_token != FIXTURE_PROCESS_TOKEN
+                or operation != WorkerIpcOperation.PLUGIN_EXECUTE.value):
+            raise ValueError("AURA_LEDGER_FIXTURE_UNEXPECTED_RPC")
+        self.calls.append(operation)
+        if self.deny:
+            raise PermissionError(FIXTURE_TRANSPORT_DENIED)
+        # Exercise the real RPC serializer and bridge parser, not a live socket.
+        return json.loads(json.dumps(self.rpc.handle(operation, payload)))
+
+
+# @dev-id NOVA10-AURA-LEDGER-FIXTURE-040
+# @contract Fake mode only, isolated database and transport; native admission is NOT RUN.
+def _fixture_registry(database: Path, plugin_worker_id: str,
+                      adapter: PluginRuntimeAdapter, *, deny_transport: bool):
+    workers = SqliteWorkerRepository(str(database), 5000)
+    now = SystemClock().now()
+    workers.insert_worker(WorkerRecord(
+        worker_id=plugin_worker_id, worker_type="PLUGIN",
+        launcher_profile_id="plugin_worker", restart_policy=RestartPolicy.NEVER,
+        desired_state=DesiredWorkerState.RUNNING, state=WorkerState.RUNNING,
+        assigned_device_ids=(), execution_context_ref=None,
+        current_resource_lease_id=None, heartbeat_interval_seconds=15,
+        stale_after_seconds=60, pid=1, process_token=FIXTURE_PROCESS_TOKEN,
+        heartbeat_at=now, restart_window_started_at=now, restart_count=0,
+        max_restarts=0, restart_window_seconds=60, restart_backoff_seconds=5,
+        next_restart_at=None, last_exit_code=None, last_error_code=None,
+        created_at=now, updated_at=now, revision=1,
+    ))
+    ipc = _FixturePluginIpc(
+        plugin_worker_id, PluginWorkerRpcService(adapter), deny=deny_transport
+    )
+    bridge = PluginWorkerBridgeService(worker_repository=workers, ipc_client=ipc)
     registry = ActionAdapterRegistry()
-    registry.register(PLUGIN_ID, adapter)
+    recovered = PluginRuntimeRecoveryService(
+        repository=SqlitePluginRepository(str(database), 5000),
+        manifest_loader=PluginManifestLoader(),
+        adapter_factory=WorkerProxyPluginAdapterFactory(bridge),
+        action_registry=registry,
+    ).rehydrate_enabled()
+    assert len(recovered) == 1 and recovered[0].registered
+    assert recovered[0].plugin_id == PLUGIN_ID and registry.contains(PLUGIN_ID)
+    return registry, ipc
+
+
+def _handler(database: Path, registry: ActionAdapterRegistry):
+    clock = SystemClock()
     actions = SqliteActionLedgerRepository(str(database), 5000)
     action_service = ActionLedgerService(
         repository=actions,
@@ -230,7 +295,11 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
     ):
         if _run_case(None, None, fixture_runner=fixture, expected_error=expected) != 0:
             return 1
-    print("AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=3")
+    if _run_case(None, None, fixture_runner=FakeRunner(),
+                 expected_error=FIXTURE_TRANSPORT_DENIED,
+                 deny_transport=True) != 0:
+        return 1
+    print("AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=4 transport=synthetic")
     return 0
 
 
@@ -240,6 +309,7 @@ def _run_case(
     *,
     fixture_runner: FakeRunner | None = None,
     expected_error: str | None = None,
+    deny_transport: bool = False,
 ) -> int:
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as temporary_dir:
@@ -283,7 +353,7 @@ def _run_case(
                     "GOAL_AUTHORITY_RESOURCE_DENIED",
                 }, str(error)
 
-        _install_fake_provider(root, database)
+        plugin_worker_id = _install_fake_provider(root, database)
         plan = composition.services.goal_plan.submit(request)
         assert len(plan.steps) == 1
         assert plan.steps[0].plugin_id == PLUGIN_ID
@@ -312,7 +382,17 @@ def _run_case(
             runner=runner,
             platform_name="nt",
         )
-        handler, ledger = _handler(database, adapter)
+        if executable is None:
+            registry, fixture_ipc = _fixture_registry(
+                database, plugin_worker_id, adapter, deny_transport=deny_transport
+            )
+        else:
+            # Existing operator-approved manual direct read-only smoke only.
+            # Never synthesize a worker identity for a real executable.
+            registry = ActionAdapterRegistry()
+            registry.register(PLUGIN_ID, adapter)
+            fixture_ipc = None
+        handler, ledger = _handler(database, registry)
         execution = GoalExecutionRequest(
             assignment_id="aura-ledger-assignment",
             goal_id=goal_id,
@@ -336,6 +416,7 @@ def _run_case(
             unchanged = ledger.get_action(intent[0].action_id)
             assert unchanged is not None and unchanged.state is ActionState.PLANNED
             assert unchanged.attempt_count == 0 and len(runner.calls) == 0
+            assert fixture_ipc is not None and len(fixture_ipc.calls) == 0
 
         outcome = handler.start(execution)
         if expected_error is not None:
@@ -345,17 +426,22 @@ def _run_case(
             assert outcome.state is GoalExecutionState.FAILED
             assert outcome.error_code == expected_error
             failed = ledger.get_action(intent[0].action_id)
-            assert failed is not None and failed.state is ActionState.DEAD_LETTER
+            expected_state = (
+                ActionState.EFFECT_UNKNOWN if deny_transport else ActionState.DEAD_LETTER
+            )
+            assert failed is not None and failed.state is expected_state
             assert failed.last_error_code == expected_error
             assert failed.result_json is None and failed.external_reference is None
             assert failed.lease_owner is None and failed.lease_expires_at is None
-            assert failed.attempt_count == 1 and len(runner.calls) == 1
+            expected_calls = 0 if deny_transport else 1
+            assert failed.attempt_count == 1 and len(runner.calls) == expected_calls
+            assert fixture_ipc is not None and len(fixture_ipc.calls) == 1
             assert handler.start(execution) == outcome
             assert handler.status(execution.assignment_id) == outcome
             assert ledger.get_action(intent[0].action_id) == failed
-            assert len(runner.calls) == 1
+            assert len(runner.calls) == expected_calls and len(fixture_ipc.calls) == 1
             print("AURA_GOAL_LEDGER_NEGATIVE_PASS code=" + expected_error
-                  + " action=DEAD_LETTER replay=stable")
+                  + " action=" + expected_state.value + " replay=stable")
             return 0
         if outcome.state is not GoalExecutionState.COMPLETED:
             if executable is None:
@@ -382,11 +468,12 @@ def _run_case(
         assert persisted.lease_owner is None and persisted.lease_expires_at is None
         if executable is None:
             assert len(runner.calls) == 1
+            assert fixture_ipc is not None and len(fixture_ipc.calls) == 1
         print(
             "AURA_GOAL_LEDGER_PASS"
             + " windows=" + str(len(result["windows"]))
             + " action=SUCCEEDED replay=stable"
-            + " mode=" + ("manual" if executable is not None else "fake")
+            + " mode=" + ("manual-direct" if executable is not None else "fake-worker-rpc")
         )
         return 0
 
