@@ -3349,3 +3349,36 @@ Windows E2E and full CI NOT RUN. Model/revision, deployment, credentials,
 license, quota, retention and actual transport remain OPEN.
 Full CI deferral remains as approved for this draft development branch.
 No merge or release.
+
+## Nemotron HTTP transport (P0.02.32j)
+
+GOAL: provide a real HTTP transport implementing the existing
+CompletionTransport callable; no new entrypoint or authority path.
+The existing shared HTTP JSON helper is left unchanged because it
+follows redirects and does not bound response reads. The new adapter
+requires a host-supplied explicit /v1/chat/completions endpoint, HTTPS
+with verified default TLS context, or literal loopback HTTP without
+credentials for local inference. Optional bearer credential is provided
+at runtime, never committed. No automatic proxy, redirect, retry,
+fallback, plugin registration, or production activation. Request
+maximum 16 KiB, response maximum 64 KiB, socket timeout maximum 30s,
+monotonic deadline checks between operations. The socket timeout and
+checks are not a strict wall-clock DNS/header/body deadline; hard
+cancellation and slow-trickle protection remain acceptance blockers.
+429 produces a dedicated transport error, not a retry; existing
+provider currently maps transport errors to its generic safe code.
+Account quota enforcement and error propagation remain OPEN.
+
+Linux Python 3.13.5 focused execution:
+python -m unittest -v tools.test_nemotron_http_transport
+10/10 PASS (1.127s); py_compile both files PASS. Real loopback HTTP
+fixture covers POST, redirect, 429, bounded reads, truncation, malformed
+encoding, validation and socket timeout; HTTPS context is mocked, not
+a real TLS handshake. Tested source blobs
+be089f7aaa5f1a08b256a463cdbcf382b619c6e0 and
+6d41a779f05261c11a99c020e0fefac3f737526d.
+Full checkout blocked by DNS (git ls-remote exit 128). Provider+HTTP
+combined test, ledger smoke, real model, actual TLS handshake, native
+worker, Windows and full CI NOT RUN. Model/deployment selection and
+network activation still OPEN; no secrets, Nova9 or AURA changes,
+new dependencies, merge or release.
