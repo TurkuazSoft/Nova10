@@ -1,0 +1,11 @@
+# Dosya Yolu: REPO_ROOT/config/nemotron.yml
+# Amac: Nemotron pilot provider secimini varsayilan kapali tutar
+# Modul - YAML Config
+# Version: 0.1.0
+# Aciklama: Model ve endpoint host tarafindan acikca secilir; secret yok
+# Bagimli Oldugu Katman: Tool
+
+nemotron:
+  enabled: false
+  model: null
+  endpoint: null

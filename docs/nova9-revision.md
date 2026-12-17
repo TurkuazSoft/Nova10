@@ -3382,3 +3382,37 @@ combined test, ledger smoke, real model, actual TLS handshake, native
 worker, Windows and full CI NOT RUN. Model/deployment selection and
 network activation still OPEN; no secrets, Nova9 or AURA changes,
 new dependencies, merge or release.
+
+## Nemotron provider composition (P0.02.32k)
+
+GOAL: compose the existing proposal provider and HTTP transport with the
+existing YAML loader and SECRET_STORE adapter contract. No new CLI,
+dispatch, production composition activation, or execution authority.
+Add disabled-by-default config/nemotron.yml. Host must explicitly select
+the model, enable the configuration and pass the exact approved endpoint
+from its trusted authorization context. The factory does not itself
+authorize an endpoint or send requests. Invalid or disabled config and
+unapproved endpoints do not resolve secrets. Approved HTTPS requires the
+fixed existing secret-store reference nemotron/api_key; no plaintext
+credential in YAML. Literal loopback HTTP uses no token. Missing or
+unavailable secret fails closed. No new dependencies or fallback.
+The actual runtime secret-store resolver and canonical NOVA10 entrypoint
+still need wiring through a trusted host approval path; no live credentials
+or external requests were used. Strict total deadline/cancellation, quota
+enforcement, provider model identity/deployment/license and full ledger
+and native execution integration remain open. YAML is trusted local config,
+not model input.
+
+Linux Python 3.13.5 / PyYAML 6.0.3 focused execution:
+python -m unittest -v tools.test_nemotron_provider_factory
+8/8 PASS (0.026s); py_compile both Python files PASS.
+Real loopback HTTP fixture exercises factory -> provider -> HTTP transport
+-> proposal decoder -> GoalPlanRequest; Secret Store is mocked.
+Nine copied dependency blobs verified against parent commit; tested
+new Python blobs 66c0e7982300b1876e8d7996eee7169f458f4f3c and
+f126cbf6541f3d9367f29884569e64bb81fa9785. Config blob
+dd87e8259fae256d7da65110c8c9c3eb893daa6d.
+Git checkout remains blocked by DNS; no full checkout, full CI, real
+Nemotron, real Secret Store backend, TLS handshake, GoalPlanService
+submission, Action Ledger or Windows runtime validation. Nova9 and
+AURA repositories unchanged. No merge or release.
