@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
-# Amac: NOVA9 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
+# Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.1-preview
+# Version: 1.34.2-preview
 # Aciklama: Geçici SQLite ve sahte runner; istege bagli gercek AURA exe testi
 # Bagimli Oldugu Katman: Tests
 
@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -20,6 +21,8 @@ from repositories.sqlite_goal_plan_repository import SqliteGoalPlanRepository
 from repositories.sqlite_plugin_repository import SqlitePluginRepository
 from repositories.sqlite_principal_repository import SqlitePrincipalRepository
 from services.action_contracts import ActionState
+from services.bootstrap_config_service import BootstrapConfigService
+from services.virtual_display_config_service import VirtualDisplayConfigService
 from services.action_ledger_service import ActionLedgerService
 from services.action_recovery_service import ActionRecoveryService
 from services.contracts import PresenceLease, PresenceState, Principal, PrincipalStatus
@@ -31,6 +34,7 @@ from services.plugin_contracts import (
     PluginRecord, PluginRuntimeMode, PluginState, PluginVersionRecord,
 )
 from tools.action_adapter_registry import ActionAdapterRegistry
+from tools.application_paths import resolve_runtime_path
 from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
 from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
 from tools.checksum_tool import ChecksumTool
@@ -40,6 +44,7 @@ from tools.plugin_manifest_loader import PluginManifestLoader
 from tools.runtime_composition_root import RuntimeCompositionRoot
 from tools.smoke_aura_windows_bridge import FakeRunner
 from tools.system_clock import SystemClock
+from tools.yaml_config_loader import YamlConfigLoader
 
 CONFIG_FILES = (
     "goal_registry.yml", "action_ledger.yml", "runtime_supervisor.yml",
@@ -49,6 +54,13 @@ CONFIG_FILES = (
     "presence.yml", "driver_providers.yml", "biometric.yml",
     "virtual_display.yml", "secret_store.yml", "plugin_runtime.yml",
 )
+# Keep the existing compatibility plugin ID; no registry migration.
+DATABASE_CONFIG_FILES = frozenset({
+    "goal_registry.yml", "action_ledger.yml", "runtime_supervisor.yml",
+    "resource_scheduler.yml", "goal_dispatch.yml",
+})
+DEFAULT_DATABASE_PATH = "data/nova10_goal_registry.db"
+FIXTURE_DATABASE_NAME = "aura-ledger-test.db"
 PLUGIN_ID = "nova9.reference.aura-windows"
 CAPABILITY = "windows.list"
 RESOURCE = "aura:desktop:local"
@@ -57,16 +69,36 @@ PROFILE_ID = "owner-aura-readonly"
 WORKER_ID = "aura-ledger-test-worker"
 
 
+# @dev-id NOVA10-AURA-LEDGER-FIXTURE-010
+# @purpose Keep all five SQLite config references and runtime paths disposable.
+# @contract Fail before composition or database creation if config drift escapes the fixture.
 def _config(root: Path, temporary: Path) -> tuple[Path, Path]:
+    temporary = temporary.resolve()
     directory = temporary / "config"
     directory.mkdir()
-    database = temporary / "aura-ledger-test.db"
+    database = temporary / FIXTURE_DATABASE_NAME
     for name in CONFIG_FILES:
         content = (root / "config" / name).read_text(encoding="utf-8")
-        content = content.replace(
-            "data/nova9_goal_registry.db", database.as_posix()
-        )
+        if name in DATABASE_CONFIG_FILES:
+            if content.count(DEFAULT_DATABASE_PATH) != 1:
+                raise ValueError("AURA_LEDGER_FIXTURE_DATABASE_CONFIG_CHANGED")
+            # External config paths resolve relative to config_directory.parent.
+            content = content.replace(DEFAULT_DATABASE_PATH, FIXTURE_DATABASE_NAME)
         (directory / name).write_text(content, encoding="utf-8")
+    loader = YamlConfigLoader()
+    config = BootstrapConfigService(loader).load(str(directory))
+    if Path(resolve_runtime_path(str(directory), config.sqlite.database_path)) != database:
+        raise ValueError("AURA_LEDGER_FIXTURE_DATABASE_OUTSIDE_ROOT")
+    display = VirtualDisplayConfigService(loader).load(str(directory))
+    for configured in (
+        config.worker_runtime.credential_directory,
+        config.worker_runtime.execution_context_directory,
+        config.control_plane.credential_directory,
+        display.runtime_directory,
+    ):
+        target = Path(resolve_runtime_path(str(directory), configured)).resolve()
+        if target == temporary or not target.is_relative_to(temporary):
+            raise ValueError("AURA_LEDGER_FIXTURE_RUNTIME_OUTSIDE_ROOT")
     return directory, database
 
 
@@ -169,7 +201,17 @@ def _handler(database: Path, adapter: AuraWindowsPluginAdapter):
     ), actions
 
 
-def run(executable: Path | None) -> int:
+def run(executable: Path | None, expected_sha256: str | None = None) -> int:
+    if executable is not None:
+        if (os.name != "nt" or not executable.is_absolute()
+                or not executable.is_file() or executable.is_symlink()):
+            raise ValueError("AURA_LEDGER_BINARY_INVALID")
+        if not isinstance(expected_sha256, str) or re.fullmatch(
+            r"[0-9a-f]{64}", expected_sha256
+        ) is None:
+            raise ValueError("AURA_LEDGER_BINARY_PIN_REQUIRED")
+    elif expected_sha256 is not None:
+        raise ValueError("AURA_LEDGER_BINARY_PIN_WITHOUT_BINARY")
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as temporary_dir:
         temporary = Path(temporary_dir)
@@ -205,7 +247,7 @@ def run(executable: Path | None) -> int:
                 composition.services.goal_admission.admit(
                     _admission_request(capability, resource)
                 )
-                raise AssertionError("NOVA9 authority was expanded unexpectedly")
+                raise AssertionError("NOVA10 authority was expanded unexpectedly")
             except ValueError as error:
                 assert str(error) in {
                     "GOAL_AUTHORITY_CAPABILITY_DENIED",
@@ -227,17 +269,16 @@ def run(executable: Path | None) -> int:
             binary = temporary / "aura-inspect.exe"
             binary.write_bytes(b"aura-isolated-test-binary")
             runner = FakeRunner()
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         else:
-            if (os.name != "nt" or not executable.is_absolute() or
-                    not executable.is_file() or executable.is_symlink()):
-                raise ValueError("AURA_LEDGER_BINARY_INVALID")
             binary = executable
             runner = subprocess.run
+            digest = expected_sha256
 
         adapter = AuraWindowsPluginAdapter(
             {
                 "aura_binary": str(binary),
-                "aura_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                "aura_sha256": digest,
             },
             runner=runner,
             platform_name="nt",
@@ -285,11 +326,19 @@ def run(executable: Path | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Isolated NOVA9 Goal Plan and Action Ledger AURA smoke"
+        description="Isolated NOVA10 Goal Plan and Action Ledger AURA smoke"
     )
     parser.add_argument("--aura-binary", type=Path, default=None)
+    parser.add_argument("--aura-sha256", default=None,
+                        help="Independently verified SHA-256 of the manual Windows EXE")
     args = parser.parse_args()
-    return run(args.aura_binary)
+    if (args.aura_binary is None) != (args.aura_sha256 is None):
+        parser.error("--aura-binary and --aura-sha256 must be supplied together")
+    if args.aura_sha256 is not None and re.fullmatch(
+        r"[0-9a-fA-F]{64}", args.aura_sha256
+    ) is None:
+        parser.error("--aura-sha256 must contain 64 hexadecimal digits")
+    return run(args.aura_binary, args.aura_sha256.lower() if args.aura_sha256 else None)
 
 
 if __name__ == "__main__":

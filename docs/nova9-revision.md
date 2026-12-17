@@ -3163,3 +3163,32 @@ Kullanici hedef degisikligi: Nova9 oldugu gibi kalir; AURA entegrasyonu Nova10'd
 - Mevcut windows.list v1 reader, uint64 canonical HWND ve truncated=true icin tam 64 kayit sinirini dogrular. Mevcut fake smoke'a dort pozitif ve bes negatif sinir vakasi eklendi. Degisiklik mevcut NOVA10 kaynaklari uzerindedir; ozel AURA kaynagi aktarilmadi.
 - Plugin otomatik ENABLED olmaz; native authority, sandbox, yerel izin ve veri izolasyonu korunur. Model ve gercek Windows worker E2E NOT RUN. Yeni capability, capture, input veya network yetkisi yok.
 - Kabul sirasinda mevcut fake bridge, izole ledger, gercek disposable Windows read-only smoke, kanonik worker ve ledger E2E, daha sonra model tool calling. Bu degisiklik icin odakli smoke ve tam CI NOT RUN; mevcut toplu test politikasi korunur. Main/merge/release yok; Nova9 degistirilmedi.
+
+## AURA Goal / Action Ledger fixture adaptation
+
+The imported smoke still replaced data/nova9_goal_registry.db, while
+all five current SQLite configs use the Nova10 filename. Adapt the
+existing fixture to the disposable directory, enforce the exact five
+database references, and validate typed config database/worker/control/
+display paths before composition. No production database or runtime
+configuration changed. Legacy plugin identifier remains compatible.
+Both existing manual AURA helpers now require an independently
+verified EXE SHA-256 alongside the absolute binary path; the fake
+ledger test still hashes its synthetic binary. No new entrypoint.
+
+Acceptance (existing tools, not a second product CLI):
+
+- `python -m tools.smoke_aura_windows_bridge`
+- `python -m tools.smoke_aura_goal_ledger`
+- Manual only with an explicitly approved local read-only profile in
+  a disposable Windows account: add `--aura-binary <absolute-exe> --aura-sha256 <trusted-digest>`
+  to the ledger helper or use the same arguments for
+  `python -m tools.manual_aura_windows_bridge`.
+- Revoke the profile after manual verification; do not activate the
+  real plugin registry during fixture smoke.
+
+AURA fixture and manual helpers: source changes only, actual Nova10
+module tests NOT RUN. Local GitHub DNS unavailable; full CI deferred
+per current revision phase. Real Windows, native worker and Nemotron
+E2E NOT RUN. Nova9 remains untouched; no AURA private source copied,
+no new capability, main merge or release.
