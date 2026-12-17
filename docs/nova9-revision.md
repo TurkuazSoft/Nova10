@@ -3288,3 +3288,31 @@ gains seven raw response cases and three invalid request cases. Full
 repository smoke and native Windows tests NOT RUN at commit time.
 Native sandbox qualification remains unqualified; no admission bypass,
 NOVA9 change, new dependency, merge or release.
+
+## AURA model proposal adapter (P0.02.32h)
+
+Nemotron provider identity and deployment remain OPEN. Use the existing
+GoalPlanRequest and GoalPlanService instead of creating a second planner
+or runtime. Add a pure provider-neutral decoder for the read-only AURA
+pilot: one steps item, exact windows.list and aura:desktop:local, empty
+object payload; host chooses the existing goal ID. Model cannot supply
+authority, provider, risk, operation, grant or delivery metadata. Strict
+JSON and 4096 UTF-8 byte limit, no execution or persistence. The existing
+isolated ledger smoke consumes a synthetic model reply via this decoder;
+GoalPlanService still resolves and authorizes the request. No production
+model provider or additional CLI entrypoint, dependency, AURA private
+source transfer, or native admission change.
+
+Actual focused Linux execution: python -m unittest -v
+tools.test_aura_goal_proposal, 10/10 PASS (0.003s); py_compile of both
+new files PASS. The copied existing source dependency blobs matched
+GitHub via git hash-object: action_contracts
+d77aae6bc593804861aee5920f5e35a4de354394, goal_plan_contracts
+8b8b41f27fd254f52cc012744990fbe56fa64280, worker_ipc_wire
+f34cb59310a8d190917525f2e5a8e3cdeda91ce1. New tested blobs:
+17bf808742959da71e1666553c005e65e0960e19 and
+de90f45e70f0ec57ca7621286f390c1b6ecff628.
+This is a narrow parser test, not full repository integration.
+Full checkout git ls-remote failed DNS (128); cargo unavailable.
+Ledger smoke, actual model inference, native execution and Windows
+E2E NOT RUN. Existing full CI deferral remains. Nova9 unchanged.

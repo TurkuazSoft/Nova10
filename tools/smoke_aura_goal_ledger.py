@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.4-preview
+# Version: 1.34.5-preview
 # Aciklama: Gecici SQLite, sentetik worker RPC; istege bagli yerel AURA EXE testi
 # Bagimli Oldugu Katman: Tests
 
@@ -31,7 +31,6 @@ from services.contracts import PresenceLease, PresenceState, Principal, Principa
 from services.goal_admission_contracts import GoalAdmissionRequest
 from services.goal_authority_service import GoalAuthorityService
 from services.goal_execution_contracts import GoalExecutionRequest, GoalExecutionState
-from services.goal_plan_contracts import GoalPlanRequest, GoalPlanStepRequest
 from services.plugin_contracts import (
     PluginRecord, PluginRuntimeMode, PluginState, PluginVersionRecord,
 )
@@ -43,6 +42,7 @@ from services.worker_ipc_contracts import WorkerIpcOperation
 from tools.action_adapter_registry import ActionAdapterRegistry
 from tools.application_paths import resolve_runtime_path
 from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
+from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE, decode_aura_goal_proposal
 from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
 from tools.checksum_tool import ChecksumTool
 from tools.id_generator import IdGenerator
@@ -71,8 +71,8 @@ DATABASE_CONFIG_FILES = frozenset({
 DEFAULT_DATABASE_PATH = "data/nova10_goal_registry.db"
 FIXTURE_DATABASE_NAME = "aura-ledger-test.db"
 PLUGIN_ID = "nova9.reference.aura-windows"
-CAPABILITY = "windows.list"
-RESOURCE = "aura:desktop:local"
+CAPABILITY = AURA_CAPABILITY
+RESOURCE = AURA_RESOURCE
 PRINCIPAL_ID = "aura-ledger-smoke-owner"
 PROFILE_ID = "owner-aura-readonly"
 WORKER_ID = "aura-ledger-test-worker"
@@ -322,14 +322,10 @@ def _run_case(
             _admission_request(CAPABILITY, RESOURCE)
         )
         goal_id = admitted.goal.goal_id
-        request = GoalPlanRequest(
-            goal_id=goal_id,
-            steps=(GoalPlanStepRequest(
-                capability=CAPABILITY,
-                resource=RESOURCE,
-                payload_json="{}",
-            ),),
-        )
+        # Synthetic model reply; no model service or network call.
+        request = decode_aura_goal_proposal(goal_id, json.dumps({
+            "steps": [{"capability": CAPABILITY, "resource": RESOURCE, "payload": {}}],
+        }))
         # No plugin is registered in the production registry by this test.
         try:
             composition.services.goal_plan.submit(request)
