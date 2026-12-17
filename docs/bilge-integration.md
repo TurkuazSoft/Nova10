@@ -440,3 +440,68 @@ PLAN: recorded. Combined Windows/Linux checks: PASS at 0945214 (50/50,
 500-row structure on each platform); this documentation revision has not
 been tested. PRODUCTION REGISTRY, PROVIDER, BUILD, MODEL INTEGRATION,
 MODEL_RUNTIME: NOT RUN. No release or merge authorized.
+
+## BILGE / Nemotron role revision — 2026-12-17
+
+User-approved direction, superseding the single 27B-first candidate
+priority above (historical evaluation protocol remains applicable to
+optional instruction inference). Keep this feature branch and PR #2
+separate from NOVA10 product revision PR #4; no branch merge or release.
+
+- BILGE tokenizer: first priority, local Turkish text segmentation and
+  development token-count comparison. Each backend retains its own
+  tokenizer and vocabulary; original UTF-8 text, not BILGE IDs, crosses
+  to Nemotron. Nemotron context limits, chat template and output budgets
+  must use its own exact model tokenizer.
+- BILGE Embedding 1B: second priority, optional local semantic retrieval.
+  Store embedding model/revision/dimension and pooling/normalization
+  metadata with indexes. Never mix incompatible vectors; rebuild indexes
+  on model changes; do not create permissions from retrieved text.
+- Nemotron: primary reasoning and planning remains in PR #4.
+- Optional BILGE instruction model: defer until tokenizer/retrieval
+  qualification and hardware evaluation; base and embedding models are
+  not instruction planners. No automatic routing.
+- NOVA10 Rust owns authority; AURA remains independent executor. Original
+  user text and negation/conditions must survive language processing.
+  Retrieval and all model outputs remain untrusted. No silent external
+  transfer, remote model code or alternate product entrypoint.
+
+Upstream public metadata checked 2026-12-17:
+https://www.bilge.gov.tr/sss/
+https://huggingface.co/BILGEM-AI/Bilge-embedding-1B/tree/main
+https://huggingface.co/BILGEM-AI/Bilge-9B-base/tree/main
+https://www.bilge.gov.tr/lisans/
+Official embedding repository lists tokenizer.json (10.9 MB) and
+tokenizer_config.json; model weights are separate. File contents are
+gated behind license/acceptable-use/trademark acceptance; the publisher
+also describes custom model code. No license accepted on user's behalf,
+no artifacts downloaded, no trust_remote_code, no weights redistributed.
+Pin exact revision and artifact SHA256 after authorized access; verify
+actual compatible local tokenizer backend before enabling. A local hash
+is integrity evidence, not publisher provenance or license clearance.
+Exact Nemotron model/tokenizer revision remains OPEN.
+
+Development-only scripts/compare_bilge_tokenizers.py provides local
+pinned JSON loading (64 MiB cap) and independent raw text counts without
+special tokens, padding or truncation. Use only approved immutable
+local artifacts in a trusted directory, with a reviewed compatible
+tokenizers engine; default dependencies unchanged. This helper does
+not implement production artifact admission, parent path confinement
+or runtime deadline controls. It intentionally does not estimate chat
+template overhead, semantic quality or actual model context budgets.
+Existing 500-row public corpus is reused via evaluate_bilge.load_cases;
+actual paired counts NOT RUN (gated artifacts, backend and exact
+Nemotron selection pending). Separate held-out retrieval evaluation
+and Turkish negation/meaning preservation remain acceptance gates.
+
+Focused local test: python -B -m unittest -v test_compare_bilge_tokenizers
+from scripts, 6/6 PASS (0.007s). Mock tokenizer engine, real temporary
+file digest checks. Tested new blob IDs:
+b18b56ab854285a789ebc517b1c0176c74a46385
+1f5ea0cd5f2c02eefbc9e8d03d2c900a9b981797.
+Existing CI run 48065263512: 500 rows and 25/25 synthetic tests passed
+on Ubuntu and Windows; Foundation verification failed at cargo fmt
+in diagnostic_policy.rs on both; dependency review passed. Existing
+Foundation failure remains open; no native logic or CI gate bypass.
+New CI pending/not verified. No real tokenizer, embedding, model or
+Windows execution claims.
