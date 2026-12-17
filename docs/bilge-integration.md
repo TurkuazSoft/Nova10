@@ -594,3 +594,49 @@ Prior Foundation formatting failure remains open; Cargo unavailable in
 local environment. Full CI, Windows, actual embedding engine, persisted
 memory, license/provenance verification and real retrieval quality NOT RUN.
 No default dependency, model artifact, automatic activation, merge or release.
+
+## BILGE durable development index (2026-12-17)
+
+GOAL: persist the existing bounded retrieval vectors in SQLite and
+verify lifecycle across reopen; canonical product CLI remains nova10.
+PR #2 contains no existing SQLite domain repository; PR #4 has separate
+goal/action/authority repositories, unchanged by this package.
+Use a dedicated, explicitly selected trusted absolute development DB.
+No runtime wiring, alternate product entrypoint, raw conversations,
+customer data or automatic model execution.
+
+scripts/bilge_memory_store.py binds one DB to the exact embedding
+identity and schema version. Store document ID, caller-supplied source
+SHA-256 and fixed little-endian float64 vector BLOB (16384 bytes).
+Initialize explicitly; reject nonempty unrelated databases and unknown
+versions. Model mismatch fails with EMBEDDING_REINDEX_REQUIRED; build a
+separate compatible index, never silently replace the old data.
+Transactional create/update/delete with expected source digest; stale
+different-source updates and deletes fail. Digest is not a unique
+revision counter (ABA and same-source concurrent replacements are not
+prevented). Existing 512 document / 20 hit development limits remain.
+Search reads only caller-selected IDs in a consistent transaction and
+reuses the existing cosine ranking. The allowlist is not a native
+authority grant; trusted host must recheck on actual source access.
+
+Scope and limitations: local trusted development database only, no
+untrusted path or hostile database admission, encrypted storage,
+production tenant/ACL policy, durable source text, automatic reindex,
+migration, backup, crash/power-loss or multi-process concurrency testing.
+SQLite secure_delete enabled but physical deletion across backups,
+journals, filesystem and storage media is not guaranteed. No claims
+of forensic erasure. Vectors and hashes can themselves be sensitive.
+Resource caps are design defaults not measured production scale.
+
+Evidence: Linux Python 3.13.5, SQLite 3.46.1, real temporary on-disk
+databases and synthetic vectors. Existing retrieval and test source
+hashes match parent commit. From scripts:
+python -B -m unittest -v test_bilge_memory_store test_bilge_retrieval
+21/21 PASS (0.075s), 11 new DB tests + 10 existing regression tests.
+Tested new source blob 0c253491f47a5f46191d545e71a531a81cb4d4ab
+and test blob 1a793cdde0d2d2cbb0b62bfbf01b98d34f1e2ea3.
+Add new tests to existing Windows/Linux CI, no gate removed.
+Git ls-remote still blocked by DNS (128); full checkout, full CI,
+Windows, real BILGE model/backend/license and production integration
+NOT RUN. Earlier Foundation cargo fmt failure remains unresolved.
+No new dependencies, weights, branch, merge or release.
