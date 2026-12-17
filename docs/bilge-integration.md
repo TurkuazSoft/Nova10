@@ -640,3 +640,59 @@ Git ls-remote still blocked by DNS (128); full checkout, full CI,
 Windows, real BILGE model/backend/license and production integration
 NOT RUN. Earlier Foundation cargo fmt failure remains unresolved.
 No new dependencies, weights, branch, merge or release.
+
+## BILGE source indexing and revision lifecycle (2026-12-17)
+
+GOAL: extend the dedicated development SQLite index with atomic
+source-level indexing, exact provenance and change detection. No new
+product entrypoint, no automatic discovery or private data access.
+A trusted caller supplies source ID/text and an embedding callback.
+
+scripts/bilge_index_contracts.py and scripts/bilge_source_indexer.py
+preserve original Unicode text and offsets, prefer whitespace boundaries,
+limit chunks to 512 code points and sources to 16384 code points / 64
+chunks. These are development character limits, not model token limits.
+No normalization, truncation or overlapping text. A boundary may still
+split semantic or grapheme units; actual tokenizer and retrieval
+evaluation must qualify the policy. SHA-256 detects unchanged content
+and skips repeated embedding within the same source and chunk policy.
+No cross-source deduplication. Source text is not persisted.
+
+SQLite schema v2 adds source identity, random revision, digest, chunk
+policy and chunk-to-source mapping. Explicit migrate_v1() preserves
+standalone vectors for a trusted matching v1 DB. No implicit migration.
+Embedding identity mismatch still requires a separate compatible index.
+The source batch is prepared before opening the write transaction.
+Revision compare-and-swap, capacity enforcement, foreign keys and
+atomic replacement protect the previous committed index on failure.
+Deletion requires the expected revision. Managed chunks cannot be read
+or mutated through the old standalone API. Source search only loads
+explicitly allowed source IDs and returns provenance and score, not raw
+content. Callers must independently verify source access, current text
+digest and revision before supplying any text to a model.
+
+Limitations: development prototype; caller metadata and permissions are
+not a Rust security boundary. No tombstones for absent sources, so a
+stale create against absence is not distinguished from a new create
+after deletion; unchanged-source reads are snapshots. The caller must
+control source freshness. No cancellation, model deadlines, automatic
+model transition, filesystem/DB hostile-input hardening, full migration
+compatibility, backup/power-loss or real multi-process validation.
+No claim of semantic quality or automatic background indexing.
+
+Evidence: Linux Python 3.13.5, SQLite 3.46.1, exact parent source blob
+hashes matched locally. From scripts:
+python -B -m unittest -v test_bilge_source_indexer test_bilge_memory_store test_bilge_retrieval
+33/33 PASS (0.159s), 12 new plus 21 regression tests. Actual on-disk
+temporary SQLite, synthetic embeddings; interleaved second writer,
+mid-batch SQL constraint failure, capacity rollback, v1-shaped schema
+migration, permission filter and restart tested. Tested source hashes:
+78d03d8cf5287bdab2202ca23f86de76967d3add (store)
+d70d18f0bb0b359f652759ccc3987804765152db (contracts)
+8bf8faf7e7e9068576cd2687928137fcbd0b5c20 (indexer)
+76f8fa4183299642e1636eb44c65ba81b60a5ec6 (tests).
+New tests added to existing Windows/Linux CI without bypass.
+Git ls-remote DNS blocked (128); full checkout, Windows, full CI,
+real BILGE backend/license and production integration NOT RUN.
+Prior Foundation cargo fmt failure remains open. No dependencies,
+weights, merge or release. PR #4 unchanged.
