@@ -696,3 +696,56 @@ Git ls-remote DNS blocked (128); full checkout, Windows, full CI,
 real BILGE backend/license and production integration NOT RUN.
 Prior Foundation cargo fmt failure remains open. No dependencies,
 weights, merge or release. PR #4 unchanged.
+
+## BILGE context preparation boundary (2026-12-17)
+
+GOAL: prepare a bounded, verified local context draft from existing
+SourceHit results. PR #2 development scope; no alternate product CLI.
+The current Nemotron provider in PR #4 sends only a fixed read-only
+synthetic goal proposal; leave it unchanged. No model calls, dispatch,
+private-source discovery, transport or automatic context injection.
+
+scripts/bilge_context.py checks source ID, revision, offsets, hashes,
+score, duplicates and result limits before callbacks. The caller must
+supply a trusted local authorizer, current index state lookup,
+independently authorized source reader and fragment token counter.
+Reject denied sources before reads; compare full source and chunk
+SHA-256 to the indexed metadata and verify revision/permission again
+before accepting the chunk and before returning the draft. Keep the
+exact original UTF-8 text as untrusted JSON data, not a role or
+instruction. Local provenance maps numbered references to SourceHit;
+do not send source ID, hashes or revision as metadata in the payload.
+The original text itself may still contain sensitive information.
+No prompt injection immunity or disclosure permission is implied.
+
+Development defaults: max 20 hits, 8192 serialized UTF-8 bytes,
+caller-selected budget <= 2048 fragment tokens. Measure the entire
+candidate JSON fragment with the supplied counter; stop at the first
+over-budget chunk (no partial truncation). Reject an invalid counter
+result or a budget too small for the empty envelope. These limits are
+not actual Nemotron prompt limits. Before any production use, bind
+counter to the exact reviewed Nemotron tokenizer, count the complete
+chat template/request including system text, user input and reserved
+completion budget, and enforce the transport byte limit. Do not use
+BILGE token counts for Nemotron.
+
+Snapshot preflight only: permissions or source bytes can change
+between reads and final consumption; state checks do not prove source
+freshness after the read, atomic native authorization or egress rights.
+Trusted host must independently enforce source access and approval of
+the exact destination/data at use time. Model output remains untrusted;
+no ability to execute from retrieved text. No logging, persistence,
+background calls, deadline enforcement or model runtime integration.
+
+Evidence: Python 3.13.5 Linux, from the local development copy:
+python -B -m unittest -v test_bilge_context
+11/11 PASS (0.005s). Real SHA-256/JSON/UTF-8 and budget logic;
+mocked authorization, state, reader and token counter. Existing
+bilge_index_contracts.py and bilge_retrieval.py source copies matched
+parent Git blob hashes. Tested source blobs:
+a83eac970d5849d5a8c56f3f46078c75f12d5ff2 (context)
+f81c51a5a80a7a58d922296b3ff4a2926077b0bf (tests).
+No new dependencies. Add tests to existing CI without removing gates.
+Full regression, SQLite-to-context integration, Windows, real tokenizer,
+real model, native security and full CI NOT RUN in this checkpoint.
+Earlier Foundation cargo fmt failure remains open. No merge or release.
