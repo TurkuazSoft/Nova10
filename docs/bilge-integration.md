@@ -547,3 +547,50 @@ Cargo unavailable; real 500-row token counts, actual BILGE/Nemotron
 engine compatibility, Windows and full CI NOT RUN. Prior Foundation
 cargo fmt failure remains open; no workflow or Rust changes here.
 No dependencies, weights, new branch, merge or release.
+
+## BILGE embedding retrieval core (2026-12-17)
+
+GOAL: qualify a bounded, deterministic local retrieval calculation before
+any model runtime or persistent memory integration. Canonical product
+entrypoint remains nova10; no new CLI. Neither feature branch has an
+existing semantic vector store in the inspected path inventory.
+Use the existing BILGE development scripts and PR #2; no PR #4 changes.
+
+Official model card checked 2026-12-17:
+https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
+Model identity BILGEM-AI/Bilge-embedding-1B, 2048 dimensions, mean pooling,
+L2 normalization, asymmetric query/document encoding. The publisher
+describes a vLLM built-in Llama pooling backend that does not require
+remote model code and requires correct bidirectional attention and task
+prompt handling. Prefer reviewing that candidate before any real
+inference; actual pinned backend, artifacts, license acceptance and
+hardware are still OPEN. No model download or trust_remote_code.
+
+scripts/bilge_retrieval.py implements real bounded cosine ranking with
+immutable embedding identity (revision, artifact digest, backend version
+and configuration digest). Reject incompatible identities, dimensions,
+roles, nonfinite/non-unit vectors; require reindex on identity changes.
+Filter by trusted caller's allowed document IDs before vector scoring.
+Deterministic tie-break; 512 document and 20 hit caps are development
+limits, not measured product capacity. Return IDs and scores only.
+The identity and allowed IDs are caller-supplied: no independent
+provenance or Rust authority claim, no persistence, retrieval of private
+data, model backend, or network. No security boundary bypass.
+Future integration must use trusted host filtering, recheck authorization
+when fetching text, preserve original source text and provenance, and
+enforce resource, deadline, isolation, and deletion policies.
+A separate held-out Turkish retrieval set must measure recall/MRR and
+meaning preservation, including negation and conditional instructions.
+
+ACCEPTANCE (this draft): deterministic ranking and negative contracts.
+Linux Python 3.13.5, from scripts:
+python -B -m unittest -v test_bilge_retrieval
+10/10 PASS (0.009s). Actual cosine computation on synthetic 2048-vector
+fixtures; no real model inference. Tested source blob
+8f4c9b8974c8eb3626bb076a7f7b5faf1f621e0c and test blob
+a40aac1040fc328823e4b30b94fbbe378a88571d.
+Add tests to existing Windows/Linux CI without removing any gate.
+Prior Foundation formatting failure remains open; Cargo unavailable in
+local environment. Full CI, Windows, actual embedding engine, persisted
+memory, license/provenance verification and real retrieval quality NOT RUN.
+No default dependency, model artifact, automatic activation, merge or release.
