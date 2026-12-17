@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.33.5
+# Version: 1.33.6
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -186,6 +186,8 @@ from tools.composite_plugin_adapter_factory import (
     CompositePluginAdapterFactory,
 )
 from tools.http_json_transport import HttpJsonTransport
+from tools.nemotron_goal_plan_bridge import NemotronGoalPlanBridge
+from tools.nemotron_provider_factory import build_nemotron_provider
 from tools.host_resource_inventory_adapter import (
     HostResourceInventoryAdapter,
 )
@@ -259,6 +261,7 @@ class RuntimeComposition:
     control_plane_server: ControlPlaneHttpServer
     idle_sleep_seconds: int
     authority_snapshots: SqliteActionAuthorityRepository | None = None
+    nemotron_goal_plan: NemotronGoalPlanBridge | None = None
 
 
 class RuntimeCompositionRoot:
@@ -1186,6 +1189,18 @@ class RuntimeCompositionRoot:
             control_plane_server=control_plane_server,
             idle_sleep_seconds=config.host.idle_sleep_seconds,
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
+            # Observation-only Rust host cannot acquire a model proposal bridge.
+            # No provider config, credential or network is accessed at startup.
+            nemotron_goal_plan=(
+                None if observation_only else NemotronGoalPlanBridge(
+                    goal_plan_service.validate_proposal,
+                    lambda endpoint: build_nemotron_provider(
+                        config_directory, config_loader,
+                        driver_registry.resolve_secret_store,
+                        approved_endpoint=endpoint,
+                    ),
+                )
+            ),
         )
 
     @staticmethod

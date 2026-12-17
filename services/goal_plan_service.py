@@ -1,7 +1,7 @@
 # 📄 Dosya Yolu: /nova9/services/goal_plan_service.py
 # 📌 Amac: Goal execution plan proposal'larini authority ve plugin capability policy ile resolve edip durable kaydetmek
 # 📌 Service - Python
-# Version: 1.15.1
+# Version: 1.15.2
 # Aciklama: Planner/operator inputundan plugin, operation, risk ve delivery mode secimini kaldirir; server-side provider resolution ve immutable plan persistence uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -102,28 +102,7 @@ class GoalPlanService:
                 self.ERROR_PLAN_CONFLICT
             )
 
-        goal = self._goal_service.get_goal(
-            request.goal_id
-        )
-        if goal.state is not GoalState.READY:
-            raise ValueError(
-                self.ERROR_GOAL_STATE
-            )
-
-        envelope = (
-            self._authority_repository
-            .get_active_for_goal(
-                request.goal_id
-            )
-        )
-        if (
-            envelope is None
-            or goal.authority_envelope_id
-            != envelope.envelope_id
-        ):
-            raise ValueError(
-                self.ERROR_AUTHORITY_MISSING
-            )
+        envelope = self._require_ready_authority(request.goal_id)
 
         plan_id = self._id_generator.new_id()
         steps = tuple(
@@ -160,6 +139,44 @@ class GoalPlanService:
             result
         )
         return result
+
+    # @dev-id NOVA10-NEMOTRON-PREFLIGHT-010
+    # @purpose Check a proposal using the same readiness, provider and policy as submit.
+    # @reason Model inference cannot grant permission or persist a plan.
+    # @contract No persistence or ID allocation; normal submission still required.
+    def validate_proposal(self, request: GoalPlanRequest) -> None:
+        self._validate_request(request)
+        existing = self._repository.get_active_for_goal(request.goal_id)
+        if existing is not None and not self._matches_request(existing, request):
+            raise ValueError(self.ERROR_PLAN_CONFLICT)
+        envelope = self._require_ready_authority(request.goal_id)
+        for index, step in enumerate(request.steps, start=1):
+            self._resolve_step("", index, step, envelope)
+
+    def _require_ready_authority(self, goal_id: str):
+        goal = self._goal_service.get_goal(
+            goal_id
+        )
+        if goal.state is not GoalState.READY:
+            raise ValueError(
+                self.ERROR_GOAL_STATE
+            )
+
+        envelope = (
+            self._authority_repository
+            .get_active_for_goal(
+                goal_id
+            )
+        )
+        if (
+            envelope is None
+            or goal.authority_envelope_id
+            != envelope.envelope_id
+        ):
+            raise ValueError(
+                self.ERROR_AUTHORITY_MISSING
+            )
+        return envelope
 
     def get_active(
         self,

@@ -3416,3 +3416,35 @@ Git checkout remains blocked by DNS; no full checkout, full CI, real
 Nemotron, real Secret Store backend, TLS handshake, GoalPlanService
 submission, Action Ledger or Windows runtime validation. Nova9 and
 AURA repositories unchanged. No merge or release.
+
+## Nemotron GoalPlan preflight bridge (P0.02.32l)
+
+GOAL: connect existing proposal and provider composition to the same
+GoalPlanService checks without a new CLI, API route or authority path.
+Add non-persisting validate_proposal, sharing READY/envelope resolution
+with submit and the existing provider/risk policy. The bridge validates
+the fixed read-only request before provider construction and after
+inference, rejects any changed goal/step, and returns a request only.
+Normal submission and execution authorization remain required. Existing
+submit replay behavior is unchanged. The runtime composition exposes
+the bridge only outside observation mode, with lazy factory and existing
+driver registry secret resolver; canonical Rust CLI remains read-only
+and does not expose or invoke it. No startup network or credential read.
+The exact endpoint must come from a trusted host approval path; actual
+operator approval integration remains OPEN. The isolated existing ledger
+smoke now includes a synthetic bridge preflight and no-plan-persistence
+assertion before normal submit. No real Windows or model execution.
+
+Focused Linux Python 3.13.5 execution: python -m unittest -v
+tools.test_nemotron_goal_plan_bridge, 8/8 PASS (0.002s); py_compile
+both new Python files PASS. Four copied dependency blob identities
+matched GitHub (goal_plan_contracts, action_contracts, worker_ipc_wire,
+aura_goal_proposal). Tested new blobs
+2b4d5200262042431314f2200ff3f05518f24462 and
+9458536019d51e3adef0c6c653c86facbe0d9ba6.
+Tests use mocked policy/provider, not actual GoalPlanService or runtime.
+Changed service/composition/smoke source NOT RUN. Local git ls-remote
+failed DNS (128); cargo unavailable. Full integration, CI, native worker
+authorization, hard deadline/cancellation, quota, real model and Windows
+runtime remain open. No Nova9/AURA repository change, dependency, merge
+or release.

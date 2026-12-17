@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.6-preview
+# Version: 1.34.7-preview
 # Aciklama: Gecici SQLite, sentetik worker RPC; istege bagli yerel AURA EXE testi
 # Bagimli Oldugu Katman: Tests
 
@@ -44,6 +44,7 @@ from tools.application_paths import resolve_runtime_path
 from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
 from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE
 from tools.nemotron_goal_provider import NemotronGoalProvider
+from tools.nemotron_goal_plan_bridge import NemotronGoalPlanBridge
 from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
 from tools.checksum_tool import ChecksumTool
 from tools.id_generator import IdGenerator
@@ -362,7 +363,16 @@ def _run_case(
                 }, str(error)
 
         plugin_worker_id = _install_fake_provider(root, database)
-        plan = composition.services.goal_plan.submit(request)
+        # In-process fixture only: the observation composition exposes no bridge.
+        assert composition.nemotron_goal_plan is None
+        bridge = NemotronGoalPlanBridge(
+            composition.services.goal_plan.validate_proposal,
+            lambda endpoint: NemotronGoalProvider(FIXTURE_MODEL, _fixture_completion),
+        )
+        prepared = bridge.prepare(goal_id, approved_endpoint="fixture-only")
+        assert prepared == request
+        assert SqliteGoalPlanRepository(str(database), 5000).get_active_for_goal(goal_id) is None
+        plan = composition.services.goal_plan.submit(prepared)
         assert len(plan.steps) == 1
         assert plan.steps[0].plugin_id == PLUGIN_ID
         assert plan.steps[0].operation == CAPABILITY
