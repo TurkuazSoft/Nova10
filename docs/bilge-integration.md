@@ -856,3 +856,64 @@ No changes to CI definitions; existing suite includes the new tests.
 Prior CI run 50050054232 passed on parent 5472509 (89 Python tests on
 each platform and all three jobs). New full CI and actual model
 benchmark NOT RUN at local checkpoint. No merge or release.
+
+## Temporary real Nemotron tokenizer CI measurement (2026-12-17)
+
+GOAL: obtain an actual single-model raw tokenizer baseline for the
+existing 500-case development corpus using the existing Foundation CI
+and compare_bilge_tokenizers.py. Local DNS for huggingface.co still
+fails and tokenizers is not installed. User approved continuing with
+the proposed CI step; no alternative product entrypoint, new workflow
+or production model activation.
+
+Review: NVIDIA public model listing and its Open Model License
+(https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/)
+allow use subject to terms; do not redistribute model artifacts or
+accept gated BILGE access. The candidate tokenizer JSON at revision
+cbd3fa9f933d55ef16a84236559f4ee2a0526848 has publisher SHA-256
+c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592
+(https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/blob/cbd3fa9f933d55ef16a84236559f4ee2a0526848/tokenizer.json).
+No model weights, remote Python code, secret, external inference call
+or customer data. The existing public development corpus stays local
+to the ephemeral hosted runner. Product model choice is still open.
+
+Use the 1.0.0 Linux x86-64 abi3 binary wheel only, pinned to its PyPI
+SHA-256 18e87a922f1099519a03c72a515c9798dfdcce3d9cbd9e4d65f4459d958649dd
+(https://pypi.org/project/tokenizers/1.0.0/).
+PyPI lists trusted publishing metadata for commit
+e052d36970e84c51e8e7763688c0ef089f849b52; source reviewed at that tag.
+Tokenizers advisory CVE-2026-85670 (observed in older 0.23.1)
+and upstream issue 2094 reviewed; issue closed and v1 has rewritten
+BPE implementation. This does not establish vulnerability-free status.
+Use only the exact publisher JSON, verified before parse, in a temporary
+isolated venv on hosted Ubuntu; do not admit arbitrary untrusted JSON.
+The package's declared huggingface_hub dependency is intentionally not
+installed for this narrow local-file-only experiment: no from_pretrained
+or Hub SDK API; source imports it on the remote load path. No dependency
+resolution or source builds. Not a complete supported runtime install;
+Python SCA and binary attestation verification remain NOT RUN.
+Version 0.4.0 supports the exact v1 API (from_str, disable padding and
+truncation on spec, compile), preserving legacy loader behavior.
+
+The additional step is restricted to same-repository PRs from
+feat/bilge-integration on Linux. Existing Windows/Linux verification
+and Rust dependency audit remain unchanged. Bounded HTTPS download,
+wheel hash enforcement, model hash check, 5-minute timeout, temporary
+files removed on exit. No persisted credentials or model artifacts.
+Report prints aggregate counts and provenance, no prompts or token IDs.
+Remove this temporary network-dependent step after measurement before
+production integration, with CI verification; no gate bypass.
+
+Evidence: previous commit b9e4659 CI 50051728020 passed all three jobs,
+92 Python tests per platform. Exact source/test copies matched parent
+blob hashes locally. Python 3.13.5 Linux:
+python -B -m unittest -q test_compare_bilge_tokenizers
+15/15 PASS (0.033s), one v1 mocked API contract + 14 regression tests.
+CLI --help PASS. PyYAML 6.0.3 parsed the candidate workflow, original
+parsed structure identical after removing the one new step, bash -n
+PASS. Tested blobs: source 63384217e98a77fb7d482066b3f1ed751259172b,
+tests c83897fcd1d3f5dbe858638c8541c28aff6f30c1,
+workflow 945493e87dac182309f95ca81bbacf9c4942cc6e.
+Actual wheel install, file download, real tokenizer counts and new
+full CI are NOT RUN locally. No BILGE access, hardware, model inference,
+merge or release. Prior PR #4 and Foundation branches unchanged.

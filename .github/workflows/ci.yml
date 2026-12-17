@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/ci.yml
 # Amac: Windows Linux foundation dogrulamasi
 # Modul - YAML
-# Version: 0.1.6
+# Version: 0.1.7
 # Aciklama: Windows Linux foundation dogrulamasi
 # Bagimli Oldugu Katman: Tool
 
@@ -50,6 +50,55 @@ jobs:
           else {
             ./scripts/verify-foundation.ps1
           }
+
+      # @dev-id NOVA10-BILGETOKEN-040
+      # @purpose Measure one public, pinned tokenizer on the existing corpus.
+      # @reason Local DNS is blocked; keep this temporary probe out of production.
+      - name: Nemotron real tokenizer development baseline
+        if: >-
+          runner.os == 'Linux' && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feat/bilge-integration'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          work=$(mktemp -d "$RUNNER_TEMP/nemotron-tokenizer.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          engine=1.0.0
+          model=nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16
+          revision=cbd3fa9f933d55ef16a84236559f4ee2a0526848
+          digest=c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592
+          # Public PyPI CPython abi3 Linux x86-64 wheel; no sdist or transitive downloads.
+          printf 'tokenizers==%s --hash=sha256:%s\n' "$engine" \
+            '18e87a922f1099519a03c72a515c9798dfdcce3d9cbd9e4d65f4459d958649dd' > "$work/requirements.txt"
+          python -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --only-binary=:all: --no-deps \
+            --no-cache-dir --require-hashes --timeout 30 --retries 1 -r "$work/requirements.txt"
+          curl --fail --silent --show-error --location --max-redirs 5 \
+            --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 90 \
+            --max-filesize 67108864 --output "$work/tokenizer.json" \
+            "https://huggingface.co/$model/resolve/$revision/tokenizer.json"
+          printf '%s  %s\n' "$digest" "$work/tokenizer.json" | sha256sum --check --status
+          export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+          "$work/venv/bin/python" -B scripts/compare_bilge_tokenizers.py \
+            --mode nemotron --engine-version "$engine" --nemotron-model "$model" \
+            --nemotron-revision "$revision" --nemotron-sha256 "$digest" \
+            --nemotron-file "$work/tokenizer.json" > "$work/baseline.json"
+          "$work/venv/bin/python" - "$work/baseline.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+          if (report['case_count'] != 500 or report['measurement_mode'] != 'nemotron_only'
+                  or report['bilge_to_nemotron_ratio'] is not None
+                  or report['automatic_activation'] is not False
+                  or report['raw_text_tokens']['nemotron'] <= 0):
+              raise SystemExit('NEMOTRON_BASELINE_INVALID')
+          print('NEMOTRON_BASELINE_JSON=' + json.dumps(report, sort_keys=True))
+          PY
 
   dependency-review:
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/compare_bilge_tokenizers.py
 # Amac: BILGE ve Nemotron yerel tokenizer verimliligini karsilastirir
 # Modul - Python Tool
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Gelistirme olcumu; model, ag, otomatik aktivasyon yok
 # Bagimli Oldugu Katman: Test
 
@@ -36,6 +36,12 @@ def load_tokenizer(path, sha256, *, engine=None):
         raise ValueError('TOKENIZER_DIGEST_MISMATCH')
     if engine is None:
         from tokenizers import Tokenizer
+        if version('tokenizers') == '1.0.0':
+            # v1 separates the mutable specification from the compiled engine.
+            spec = Tokenizer.from_str(raw.decode('utf-8', errors='strict'))
+            spec.truncation = None
+            spec.padding = None
+            return spec.compile()
         engine = Tokenizer.from_str
     tokenizer = engine(raw.decode('utf-8', errors='strict'))
     tokenizer.no_truncation()

@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_compare_bilge_tokenizers.py
 # Amac: Tokenizer karsilastirma ve yerel dosya butunlugu testleri
 # Modul - Python Test
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Sentetik tokenizer; gercek BILGE/Nemotron olcumu degil
 # Bagimli Oldugu Katman: Test
 
 import hashlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -58,6 +59,19 @@ class TokenizerComparisonTests(unittest.TestCase):
         engine.assert_called_once_with('{}')
         result.no_truncation.assert_called_once_with()
         result.no_padding.assert_called_once_with()
+
+    def test_v1_compile_without_padding_or_truncation(self):
+        factory = Mock()
+        spec = SimpleNamespace(truncation='fixture', padding='fixture', compile=Mock())
+        factory.from_str.return_value = spec
+        with (patch.dict(sys.modules, {'tokenizers': SimpleNamespace(Tokenizer=factory)}),
+              patch('compare_bilge_tokenizers.version', return_value='1.0.0')):
+            result = load_tokenizer(self.path, self.digest)
+        factory.from_str.assert_called_once_with('{}')
+        self.assertIsNone(spec.truncation)
+        self.assertIsNone(spec.padding)
+        spec.compile.assert_called_once_with()
+        self.assertIs(result, spec.compile.return_value)
 
     def test_digest_mismatch_no_engine(self):
         engine = Mock()
