@@ -3316,3 +3316,36 @@ This is a narrow parser test, not full repository integration.
 Full checkout git ls-remote failed DNS (128); cargo unavailable.
 Ledger smoke, actual model inference, native execution and Windows
 E2E NOT RUN. Existing full CI deferral remains. Nova9 unchanged.
+
+## Nemotron provider boundary (P0.02.32i)
+
+GOAL: connect a host-selected Nemotron-compatible chat completion to the
+existing read-only AURA goal proposal decoder and GoalPlanService, without
+another CLI or authority path. The canonical nova10 flow remains unchanged.
+The new adapter requires an explicitly supplied completion transport and
+model identifier. Only the fixed windows.list pilot schema is sent, never
+the host goal ID, user data, authority envelope, or tool execution metadata.
+The adapter requests non-streaming output with a 2048-token budget, passes
+a 30-second timeout and 64 KiB response limit to the transport, checks the
+returned model identifier and one completed assistant text choice, and
+rejects tool calls, refusals, duplicate JSON fields and invalid proposals.
+No retry or automatic provider fallback. Real network transport must
+enforce its timeout and response budget before it is enabled.
+
+The existing isolated ledger smoke now uses a synthetic completion through
+the adapter. Correct the fixture provider worker ID return that was
+unreachable in the admission helper. No production plugin registration,
+native authority change, private AURA code, or Nova9 change.
+
+Focused Linux execution: python -m unittest -v
+tools.test_nemotron_goal_provider, 7/7 PASS (0.003s).
+New tested blobs 71b3ef653956bd529bbd6e3ca42e0fac8da688fb and
+ac5eba0e0cf3cc2a2dac8035b4dd0581c12134a0; four copied dependency
+blobs matched GitHub (action_contracts, goal_plan_contracts, aura_goal_proposal,
+worker_ipc_wire). py_compile of two new files PASS.
+Full checkout blocked by GitHub DNS in the local runner (git exit 128).
+Ledger smoke, real model, network timeout enforcement, native worker,
+Windows E2E and full CI NOT RUN. Model/revision, deployment, credentials,
+license, quota, retention and actual transport remain OPEN.
+Full CI deferral remains as approved for this draft development branch.
+No merge or release.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.5-preview
+# Version: 1.34.6-preview
 # Aciklama: Gecici SQLite, sentetik worker RPC; istege bagli yerel AURA EXE testi
 # Bagimli Oldugu Katman: Tests
 
@@ -42,7 +42,8 @@ from services.worker_ipc_contracts import WorkerIpcOperation
 from tools.action_adapter_registry import ActionAdapterRegistry
 from tools.application_paths import resolve_runtime_path
 from tools.action_ledger_goal_execution_handler import ActionLedgerGoalExecutionHandler
-from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE, decode_aura_goal_proposal
+from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE
+from tools.nemotron_goal_provider import NemotronGoalProvider
 from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
 from tools.checksum_tool import ChecksumTool
 from tools.id_generator import IdGenerator
@@ -78,6 +79,7 @@ PROFILE_ID = "owner-aura-readonly"
 WORKER_ID = "aura-ledger-test-worker"
 FIXTURE_PROCESS_TOKEN = "synthetic-aura-fixture-token"
 FIXTURE_TRANSPORT_DENIED = "AURA_LEDGER_FIXTURE_TRANSPORT_DENIED"
+FIXTURE_MODEL = "fixture-nemotron"
 
 
 # @dev-id NOVA10-AURA-LEDGER-FIXTURE-010
@@ -165,6 +167,7 @@ def _install_fake_provider(root: Path, database: Path):
             installed_at=now,
         ),
     )
+    return plugin_worker_id
 
 
 def _admission_request(capability: str, resource: str):
@@ -175,7 +178,6 @@ def _admission_request(capability: str, resource: str):
         resource_scope=frozenset({resource}),
         risk_ceiling=1,
     )
-    return plugin_worker_id
 
 
 class _FixturePluginIpc:
@@ -303,6 +305,18 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
     return 0
 
 
+def _fixture_completion(request: dict, *, timeout_seconds: int,
+                        max_response_bytes: int) -> str:
+    assert request["model"] == FIXTURE_MODEL and request["stream"] is False
+    result = json.dumps({"model": FIXTURE_MODEL, "choices": [{
+        "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps({
+            "steps": [{"capability": CAPABILITY, "resource": RESOURCE, "payload": {}}],
+        })},
+    }]})
+    assert len(result.encode("utf-8")) <= max_response_bytes and timeout_seconds > 0
+    return result
+
+
 def _run_case(
     executable: Path | None,
     expected_sha256: str | None,
@@ -322,10 +336,8 @@ def _run_case(
             _admission_request(CAPABILITY, RESOURCE)
         )
         goal_id = admitted.goal.goal_id
-        # Synthetic model reply; no model service or network call.
-        request = decode_aura_goal_proposal(goal_id, json.dumps({
-            "steps": [{"capability": CAPABILITY, "resource": RESOURCE, "payload": {}}],
-        }))
+        # Synthetic chat completion; no model service or network call.
+        request = NemotronGoalProvider(FIXTURE_MODEL, _fixture_completion).propose(goal_id)
         # No plugin is registered in the production registry by this test.
         try:
             composition.services.goal_plan.submit(request)
