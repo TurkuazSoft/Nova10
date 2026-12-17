@@ -749,3 +749,31 @@ No new dependencies. Add tests to existing CI without removing gates.
 Full regression, SQLite-to-context integration, Windows, real tokenizer,
 real model, native security and full CI NOT RUN in this checkpoint.
 Earlier Foundation cargo fmt failure remains open. No merge or release.
+
+## SQLite-to-context integration verification (2026-12-17)
+
+GOAL: exercise the existing source index, SQLite ranking and context
+preflight together, without a new runtime or product entrypoint.
+scripts/test_bilge_context_integration.py adds nine tests using actual
+temporary on-disk SQLite and UTF-8 source files, deterministic synthetic
+embeddings, fixture ACL and a character-length counter (not model tokens).
+Verify reopen, exact source text/offsets, exclusion of denied sources,
+revocation after ranking and while counting, deletion/reindex after
+ranking, file change without reindex, reindex while reading, corrupted
+chunk digest and whole-chunk budget handling. The integration test
+does not make a network call or invoke Nemotron, BILGE or AURA.
+
+Evidence: Python 3.13.5 / SQLite 3.46.1 Linux. All nine existing source
+and test blob hashes matched remote parent 83db910. Run from scripts:
+python -B -m unittest -q test_bilge_context_integration test_bilge_context test_bilge_source_indexer test_bilge_memory_store test_bilge_retrieval
+53/53 PASS (0.235s), nine new integration and 44 regression tests.
+New tested blob: 55cc3eae6f1f80f283bda937ea24318336e1a5d5.
+Existing Windows/Linux workflow includes the new suite, gates preserved.
+No changes to implementation modules, dependencies, PR #4, or production
+runtime. Full CI, other Python suites, real model/tokenizer inference,
+native ACL, model egress admission, Windows, power-loss and multi-process
+testing NOT RUN. Prior Foundation formatting failure unresolved.
+Local Git ls-remote DNS failure persists; connector verified remote files.
+The next real-model gate remains approved artifacts/license, exact
+tokenizer and backend selection, and reviewed runtime integration.
+No further simulated runtime is a substitute for those gates.
