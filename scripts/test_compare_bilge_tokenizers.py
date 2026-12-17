@@ -1,18 +1,21 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_compare_bilge_tokenizers.py
 # Amac: Tokenizer karsilastirma ve yerel dosya butunlugu testleri
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Sentetik tokenizer; gercek BILGE/Nemotron olcumu degil
 # Bagimli Oldugu Katman: Test
 
 import hashlib
+import io
+import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from compare_bilge_tokenizers import compare, load_tokenizer
+from compare_bilge_tokenizers import benchmark, compare, load_tokenizer, main, parser
 
 
 class TokenizerComparisonTests(unittest.TestCase):
@@ -69,6 +72,65 @@ class TokenizerComparisonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'TOKENIZER_ARTIFACT_INVALID'):
                 load_tokenizer(path, digest, engine=engine)
         engine.assert_not_called()
+
+
+    def args(self):
+        values = ['--engine-version', 'fixture-version']
+        for side in ('bilge', 'nemotron'):
+            values.extend(['--' + side + '-file', str(self.path),
+                           '--' + side + '-model', 'fixture/' + side,
+                           '--' + side + '-revision', 'a' * 40,
+                           '--' + side + '-sha256', self.digest])
+        return values
+
+    def test_category_counts_and_bytes(self):
+        cases = [dict(self.cases[0], category='understanding'),
+                 {'id': '2', 'prompt': 'Çalıştırma.', 'category': 'safety'}]
+        result = compare(cases, self.bilge, self.nemotron)
+        self.assertEqual(result['by_category'], {
+            'understanding': {'cases': 1, 'bilge': 2, 'nemotron': 3},
+            'safety': {'cases': 1, 'bilge': 2, 'nemotron': 3}})
+        self.assertEqual(result['utf8_bytes'], sum(len(c['prompt'].encode('utf-8')) for c in cases))
+
+    def test_report_metadata_and_no_prompt_or_path(self):
+        args = parser().parse_args(self.args())
+        with patch('compare_bilge_tokenizers.version', return_value='fixture-version'), \
+                patch('compare_bilge_tokenizers.load_cases', return_value=({'1': self.cases[0]}, 'b' * 64)), \
+                patch('compare_bilge_tokenizers.load_tokenizer', side_effect=[self.bilge, self.nemotron]) as load:
+            result = benchmark(args)
+        self.assertEqual(load.call_count, 2)
+        self.assertEqual(result['artifacts']['bilge']['sha256'], self.digest)
+        self.assertEqual(result['dataset_sha256'], 'b' * 64)
+        self.assertEqual(result['provenance'], 'OPERATOR_DECLARED')
+        self.assertEqual(result['engine']['version'], 'fixture-version')
+        self.assertFalse(result['automatic_activation'])
+        self.assertNotIn('Dosyayı', json.dumps(result, ensure_ascii=False))
+        self.assertNotIn(str(self.path), json.dumps(result))
+
+    def test_unpinned_revision_before_loading(self):
+        args = parser().parse_args(self.args())
+        args.bilge_revision = 'main'
+        with patch('compare_bilge_tokenizers.version') as engine:
+            with self.assertRaisesRegex(ValueError, 'TOKENIZER_ARTIFACT_METADATA_INVALID'):
+                benchmark(args)
+            engine.assert_not_called()
+
+    def test_engine_mismatch_before_loading(self):
+        with patch('compare_bilge_tokenizers.version', return_value='different'), \
+                patch('compare_bilge_tokenizers.load_cases') as load:
+            with self.assertRaisesRegex(ValueError, 'TOKENIZER_ENGINE_VERSION_MISMATCH'):
+                benchmark(parser().parse_args(self.args()))
+            load.assert_not_called()
+
+    def test_cli_json_and_sanitized_failure(self):
+        out, err = io.StringIO(), io.StringIO()
+        with patch('compare_bilge_tokenizers.benchmark', return_value={'case_count': 1}), redirect_stdout(out):
+            self.assertEqual(main(self.args()), 0)
+        self.assertEqual(json.loads(out.getvalue()), {'case_count': 1})
+        with patch('compare_bilge_tokenizers.benchmark', side_effect=ValueError('private-path')), redirect_stderr(err):
+            self.assertEqual(main(self.args()), 1)
+        self.assertIn('TOKENIZER_BENCHMARK_FAILED', err.getvalue())
+        self.assertNotIn('private-path', err.getvalue())
 
 
 if __name__ == '__main__':

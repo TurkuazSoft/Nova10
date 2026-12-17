@@ -505,3 +505,45 @@ in diagnostic_policy.rs on both; dependency review passed. Existing
 Foundation failure remains open; no native logic or CI gate bypass.
 New CI pending/not verified. No real tokenizer, embedding, model or
 Windows execution claims.
+
+## Reproducible tokenizer development comparison (2026-12-17)
+
+GOAL: make the existing offline comparison helper usable with approved
+local artifacts, without a new product CLI. Canonical product remains
+nova10; the script is a developer evaluation command only.
+
+From the repository root, inspect the options:
+
+    python -B scripts/compare_bilge_tokenizers.py --help
+
+Supply --bilge-file and --nemotron-file (absolute local tokenizer.json
+paths), --bilge-model and --nemotron-model (repository IDs),
+--bilge-revision and --nemotron-revision (full 40-character immutable
+Git commit IDs), --bilge-sha256 and --nemotron-sha256 (64-character
+lowercase SHA-256 values), and --engine-version (exact installed reviewed
+tokenizers version). No automatic download, installation or default model
+selection; an approved immutable trusted directory and independently
+verified artifacts are still required. The metadata is operator declared,
+not independently verified upstream provenance or license approval.
+
+The JSON report contains dataset SHA-256, model IDs, revision and
+artifact hashes, engine version, UTF-8 bytes, total and category token
+counts, and the raw BILGE/Nemotron token ratio. No prompt, token IDs or
+local file path is exported. Existing validated public development corpus
+is loaded through evaluate_bilge.load_cases. No special tokens, padding
+or truncation; no chat template cost or language-quality claim.
+No production eligibility, activation or runtime budget inference.
+
+Evidence: local Linux Python 3.13.5, source copies of both parent scripts
+matched GitHub blob IDs before modification. From scripts:
+python -B -m unittest -v test_compare_bilge_tokenizers
+11/11 PASS (0.012s, 6 existing + 5 new); --help smoke PASS.
+Tests use mocked tokenizer and dataset; real temporary digest checks.
+Exact tested source blobs:
+0f1bb7d769eb060777557acd4e897898a7aaf5ac
+f6636fcd2fe8fb2e1fb3f51d6d49f90c5e087b5e.
+Local Git clone/ls-remote BLOCKED by DNS (128), tokenizers package and
+Cargo unavailable; real 500-row token counts, actual BILGE/Nemotron
+engine compatibility, Windows and full CI NOT RUN. Prior Foundation
+cargo fmt failure remains open; no workflow or Rust changes here.
+No dependencies, weights, new branch, merge or release.
