@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/plugin_worker_bridge_service.py
-# 📌 Amac: Control-plane PluginWorkerBridgeAdapter kontratini authenticated Worker IPC ile gerceklestirmek
-# 📌 Service - Python
-# Version: 1.9.4
+# Dosya Yolu: REPO_ROOT/services/plugin_worker_bridge_service.py
+# Amac: Control-plane PluginWorkerBridgeAdapter kontratini authenticated Worker IPC ile gerceklestirmek
+# Modul - Python Service
+# Version: 1.9.5
 # Aciklama: Durable worker process identity ile execute/probe/health RPC cagrilarini dogrular ve IPC belirsizligini fail-closed receipt'e cevirir.
 
 # Bagimli Oldugu Katman: Service
@@ -26,9 +26,14 @@ from tools.plugin_worker_bridge_adapter import PluginWorkerBridgeAdapter
 from tools.worker_ipc_client import WorkerIpcClient
 
 
+class _NativeAdmissionRequired(PermissionError):
+    """Local preflight rejection: no plugin RPC has been sent."""
+
+
 class PluginWorkerBridgeService(PluginWorkerBridgeAdapter):
     ERROR_WORKER_UNAVAILABLE = "PLUGIN_WORKER_UNAVAILABLE"
     ERROR_RESPONSE = "PLUGIN_WORKER_RESPONSE_INVALID"
+    ERROR_NATIVE_ADMISSION = "PLUGIN_WORKER_NATIVE_ADMISSION_REQUIRED"
 
     def __init__(
         self,
@@ -74,6 +79,12 @@ class PluginWorkerBridgeService(PluginWorkerBridgeAdapter):
                     result,
                     WorkerIpcField.ERROR_CODE,
                 ),
+            )
+        except _NativeAdmissionRequired:
+            # This specific local rejection precedes transport; no effect occurred.
+            return ActionExecutionReceipt(
+                outcome=ExecutionOutcome.PERMANENT_FAILURE,
+                error_code=self.ERROR_NATIVE_ADMISSION,
             )
         except Exception as exc:
             return ActionExecutionReceipt(
@@ -142,6 +153,11 @@ class PluginWorkerBridgeService(PluginWorkerBridgeAdapter):
                     WorkerIpcField.DETAIL_CODE,
                 ),
             )
+        except _NativeAdmissionRequired:
+            return PluginHealthReceipt(
+                status=PluginHealthStatus.UNHEALTHY,
+                detail_code=self.ERROR_NATIVE_ADMISSION,
+            )
         except Exception:
             return PluginHealthReceipt(
                 status=PluginHealthStatus.UNHEALTHY,
@@ -165,6 +181,13 @@ class PluginWorkerBridgeService(PluginWorkerBridgeAdapter):
             raise RuntimeError(
                 self.ERROR_WORKER_UNAVAILABLE
             )
+
+        # @dev-id NOVA10-PLUGIN-WORKER-ADMISSION-010
+        # @purpose Do not treat a durable native observation as execution admission.
+        # @contract Preflight only; the observation-only server remains authoritative.
+        # No fallback, fabricated token, or claim of atomic process custody.
+        if self._worker_repository.has_native_session(worker_id):
+            raise _NativeAdmissionRequired(self.ERROR_NATIVE_ADMISSION)
 
         return self._ipc_client.request(
             worker_id=worker_id,

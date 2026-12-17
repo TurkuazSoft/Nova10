@@ -3252,3 +3252,26 @@ not found. AURA prior target-change CI SUCCESS is separate evidence.
 NOVA10 full CI deferred under the existing revision-phase policy.
 Next: existing native admission path and real Windows acceptance;
 Nemotron/model tool calling remains blocked by that boundary.
+
+## AURA native observation versus plugin dispatch
+
+The existing plugin bridge accepted a RUNNING worker and process token
+without distinguishing a recorded native observation session. Bundled
+workers still reject execution, but the legacy bridge could attempt an
+RPC and report an ambiguous effect. Reuse the existing durable session
+query to reject recorded native workers before plugin execute/probe/
+health transport. A known local execute refusal returns
+PLUGIN_WORKER_NATIVE_ADMISSION_REQUIRED with PERMANENT_FAILURE and no
+result, rather than inventing an applied or unknown remote effect.
+Health is explicitly UNHEALTHY; probe remains UNKNOWN. Existing
+non-native transport semantics are retained. This is a point-in-time
+preflight, not atomic native admission or proof of process custody;
+the server remains observation-only. No native execution grant,
+capability expansion, production activation or new dependency.
+
+Three focused regressions added to the existing real-SQLite native
+worker mode guard suite (synthetic IPC). NOT RUN: local GitHub checkout
+failed DNS resolution (git ls-remote exit 128), cargo unavailable.
+Full CI remains deferred under the existing revision phase.
+NOVA9 unchanged; AURA read-only protocol unchanged. Live native
+worker execution, Windows acceptance and Nemotron remain BLOCKED.
