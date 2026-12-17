@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.2-preview
+# Version: 1.34.3-preview
 # Aciklama: Geçici SQLite ve sahte runner; istege bagli gercek AURA exe testi
 # Bagimli Oldugu Katman: Tests
 
@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -202,6 +203,8 @@ def _handler(database: Path, adapter: AuraWindowsPluginAdapter):
 
 
 def run(executable: Path | None, expected_sha256: str | None = None) -> int:
+    if not __debug__:
+        raise RuntimeError("AURA_LEDGER_FIXTURE_ASSERTIONS_REQUIRED")
     if executable is not None:
         if (os.name != "nt" or not executable.is_absolute()
                 or not executable.is_file() or executable.is_symlink()):
@@ -212,6 +215,32 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
             raise ValueError("AURA_LEDGER_BINARY_PIN_REQUIRED")
     elif expected_sha256 is not None:
         raise ValueError("AURA_LEDGER_BINARY_PIN_WITHOUT_BINARY")
+    if executable is not None:
+        return _run_case(executable, expected_sha256)
+
+    # Each negative case owns a fresh SQLite database and synthetic provider.
+    malformed = {
+        "schema_version": 1, "tool": CAPABILITY, "windows": [],
+        "truncated": True,
+    }
+    for fixture, expected in (
+        (FakeRunner(), None),
+        (FakeRunner(returncode=4), AuraWindowsPluginAdapter.ERROR_PERMISSION),
+        (FakeRunner(malformed), AuraWindowsPluginAdapter.ERROR_PROTOCOL),
+    ):
+        if _run_case(None, None, fixture_runner=fixture, expected_error=expected) != 0:
+            return 1
+    print("AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=3")
+    return 0
+
+
+def _run_case(
+    executable: Path | None,
+    expected_sha256: str | None,
+    *,
+    fixture_runner: FakeRunner | None = None,
+    expected_error: str | None = None,
+) -> int:
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as temporary_dir:
         temporary = Path(temporary_dir)
@@ -268,7 +297,7 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
         if executable is None:
             binary = temporary / "aura-inspect.exe"
             binary.write_bytes(b"aura-isolated-test-binary")
-            runner = FakeRunner()
+            runner = fixture_runner if fixture_runner is not None else FakeRunner()
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         else:
             binary = executable
@@ -294,7 +323,40 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
             checkpoint_sequence=None,
             checkpoint_payload_json=None,
         )
+        # @dev-id NOVA10-AURA-LEDGER-TEST-020
+        # @purpose Reject a mismatched authority before the first adapter call.
+        if executable is None:
+            wrong = replace(
+                execution, assignment_id="aura-ledger-mismatch-fixture",
+                authority_envelope_id=execution.authority_envelope_id + "-mismatch",
+            )
+            rejected = handler.start(wrong)
+            assert rejected.state is GoalExecutionState.FAILED
+            assert rejected.error_code == handler.ERROR_ACTION_MISMATCH
+            unchanged = ledger.get_action(intent[0].action_id)
+            assert unchanged is not None and unchanged.state is ActionState.PLANNED
+            assert unchanged.attempt_count == 0 and len(runner.calls) == 0
+
         outcome = handler.start(execution)
+        if expected_error is not None:
+            # @dev-id NOVA10-AURA-LEDGER-TEST-030
+            # @contract Terminal denial/protocol failure is durable and non-retryable.
+            assert executable is None
+            assert outcome.state is GoalExecutionState.FAILED
+            assert outcome.error_code == expected_error
+            failed = ledger.get_action(intent[0].action_id)
+            assert failed is not None and failed.state is ActionState.DEAD_LETTER
+            assert failed.last_error_code == expected_error
+            assert failed.result_json is None and failed.external_reference is None
+            assert failed.lease_owner is None and failed.lease_expires_at is None
+            assert failed.attempt_count == 1 and len(runner.calls) == 1
+            assert handler.start(execution) == outcome
+            assert handler.status(execution.assignment_id) == outcome
+            assert ledger.get_action(intent[0].action_id) == failed
+            assert len(runner.calls) == 1
+            print("AURA_GOAL_LEDGER_NEGATIVE_PASS code=" + expected_error
+                  + " action=DEAD_LETTER replay=stable")
+            return 0
         if outcome.state is not GoalExecutionState.COMPLETED:
             if executable is None:
                 raise AssertionError("fake AURA ledger execution was not completed")
@@ -311,8 +373,13 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
         assert len(result["windows"]) <= 64
         assert all(set(window) == {"hwnd", "pid"} for window in result["windows"])
         assert "title" not in persisted.result_json
-        assert handler.status(execution.assignment_id).state is GoalExecutionState.COMPLETED
-        assert ledger.get_action(intent[0].action_id).attempt_count == 1
+        # Replay of the same assignment must return the persisted receipt without
+        # a second AURA acquisition. The fixture is in-process, not a native worker.
+        assert handler.start(execution) == outcome
+        assert handler.status(execution.assignment_id) == outcome
+        assert ledger.get_action(intent[0].action_id) == persisted
+        assert persisted.attempt_count == 1
+        assert persisted.lease_owner is None and persisted.lease_expires_at is None
         if executable is None:
             assert len(runner.calls) == 1
         print(

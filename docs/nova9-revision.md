@@ -3192,3 +3192,33 @@ module tests NOT RUN. Local GitHub DNS unavailable; full CI deferred
 per current revision phase. Real Windows, native worker and Nemotron
 E2E NOT RUN. Nova9 remains untouched; no AURA private source copied,
 no new capability, main merge or release.
+
+## AURA ledger outcomes and replay
+
+NOVA10 revision scope: keep the existing GoalPlan materializer and Action
+Ledger handler. Existing fake smoke now runs three independent disposable
+SQLite cases: success, AURA permission denial, malformed protocol. Before
+the provider call, a mismatched authority envelope must leave the action
+PLANNED with zero attempts. Success persists SUCCEEDED; both negative
+receipts must persist DEAD_LETTER, no result/external reference or active
+lease, and one attempt. Repeated start/status must return the same receipt
+and record without a second adapter call. Manual mode retains the existing
+explicit binary pin and one approved read-only operation. Assertions cannot
+be disabled. This is an in-process fixture, not native assignment guard,
+sandbox or worker IPC verification.
+
+Focused adapter evidence on parent 38c81be66bd50118e85ac15942141d62dd605db9:
+five connector-retrieved source files reproduced in isolated Linux temp
+directory and verified by git hash-object (adapter blob
+568e0d21b3e3124fd44c663b542466aedb90fc90, action_contracts
+d77aae6bc593804861aee5920f5e35a4de354394, plugin_contracts
+05976fb985e8564fedc601ba1f40232d6b62c1f7, action_executor_adapter
+5aa38bf7753b6edcffe08261a0a9d436babf5e1a, plugin_runtime_adapter
+e282f230cf90a8702b6e79c854cd60d1910d625f). Python unittest with fake
+subprocess and temporary synthetic file: 23/23 PASS (0.017s). Includes
+uint64/uint32 limits, 64 records, truncation, duplicate handles, title
+rejection, refusal, timeout, malformed UTF-8/JSON, size, pin mismatch,
+non-Windows, payload and operation restrictions. Actual repository smoke,
+ledger cases, Windows EXE, native worker, and Nemotron NOT RUN (local
+git ls-remote DNS failure; full CI deferred per revision policy). No
+production change, new capability, new dependency, main merge or release.
