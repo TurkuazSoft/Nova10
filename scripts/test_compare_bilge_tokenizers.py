@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_compare_bilge_tokenizers.py
 # Amac: Tokenizer karsilastirma ve yerel dosya butunlugu testleri
 # Modul - Python Test
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Sentetik tokenizer; gercek BILGE/Nemotron olcumu degil
 # Bagimli Oldugu Katman: Test
 
@@ -131,6 +131,44 @@ class TokenizerComparisonTests(unittest.TestCase):
             self.assertEqual(main(self.args()), 1)
         self.assertIn('TOKENIZER_BENCHMARK_FAILED', err.getvalue())
         self.assertNotIn('private-path', err.getvalue())
+
+
+    def baseline_args(self, side):
+        return ['--mode', side, '--engine-version', 'fixture-version',
+                '--' + side + '-file', str(self.path),
+                '--' + side + '-model', 'fixture/' + side,
+                '--' + side + '-revision', 'a' * 40,
+                '--' + side + '-sha256', self.digest]
+
+    def test_single_side_baselines(self):
+        for side, engine, total in (('nemotron', self.nemotron, 3), ('bilge', self.bilge, 2)):
+            with self.subTest(side=side), \
+                    patch('compare_bilge_tokenizers.version', return_value='fixture-version'), \
+                    patch('compare_bilge_tokenizers.load_cases', return_value=({'1': self.cases[0]}, 'b' * 64)), \
+                    patch('compare_bilge_tokenizers.load_tokenizer', return_value=engine) as load:
+                result = benchmark(parser().parse_args(self.baseline_args(side)))
+                load.assert_called_once_with(str(self.path), self.digest)
+                self.assertEqual(result['raw_text_tokens'], {side: total})
+                self.assertEqual(result['by_category'], {'uncategorized': {'cases': 1, side: total}})
+                self.assertIsNone(result['bilge_to_nemotron_ratio'])
+                self.assertEqual(set(result['artifacts']), {side})
+                self.assertEqual(result['measurement_mode'], side + '_only')
+                self.assertEqual(result['schema_version'], 2)
+                self.assertFalse(result['automatic_activation'])
+
+    def test_single_side_rejects_unused_artifact(self):
+        args = self.baseline_args('nemotron') + ['--bilge-model', 'fixture/bilge']
+        with patch('compare_bilge_tokenizers.version') as engine, \
+                self.assertRaisesRegex(ValueError, 'TOKENIZER_UNUSED_ARTIFACT'):
+            benchmark(parser().parse_args(args))
+        engine.assert_not_called()
+
+    def test_missing_metadata_fails_before_engine(self):
+        for values in (self.baseline_args('nemotron')[:-2], self.args()[:-2]):
+            with self.subTest(values=values), patch('compare_bilge_tokenizers.version') as engine, \
+                    self.assertRaisesRegex(ValueError, 'TOKENIZER_ARTIFACT_METADATA_INVALID'):
+                benchmark(parser().parse_args(values))
+            engine.assert_not_called()
 
 
 if __name__ == '__main__':

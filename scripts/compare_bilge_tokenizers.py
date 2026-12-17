@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/compare_bilge_tokenizers.py
 # Amac: BILGE ve Nemotron yerel tokenizer verimliligini karsilastirir
 # Modul - Python Tool
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Gelistirme olcumu; model, ag, otomatik aktivasyon yok
 # Bagimli Oldugu Katman: Test
 
@@ -47,7 +47,11 @@ def load_tokenizer(path, sha256, *, engine=None):
 # @purpose Compare raw text token counts independently for each model.
 # @reason BILGE token IDs/counts must not be used as Nemotron context budgets.
 def compare(cases, bilge, nemotron):
-    counts = {'bilge': 0, 'nemotron': 0}
+    return _measure(cases, {'bilge': bilge, 'nemotron': nemotron})
+
+
+def _measure(cases, engines):
+    counts = dict.fromkeys(engines, 0)
     seen = set()
     categories = {}
     text_bytes = 0
@@ -60,11 +64,11 @@ def compare(cases, bilge, nemotron):
         category = case.get('category', 'uncategorized')
         if not isinstance(category, str) or not category:
             raise ValueError('TOKENIZER_CASE_INVALID')
-        group = categories.setdefault(category, {'cases': 0, 'bilge': 0, 'nemotron': 0})
+        group = categories.setdefault(category, {'cases': 0, **dict.fromkeys(engines, 0)})
         group['cases'] += 1
         text_bytes += len(prompt.encode('utf-8'))
         seen.add(case_id)
-        for name, tokenizer in (('bilge', bilge), ('nemotron', nemotron)):
+        for name, tokenizer in engines.items():
             ids = tokenizer.encode(prompt, add_special_tokens=False).ids
             if not ids:
                 raise ValueError('TOKENIZER_EMPTY_ENCODING')
@@ -74,7 +78,8 @@ def compare(cases, bilge, nemotron):
         raise ValueError('TOKENIZER_CASE_INVALID')
     return {'case_count': len(seen), 'utf8_bytes': text_bytes,
             'raw_text_tokens': counts, 'by_category': categories,
-            'bilge_to_nemotron_ratio': counts['bilge'] / counts['nemotron'],
+            'bilge_to_nemotron_ratio': (counts['bilge'] / counts['nemotron']
+                                       if len(engines) == 2 else None),
             'scope': 'development_raw_text_only', 'qualification': 'NOT_EVALUATED',
             'automatic_activation': False}
 
@@ -92,8 +97,19 @@ def load_cases():
 # @reason Counts without pinned identity cannot be compared reproducibly.
 # @contract Operator-supplied metadata is not publisher provenance or license approval.
 def benchmark(args):
+    if args.mode not in ('paired', *SIDES):
+        raise ValueError('TOKENIZER_MODE_INVALID')
+    sides = SIDES if args.mode == 'paired' else (args.mode,)
     artifacts = {}
     for side in SIDES:
+        fields = tuple(getattr(args, side + '_' + field)
+                       for field in ('file', 'model', 'revision', 'sha256'))
+        if side not in sides:
+            if any(field is not None for field in fields):
+                raise ValueError('TOKENIZER_UNUSED_ARTIFACT')
+            continue
+        if not all(isinstance(field, str) and field for field in fields):
+            raise ValueError('TOKENIZER_ARTIFACT_METADATA_INVALID')
         model = getattr(args, side + '_model')
         revision = getattr(args, side + '_revision')
         digest = getattr(args, side + '_sha256')
@@ -104,26 +120,29 @@ def benchmark(args):
                 or not path.is_absolute() or path.name != 'tokenizer.json'):
             raise ValueError('TOKENIZER_ARTIFACT_METADATA_INVALID')
         artifacts[side] = {'model': model, 'revision': revision, 'sha256': digest}
-    if artifacts['bilge']['model'] == artifacts['nemotron']['model']:
+    if len(sides) == 2 and artifacts['bilge']['model'] == artifacts['nemotron']['model']:
         raise ValueError('TOKENIZER_MODEL_IDENTITY_CONFLICT')
     if version('tokenizers') != args.engine_version:
         raise ValueError('TOKENIZER_ENGINE_VERSION_MISMATCH')
     cases, dataset_digest = load_cases()
     tokenizers = {side: load_tokenizer(getattr(args, side + '_file'), artifacts[side]['sha256'])
-                  for side in SIDES}
-    result = compare(cases.values(), tokenizers['bilge'], tokenizers['nemotron'])
-    result.update({'schema_version': 1, 'artifacts': artifacts,
+                  for side in sides}
+    result = _measure(cases.values(), tokenizers)
+    result.update({'schema_version': 1 if args.mode == 'paired' else 2, 'artifacts': artifacts,
                    'engine': {'name': 'tokenizers', 'version': args.engine_version},
                    'dataset_sha256': dataset_digest, 'provenance': 'OPERATOR_DECLARED',
                    'special_tokens': False, 'padding': False, 'truncation': False})
+    if args.mode != 'paired':
+        result['measurement_mode'] = args.mode + '_only'
     return result
 
 
 def parser():
     command = argparse.ArgumentParser(description='Offline development tokenizer comparison; no model activation.')
+    command.add_argument('--mode', choices=('paired', *SIDES), default='paired')
     for side in SIDES:
         for field in ('file', 'model', 'revision', 'sha256'):
-            command.add_argument('--' + side + '-' + field, required=True)
+            command.add_argument('--' + side + '-' + field)
     command.add_argument('--engine-version', required=True)
     return command
 

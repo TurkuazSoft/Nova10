@@ -815,3 +815,44 @@ No artifact content obtained, hash verified, license accepted or
 hardware qualified. Exact model selection remains open. The existing
 offline comparison command is ready for approved local files. Do not
 add further synthetic model scaffolding to substitute for these gates.
+
+## Independent tokenizer baseline (2026-12-17)
+
+GOAL: allow actual independent measurements on the existing validated
+development corpus when only one approved tokenizer is available.
+Use the existing scripts/compare_bilge_tokenizers.py command; canonical
+product entrypoint remains nova10. No alternative CLI or runtime.
+
+Version 0.3.0 accepts --mode nemotron or --mode bilge with only the
+selected side's --SIDE-file, --SIDE-model, --SIDE-revision,
+--SIDE-sha256 and the required --engine-version. All selected metadata
+must still be complete and unused-side metadata is rejected before
+loading. The default --mode paired preserves schema version 1 and
+both required artifacts. Single-side reports have schema version 2,
+measurement_mode, measured side only, and a null comparison ratio.
+Only compare baselines with identical corpus digest and reviewed engine
+configuration; a paired run is preferred. No language quality or full
+chat-template budget inference. No actual artifact or model selection
+is implied by the optional mode.
+
+Official Nemotron candidate tokenizer listing (17.1 MB, public):
+https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/blob/cbd3fa9f933d55ef16a84236559f4ee2a0526848/tokenizer.json
+BILGE model card still requires authorized access and license acceptance:
+https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
+Direct download of the public Nemotron JSON failed in this environment;
+DNS for huggingface.co, github.com and pypi.org unavailable.
+Python 3.13.5 has no tokenizers, transformers or vllm package.
+Neither tokenizer actually measured; no downloads, model weights,
+new dependencies, network fallback, activation or license acceptance.
+
+Evidence: local copies of both parent Python files matched remote blob
+IDs. From scripts:
+python -B -m unittest -v test_compare_bilge_tokenizers
+14/14 PASS (0.017s); 11 existing and 3 new contract tests (mock engines,
+real temporary file digest checks). CLI --help smoke PASS.
+Exact tested source blob 733ab91bc367c7b5baac88be734aafd8ac20bcdf
+and test blob 9c9d206212d2b023d3a1df584016afcf988d7211.
+No changes to CI definitions; existing suite includes the new tests.
+Prior CI run 50050054232 passed on parent 5472509 (89 Python tests on
+each platform and all three jobs). New full CI and actual model
+benchmark NOT RUN at local checkpoint. No merge or release.
