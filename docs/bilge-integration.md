@@ -777,3 +777,41 @@ Local Git ls-remote DNS failure persists; connector verified remote files.
 The next real-model gate remains approved artifacts/license, exact
 tokenizer and backend selection, and reviewed runtime integration.
 No further simulated runtime is a substitute for those gates.
+
+## Foundation alignment and real-model gate (2026-12-17)
+
+PR #2 at 1452886 and Foundation at 6944a97 diverged from b3d48ab.
+GitHub compare reports 16 commits ahead and 52 behind. Full recursive
+tree comparison (not truncated): 21 BILGE-side changed paths and 15
+Foundation-side changed paths; AGENTS.md is the only shared changed
+path. GitHub reported mergeable=false before this adjustment.
+Adopt the exact Foundation AGENTS.md blob
+9c782372927874e822d5ef148b342d2e95e35349 in PR #2 and preserve the
+existing BILGE scope verbatim under scripts/AGENTS.md. Scope also
+remains documented here. No branch merge, rebase, force push, or
+Foundation/PR #4 write. No implementation or workflow change.
+
+Prior CI 48065263512 failed at cargo fmt on diagnostic_policy.rs.
+The BILGE copy is unchanged from the common ancestor; Foundation now
+contains formatting changes in that file (blob
+dd0ba05922217700e521157a6604442d04a617d4). Do not fork the native
+policy to repair an old standalone branch snapshot. A future combined
+candidate must use current Foundation and pass actual CI. Foundation
+run 48156503117 passed on 742177b, not on the current BILGE head.
+Local Git access remains DNS BLOCKED; cargo/rustfmt, tokenizers,
+transformers and vLLM absent in the available Python 3.13.5 environment.
+No tests executed for this documentation/rule-only adjustment.
+
+Official embedding model card rechecked 2026-12-17:
+https://huggingface.co/BILGEM-AI/Bilge-embedding-1B
+Gated access still requires authorized acceptance. Its documented vLLM
+pooling path is a candidate, not verified runtime compatibility.
+A possible Nemotron tokenizer comparison candidate (not selected or
+activated for product) is NVIDIA-Nemotron-3-Nano-30B-A3B-BF16:
+https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16
+Public pinned tokenizer listing:
+https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/blob/cbd3fa9f933d55ef16a84236559f4ee2a0526848/tokenizer.json
+No artifact content obtained, hash verified, license accepted or
+hardware qualified. Exact model selection remains open. The existing
+offline comparison command is ready for approved local files. Do not
+add further synthetic model scaffolding to substitute for these gates.

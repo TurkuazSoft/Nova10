@@ -16,14 +16,26 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
 - Anlamli paketler; CI PENDING taslak ilerlemeyi engellemez. Main merge/release ayri onay ister.
 - [Foundation kontrati](docs/foundation.md) ve [mimari karar](docs/architecture.md) takip edilir.
 
-## BILGE branch scope (2026-12-17)
+## Gecici Rust urun gelistirme fazi (kullanici karari)
 
-- Existing feat/bilge-integration / PR #2: Turkish tokenizer qualification
-  first, optional local embedding retrieval second, instruction inference
-  deferred. Keep model-native token IDs and budgets separate.
-- Nemotron remains primary planner on feat/nova9-revision / PR #4.
-  Preserve canonical nova10 CLI, Rust authority and independent AURA.
-- No gated artifact download or redistribution before authorized license
-  acceptance, pinned provenance and backend review. No automatic
-  activation, remote code or silent network fallback.
-- Follow docs/bilge-integration.md role revision; no branch merge/release.
+- GOAL: Nova9'un kullanilabilir islevlerini koruyan, Rust agirlikli Nova10
+  urunu. Nova9 salt okunur referanstir; Nova9 deposuna yazma.
+- Oncelik: gercek urun modulleri ve kanonik nova10 uygulama akisinin
+  tamamlanmasi. Rust Foundation mevcut calismasi korunur ve gerektigi
+  yerde kullanilir. BILGE ayri opsiyonel model dalinda kalir.
+- Rust isleri bitene kadar her mikro degisiklikte tam CI, yeni genis
+  guvenlik test paketleri, paketleme ve tekrar eden test raporlari yerine
+  anlamli uygulama paketlerini tamamla. Gerekli odakli derleme ve
+  kontrat kontrolleri imkan dahilinde yapilir; calistirilmayanlar NOT RUN
+  olarak izlenir. Bilinen arizayi gizleme veya bypass etme.
+- Taslak gelistirme commitlerinde tam push/PR CI ertelenebilir
+  (`[skip ci]`); workflow ve required check kurallari degistirilmez.
+  Mevcut guvenlik mekanizmalari, default deny ve yetki sinirlari korunur.
+  Test edilmemis kod production kullanimi icin onaylanmis sayilmaz.
+- Urun modulleri tamamlandiginda kullaniciya toplu dogrulama asamasini
+  bildir; son aday SHA icin temiz build, fmt, clippy, unit, integration,
+  Windows/Linux CI, guvenlik, Nova9 davranis esdegerligi ve gercek
+  uygulama smoke kontrollerini birlikte calistir. Zorunlu kontroller
+  gecmeden main merge/release yok; kullanici onayi ayrica gerekli.
+- Bu gecici gelistirme fazi yalniz Nova10 icindir. Merkezi standart
+  v3.1.0 BURAK-FLOW-001 ve zorunlu teslim kapilari gecerlidir.
