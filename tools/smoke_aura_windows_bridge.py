@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_windows_bridge.py
-# Amac: Nova9-AURA readonly bridge schema, manifest ve red testlerini yan etkisiz dener
+# Amac: Nova10-AURA readonly bridge schema, manifest ve red testlerini yan etkisiz dener
 # Modul - Python Tests
-# Version: 1.34.0-preview
+# Version: 1.34.1-preview
 # Aciklama: Sahte runner; Windows exe calistirilmaz, izin veya ag olusturulmaz
 # Bagimli Oldugu Katman: Tests
 
@@ -118,7 +118,41 @@ def main() -> int:
         assert adapter.execute("shell.run", "{}", "idem-1").error_code == adapter.ERROR_OPERATION
         assert len(fake.calls) == 1
 
+        # Canonical uint64/uint32 and record budget boundary cases.
+        for valid in (
+            {"schema_version": 1, "tool": "windows.list", "windows": [],
+             "truncated": False},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": "0xffffffffffffffff", "pid": 4294967295}],
+             "truncated": False},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": hex(i+1), "pid": 1} for i in range(64)],
+             "truncated": True},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": hex(i+1), "pid": 1} for i in range(64)],
+             "truncated": False},
+        ):
+            receipt = AuraWindowsPluginAdapter(
+                config, FakeRunner(valid), platform_name="nt"
+            ).execute("windows.list", "{}", "idem-boundary")
+            assert receipt.outcome is ExecutionOutcome.APPLIED
+            assert json.loads(receipt.result_json) == valid
+
         for invalid in (
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": "0x10000000000000000", "pid": 1}],
+             "truncated": False},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": "0x1", "pid": 4294967296}],
+             "truncated": False},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": "0x1", "pid": 1}, {"hwnd": "0x1", "pid": 2}],
+             "truncated": False},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [], "truncated": True},
+            {"schema_version": 1, "tool": "windows.list",
+             "windows": [{"hwnd": hex(i+1), "pid": 1} for i in range(63)],
+             "truncated": True},
             {"schema_version": 1, "tool": "windows.list",
              "windows": [{"hwnd": "0x1234", "pid": 314, "title": "SECRET"}],
              "truncated": False},

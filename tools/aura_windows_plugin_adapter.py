@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/aura_windows_plugin_adapter.py
-# Amac: Nova9 plugin worker tarafindan AURA'nin izinli windows.list aracini cagirir
+# Amac: Nova10 plugin worker tarafindan AURA'nin izinli windows.list aracini cagirir
 # Modul - Python Tool
-# Version: 1.34.0-preview
+# Version: 1.34.1-preview
 # Aciklama: Read-only, pinli exe, bounded makine JSON ve fail-closed subprocess adapteri
 # Bagimli Oldugu Katman: Tool
 
@@ -43,7 +43,7 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
     ERROR_PROTOCOL = "AURA_BRIDGE_PROTOCOL_INVALID"
 
     _DIGEST = re.compile(r"^[0-9a-f]{64}$")
-    _HWND = re.compile(r"^0x[1-9a-f][0-9a-f]*$")
+    _HWND = re.compile(r"^0x[1-9a-f][0-9a-f]{0,15}$")
     _WINDOW_KEYS = frozenset({"hwnd", "pid"})
     _RESULT_KEYS = frozenset({"schema_version", "tool", "windows", "truncated"})
 
@@ -160,6 +160,10 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
             return False
         windows = data["windows"]
         if not isinstance(windows, list) or len(windows) > cls.MAX_WINDOWS:
+            return False
+        # @dev-id NOVA10-AURA-WIRE-010
+        # @contract A truncated v1 response must fill the bounded record budget.
+        if data["truncated"] and len(windows) != cls.MAX_WINDOWS:
             return False
         known = set()
         for window in windows:

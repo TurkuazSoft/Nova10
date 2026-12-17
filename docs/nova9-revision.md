@@ -3154,3 +3154,12 @@ STARTING record. Existing fail-closed reconciliation may stop the batch
 at an error. Actual Rust build remains BLOCKED: local cargo/rustc/pwsh
 not found and git ls-remote DNS failure (128). No workflow, schema,
 dependencies, Nova9/main, merge or release change.
+
+## NOVA10 / AURA orkestrasyon hedefi (2026-12-17)
+
+Kullanici hedef degisikligi: Nova9 oldugu gibi kalir; AURA entegrasyonu Nova10'da gelistirilir. Mevcut aktarma tabanindaki aura-windows adapteri kullanilir; yeni urun giris noktasi, yeni model yonetim loop'u veya Nova9 state aktarimi yok.
+
+- Hedef: kanonik nova10 akisi -> mevcut goal/worker/Action Ledger -> izinli AURA read-only pilot. Nemotron ana karar modeli hedefi korunur, kesin model ve deployment OPEN. BILGE opsiyonel ve ayri.
+- Mevcut windows.list v1 reader, uint64 canonical HWND ve truncated=true icin tam 64 kayit sinirini dogrular. Mevcut fake smoke'a dort pozitif ve bes negatif sinir vakasi eklendi. Degisiklik mevcut NOVA10 kaynaklari uzerindedir; ozel AURA kaynagi aktarilmadi.
+- Plugin otomatik ENABLED olmaz; native authority, sandbox, yerel izin ve veri izolasyonu korunur. Model ve gercek Windows worker E2E NOT RUN. Yeni capability, capture, input veya network yetkisi yok.
+- Kabul sirasinda mevcut fake bridge, izole ledger, gercek disposable Windows read-only smoke, kanonik worker ve ledger E2E, daha sonra model tool calling. Bu degisiklik icin odakli smoke ve tam CI NOT RUN; mevcut toplu test politikasi korunur. Main/merge/release yok; Nova9 degistirilmedi.

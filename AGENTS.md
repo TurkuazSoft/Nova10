@@ -63,3 +63,10 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
   dizininden cozulur. Nova9'a ait state/credential/import yok. Acikca
   secilen harici config'lerin veri hedefleri ayrica incelenmelidir.
 - Gecici gelistirme fazi ve toplu test politikasi degismez.
+
+## AURA entegrasyon hedefi (2026-12-17, kullanici karari)
+
+- NOVA9 oldugu gibi kalir, salt okunur referanstir. Yeni AURA orkestrator entegrasyonu NOVA10 uzerinde, mevcut feat/nova9-revision / PR #4 kapsaminda ilerler.
+- Mevcut aura-windows worker adapteri, Goal Engine, Action Ledger ve kanonik nova10 akisi korunur. AURA bagimsiz executor kalir. Nemotron ana karar modeli hedefi; tam model/deployment/kota OPEN. BILGE ayri opsiyonel hedef olarak kalir.
+- Pilot sadece izinli windows.list v1; plugin varsayilan ENABLED degil. Model veya worker kendine yerel izin veremez. Harici capture/input, ag, yeni capability ve production dagitim ayri onay/test ister.
+- Public NOVA10 deposuna AURA private kodu, ic ortam detaylari, secret veya gercek kullanici verisi tasinmaz. Mevcut test/teslim politikasi degismez.
