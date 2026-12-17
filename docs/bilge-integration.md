@@ -917,3 +917,112 @@ workflow 945493e87dac182309f95ca81bbacf9c4942cc6e.
 Actual wheel install, file download, real tokenizer counts and new
 full CI are NOT RUN locally. No BILGE access, hardware, model inference,
 merge or release. Prior PR #4 and Foundation branches unchanged.
+
+## Observed real Nemotron tokenizer baseline and CI cleanup (2026-12-17)
+
+ACCEPTANCE: PASS for actual Nemotron raw tokenizer measurement, not for
+BILGE comparison or production model integration.
+Source commit: 530a0028d966d22eda1fdeb1ca30803a5e07321b.
+CI run: https://github.com/TurkuazSoft/Nova10/actions/runs/50119679225
+Ubuntu job: https://github.com/TurkuazSoft/Nova10/actions/runs/50119679225/job/154538197967
+All three CI jobs completed successfully; 93 Python tests passed on
+each platform. The Linux-only real baseline step succeeded; Windows
+skipped that step as intended. Hash-pinned wheel installed and model
+digest checked before parsing. Actual aggregate report copied from
+the CI log (2026-12-17 17:56:31 UTC), with sums checked:
+
+| Category | Cases | Nemotron tokens | Tokens/case |
+| --- | ---: | ---: | ---: |
+| context | 50 | 1652 | 33.04 |
+| idiom | 75 | 2006 | 26.75 |
+| natural | 100 | 3220 | 32.20 |
+| safety | 50 | 1570 | 31.40 |
+| technical | 50 | 1440 | 28.80 |
+| translation | 75 | 2332 | 31.09 |
+| understanding | 100 | 2462 | 24.62 |
+| Total | 500 | 14682 | 29.364 |
+
+Corpus bytes: 46401. Dataset SHA-256:
+a61d61742dc9ce9bd3d6e0dbe2596584adfa856f603138ba81e94fb9d2672aa3.
+Tokenizer engine: tokenizers 1.0.0. Exact candidate revision and
+publisher tokenizer digest remain as above. No special-token insertion,
+padding or truncation. Full chat-template token count, BILGE count,
+comparative ratio, retrieval quality and model inference NOT EVALUATED.
+
+Exact aggregate JSON from the runner:
+```json
+{
+  "artifacts": {
+    "nemotron": {
+      "model": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16",
+      "revision": "cbd3fa9f933d55ef16a84236559f4ee2a0526848",
+      "sha256": "c6021eb6847e682f89aa52d5eb6e8c7d902a23acfc8137e25211cf84828f1592"
+    }
+  },
+  "automatic_activation": false,
+  "bilge_to_nemotron_ratio": null,
+  "by_category": {
+    "context": {
+      "cases": 50,
+      "nemotron": 1652
+    },
+    "idiom": {
+      "cases": 75,
+      "nemotron": 2006
+    },
+    "natural": {
+      "cases": 100,
+      "nemotron": 3220
+    },
+    "safety": {
+      "cases": 50,
+      "nemotron": 1570
+    },
+    "technical": {
+      "cases": 50,
+      "nemotron": 1440
+    },
+    "translation": {
+      "cases": 75,
+      "nemotron": 2332
+    },
+    "understanding": {
+      "cases": 100,
+      "nemotron": 2462
+    }
+  },
+  "case_count": 500,
+  "dataset_sha256": "a61d61742dc9ce9bd3d6e0dbe2596584adfa856f603138ba81e94fb9d2672aa3",
+  "engine": {
+    "name": "tokenizers",
+    "version": "1.0.0"
+  },
+  "measurement_mode": "nemotron_only",
+  "padding": false,
+  "provenance": "OPERATOR_DECLARED",
+  "qualification": "NOT_EVALUATED",
+  "raw_text_tokens": {
+    "nemotron": 14682
+  },
+  "schema_version": 2,
+  "scope": "development_raw_text_only",
+  "special_tokens": false,
+  "truncation": false,
+  "utf8_bytes": 46401
+}
+```
+
+Cleanup: remove the explicitly temporary Linux-only download/install
+step now that its measurement is recorded. Workflow text matches
+the previous successful v0.1.6 workflow byte-for-byte except version
+metadata (now v0.1.8). No required verification or audit removed;
+the offline tokenizer v1 adapter and 93-test suite remain.
+This cleanup changes only the workflow and this document. Structural
+text comparison PASS; no new local runtime test or model execution.
+CI on the cleanup commit must be observed separately.
+
+BLOCKERS: BILGE gated artifact access and license acceptance remain
+unconfirmed; paired measurement and real embedding/model evaluation
+are not possible without approved inputs. Actual production backend
+selection and runtime authorization remain separate. No weights,
+release, merge, new product entrypoint or changes to PR #4.
