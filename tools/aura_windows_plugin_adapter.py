@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/aura_windows_plugin_adapter.py
 # Amac: Nova10 plugin worker tarafindan AURA'nin izinli windows.list aracini cagirir
 # Modul - Python Tool
-# Version: 1.34.1-preview
+# Version: 1.34.2-preview
 # Aciklama: Read-only, pinli exe, bounded makine JSON ve fail-closed subprocess adapteri
 # Bagimli Oldugu Katman: Tool
 
@@ -21,6 +21,7 @@ from services.action_contracts import (
 )
 from services.plugin_contracts import PluginHealthReceipt, PluginHealthStatus
 from tools.plugin_runtime_adapter import PluginRuntimeAdapter
+from tools.worker_ipc_wire import strict_json_loads
 
 
 class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
@@ -102,9 +103,13 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
     ) -> ActionExecutionReceipt:
         if operation != self.OP_LIST:
             return self._failure(self.ERROR_OPERATION)
+        # @dev-id NOVA10-AURA-WIRE-020
+        # @contract Use the shared strict decoder on bounded request and reply data.
+        if not isinstance(payload_json, str) or len(payload_json) > self.MAX_BYTES:
+            return self._failure(self.ERROR_PAYLOAD)
         try:
-            payload = json.loads(payload_json)
-        except (TypeError, ValueError):
+            payload = strict_json_loads(payload_json)
+        except (TypeError, ValueError, RecursionError):
             return self._failure(self.ERROR_PAYLOAD)
         if payload != {} or not isinstance(payload, dict):
             return self._failure(self.ERROR_PAYLOAD)
@@ -133,8 +138,8 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
         if not isinstance(raw, bytes) or len(raw) > self.MAX_BYTES:
             return self._failure(self.ERROR_PROTOCOL)
         try:
-            response = json.loads(raw.decode("utf-8", errors="strict"))
-        except (UnicodeError, ValueError):
+            response = strict_json_loads(raw.decode("utf-8", errors="strict"))
+        except (UnicodeError, ValueError, RecursionError):
             return self._failure(self.ERROR_PROTOCOL)
         if not self._validate_response(response):
             return self._failure(self.ERROR_PROTOCOL)

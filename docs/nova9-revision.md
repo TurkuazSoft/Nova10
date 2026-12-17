@@ -3275,3 +3275,16 @@ failed DNS resolution (git ls-remote exit 128), cargo unavailable.
 Full CI remains deferred under the existing revision phase.
 NOVA9 unchanged; AURA read-only protocol unchanged. Live native
 worker execution, Windows acceptance and Nemotron remain BLOCKED.
+
+## AURA strict JSON boundary
+
+Reuse the existing worker IPC strict_json_loads decoder in the AURA
+adapter. Reject duplicate object members (including nested identifiers),
+non-finite numbers and recursive/invalid JSON without leaking raw data;
+bound the request string and retain the existing response byte limit.
+No change to the canonical windows.list v1 operation, subprocess flags,
+permission policy or model/worker admission. Existing fake bridge smoke
+gains seven raw response cases and three invalid request cases. Full
+repository smoke and native Windows tests NOT RUN at commit time.
+Native sandbox qualification remains unqualified; no admission bypass,
+NOVA9 change, new dependency, merge or release.

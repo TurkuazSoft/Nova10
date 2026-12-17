@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_windows_bridge.py
 # Amac: Nova10-AURA readonly bridge schema, manifest ve red testlerini yan etkisiz dener
 # Modul - Python Tests
-# Version: 1.34.1-preview
+# Version: 1.34.2-preview
 # Aciklama: Sahte runner; Windows exe calistirilmaz, izin veya ag olusturulmaz
 # Bagimli Oldugu Katman: Tests
 
@@ -34,7 +34,7 @@ class FakeConfigResolver(PluginConfigResolver):
 
 
 class FakeRunner:
-    def __init__(self, payload=None, returncode=0):
+    def __init__(self, payload=None, returncode=0, *, raw_stdout=None):
         self.calls = []
         self.payload = (
             {"schema_version": 1, "tool": "windows.list",
@@ -43,12 +43,14 @@ class FakeRunner:
             if payload is None else payload
         )
         self.returncode = returncode
+        self.raw_stdout = raw_stdout
 
     def __call__(self, args, **kwargs):
         self.calls.append((list(args), kwargs))
         return subprocess.CompletedProcess(
             args, self.returncode,
-            stdout=json.dumps(self.payload).encode("utf-8"),
+            stdout=(json.dumps(self.payload).encode("utf-8")
+                    if self.raw_stdout is None else self.raw_stdout),
             stderr=b"DO_NOT_LEAK",
         )
 
@@ -173,6 +175,32 @@ def main() -> int:
             assert failure.outcome is ExecutionOutcome.PERMANENT_FAILURE
             assert failure.error_code == adapter.ERROR_PROTOCOL
             assert failure.result_json is None
+
+        # Raw bytes are required: a Python dict cannot represent duplicate keys.
+        for raw in (
+            b'{"schema_version":2,"schema_version":1,"tool":"windows.list","windows":[],"truncated":false}',
+            b'{"schema_version":1,"tool":"windows.list","windows":[{"hwnd":"0x1","pid":2,"pid":3}],"truncated":false}',
+            b'{"schema_version":NaN,"tool":"windows.list","windows":[],"truncated":false}',
+            b'{"schema_version":1,"tool":"windows.list","windows":[],"truncated":false,"extra":1e999}',
+            b'\xff',
+            b'[' * 2000 + b']' * 2000,
+            b' ' * (adapter.MAX_BYTES + 1),
+        ):
+            failure = AuraWindowsPluginAdapter(
+                config, FakeRunner(raw_stdout=raw), platform_name="nt"
+            ).execute("windows.list", "{}", "idem-raw")
+            assert failure.outcome is ExecutionOutcome.PERMANENT_FAILURE
+            assert failure.error_code == adapter.ERROR_PROTOCOL
+            assert failure.result_json is None
+        for payload in (
+            "[" * 2000 + "]" * 2000,
+            " " * adapter.MAX_BYTES + "{}",
+            b"{}",
+        ):
+            failure = adapter.execute("windows.list", payload, "idem-invalid-request")
+            assert failure.error_code == adapter.ERROR_PAYLOAD
+            assert failure.result_json is None
+        assert len(fake.calls) == 1
 
         deny = AuraWindowsPluginAdapter(
             config, FakeRunner(returncode=4), platform_name="nt"
