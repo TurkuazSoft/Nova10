@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/bilge_project_memory.py
 # Amac: Mevcut BILGE parca indeksini proje hafizasina baglar
 # Modul - Python Adapter
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Proje/kayit/revizyon/digest bagli turetilmis vektor indeksi
 # Bagimli Oldugu Katman: Retrieval Port | BILGE Adapter
 
@@ -16,7 +16,7 @@ from project_memory import Evidence, MemoryRecord, RecordRevision
 from project_memory_hybrid import SemanticCandidate
 
 
-from project_memory_maintenance import PruneResult, VectorRevisionRef, source_id
+from project_memory_maintenance import IndexUnsupported, PruneResult, VectorRevisionRef, source_id
 
 
 class BilgeProjectMemory:
@@ -46,6 +46,8 @@ class BilgeProjectMemory:
             if get_current(record.project_id, record.record_id) != record:
                 raise ValueError('PROJECT_MEMORY_SEMANTIC_STALE')
         verify()
+        if len(record.draft.text) > MAX_SOURCE_CHARS:
+            raise IndexUnsupported('PROJECT_MEMORY_SOURCE_LIMIT')
         state = self._indexer.index(source_id(record), record.draft.text)
         if get_current(record.project_id, record.record_id) != record:
             if on_stale is not None:

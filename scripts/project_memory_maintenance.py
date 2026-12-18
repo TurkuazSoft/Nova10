@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory_maintenance.py
 # Amac: Veri tabani ve embedding motorundan bagimsiz indeks bakim kuyrugu
 # Modul - Python Domain | Service
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Kalici outbox portu, lease/yeniden deneme ve sinirli tek is
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -57,6 +57,10 @@ def validate_receipt_cursor(project_id, record_id, after):
     if after is not None and (not isinstance(after, VectorRevisionRef)
                               or (after.project_id, after.record_id) != (project_id, record_id)):
         raise ValueError('PROJECT_MEMORY_RECOVERY_CURSOR_INVALID')
+
+
+class IndexUnsupported(ValueError):
+    """Provider cannot represent this record within its supported bounds."""
 
 
 class PruneResult(str, Enum):

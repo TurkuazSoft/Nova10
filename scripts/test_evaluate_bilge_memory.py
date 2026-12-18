@@ -1,13 +1,15 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_evaluate_bilge_memory.py
 # Amac: Gercek retrieval zinciri ve model karsilastirma kontrati
 # Modul - Python Test
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Sentetik embedding, gecici SQLite, gercek model cagrisi yok
 # Bagimli Oldugu Katman: Evaluation | Test
 
 import contextlib
 import io
 import json
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
@@ -79,6 +81,19 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.run_compare()
         self.document.assert_not_called()
+
+    def test_windows_checkout_digest_and_modified_content(self):
+        raw = DATASET.read_bytes().replace(b'\r\n', b'\n')
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'fixture.json'
+            path.write_bytes(raw.replace(b'\n', b'\r\n'))
+            with patch('evaluate_bilge_memory.DATASET', path):
+                self.assertEqual(self.run_compare()['dataset_sha256'], DATA.digest)
+                path.write_bytes(raw.replace(b'pigment', b'PIGMENT', 1))
+                self.document.reset_mock()
+                with self.assertRaisesRegex(ValueError, 'DATASET_MISMATCH'):
+                    self.run_compare()
+                self.document.assert_not_called()
 
     def test_cli_requires_explicit_admission(self):
         with patch('evaluate_bilge_memory.LocalBilgeEmbedding') as provider, contextlib.redirect_stderr(io.StringIO()):

@@ -1559,3 +1559,45 @@ run 50330332217 observed in_progress / not yet concluded.
   No real BILGE inference, automatic runtime worker, live data,
   production activation, merge or release. Next: scoped host polling,
   durable sweep cursor/retention and runtime admission.
+
+### MEM-04b checkpoint — bounded periodic recovery with persistent cursor (2026-12-18)
+
+Baseline 202841cb8ea8d87a5ac9b8c14e0c2422014a058d: Foundation CI
+50330992291 (and prior 50330332217) Ubuntu and dependency review
+passed, Windows failed in the BILGE comparison suite. Logs showed
+MEMORY_EVAL_DATASET_MISMATCH: Windows checkout CRLF digest
+068e5736c7b29ddac1d55c2f458ec8c2993fd6884425407032305b8e80066bf7
+reproduced locally from LF fixture. Fixed evaluate_project_memory.py
+to hash LF-canonical bytes (CRLF to LF only), preserving the pinned
+digest and rejecting changed content. Added CRLF and changed-content
+regression. Actual Windows CI verification remains pending.
+
+- project_memory_sweep.py: disabled-by-default trusted host composition.
+  One tick claims at most one due cleanup, checks at most one 32-receipt
+  page and ensures one current record. Persistent round-robin cursor
+  resumes across restart; authorized scope changes reset the sweep.
+  Model unavailability or over-limit source does not block cleanup
+  or subsequent records. Other integrity errors propagate. In-instance
+  nonoverlap guard; explicit run_until_stopped loop with host stop event,
+  interval 1..3600 seconds, current scoped ID supplier and result callback.
+  No auto-start or canonical runtime wiring. Stop is between ticks,
+  not a guarantee of immediate interruption of model calls.
+- sqlite_memory_sweep.py: separate explicitly initialized metadata-only
+  SQLite checkpoint DB (application ID, schema 1). Atomic token CAS,
+  one checkpoint per project, no source text or vectors. Separate
+  repository port, main memory schema v2 unchanged; no existing data
+  migration. Concurrent hosts may repeat idempotent work; CAS protects
+  progress only; host must ensure a single active admitted sweep per
+  project and stable authorized scope. Retain cleanup receipts; cursor
+  loss restarts the sweep safely. No unknown orphan discovery.
+- BILGE oversized sources raise typed IndexUnsupported before
+  inference; remain available for lexical retrieval. No new dependency.
+- Seven sweep tests plus one Windows line-ending regression.
+  Local 158/158 targeted unittest methods PASS (1.704s), py_compile
+  PASS. Tests use actual temporary SQLite stores, synthetic embedding
+  and a controlled stop event. Windows/full candidate CI NOT RUN
+  locally. No actual BILGE model, background production process,
+  production DB, main merge or release.
+Next: verify candidate Windows CI, then authorized canonical host
+integration and receipt retention policy; real model qualification
+still requires authorized artifact/runtime access.

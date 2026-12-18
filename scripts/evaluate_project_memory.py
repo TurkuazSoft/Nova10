@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/evaluate_project_memory.py
 # Amac: Turkce hafiza retrieval metriklerini modelden bagimsiz hesaplar
 # Modul - Python Evaluation
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Sabit sentetik corpus, recall@5, MRR@5 ve yasak hit sayisi
 # Bagimli Oldugu Katman: Test | Retrieval
 
@@ -41,7 +41,9 @@ def load_dataset(path: Path) -> EvaluationSet:
         raw = stream.read(MAX_DATASET_BYTES + 1)
     if not 0 < len(raw) <= MAX_DATASET_BYTES:
         raise ValueError('MEMORY_EVAL_LIMIT')
-    root = json.loads(raw)
+    # Treat only Git checkout line-ending conversion as equivalent.
+    canonical = raw.replace(b"\r\n", b"\n")
+    root = json.loads(canonical)
     if (type(root) is not dict or root.get('format') != 'nova10-memory-dev-eval' or type(root.get('version')) is not int
             or root['version'] != 1 or type(root.get('records')) is not list or type(root.get('cases')) is not list
             or not 1 <= len(root['records']) <= MAX_CASES or not 1 <= len(root['cases']) <= MAX_CASES):
@@ -69,7 +71,7 @@ def load_dataset(path: Path) -> EvaluationSet:
             raise ValueError('MEMORY_EVAL_INVALID')
         ids.add(row['id'])
         cases.append(EvalCase(row['id'], row['query'], row['mode'], row['category'], frozenset(row['relevant'])))
-    return EvaluationSet(tuple(records), tuple(cases), hashlib.sha256(raw).hexdigest(), frozenset(forbidden))
+    return EvaluationSet(tuple(records), tuple(cases), hashlib.sha256(canonical).hexdigest(), frozenset(forbidden))
 
 
 def evaluate(dataset: EvaluationSet, retrieve: Callable[[EvalCase], tuple[str, ...]]) -> dict:
