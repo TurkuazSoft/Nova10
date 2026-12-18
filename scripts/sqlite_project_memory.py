@@ -1,0 +1,133 @@
+# Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
+# Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
+# Modul - Python Repository
+# Version: 0.1.0
+# Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
+# Bagimli Oldugu Katman: Repository | Domain
+
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
+                            MemoryRecord, validate_id, validate_revision)
+
+APPLICATION_ID = 0x4E31304D
+SCHEMA_VERSION = 1
+
+
+class SQLiteProjectMemory:
+    """Explicit trusted development DB path; no discovery or auto-migration."""
+    def __init__(self, path: Path):
+        self._path = Path(path)
+        if not self._path.is_absolute():
+            raise ValueError('PROJECT_MEMORY_PATH_INVALID')
+
+    @contextmanager
+    def _transaction(self, *, write=False, initialize=False):
+        uri = self._path.as_uri() + ('?mode=rwc' if initialize else '?mode=rw')
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db, db:
+            db.execute('PRAGMA trusted_schema = OFF')
+            db.execute('PRAGMA secure_delete = ON')
+            db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            if initialize:
+                self._initialize(db)
+            if (db.execute('PRAGMA application_id').fetchone()[0] != APPLICATION_ID
+                    or db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA_VERSION):
+                raise ValueError('PROJECT_MEMORY_DATABASE_INVALID')
+            yield db
+
+    def initialize(self) -> None:
+        with self._transaction(write=True, initialize=True):
+            pass
+
+    @staticmethod
+    def _initialize(db):
+        app = db.execute('PRAGMA application_id').fetchone()[0]
+        if app == APPLICATION_ID:
+            return
+        if (app != 0 or db.execute('PRAGMA user_version').fetchone()[0] != 0
+                or db.execute('SELECT 1 FROM sqlite_schema LIMIT 1').fetchone()):
+            raise ValueError('PROJECT_MEMORY_DATABASE_INVALID')
+        db.execute('''CREATE TABLE records (
+            project_id TEXT NOT NULL, record_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            deleted INTEGER NOT NULL CHECK(deleted IN (0, 1)),
+            kind TEXT, text TEXT, source TEXT, evidence TEXT, digest TEXT, updated_at TEXT,
+            CHECK((deleted=0 AND kind IS NOT NULL AND text IS NOT NULL AND source IS NOT NULL
+                   AND evidence IS NOT NULL AND digest IS NOT NULL AND updated_at IS NOT NULL)
+                OR (deleted=1 AND kind IS NULL AND text IS NULL AND source IS NULL
+                    AND evidence IS NULL AND digest IS NULL AND updated_at IS NULL)),
+            PRIMARY KEY(project_id, record_id))''')
+        db.execute('''CREATE UNIQUE INDEX records_dedup ON records(project_id, kind, source, digest)
+                      WHERE deleted=0''')
+        db.execute(f'PRAGMA application_id = {APPLICATION_ID}')
+        db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+
+    @staticmethod
+    def _values(record):
+        if not isinstance(record, MemoryRecord):
+            raise ValueError('PROJECT_MEMORY_RECORD_INVALID')
+        d = record.draft
+        return (d.kind.value, d.text, d.source, d.evidence.value, d.digest, record.updated_at)
+
+    def create(self, record: MemoryRecord) -> None:
+        values = self._values(record)
+        if record.revision != 1:
+            raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
+        with self._transaction(write=True) as db:
+            cur = db.execute('''INSERT INTO records VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                              ON CONFLICT DO NOTHING''',
+                             (record.project_id, record.record_id, record.revision, *values))
+            if cur.rowcount != 1:
+                raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+
+    def get(self, project_id: str, record_id: str) -> MemoryRecord | None:
+        validate_id(project_id)
+        validate_id(record_id)
+        with self._transaction() as db:
+            row = db.execute('''SELECT revision, kind, text, source, evidence, digest, updated_at
+                                FROM records WHERE project_id=? AND record_id=? AND deleted=0''',
+                             (project_id, record_id)).fetchone()
+            if row is None:
+                return None
+            revision, kind, text, source, evidence, digest, updated = row
+            draft = MemoryDraft(Kind(kind), text, source, Evidence(evidence))
+            if draft.digest != digest:
+                raise ValueError('PROJECT_MEMORY_DIGEST_INVALID')
+            return MemoryRecord(project_id, record_id, revision, draft, updated)
+
+    # @dev-id NOVA10-PROJECTMEM-020
+    # @purpose Enforce revision and evidence policy atomically at the storage boundary.
+    # @reason Concurrent and direct adapter writes cannot overwrite current facts.
+    def replace(self, record: MemoryRecord, expected_revision: int) -> None:
+        values = self._values(record)
+        validate_revision(expected_revision)
+        if record.revision != expected_revision + 1:
+            raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
+        with self._transaction(write=True) as db:
+            try:
+                cur = db.execute('''UPDATE records SET revision=?, kind=?, text=?, source=?,
+                                     evidence=?, digest=?, updated_at=?
+                                     WHERE project_id=? AND record_id=? AND revision=? AND deleted=0
+                                     AND (evidence=? OR ? != ?)''',
+                                 (record.revision, *values, record.project_id, record.record_id,
+                                  expected_revision, Evidence.UNVERIFIED.value,
+                                  record.draft.evidence.value, Evidence.UNVERIFIED.value))
+            except sqlite3.IntegrityError as exc:
+                raise MemoryConflict('PROJECT_MEMORY_CONFLICT') from exc
+            if cur.rowcount != 1:
+                raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+
+    def delete(self, project_id: str, record_id: str, expected_revision: int) -> None:
+        validate_id(project_id)
+        validate_id(record_id)
+        validate_revision(expected_revision)
+        with self._transaction(write=True) as db:
+            cur = db.execute('''UPDATE records SET revision=revision+1, deleted=1,
+                                 kind=NULL, text=NULL, source=NULL, evidence=NULL,
+                                 digest=NULL, updated_at=NULL
+                                 WHERE project_id=? AND record_id=? AND revision=? AND deleted=0''',
+                             (project_id, record_id, expected_revision))
+            if cur.rowcount != 1:
+                raise MemoryConflict('PROJECT_MEMORY_CONFLICT')

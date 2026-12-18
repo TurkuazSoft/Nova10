@@ -1146,3 +1146,46 @@ product acceptance are separate from mocked tests.
 This checkpoint changes documentation only; no runtime, DB, dependency,
 workflow, provider activation, new PR, merge or release. Build/unit/
 integration/real model/Windows runtime tests NOT RUN for this plan.
+
+
+### MEM-01a checkpoint — replaceable persistence (2026-12-18)
+
+User requested a database-neutral memory design and considered a Hibernate-like
+ORM. Adopt the Repository/Unit of Work boundary: typed domain objects and
+MemoryRepository protocol have no database/ORM imports, and each mutation is
+one atomic unit of work. SQLite is the first development adapter, not the
+permanent storage engine. A future PostgreSQL/SQLAlchemy (or other adapter)
+can implement the same port and share the conformance suite; do not introduce
+an ORM dependency before a demonstrated need. The semantic vector index is
+a separate rebuildable store; it does not own project facts.
+
+New files: scripts/project_memory.py (domain and trusted scoped service),
+scripts/sqlite_project_memory.py (separate SQLite schema v1; no existing DB
+migration), scripts/test_project_memory.py (contract fixture). Existing CI
+test list extends by one module; no permissions, runner or gates changed.
+Model-independent seven record kinds, source/digest/evidence, revision CAS,
+dedupe, project-scoped keys, explicit correction and deletion. Deletion uses
+a minimal ID/revision tombstone with content fields cleared to prevent ABA
+and stale ID reuse. Current record replaces prior content; historical text,
+export/import, derived-index invalidation and backup retention remain open.
+SQLite secure_delete is not a guarantee of physical erasure from backups,
+journals or storage media. The scope argument must come from an authorized
+trusted caller, not from model output; user/project ACL and secret filtering
+are runtime admission gates not yet implemented. Evidence enum is a trusted
+caller assertion, not independently verified provenance; unverified proposals
+cannot overwrite verified facts. No production runtime or permission changes.
+
+Local Python 3.12.16 / SQLite 3.55.0: python -B -m unittest -v
+test_project_memory, 14/14 PASS, actual temporary SQLite with concurrent
+writers, restart, dedup, scoped IDs, stale revision, delete/tombstone, evidence
+downgrade, DB identity/digest rejection, backup/restore fixture and injected
+test repository. The test repository is not a production alternative.
+py_compile PASS; no full checkout (Git TLS certificate verification failed;
+not bypassed), native Rust, Windows, BILGE inference, product integration or
+full security acceptance locally. Previous doc-only HEAD eace8db CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50230625960 passed; current
+candidate CI separate. No dependency addition, model download, live migration,
+new entrypoint, merge or release. MEM-01 remains in progress: portable
+migration/export, retention, source verification and runtime admission before
+claiming full completion. Next: portable snapshot/restore contract and
+authorized retrieval; benchmark before selecting alternative persistence.
