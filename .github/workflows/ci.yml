@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/ci.yml
 # Amac: Windows Linux foundation dogrulamasi
 # Modul - YAML
-# Version: 0.1.22
+# Version: 0.1.23
 # Aciklama: Windows Linux foundation dogrulamasi
 # Bagimli Oldugu Katman: Tool
 
@@ -35,7 +35,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location scripts
           try {
-            python -B -m unittest -v test_evaluate_bilge test_model_provider_contract test_bilge_artifact_contract test_compare_bilge_tokenizers test_bilge_retrieval test_bilge_memory_store test_bilge_source_indexer test_bilge_context test_bilge_context_integration test_project_memory test_project_memory_snapshot test_project_memory_retrieval test_project_memory_hybrid test_project_memory_maintenance test_project_memory_queue test_evaluate_project_memory test_bilge_local_embedding test_evaluate_bilge_memory test_project_memory_recovery test_project_memory_sweep test_project_memory_host test_project_memory_proposals test_project_memory_review test_project_memory_management
+            python -B -m unittest -v test_evaluate_bilge test_model_provider_contract test_bilge_artifact_contract test_compare_bilge_tokenizers test_bilge_retrieval test_bilge_memory_store test_bilge_source_indexer test_bilge_context test_bilge_context_integration test_project_memory test_project_memory_snapshot test_project_memory_retrieval test_project_memory_hybrid test_project_memory_maintenance test_project_memory_queue test_evaluate_project_memory test_bilge_local_embedding test_evaluate_bilge_memory test_project_memory_recovery test_project_memory_sweep test_project_memory_host test_project_memory_proposals test_project_memory_review test_project_memory_management test_project_memory_operator
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           finally {

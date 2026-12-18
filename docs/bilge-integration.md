@@ -1850,3 +1850,33 @@ Next: coordinate product branch integration with existing native
 operator admission and canonical entrypoint; do not expose these
 Python services directly to a model or unauthenticated caller.
 Real BILGE inference and quality qualification remain open.
+
+### MEM-06b checkpoint — existing operator view compatibility (2026-12-18)
+
+Baseline 65ef0089012d20f6bb09d4b143f32e6eb20e3f99: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50373392418 passed.
+
+- project_memory_operator.py: development-only read adapter for
+  the existing operator view envelope (ok/command/data or error_code).
+  Four typed query operations: memory-list, memory-detail,
+  memory-review-list and memory-review-detail. These are proposed
+  identifiers, not registered product CLI commands.
+- Scope and source scope are selected by trusted host composition,
+  never query arguments. Existing management authorization reused;
+  listing is metadata only, details independently authorized,
+  unknown commands/ambiguous inputs fail closed, no mutation methods
+  exposed. Errors use stable codes without raw exception text.
+- Seven new tests with real temporary SQLite and synthetic policies;
+  205/205 locally available selected unittest methods PASS.
+  The same seven tests also passed with the actual product
+  OperatorCliView and its import dependencies fetched at
+  8543a74841a94f9d44a9ad1f44d1ea776423b14c (PR #4), in a temporary
+  directory, not copied into this branch. py_compile PASS.
+  CI list extended; no new dependency, schema or entrypoint.
+- No product CLI wiring, native admission, UI screen, live model,
+  merge or release. Python read adapter is not a privilege boundary.
+
+Next: explicit branch coordination decision for native-authorized
+canonical product integration; avoid parallel CLI/dashboard or
+additional development-only wrappers. Real BILGE inference still
+requires authorized artifacts and qualification.
