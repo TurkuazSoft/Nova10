@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_plan_bridge.py
 # Amac: Nemotron onerilerini mevcut GoalPlanService dogrulamasina baglar
 # Modul - Python Tool
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Salt proposal; plan kaydi, authority grant veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -32,14 +32,22 @@ class ProposalProvider(Protocol):
     def propose(self, goal_id: str) -> GoalPlanRequest: ...
 
 
+class MemoryDisclosureGate(Protocol):
+    """Trusted native adapter contract; each phase has separate semantics."""
+    def preflight(self, candidate: NativeDisclosureCandidate) -> bool: ...
+    def begin(self, candidate: NativeDisclosureCandidate) -> bool: ...
+    def finish(self, candidate: NativeDisclosureCandidate) -> bool: ...
+    def revoke(self, candidate: NativeDisclosureCandidate) -> None: ...
+
+
 class NemotronGoalPlanBridge:
     def __init__(self, validate: Callable[[GoalPlanRequest], None],
                  build_provider: Callable[[str], ProposalProvider | None], *,
                  memory_context: MemoryContextBridge | None = None,
-                 assess_disclosure: Callable[[NativeDisclosureCandidate], bool] | None = None) -> None:
+                 disclosure_gate: MemoryDisclosureGate | None = None) -> None:
         self._validate = validate
         self._build_provider = build_provider
-        self._memory_context, self._assess_disclosure = memory_context, assess_disclosure
+        self._memory_context, self._disclosure_gate = memory_context, disclosure_gate
 
     # @dev-id NOVA10-NEMOTRON-BRIDGE-010
     # @purpose Validate the fixed pilot goal before and after provider inference.
@@ -58,12 +66,14 @@ class NemotronGoalPlanBridge:
         if memory is not None:
             if (not isinstance(memory, MemoryPlanContext) or not isinstance(memory.scope, HostMemoryScope)
                     or memory.scope.goal_id != goal_id
-                    or self._memory_context is None or not callable(self._assess_disclosure)):
+                    or self._memory_context is None or self._disclosure_gate is None
+                    or not all(callable(getattr(self._disclosure_gate, name, None))
+                               for name in ("preflight", "begin", "finish", "revoke"))):
                 raise PermissionError(ERROR_MEMORY)
             candidate = self._memory_context.disclosure_candidate(
                 memory.scope, memory.prepared, token_budget=memory.token_budget)
             if (not isinstance(candidate, NativeDisclosureCandidate)
-                    or self._assess_disclosure(candidate) is not True):
+                    or self._disclosure_gate.preflight(candidate) is not True):
                 raise PermissionError(ERROR_MEMORY)
         provider = self._build_provider(approved_endpoint)
         if provider is None:
@@ -75,19 +85,36 @@ class NemotronGoalPlanBridge:
                     or provider.memory_target_sha256 != candidate.target_sha256):
                 raise PermissionError(ERROR_MEMORY)
 
-            # Revalidate current goal, exact context and independently assessed native policy
-            # immediately before the provider's single transport call.
-            def reauthorize(bound):
+            gate = self._disclosure_gate
+            attempted = False
+            finished = False
+
+            def current_binding(bound):
                 self._validate(expected)
                 current = self._memory_context.disclosure_candidate(
                     memory.scope, memory.prepared, token_budget=memory.token_budget)
-                return (bound == candidate == current
-                        and self._assess_disclosure(current) is True)
+                return bound == candidate == current
 
-            result = provider.propose_with_memory(
-                goal_id, memory.prepared.draft.payload_json, candidate, authorize=reauthorize)
-            if not reauthorize(candidate):
-                raise PermissionError(ERROR_MEMORY)
+            # Consume only immediately before the transport, never at preflight.
+            def begin(bound):
+                nonlocal attempted
+                if attempted or not current_binding(bound):
+                    return False
+                attempted = True
+                return gate.begin(bound) is True
+
+            try:
+                result = provider.propose_with_memory(
+                    goal_id, memory.prepared.draft.payload_json, candidate, authorize=begin)
+                if (not attempted or result != expected or not current_binding(candidate)
+                        or gate.finish(candidate) is not True):
+                    raise PermissionError(ERROR_MEMORY)
+                finished = True
+            finally:
+                # If transport, decoding, policy, or validation fails after the
+                # send attempt, burn the grant; never automatically retry.
+                if attempted and not finished:
+                    gate.revoke(candidate)
         if result != expected:
             raise ValueError(ERROR_PROPOSAL)
         self._validate(result)

@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/memory_authority.rs
 // Amac: Native hafiza disclosure kapsam uygunlugu
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.2.0
 // Aciklama: Tam kimlik, hedef, payload ve kayit revizyonu eslestirmesi
 // Bagimli Oldugu Katman: Runtime | Authority
 
@@ -143,6 +143,220 @@ pub fn assess_memory_disclosure(
     Eligible
 }
 
+/// A host-owned, bounded consent session. Not a peer authentication mechanism,
+/// persistent grant store, or externally exposed API.
+pub struct MemoryDisclosureSession<'a> {
+    principal_id: &'a str,
+    project_id: &'a str,
+    session_id: &'a str,
+    policy_revision: u64,
+    last_tick: SystemTime,
+    closed: bool,
+    entries: std::collections::BTreeMap<&'a str, DisclosureEntry<'a>>,
+}
+
+const MAX_SESSION_REQUESTS: usize = 256;
+const MAX_GRANT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(300);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DisclosurePhase {
+    Ready,
+    InFlight,
+    Terminal,
+}
+
+struct DisclosureEntry<'a> {
+    grant: MemoryDisclosureSnapshot<'a>,
+    phase: DisclosurePhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemorySessionDenial {
+    InvalidSession,
+    Closed,
+    ClockRegression,
+    ScopeMismatch,
+    Duplicate,
+    Capacity,
+    WrongPhase,
+    Policy(MemoryDisclosureDenial),
+}
+
+impl<'a> MemoryDisclosureSession<'a> {
+    /// The caller must independently authenticate the principal and establish
+    /// project membership. Creating this state does not establish either.
+    pub fn new(
+        principal_id: &'a str,
+        project_id: &'a str,
+        session_id: &'a str,
+        policy_revision: u64,
+        now: SystemTime,
+    ) -> Result<Self, MemorySessionDenial> {
+        if ![principal_id, project_id, session_id]
+            .into_iter()
+            .all(valid_id)
+            || policy_revision == 0
+        {
+            return Err(MemorySessionDenial::InvalidSession);
+        }
+        Ok(Self {
+            principal_id,
+            project_id,
+            session_id,
+            policy_revision,
+            last_tick: now,
+            closed: false,
+            entries: std::collections::BTreeMap::new(),
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// Any policy change invalidates this session, including pending responses.
+    /// Reopening requires a fresh, independently authenticated session ID.
+    pub fn observe_policy_revision(&mut self, revision: u64) {
+        if revision != self.policy_revision {
+            self.close();
+        }
+    }
+
+    fn tick(&mut self, now: SystemTime) -> Result<(), MemorySessionDenial> {
+        if self.closed {
+            return Err(MemorySessionDenial::Closed);
+        }
+        if now < self.last_tick {
+            self.close();
+            return Err(MemorySessionDenial::ClockRegression);
+        }
+        self.last_tick = now;
+        Ok(())
+    }
+
+    fn check_scope(
+        &self,
+        binding: &MemoryDisclosureBinding<'_>,
+    ) -> Result<(), MemorySessionDenial> {
+        if binding.principal_id != self.principal_id
+            || binding.project_id != self.project_id
+            || binding.session_id != self.session_id
+        {
+            return Err(MemorySessionDenial::ScopeMismatch);
+        }
+        Ok(())
+    }
+
+    // @dev-id NOVA10-PROJECTMEM-NATIVE-002
+    // @purpose Admit an independently approved exact grant once per live session.
+    // @contract The caller is the trusted consent authority, never a worker/model.
+    pub fn admit(
+        &mut self,
+        grant: MemoryDisclosureSnapshot<'a>,
+        now: SystemTime,
+    ) -> Result<(), MemorySessionDenial> {
+        self.tick(now)?;
+        self.check_scope(&grant.binding)?;
+        if !grant
+            .expires_at
+            .duration_since(grant.issued_at)
+            .is_ok_and(|lifetime| lifetime <= MAX_GRANT_LIFETIME)
+        {
+            return Err(MemorySessionDenial::Policy(
+                MemoryDisclosureDenial::GrantTimeInvalid,
+            ));
+        }
+        match assess_memory_disclosure(Some(&grant), &grant.binding, self.policy_revision, now) {
+            MemoryDisclosureAssessment::Eligible => {}
+            MemoryDisclosureAssessment::Denied(reason) => {
+                return Err(MemorySessionDenial::Policy(reason));
+            }
+        }
+        if self.entries.contains_key(grant.binding.request_id)
+            || self
+                .entries
+                .values()
+                .any(|entry| entry.grant.grant_id == grant.grant_id)
+        {
+            return Err(MemorySessionDenial::Duplicate);
+        }
+        if self.entries.len() >= MAX_SESSION_REQUESTS {
+            return Err(MemorySessionDenial::Capacity);
+        }
+        self.entries.insert(
+            grant.binding.request_id,
+            DisclosureEntry {
+                grant,
+                phase: DisclosurePhase::Ready,
+            },
+        );
+        Ok(())
+    }
+
+    fn check(
+        &mut self,
+        requested: &MemoryDisclosureBinding<'_>,
+        now: SystemTime,
+        phase: DisclosurePhase,
+    ) -> Result<&mut DisclosureEntry<'a>, MemorySessionDenial> {
+        self.tick(now)?;
+        self.check_scope(requested)?;
+        let entry = self
+            .entries
+            .get_mut(requested.request_id)
+            .ok_or(MemorySessionDenial::Policy(
+                MemoryDisclosureDenial::GrantMissing,
+            ))?;
+        if entry.phase != phase {
+            return Err(MemorySessionDenial::WrongPhase);
+        }
+        match assess_memory_disclosure(Some(&entry.grant), requested, self.policy_revision, now) {
+            MemoryDisclosureAssessment::Eligible => Ok(entry),
+            MemoryDisclosureAssessment::Denied(reason) => Err(MemorySessionDenial::Policy(reason)),
+        }
+    }
+
+    pub fn preflight(
+        &mut self,
+        requested: &MemoryDisclosureBinding<'_>,
+        now: SystemTime,
+    ) -> Result<(), MemorySessionDenial> {
+        self.check(requested, now, DisclosurePhase::Ready)
+            .map(|_| ())
+    }
+
+    // @dev-id NOVA10-PROJECTMEM-NATIVE-003
+    // @purpose Consume the single send opportunity before entering transport.
+    // @contract Serialized &mut transition; no retry even if network fails.
+    pub fn begin(
+        &mut self,
+        requested: &MemoryDisclosureBinding<'_>,
+        now: SystemTime,
+    ) -> Result<(), MemorySessionDenial> {
+        self.check(requested, now, DisclosurePhase::Ready)?.phase = DisclosurePhase::InFlight;
+        Ok(())
+    }
+
+    // @dev-id NOVA10-PROJECTMEM-NATIVE-004
+    // @purpose Accept the corresponding response at most once while consent is current.
+    // @contract Never reverses a disclosure already initiated.
+    pub fn finish(
+        &mut self,
+        requested: &MemoryDisclosureBinding<'_>,
+        now: SystemTime,
+    ) -> Result<(), MemorySessionDenial> {
+        self.check(requested, now, DisclosurePhase::InFlight)?.phase = DisclosurePhase::Terminal;
+        Ok(())
+    }
+
+    /// Revoke or abandon a request without ever releasing its replay tombstone.
+    pub fn revoke(&mut self, request_id: &str) {
+        if let Some(entry) = self.entries.get_mut(request_id) {
+            entry.phase = DisclosurePhase::Terminal;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +496,103 @@ mod tests {
         assert_eq!(
             assess_memory_disclosure(Some(&grant), &request, 2, now),
             MemoryDisclosureAssessment::Denied(MemoryDisclosureDenial::GrantInactive)
+        );
+    }
+
+    #[test]
+    fn session_consumes_send_and_response_once() {
+        let now = UNIX_EPOCH;
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        let request = binding(&RECORDS);
+        assert_eq!(
+            session.begin(&request, now),
+            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantMissing))
+        );
+        session.admit(grant(now), now).unwrap();
+        session.preflight(&request, now).unwrap();
+        session.begin(&request, now).unwrap();
+        assert_eq!(
+            session.begin(&request, now),
+            Err(MemorySessionDenial::WrongPhase)
+        );
+        session.finish(&request, now).unwrap();
+        assert_eq!(
+            session.finish(&request, now),
+            Err(MemorySessionDenial::WrongPhase)
+        );
+        assert_eq!(
+            session.admit(grant(now), now),
+            Err(MemorySessionDenial::Duplicate)
+        );
+    }
+
+    #[test]
+    fn session_policy_and_revocation_invalidate_pending_response() {
+        let now = UNIX_EPOCH;
+        let request = binding(&RECORDS);
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        session.admit(grant(now), now).unwrap();
+        session.begin(&request, now).unwrap();
+        session.revoke(request.request_id);
+        assert_eq!(
+            session.finish(&request, now),
+            Err(MemorySessionDenial::WrongPhase)
+        );
+        session.observe_policy_revision(3);
+        assert_eq!(
+            session.preflight(&request, now),
+            Err(MemorySessionDenial::Closed)
+        );
+    }
+
+    #[test]
+    fn session_denies_other_membership_clock_and_overlong_consent() {
+        let now = UNIX_EPOCH + Duration::from_secs(1);
+        let request = binding(&RECORDS);
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        let mut other = grant(now);
+        other.binding.project_id = "project-b";
+        assert_eq!(
+            session.admit(other, now),
+            Err(MemorySessionDenial::ScopeMismatch)
+        );
+        let mut long = grant(now);
+        long.expires_at = now + MAX_GRANT_LIFETIME + Duration::from_secs(1);
+        assert_eq!(
+            session.admit(long, now),
+            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantTimeInvalid))
+        );
+        session.admit(grant(now), now).unwrap();
+        assert_eq!(
+            session.preflight(&request, UNIX_EPOCH),
+            Err(MemorySessionDenial::ClockRegression)
+        );
+        assert_eq!(
+            session.begin(&request, now),
+            Err(MemorySessionDenial::Closed)
+        );
+    }
+
+    #[test]
+    fn session_rejects_expired_response_and_reused_grant_id() {
+        let now = UNIX_EPOCH;
+        let request = binding(&RECORDS);
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        session.admit(grant(now), now).unwrap();
+        let mut duplicate = grant(now);
+        duplicate.binding.request_id = "request-b";
+        assert_eq!(
+            session.admit(duplicate, now),
+            Err(MemorySessionDenial::Duplicate)
+        );
+        session.begin(&request, now).unwrap();
+        assert_eq!(
+            session.finish(&request, now + Duration::from_secs(20)),
+            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantExpired))
         );
     }
 

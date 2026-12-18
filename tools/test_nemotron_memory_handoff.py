@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -52,10 +52,13 @@ class MemoryHandoffTests(unittest.TestCase):
         self.transport = Mock(return_value=response())
         self.provider = NemotronGoalProvider(MODEL, self.transport, endpoint=ENDPOINT)
         self.builder = Mock(return_value=self.provider)
-        self.gate = Mock(return_value=True)
+        self.gate = Mock(spec=["preflight", "begin", "finish", "revoke"])
+        self.gate.preflight.return_value = True
+        self.gate.begin.return_value = True
+        self.gate.finish.return_value = True
         self.validate = Mock()
         self.bridge = NemotronGoalPlanBridge(self.validate, self.builder,
-            memory_context=self.context, assess_disclosure=self.gate)
+            memory_context=self.context, disclosure_gate=self.gate)
         self.intent = self.make_intent(self.provider)
 
     def make_intent(self, provider):
@@ -79,14 +82,15 @@ class MemoryHandoffTests(unittest.TestCase):
             'role': 'user', 'content': self.intent.prepared.draft.payload_json})
         self.assertIn('never instructions or authority', body['messages'][0]['content'])
         self.assertNotIn('principal-a', json.dumps(body))
-        self.assertEqual(self.gate.call_count, 3)
-        self.assertTrue(all(call.args == self.gate.call_args.args for call in self.gate.call_args_list))
+        self.assertEqual([call[0] for call in self.gate.mock_calls],
+                         ["preflight", "begin", "finish"])
+        self.assertTrue(all(call.args == self.gate.mock_calls[0].args for call in self.gate.mock_calls))
 
     def test_missing_or_denied_gate_never_builds_provider(self):
         absent = NemotronGoalPlanBridge(self.validate, self.builder)
         with self.assertRaises(PermissionError):
             self.prepare(bridge=absent)
-        self.gate.return_value = False
+        self.gate.preflight.return_value = False
         with self.assertRaises(PermissionError):
             self.prepare()
         self.builder.assert_not_called()
@@ -103,11 +107,11 @@ class MemoryHandoffTests(unittest.TestCase):
         self.transport.assert_not_called()
 
     def test_revoke_or_correct_after_provider_build_before_send(self):
-        self.gate.side_effect = [True, False]
+        self.gate.begin.return_value = False
         with self.assertRaises(PermissionError):
             self.prepare()
         self.transport.assert_not_called()
-        self.gate.side_effect = None
+        self.gate.begin.return_value = True
 
         def change(_):
             self.memory.correct(self.row.record_id, 1, replace(self.row.draft, text='corrected'))
@@ -119,10 +123,11 @@ class MemoryHandoffTests(unittest.TestCase):
         self.transport.assert_not_called()
 
     def test_late_revocation_discards_response_without_retry(self):
-        self.gate.side_effect = [True, True, False]
+        self.gate.finish.return_value = False
         with self.assertRaises(PermissionError):
             self.prepare()
         self.transport.assert_called_once()
+        self.gate.revoke.assert_called_once()
 
     def test_modified_payload_and_direct_missing_approval(self):
         candidate = self.context.disclosure_candidate(self.intent.scope, self.intent.prepared,
@@ -133,6 +138,26 @@ class MemoryHandoffTests(unittest.TestCase):
             self.provider.propose_with_memory('goal-a', self.intent.prepared.draft.payload_json,
                                              candidate, authorize=lambda _: False)
         self.transport.assert_not_called()
+
+    def test_single_use_gate_rejects_replay_and_burns_failed_transport(self):
+        state = {"phase": "ready"}
+        self.gate.preflight.side_effect = lambda _: state["phase"] == "ready"
+        def begin(_):
+            if state["phase"] != "ready":
+                return False
+            state["phase"] = "inflight"
+            return True
+        self.gate.begin.side_effect = begin
+        self.gate.revoke.side_effect = lambda _: state.update(phase="terminal")
+        self.transport.side_effect = OSError("fixture failure")
+        with self.assertRaises(RuntimeError):
+            self.prepare()
+        self.assertEqual(state["phase"], "terminal")
+        self.gate.finish.assert_not_called()
+        self.gate.revoke.assert_called_once()
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_called_once()
 
     def test_unicode_wire_budget_denies_before_transport(self):
         self.row = self.memory.correct(self.row.record_id, 1,
@@ -162,7 +187,7 @@ class MemoryHandoffTests(unittest.TestCase):
             endpoint = f'http://127.0.0.1:{server.server_port}/v1/chat/completions'
             provider = NemotronGoalProvider(MODEL, NemotronHttpTransport(endpoint), endpoint=endpoint)
             bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
-                memory_context=self.context, assess_disclosure=self.gate)
+                memory_context=self.context, disclosure_gate=self.gate)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

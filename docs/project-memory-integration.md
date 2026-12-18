@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.5.0
+Version: 0.6.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -254,3 +254,44 @@ Next: implement trusted native lifecycle/issuer integration with
 explicit user consent and single-use disclosure authorization before
 enabling production memory, then verify with real approved model
 readback and cross-session acceptance.
+
+
+## MEM-08c - Native single-use consent lifecycle (2026-12-18)
+
+- Baseline bb5d0aee7638a9708bb5db22f7e59842617df02b:
+  CI 50382701637 all three jobs PASS (Windows/Linux Foundation and
+  locked dependency review). This is baseline evidence, not new SHA CI.
+- Native MemoryDisclosureSession holds a bounded, in-process set of
+  independently approved grant snapshots scoped to exact principal,
+  project, session and fixed policy revision. Admit once, preflight,
+  consume before send, accept the response once, or revoke/close.
+  Duplicate request/grant identifiers are rejected without eviction;
+  maximum 256 requests per session, maximum grant lifetime 300 seconds.
+  These are conservative initial limits, not user-configurable policy.
+  Clock regression or policy revision change closes the session.
+  Four native unit tests cover phase, replay, scope, revocation and expiry.
+- Existing Nemotron bridge replaces the repeatable assessment callback
+  with an explicit preflight/begin/finish/revoke trusted adapter
+  contract. Revalidate exact context and goal before beginning and
+  finishing. Failure after attempted begin burns the request, including
+  transport failure or denied/invalid response. No automatic retry.
+  Existing no-memory path unchanged. Local 157/157 Python tests PASS
+  including synthetic single-use and failed transport regression.
+- GOAL: secure persistent memory in canonical nova10. No alternate
+  entrypoint, new IPC route, schema, product dependency, release or
+  BILGE branch change. Native compile/fmt/unit NOT RUN locally, CI pending.
+- BLOCKERS: native observation-only host is not a verified end-user
+  session, does not implement project membership or consent issuer.
+  The new Rust lifecycle accepts only trusted in-process snapshots and
+  retains borrowed metadata; a real host adapter must own those
+  snapshots and serialize lifecycle transitions. Its state is not a
+  durable ledger and cannot prevent replay across recreated session IDs.
+  Fresh authenticated sessions, independent consent, authority revision
+  updates, and transport custody remain mandatory. The Python gate
+  protocol is not itself native enforcement and is not wired in the
+  production composition root. No real memory disclosure or model call.
+  Revocation cannot recall already-sent data.
+
+Next: bind a genuine authenticated principal/project/consent source,
+owned lifecycle state, and trusted native transport custody rather
+than treating observation, a Python callback or a model as authority.
