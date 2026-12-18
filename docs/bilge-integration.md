@@ -1455,3 +1455,35 @@ real model evaluation NOT RUN locally. Prior lexical baseline unchanged.
 Next: qualified local BILGE adapter after authorized artifact access,
 plus runtime scheduling/auth and recovery reconciliation before product
 activation. No claim of autonomous background maintenance yet.
+
+### MEM-03a checkpoint — optional local BILGE embedding client (2026-12-18)
+
+Baseline 2bf1637960783d11c4348d1017692f2f2b34a702: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50314058207 passed.
+
+- bilge_local_embedding.py: optional stdlib HTTP adapter for an externally
+  admitted vLLM provider, disabled by default. Fixed IPv4 loopback and
+  /v1/embeddings; no proxy, redirect, remote fallback, server launch or
+  artifact download. Official model card
+  https://huggingface.co/BILGEM-AI/Bilge-embedding-1B (2026-12-18):
+  query instruction prefix, raw document text, 2048 dimensions, mean
+  pooling and L2 normalization. Existing Embedding contract validates
+  each vector; JSON shape, model name, role and input/response size checked.
+  Only refusal, timeout, HTTP 429 and 503 map to explicit provider
+  unavailability. Malformed/incompatible results fail closed. Input
+  byte cap is not a tokenizer context-length check; backend must
+  reject over-context input. Socket timeout is not a hard total deadline.
+- Identity is supplied by the trusted host; a loopback HTTP response
+  cannot attest model revision, weights, backend configuration or local
+  process identity. Host admission, process isolation, authenticated IPC,
+  actual artifact/license verification and real model qualification
+  remain mandatory before product activation. No authority is granted
+  by an embedding. Model access is not assumed.
+- test_bilge_local_embedding.py: 11 new tests, real local synthetic HTTP
+  fixture plus mocked transport failure cases. 137/137 targeted local
+  Python unittest methods PASS (0.691s); py_compile PASS.
+  Existing CI test list extended, no new dependencies. No actual model
+  inference, quality score, native product integration, production data,
+  merge or release. Candidate platform CI not run locally.
+Next: authorized artifact admission and local model evaluation, then
+runtime wiring, lifecycle reconciliation and explicit product activation.
