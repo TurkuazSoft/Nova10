@@ -1285,3 +1285,56 @@ dependency, live schema migration, branch merge or release. MEM-02
 remains in progress: hybrid integration and a separate held-out corpus.
 Next: join verified source/revision-bound embedding candidates with exact
 and lexical retrieval; preserve fallback when BILGE is unavailable.
+
+
+### MEM-02b checkpoint — hybrid lexical and BILGE index retrieval (2026-12-18)
+
+Baseline 09ad6d0ce06d6ecc47c6bd702f3f497b354db953:
+Foundation CI https://github.com/TurkuazSoft/Nova10/actions/runs/50232892316
+completed successfully. This is not real model evaluation.
+
+- scripts/project_memory_hybrid.py: provider-neutral SemanticSearch port
+  and explicit retrieval modes. Exact identifier searches never invoke
+  semantic inference. Word lookup fuses lexical/semantic ranks with
+  deterministic integer reciprocal-rank fusion (offset 60, scale 100000,
+  provisional pending evaluation); confirmed evidence first, freshness and
+  ID tie-break. Missing provider is LEXICAL_ONLY; specifically typed
+  SemanticUnavailable is labeled fallback. Other faults propagate.
+  Scope, project, revision, digest, evidence, duplicate and current-read
+  checks: vector candidates cannot grant authority or replace current data.
+- scripts/bilge_project_memory.py: reuses existing BilgeMemoryStore and
+  BilgeSourceIndexer; per-version derived source ID binds project, record ID,
+  revision and text digest. Current confirmed record and trusted authorization
+  checked before and after indexing. Only those current keys are searched;
+  check source/index revision, digest, chunk offsets/hash and score threshold.
+  Threshold is explicitly configured (fixture 0.5 only), not calibrated.
+  Unverified records never sent to the semantic port, even on lexical opt-in.
+  No network or model loading added. No existing DB schema or index format
+  changed. Rerank uses bounded 20 chunk hits, deduplicated by record; chunk
+  crowding and capacity are open evaluation items.
+- Old vector versions are excluded, not physically erased; explicit
+  invalidation/garbage collection and retention are still required. Index
+  capacity 512 chunks, existing 16384-character source maximum, eligible
+  record scope <=512. Longer records remain lexical candidates; indexing
+  them is not supported. No production access/egress admission, atomic
+  external send or guaranteed injection resistance. Model callback trust
+  and isolation require separate qualification (no silent cloud fallback).
+- scripts/test_project_memory_hybrid.py: 13 new tests. Actual two temporary
+  SQLite databases, synthetic normalized 2048-dimensional vectors and
+  mocked provider/ACL. Exact bypass, fusion and context, unavailable vs
+  invalid provider, revision correction and deletion, scope/invalid result,
+  chunk corruption, revocation, unverified filter. Existing CI suite
+  extended by one module, permissions and other jobs unchanged.
+
+Local Python 3.12.16: python -B -m unittest -q test_project_memory
+test_project_memory_snapshot test_project_memory_retrieval
+test_project_memory_hybrid test_bilge_retrieval test_bilge_memory_store
+test_bilge_source_indexer test_bilge_context test_bilge_context_integration:
+105/105 PASS (0.353s), py_compile PASS. 52 project-memory tests and 53
+existing BILGE retrieval/context tests. Baseline source Git blob hashes
+matched fetched sources; actual changed source hashes recorded in Git.
+Not a full checkout, real BILGE inference/retrieval quality, native runtime,
+Windows or full candidate CI/security acceptance locally. No live data,
+download, merge or release. Next: explicit derived-vector cleanup and
+independent held-out memory retrieval corpus/metrics, then real model
+qualification after authorized artifact access.
