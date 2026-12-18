@@ -1,7 +1,7 @@
 # 📄 Dosya Yolu: /nova9/services/bootstrap_config_service.py
 # 📌 Amac: Nova9 YAML config dosyalarini typed ve fail-closed bootstrap config modeline donusturmek
 # 📌 Service - Python
-# Version: 1.13.0
+# Version: 1.14.0
 # Aciklama: Goal, action, supervisor, scheduler, dispatch, bounded control-plane query ve runtime host configlerini dogrular; ortak SQLite path invariantini uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -441,6 +441,10 @@ class BootstrapConfigService:
                 idle_sleep_seconds=self._positive_integer(
                     host_root,
                     "idle_sleep_seconds",
+                ),
+                project_memory_storage_enabled=(
+                    self._boolean(host_root, "project_memory_storage_enabled")
+                    if "project_memory_storage_enabled" in host_root else False
                 ),
             ),
         )

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/bootstrap_contracts.py
 # Amac: Runtime Bootstrap typed config ve host lifecycle kontratlarini tanimlamak
 # Service - Python
-# Version: 1.13.0
+# Version: 1.14.0
 # Aciklama: SQLite, goal, action, supervisor, scheduler, dispatch, placement, control-plane query ve runtime host ayarlarini typed modellerde toplar.
 
 # Bagimli Oldugu Katman: Service
@@ -115,6 +115,7 @@ class RuntimeHostBootstrapConfig:
     goal_dispatch_tick_seconds: int
     worker_reconcile_seconds: int
     idle_sleep_seconds: int
+    project_memory_storage_enabled: bool = False
 
 
 @dataclass(frozen=True)

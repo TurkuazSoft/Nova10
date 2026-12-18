@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.33.6
+# Version: 1.34.0
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -11,6 +11,8 @@ from pathlib import Path
 
 from tools.application_paths import default_config_directory, resolve_runtime_path
 from tools.bundled_worker_commands import bundled_worker_commands
+from tools.project_memory_storage import initialize_project_memory
+from services.project_memory_management import ManagementRepository
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -262,6 +264,7 @@ class RuntimeComposition:
     idle_sleep_seconds: int
     authority_snapshots: SqliteActionAuthorityRepository | None = None
     nemotron_goal_plan: NemotronGoalPlanBridge | None = None
+    project_memory_repository: ManagementRepository | None = None
 
 
 class RuntimeCompositionRoot:
@@ -348,6 +351,9 @@ class RuntimeCompositionRoot:
                     config_loader
                 ).load(config_directory)
             )
+        project_memory_repository = initialize_project_memory(
+            config_directory, enabled=config.host.project_memory_storage_enabled,
+        )
         database_path = self._database_path(
             config_directory,
             config.sqlite.database_path,
@@ -1189,6 +1195,7 @@ class RuntimeCompositionRoot:
             control_plane_server=control_plane_server,
             idle_sleep_seconds=config.host.idle_sleep_seconds,
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
+            project_memory_repository=project_memory_repository,
             # Observation-only Rust host cannot acquire a model proposal bridge.
             # No provider config, credential or network is accessed at startup.
             nemotron_goal_plan=(
