@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_host.py
 # Amac: Hafiza baglamini mevcut host model akisina hazirlar
 # Modul - Python Service | Adapter
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Istek/hedef bagli veri taslagi ve teslim oncesi yeniden dogrulama
 # Bagimli Oldugu Katman: Domain | Retrieval | Host
 
@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from services.project_memory import Evidence, MemoryRecord, validate_id
+from services.project_memory_named import named_visible
 from services.project_memory_hybrid import ProjectMemoryHybrid, RetrievalMode, SemanticSearch
 from services.project_memory_retrieval import (ContextDraft, MAX_CONTEXT_TOKENS, MAX_HITS, MemoryHit,
                                       LookupMode, ProjectMemoryRetrieval, SearchRepository,
@@ -22,10 +23,13 @@ class HostMemoryScope:
     project_id: str
     target_id: str
     allowed_ids: frozenset[str]
+    principal_id: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         validate_id(self.request_id)
         validate_id(self.target_id)
+        if self.principal_id is not None:
+            validate_id(self.principal_id)
         validate_scope(self.project_id, self.allowed_ids)
 
 
@@ -95,7 +99,9 @@ class MemoryContextBridge:
             return None
         if not isinstance(row, MemoryRecord) or (row.project_id, row.record_id) != (scope.project_id, rid):
             raise ValueError('PROJECT_MEMORY_HOST_RECORD_INVALID')
-        if row.draft.evidence == Evidence.UNVERIFIED or self._authorize_disclosure(scope, row) is not True:
+        if (not named_visible(scope.project_id, scope.principal_id, row)
+                or row.draft.evidence == Evidence.UNVERIFIED
+                or self._authorize_disclosure(scope, row) is not True):
             return None
         self._check(scope)
         if self._authorize_read(scope, rid) is not True:

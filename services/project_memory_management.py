@@ -1,17 +1,19 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_management.py
 # Amac: Guvenilir operator icin hafiza yonetim gorunum ve mutasyon portu
 # Modul - Python Service | Adapter
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Kapsamli liste/detay, acik duzeltme/silme onayi ve inceleme
 # Bagimli Oldugu Katman: Domain | Repository | Host
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol
 
 from services.project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft, MemoryRecord,
-                            MemoryRepository, ProjectMemory, validate_id, validate_revision)
+                            MemoryRepository, ProjectMemory, RecordRevision, validate_id, validate_revision)
+from services.project_memory_named import is_named_record, named_visible, slot_identity
 from services.project_memory_proposals import ProposalScope
 from services.project_memory_retrieval import SearchRepository, validate_scope
 from services.project_memory_review import MemoryReviewService, validate_proposal_id
@@ -21,13 +23,14 @@ MAX_REVIEW_SCOPES = 128
 
 
 class ManagementRepository(MemoryRepository, SearchRepository, Protocol):
-    pass
+    def read_revision(self, project_id: str, record_id: str) -> RecordRevision | None: ...
 
 
 class Operation(str, Enum):
     LIST = 'list'
     DETAIL = 'detail'
     CORRECT = 'correct'
+    SET_NAMED = 'set_named'
     FORGET = 'forget'
     REVIEW_READ = 'review_read'
     REVIEW_APPROVE = 'review_approve'
@@ -40,14 +43,51 @@ class ManagementScope:
     session_id: str
     allowed_ids: frozenset[str]
     review_scopes: frozenset[ProposalScope] = frozenset()
+    principal_id: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         validate_id(self.session_id)
+        if self.principal_id is not None:
+            validate_id(self.principal_id)
         validate_scope(self.project_id, self.allowed_ids)
         if (type(self.review_scopes) is not frozenset or len(self.review_scopes) > MAX_REVIEW_SCOPES
                 or any(not isinstance(s, ProposalScope) or s.project_id != self.project_id
                        for s in self.review_scopes)):
             raise ValueError('PROJECT_MEMORY_MANAGEMENT_SCOPE_INVALID')
+
+
+def named_record_id(scope: ManagementScope, kind: Kind, key: str) -> str:
+    if not isinstance(scope, ManagementScope):
+        raise ValueError('PROJECT_MEMORY_MANAGEMENT_SCOPE_INVALID')
+    return slot_identity(scope.project_id, scope.principal_id, kind, key)[0]
+
+
+@dataclass(frozen=True)
+class NamedMemoryIntent:
+    """Exact user-confirmed slot change. None means create only, never upsert."""
+    scope: ManagementScope = field(repr=False)
+    kind: Kind
+    key: str
+    text: str = field(repr=False)
+    expected_revision: int | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.scope, ManagementScope):
+            raise ValueError('PROJECT_MEMORY_MANAGEMENT_SCOPE_INVALID')
+        if self.expected_revision is not None:
+            validate_revision(self.expected_revision)
+        _ = self.record_id
+        _ = self.draft
+
+    @property
+    def record_id(self):
+        return named_record_id(self.scope, self.kind, self.key)
+
+    @property
+    def draft(self):
+        _, source = slot_identity(self.scope.project_id, self.scope.principal_id, self.kind, self.key)
+        return MemoryDraft(self.kind, self.text, source,
+                           Evidence.USER_APPROVED)
 
 
 @dataclass(frozen=True)
@@ -95,12 +135,15 @@ class MemoryManagement:
                  authorize: Callable[[ManagementScope, Operation, str | None], bool],
                  approve_mutation: Callable[[MutationIntent, MemoryRecord], bool],
                  authorize_storage: Callable[[MutationIntent, MemoryDraft], bool],
-                 review: MemoryReviewService | None = None, enabled: bool = False):
+                 review: MemoryReviewService | None = None, enabled: bool = False,
+                 approve_named: Callable[[NamedMemoryIntent, MemoryRecord | None], bool] | None = None,
+                 authorize_named_storage: Callable[[NamedMemoryIntent, MemoryDraft], bool] | None = None):
         if type(enabled) is not bool:
             raise ValueError('PROJECT_MEMORY_MANAGEMENT_CONFIG_INVALID')
         self._repo, self._auth, self._approve = repository, authorize, approve_mutation
         self._storage = authorize_storage
         self._review, self._enabled = review, enabled
+        self._approve_named, self._named_storage = approve_named, authorize_named_storage
 
     def _check(self, scope, operation, rid=None):
         if not isinstance(scope, ManagementScope):
@@ -120,6 +163,8 @@ class MemoryManagement:
         if row is not None and (not isinstance(row, MemoryRecord)
                                 or (row.project_id, row.record_id) != (scope.project_id, rid)):
             raise ValueError('PROJECT_MEMORY_MANAGEMENT_RECORD_INVALID')
+        if row is not None and not named_visible(scope.project_id, scope.principal_id, row):
+            raise PermissionError('PROJECT_MEMORY_MANAGEMENT_DENIED')
         self._check(scope, operation, rid)
         if self._repo.get(scope.project_id, rid) != row:
             raise MemoryConflict('PROJECT_MEMORY_MANAGEMENT_STALE')
@@ -146,7 +191,8 @@ class MemoryManagement:
                     or row.record_id not in eligible or row.record_id in seen):
                 raise ValueError('PROJECT_MEMORY_MANAGEMENT_PAGE_INVALID')
             seen.add(row.record_id)
-            if ((kind is not None and row.draft.kind != kind)
+            if (not named_visible(scope.project_id, scope.principal_id, row)
+                    or (kind is not None and row.draft.kind != kind)
                     or (evidence is not None and row.draft.evidence != evidence)
                     or not self._allowed(scope, Operation.LIST, row.record_id)
                     or self._repo.get(scope.project_id, row.record_id) != row):
@@ -176,6 +222,8 @@ class MemoryManagement:
         current = self._read(scope, intent.operation, intent.record_id)
         if current is None or current.revision != intent.expected_revision:
             raise MemoryConflict('PROJECT_MEMORY_MANAGEMENT_STALE')
+        if intent.operation == Operation.CORRECT and is_named_record(current):
+            raise ValueError('PROJECT_MEMORY_NAMED_INTENT_REQUIRED')
         if self._approve(intent, current) is not True:
             raise PermissionError('PROJECT_MEMORY_MANAGEMENT_APPROVAL_REQUIRED')
         if self._read(scope, intent.operation, intent.record_id) != current:
@@ -190,6 +238,51 @@ class MemoryManagement:
             return memory.correct(intent.record_id, intent.expected_revision, draft)
         memory.forget(intent.record_id, intent.expected_revision)
         return None
+
+    def _named_current(self, scope, intent):
+        current = self._read(scope, Operation.SET_NAMED, intent.record_id)
+        revision = self._repo.read_revision(scope.project_id, intent.record_id)
+        if revision is not None and (not isinstance(revision, RecordRevision)
+                                    or (revision.project_id, revision.record_id)
+                                    != (scope.project_id, intent.record_id)):
+            raise ValueError('PROJECT_MEMORY_NAMED_REVISION_INVALID')
+        if intent.expected_revision is None:
+            if current is not None or revision is not None:
+                raise MemoryConflict('PROJECT_MEMORY_NAMED_CONFLICT')
+        elif (current is None or revision is None or revision.deleted
+              or revision.revision != intent.expected_revision
+              or current.revision != intent.expected_revision
+              or current.draft.source != intent.draft.source):
+            raise MemoryConflict('PROJECT_MEMORY_NAMED_CONFLICT')
+        self._check(scope, Operation.SET_NAMED, intent.record_id)
+        return current
+
+    # @dev-id NOVA10-PROJECTMEM-280
+    # @purpose Create or revise one named preference/decision after exact user approval.
+    # @reason Conflicting text cannot create a second active slot or overwrite older consent.
+    def apply_named(self, scope: ManagementScope, intent: NamedMemoryIntent) -> MemoryRecord:
+        if not isinstance(intent, NamedMemoryIntent) or intent.scope != scope:
+            raise ValueError('PROJECT_MEMORY_NAMED_INTENT_INVALID')
+        self._check(scope, Operation.SET_NAMED, intent.record_id)
+        if not callable(self._approve_named) or not callable(self._named_storage):
+            raise PermissionError('PROJECT_MEMORY_NAMED_APPROVAL_REQUIRED')
+        current = self._named_current(scope, intent)
+        if self._approve_named(intent, current) is not True:
+            raise PermissionError('PROJECT_MEMORY_NAMED_APPROVAL_REQUIRED')
+        draft = intent.draft
+        if self._named_storage(intent, draft) is not True:
+            raise PermissionError('PROJECT_MEMORY_MANAGEMENT_STORAGE_DENIED')
+        if self._named_current(scope, intent) != current:
+            raise MemoryConflict('PROJECT_MEMORY_NAMED_CONFLICT')
+        if current is not None:
+            if current.draft == draft:
+                return current
+            return ProjectMemory(self._repo, scope.project_id).correct(
+                intent.record_id, intent.expected_revision, draft)
+        record = MemoryRecord(scope.project_id, intent.record_id, 1, draft,
+                              datetime.now(timezone.utc).isoformat())
+        self._repo.create(record)
+        return record
 
     def _review_check(self, scope, source_scope, operation, record_id=None):
         self._check(scope, operation, record_id)

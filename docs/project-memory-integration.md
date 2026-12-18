@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.2.0
+Version: 0.3.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -120,3 +120,53 @@ capture to actual supported goal execution lifecycle only after that
 authority is available. User preferences and conversation decisions
 require independent explicit consent, not inferred goal verification.
 Full Windows/Linux runtime smoke and native CI gates remain open.
+
+
+## MEM-07c - Named preferences, project rules and decisions (2026-12-18)
+
+Baseline 578bd4dc9560ea76d7d58ba8feba75b823bd4fc7 on PR #4.
+CI 50376696688: persistent memory contract step PASS both Windows
+and Linux (Windows POSIX-mode test skipped by platform design);
+native formatting FAIL on both; RustSec audit FAIL due to an advisory
+DB transport handshake error (no completed vulnerability assessment).
+
+- Existing MemoryManagement gains SET_NAMED and NamedMemoryIntent.
+  Kind.USER slots are per project and authenticated principal;
+  PROJECT/RULE/DECISION/EXPERIENCE slots are shared within the authorized
+  project. Stable identity is derived from project, kind, owner and the
+  explicit validated key; key case and spelling are significant. One
+  active canonical record per slot. The record source carries the
+  slot metadata, with a project-bound owner hash rather than raw principal.
+- Create requires an absent revision, update requires exact current
+  revision; no implicit upsert, automatic semantic merge or resurrection
+  of a forgotten slot. Same-value update with current revision is a
+  no-op after approval. Separate scope authorization, exact intent
+  approval, storage approval, repeated read and existing CAS/cleanup
+  outbox reused. Generic correction cannot bypass named approval;
+  existing explicit forget still works. Tombstones prevent key reuse
+  until an explicit future restoration policy is designed.
+- ManagementScope and HostMemoryScope add an optional host-owned
+  principal identifier (backward compatible for normal memory). Named
+  records require a principal even when project-shared; reserved source
+  and identity are checked together. Same domain owner check in
+  management list/detail and model-context bridge before disclosure,
+  preventing private named preferences from becoming another user's
+  lexical/semantic context despite overly broad record-ID sets.
+  Identity metadata is not authentication; existing host policies
+  remain mandatory. Preflight authorization is not atomic with external ACL.
+- Eleven new tests with real temporary SQLite and synthetic identity/
+  consent policies, including conflict, no-op, reopen, isolation,
+  generic correction bypass, revocation, stale update, deletion, malformed
+  slots, actual context preparation and target principal rebinding.
+  113/113 local Python unittest PASS. CI list extended.
+- No automatic preference extraction, conversation learning, native
+  issuer, model provider call, new route, schema change or release.
+  Existing unslotted free-text proposals are not automatically mapped
+  to named keys. Product operator/runtime wiring remains gated on
+  trusted native scope and explicit user consent. No product memory
+  source duplicated into optional BILGE branch.
+
+Next: native principal/project binding and approved named intent handoff
+through the canonical host, then actual conversation/goal memory
+readback across sessions. Existing native formatting and audit gates
+must pass before delivery.
