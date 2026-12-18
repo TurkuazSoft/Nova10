@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory_proposals.py
 # Amac: Guvenilmeyen model hafiza onerilerini host onayindan ayirir
 # Modul - Python Domain | Service
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Sinirli JSON, host kaynak kimligi, onayli ve tekrar guvenli kayit
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -147,9 +147,13 @@ class MemoryProposalAdmission:
         self._verify_event = verify_event
         self._enabled = enabled
 
-    def _authorize(self, proposal, evidence):
-        if not self._enabled or self._scope(proposal.scope) is not True or self._storage(proposal) is not True:
+    def check_storage(self, proposal: MemoryProposal):
+        if (not isinstance(proposal, MemoryProposal) or not self._enabled
+                or self._scope(proposal.scope) is not True or self._storage(proposal) is not True):
             raise PermissionError('PROJECT_MEMORY_PROPOSAL_DENIED')
+
+    def _authorize(self, proposal, evidence):
+        self.check_storage(proposal)
         if evidence == Evidence.USER_APPROVED:
             approved = self._user_approved(proposal)
         elif (evidence == Evidence.VERIFIED_EVENT
@@ -161,6 +165,17 @@ class MemoryProposalAdmission:
             raise PermissionError('PROJECT_MEMORY_PROPOSAL_APPROVAL_REQUIRED')
         if self._scope(proposal.scope) is not True or self._storage(proposal) is not True:
             raise PermissionError('PROJECT_MEMORY_PROPOSAL_DENIED')
+
+    def prepare_record(self, scope: ProposalScope, proposal: MemoryProposal, *,
+                       evidence: Evidence) -> MemoryRecord:
+        """Validate independent approval; construct without writing."""
+        if (not isinstance(scope, ProposalScope) or not isinstance(proposal, MemoryProposal)
+                or proposal.scope != scope or not isinstance(evidence, Evidence)):
+            raise ValueError('PROJECT_MEMORY_PROPOSAL_INVALID')
+        self._authorize(proposal, evidence)
+        draft = MemoryDraft(proposal.kind, proposal.text, scope.source, evidence)
+        return MemoryRecord(scope.project_id, proposal.record_id, 1, draft,
+                            datetime.now(timezone.utc).isoformat())
 
     def _existing(self, proposal, draft):
         pid, rid = proposal.scope.project_id, proposal.record_id
@@ -181,17 +196,12 @@ class MemoryProposalAdmission:
     # @reason Repeated model output cannot duplicate, update or revive canonical memory.
     def accept(self, scope: ProposalScope, proposal: MemoryProposal, *,
                evidence: Evidence) -> AdmittedMemory:
-        if (not isinstance(scope, ProposalScope) or not isinstance(proposal, MemoryProposal)
-                or proposal.scope != scope or not isinstance(evidence, Evidence)):
-            raise ValueError('PROJECT_MEMORY_PROPOSAL_INVALID')
-        self._authorize(proposal, evidence)
-        draft = MemoryDraft(proposal.kind, proposal.text, scope.source, evidence)
+        record = self.prepare_record(scope, proposal, evidence=evidence)
+        draft = record.draft
         existing = self._existing(proposal, draft)
         self._authorize(proposal, evidence)
         if existing is not None:
             return AdmittedMemory(AdmissionOutcome.ALREADY_CREATED, existing)
-        record = MemoryRecord(scope.project_id, proposal.record_id, 1, draft,
-                              datetime.now(timezone.utc).isoformat())
         try:
             self._repo.create(record)
         except MemoryConflict:

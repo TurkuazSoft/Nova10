@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_project_memory_queue.py
 # Amac: Kalici indeks bakim kuyrugunun transaction ve lease testleri
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek gecici DB, tekrar, kayip ACK, migration ve gec indeks yazimi
 # Bagimli Oldugu Katman: Domain | Repository | BILGE Adapter
 
@@ -171,6 +171,7 @@ class QueueTests(unittest.TestCase):
         # Reconstruct v1 schema (unchanged records table and index).
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DROP TABLE memory_cleanup')
+            db.execute('DROP TABLE memory_review')
             db.execute('PRAGMA user_version=1')
         with self.assertRaisesRegex(ValueError, 'DATABASE_INVALID'): self.repo.initialize()
         self.repo.migrate_v1()
@@ -182,6 +183,7 @@ class QueueTests(unittest.TestCase):
     def test_schema_migration_failure_rolls_back(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DROP TABLE memory_cleanup')
+            db.execute('DROP TABLE memory_review')
             db.execute('PRAGMA user_version=1')
         original = self.repo._create_cleanup_schema
         def fail(db):

@@ -1755,3 +1755,51 @@ independent evaluation dataset, complete target-model context budgets.
 No real model inference, native host integration, product activation,
 merge or release; runtime qualification NOT EVALUATED.
 This checkpoint changes documentation only; no CI workflow change.
+
+### MEM-05c checkpoint — durable proposal review and atomic decision (2026-12-18)
+
+Parent a806f41b81d923418d48122d4b2fb8764b6a8543 added tokenizer
+measurement documentation only; preserved without modification.
+Code baseline ef047b72bea8bd9b4ab82e3b52199f500d4ffc9c: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50339063226:
+Windows and Ubuntu verification succeeded; dependency-review job
+cancelled during pinned RustSec tool installation. Overall cancelled,
+not PASS. Candidate CI remains pending.
+
+- project_memory_review.py: disabled-by-default host service and
+  repository port, immutable proposals in a pending/approved/rejected
+  lifecycle. Exact project/request/source binding for reads and
+  review. Pending entries separate from canonical retrieval.
+  Per-project maximum 128 pending, bounded source-scoped listing;
+  no unscoped enumeration. Independent review permission, reuse of
+  admission storage and exact user/event evidence policies, explicit
+  rejection policy. No model-granted approval, no UI or provider call.
+- sqlite_project_memory.py: schema v3 adds memory_review to canonical
+  SQLite database. Explicit additive migrate_v2; migrate_v1 upgrades
+  directly to v3. Initialize rejects older versions; backup and
+  intentional migration required. No live migration performed.
+  Review state and canonical insert committed atomically; competing
+  decisions fail CAS and rollback on partial failure. Direct create
+  cannot bypass any queued ID; enqueue rejects existing canonical
+  ID/tombstone. Terminal receipt suppresses requeue/revival; text
+  removed from logical review row after either decision, digest,
+  source/request identifiers and evidence retained. No physical
+  erasure or encryption promise. Pending text still requires trusted
+  storage policy and secure DB access. No receipt compaction yet.
+- Snapshot remains canonical records/tombstones only, not review
+  queue, cleanup receipts or vector data. Restore refuses projects
+  containing review state. Full database backup is required to
+  preserve pending and terminal review receipts across restore;
+  rejected proposal receipts cannot be reconstructed from a canonical
+  snapshot alone. Do not use snapshot to silently discard decisions.
+- project_memory_proposals.py: reuse independent admission checks
+  to prepare a record without writing. Actual native admission and
+  UI approval/event proof remain host responsibilities.
+- Ten new tests with real temporary SQLite, concurrency, rollback,
+  v2 migration, v1 fixture updated, capacity/scope/replay and restore
+  protection. 187/187 targeted unittest methods PASS (2.008s);
+  py_compile PASS. Existing CI list extended only. No new dependency,
+  model call, live data, product activation, merge or release.
+Next: verify candidate CI, host-controlled review presentation and
+canonical product integration. Model artifact access and native
+authorization remain unresolved; no automatic production activation.

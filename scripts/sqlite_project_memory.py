@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.6.0
+# Version: 0.7.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -13,13 +13,15 @@ from uuid import uuid4
 from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
                             MemoryRecord, RecordRevision, validate_id, validate_revision)
 from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
+from project_memory_proposals import ProposalScope, SourceKind
+from project_memory_review import MAX_PENDING_PER_PROJECT, ReviewEntry, ReviewState, validate_proposal_id
 from project_memory_retrieval import validate_scope
 from project_memory_maintenance import (CleanupClaim, LEASE_SECONDS, VectorRevisionRef,
                                         RECEIPT_PAGE_SIZE, retry_delay, validate_time,
                                         validate_receipt_cursor)
 
 APPLICATION_ID = 0x4E31304D
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class SQLiteProjectMemory:
@@ -68,6 +70,7 @@ class SQLiteProjectMemory:
         db.execute('''CREATE UNIQUE INDEX records_dedup ON records(project_id, kind, source, digest)
                       WHERE deleted=0''')
         SQLiteProjectMemory._create_cleanup_schema(db)
+        SQLiteProjectMemory._create_review_schema(db)
         db.execute(f'PRAGMA application_id = {APPLICATION_ID}')
         db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
@@ -85,6 +88,31 @@ class SQLiteProjectMemory:
             PRIMARY KEY(project_id,record_id,revision,digest))''')
         db.execute('CREATE INDEX memory_cleanup_due ON memory_cleanup(project_id,state,available_at,lease_until)')
 
+    @staticmethod
+    def _create_review_schema(db):
+        db.execute("""CREATE TABLE memory_review (
+            project_id TEXT NOT NULL, record_id TEXT NOT NULL, request_id TEXT NOT NULL,
+            source_kind TEXT NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
+            digest TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected')),
+            text TEXT, evidence TEXT,
+            CHECK((state='pending' AND text IS NOT NULL AND evidence IS NULL)
+               OR (state='rejected' AND text IS NULL AND evidence IS NULL)
+               OR (state='approved' AND text IS NULL AND evidence IS NOT NULL
+                   AND evidence IN ('user_approved','verified_event'))),
+            PRIMARY KEY(project_id,record_id))""")
+        db.execute("CREATE INDEX memory_review_pending ON memory_review(project_id,state,request_id,source_kind,source_id)")
+
+    def migrate_v2(self) -> None:
+        """Explicit additive migration; back up before calling."""
+        with closing(sqlite3.connect(self._path.as_uri() + '?mode=rw', uri=True, timeout=5)) as db, db:
+            db.execute('PRAGMA trusted_schema = OFF')
+            db.execute('BEGIN IMMEDIATE')
+            if (db.execute('PRAGMA application_id').fetchone()[0] != APPLICATION_ID
+                    or db.execute('PRAGMA user_version').fetchone()[0] != 2):
+                raise ValueError('PROJECT_MEMORY_DATABASE_INVALID')
+            self._create_review_schema(db)
+            db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+
     def migrate_v1(self) -> None:
         """Explicit additive migration. Existing records are preserved."""
         with closing(sqlite3.connect(self._path.as_uri() + '?mode=rw', uri=True, timeout=5)) as db, db:
@@ -94,6 +122,7 @@ class SQLiteProjectMemory:
                     or db.execute('PRAGMA user_version').fetchone()[0] != 1):
                 raise ValueError('PROJECT_MEMORY_DATABASE_INVALID')
             self._create_cleanup_schema(db)
+            self._create_review_schema(db)
             db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
     @staticmethod
@@ -122,6 +151,9 @@ class SQLiteProjectMemory:
         if record.revision != 1:
             raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
         with self._transaction(write=True) as db:
+            if db.execute('SELECT 1 FROM memory_review WHERE project_id=? AND record_id=?',
+                          (record.project_id,record.record_id)).fetchone() is not None:
+                raise MemoryConflict('PROJECT_MEMORY_REVIEW_REQUIRED')
             cur = db.execute('''INSERT INTO records VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
                               ON CONFLICT DO NOTHING''',
                              (record.project_id, record.record_id, record.revision, *values))
@@ -206,8 +238,10 @@ class SQLiteProjectMemory:
         if not isinstance(snapshot, MemorySnapshot):
             raise ValueError('PROJECT_MEMORY_SNAPSHOT_INVALID')
         with self._transaction(write=True) as db:
-            if db.execute('SELECT 1 FROM records WHERE project_id=? LIMIT 1',
-                          (snapshot.project_id,)).fetchone() is not None:
+            if (db.execute('SELECT 1 FROM records WHERE project_id=? LIMIT 1',
+                           (snapshot.project_id,)).fetchone() is not None
+                    or db.execute('SELECT 1 FROM memory_review WHERE project_id=? LIMIT 1',
+                                  (snapshot.project_id,)).fetchone() is not None):
                 raise MemoryConflict('PROJECT_MEMORY_RESTORE_TARGET_NOT_EMPTY')
             try:
                 for row in snapshot.entries:
@@ -331,3 +365,103 @@ class SQLiteProjectMemory:
                  WHERE project_id=? AND record_id=? AND revision=? AND digest=? AND state='done'""",
                 (ref.project_id,ref.record_id,ref.revision,ref.digest))
             return cur.rowcount == 1
+
+
+    @staticmethod
+    def _review_row(row):
+        pid,rid,req,source_kind,source_id,kind,digest,state,text,evidence = row
+        return ReviewEntry(ProposalScope(pid,req,SourceKind(source_kind),source_id), rid,
+                           Kind(kind),digest,ReviewState(state),text,Evidence(evidence) if evidence else None)
+
+    @staticmethod
+    def _read_review(db, project_id, record_id):
+        row = db.execute("""SELECT project_id,record_id,request_id,source_kind,source_id,kind,digest,state,text,evidence
+                            FROM memory_review WHERE project_id=? AND record_id=?""",
+                         (project_id,record_id)).fetchone()
+        return SQLiteProjectMemory._review_row(row) if row else None
+
+    def read_review(self, scope: ProposalScope, record_id: str) -> ReviewEntry | None:
+        if not isinstance(scope, ProposalScope):
+            raise ValueError('PROJECT_MEMORY_REVIEW_SCOPE_INVALID')
+        validate_proposal_id(record_id)
+        with self._transaction() as db:
+            entry = self._read_review(db, scope.project_id, record_id)
+            return entry if entry is not None and entry.scope == scope else None
+
+    def pending_reviews(self, scope: ProposalScope) -> tuple[ReviewEntry, ...]:
+        if not isinstance(scope, ProposalScope):
+            raise ValueError('PROJECT_MEMORY_REVIEW_SCOPE_INVALID')
+        with self._transaction() as db:
+            rows = db.execute("""SELECT project_id,record_id,request_id,source_kind,source_id,kind,digest,state,text,evidence
+                FROM memory_review WHERE project_id=? AND request_id=? AND source_kind=? AND source_id=?
+                AND state='pending' ORDER BY record_id LIMIT ?""",
+                (scope.project_id,scope.request_id,scope.source_kind.value,scope.source_id,
+                 MAX_PENDING_PER_PROJECT+1)).fetchall()
+            if len(rows) > MAX_PENDING_PER_PROJECT:
+                raise ValueError('PROJECT_MEMORY_REVIEW_LIMIT')
+            return tuple(self._review_row(row) for row in rows)
+
+    def enqueue_review(self, entry: ReviewEntry) -> ReviewEntry:
+        if not isinstance(entry, ReviewEntry) or entry.state != ReviewState.PENDING:
+            raise ValueError('PROJECT_MEMORY_REVIEW_INVALID')
+        scope = entry.scope
+        with self._transaction(write=True) as db:
+            existing = self._read_review(db, scope.project_id, entry.record_id)
+            if existing is not None:
+                if (existing.scope != scope or existing.kind != entry.kind or existing.digest != entry.digest
+                        or (existing.state == ReviewState.PENDING and existing != entry)):
+                    raise MemoryConflict('PROJECT_MEMORY_REVIEW_CONFLICT')
+                return existing
+            if db.execute('SELECT 1 FROM records WHERE project_id=? AND record_id=?',
+                          (scope.project_id,entry.record_id)).fetchone() is not None:
+                raise MemoryConflict('PROJECT_MEMORY_REVIEW_RECORD_CONFLICT')
+            count = db.execute("SELECT COUNT(*) FROM memory_review WHERE project_id=? AND state='pending'",
+                               (scope.project_id,)).fetchone()[0]
+            if count >= MAX_PENDING_PER_PROJECT:
+                raise ValueError('PROJECT_MEMORY_REVIEW_LIMIT')
+            db.execute("INSERT INTO memory_review VALUES (?,?,?,?,?,?,?,'pending',?,NULL)",
+                       (scope.project_id,entry.record_id,scope.request_id,scope.source_kind.value,
+                        scope.source_id,entry.kind.value,entry.digest,entry.text))
+            return entry
+
+    @staticmethod
+    def _finalize_review(db, entry, state, evidence):
+        cur = db.execute("""UPDATE memory_review SET state=?,text=NULL,evidence=?
+                              WHERE project_id=? AND record_id=? AND state='pending'""",
+                         (state.value,evidence.value if evidence else None,entry.scope.project_id,entry.record_id))
+        if cur.rowcount != 1:
+            raise MemoryConflict('PROJECT_MEMORY_REVIEW_CONFLICT')
+
+    # @dev-id NOVA10-PROJECTMEM-220
+    # @purpose Atomically persist the approved canonical record and terminal receipt.
+    # @reason A crash or competing decision cannot leave a half-applied approval.
+    def finish_review(self, entry: ReviewEntry, *, record: MemoryRecord | None) -> ReviewEntry:
+        if not isinstance(entry, ReviewEntry) or entry.state != ReviewState.PENDING:
+            raise ValueError('PROJECT_MEMORY_REVIEW_INVALID')
+        scope = entry.scope
+        evidence = None
+        state = ReviewState.REJECTED
+        if record is not None:
+            if (not isinstance(record, MemoryRecord) or
+                    (record.project_id,record.record_id,record.revision) != (scope.project_id,entry.record_id,1)
+                    or record.draft.kind != entry.kind or record.draft.text != entry.text
+                    or record.draft.source != scope.source or record.draft.digest != entry.digest
+                    or record.draft.evidence not in (Evidence.USER_APPROVED,Evidence.VERIFIED_EVENT)
+                    or (record.draft.evidence == Evidence.VERIFIED_EVENT
+                        and scope.source_kind not in (SourceKind.TASK_RESULT,SourceKind.ERROR_EVENT))):
+                raise ValueError('PROJECT_MEMORY_REVIEW_RECORD_INVALID')
+            evidence, state = record.draft.evidence, ReviewState.APPROVED
+        with self._transaction(write=True) as db:
+            if self._read_review(db,scope.project_id,entry.record_id) != entry:
+                raise MemoryConflict('PROJECT_MEMORY_REVIEW_CONFLICT')
+            if db.execute('SELECT 1 FROM records WHERE project_id=? AND record_id=?',
+                          (scope.project_id,entry.record_id)).fetchone() is not None:
+                raise MemoryConflict('PROJECT_MEMORY_REVIEW_RECORD_CONFLICT')
+            if record is not None:
+                cur = db.execute("""INSERT INTO records VALUES (?,?,?,0,?,?,?,?,?,?)
+                                   ON CONFLICT DO NOTHING""",
+                                 (record.project_id,record.record_id,1,*self._values(record)))
+                if cur.rowcount != 1:
+                    raise MemoryConflict('PROJECT_MEMORY_REVIEW_RECORD_CONFLICT')
+            self._finalize_review(db,entry,state,evidence)
+            return ReviewEntry(scope,entry.record_id,entry.kind,entry.digest,state,None,evidence)
