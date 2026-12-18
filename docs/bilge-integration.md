@@ -1026,3 +1026,123 @@ unconfirmed; paired measurement and real embedding/model evaluation
 are not possible without approved inputs. Actual production backend
 selection and runtime authorization remain separate. No weights,
 release, merge, new product entrypoint or changes to PR #4.
+
+
+## Persistent project memory roadmap — 2026-12-18 (DRAFT)
+
+Decision ID: NOVA10-MEM-PLAN-001. Revision 1. Owner: NOVA10 maintainer.
+Status: PLAN, not implemented/qualified. User requested preparation of
+long-term memory; BILGE remains an optional embedding adapter, not the
+chat model, tokenizer of another model or source of execution authority.
+
+GOAL: Resume a selected project accurately after a process restart and
+even after changing the generation model, using durable local records
+and authorized retrieval. CANONICAL_ENTRYPOINT: existing nova10 CLI
+and its existing chat/project continuation flow when integrated.
+DELIVERABLE: local-first memory service integrated into that flow,
+not an additional launcher, CLI, product or parallel task engine.
+REPO_BRANCH: feat/bilge-integration / PR #2; baseline
+edb006ebfabaa7918ba318f7fc1de64cb0485479. Product/runtime integration
+with feat/nova9-revision / PR #4 is a later controlled change, not a
+merge or write to that branch in this plan. Existing Action Ledger
+remains the authority for action state; existing Goal Engine remains
+the authority for goals. No duplicate authoritative history.
+NON_GOALS: training/fine-tuning, weight redistribution, cloud fallback,
+unrestricted automatic execution, autonomous permission changes,
+automatic promotion of generated claims to verified facts.
+BLOCKERS: authorized gated BILGE artifacts/license, exact revision and
+engine selection, hardware qualification, actual model benchmark and
+product-native runtime integration. Existing branch CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50133070394
+completed successfully on the baseline only; not real BILGE inference.
+Local worktree status UNKNOWN (connector-only planning).
+Central DevStandards v3.6.0 reviewed along with reachable pinned v3.1.0
+core/Rust policies; Python and AI profiles are available in current
+v3.6.0, not at the older pin. No standard pin change.
+
+### Current inventory and gap
+
+- scripts/bilge_memory_store.py: separate SQLite development index,
+  schema v2, model identity, source revision CAS, atomic chunk replacement,
+  explicit v1 migration and allowed-ID search. Stores vectors and hashes,
+  not authoritative durable source text.
+- scripts/bilge_retrieval.py: 2048 dimensions, finite normalized vectors,
+  exact cosine ranking, 512-document and 20-result limits. Storage uses
+  float64 (16 KiB/vector), not float32; changing encoding needs a measured
+  versioned migration. This prototype is not a large-scale index.
+- scripts/bilge_source_indexer.py and scripts/bilge_context.py:
+  source indexing and bounded context draft with ACL/digest rechecks;
+  retrieved material remains untrusted, and preflight is not atomic
+  admission to an external provider.
+- Existing runtime repositories/action_ledger_repository.py,
+  repositories/sqlite_action_ledger_repository.py and
+  tools/runtime_composition_root.py in PR #4 are integration references;
+  inspect their exact interfaces at integration time. Existing
+  config/plugins/qdrant.yml is a candidate to evaluate if needed, not
+  evidence that a vector service is qualified or required.
+
+### Target contract
+
+1. Canonical local record repository (SQLite in the existing app-data
+   boundary) owns record ID, project/repository ID, kind, text/reference,
+   source and digest/revision, timestamps, verification status,
+   sensitivity/ACL, lifecycle and supersedes relation. Categories:
+   user preference, project, rule, decision, experience, task, technical.
+   Source-of-truth facts and generated summaries are distinct. Project
+   facts refer to canonical repo/commit/CI and are revalidated before
+   writes. Task/action records link to existing Goal Engine/Ledger IDs.
+2. Memory write service admits explicitly approved user facts and verified
+   runtime events; model-derived candidates marked unverified, deduped,
+   and cannot override rules/permissions. Versioned corrections and
+   user-controlled review/delete/export; deletion covers source text and
+   derived index, including a documented backup retention policy.
+3. Provider-neutral embedding adapter: immutable model/revision,
+   engine/config/hash, dimensions, normalization and query/document
+   roles. BILGE is preferred candidate for Turkish, enabled explicitly
+   only after license/source/engine/hardware gate. No unreviewed
+   trust_remote_code; review pinned code or qualify a supported engine
+   without remote code. No implicit download, no cloud transfer.
+4. Retrieval service: scope/ACL/lifecycle filter before search; exact
+   keyword/ID lookup (repo, branch, SHA, code symbol) plus semantic
+   ranking and freshness, dedupe and source attribution. Deterministic
+   trusted rules take precedence over similarity. Missing/ambiguous or
+   stale information is labeled, never fabricated. Bound tokens/bytes
+   using the actual generation model tokenizer; no cross-model token IDs.
+5. Vector index is rebuildable, versioned and non-authoritative. Start
+   with existing SQLite reference search in bounded fixtures; benchmark
+   10k/100k/1M records before choosing encoding or ANN backend, evaluate
+   existing Qdrant integration only if actual latency/capacity warrants.
+   Reindex new model into separate generation, validate then atomically
+   switch; rollback preserves original records and previous index.
+6. Rust retains policy/authority, Python proposes/embeds. Restrict storage
+   paths and ACL, data classes and secrets; memory content, tools and
+   model responses cannot widen permissions or change system rules.
+   No private data in this public repo/CI. Authenticated bounded IPC and
+   explicit external transfer admission remain mandatory.
+
+### Ordered work packages and acceptance (all proposed / NOT RUN)
+
+| ID | Priority | Package | Acceptance |
+| --- | --- | --- | --- |
+| MEM-01 | P0 | Durable record lifecycle and provider-neutral contract | SQLite restart persistence, explicit categories, provenance, revision CAS, project isolation, dedupe, correction/deletion, backup/restore, no migration of live data |
+| MEM-02 | P0 | Authorized hybrid retrieval/context | Exact SHA/branch lookup and Turkish paraphrases, deny unauthorized/stale sources, bounded context, deterministic precedence, no permission escalation |
+| MEM-03 | P0 | Real BILGE opt-in adapter qualification | User-approved gated license/access, pinned artifact/checksum and reviewed engine, real 2048-dimension normalized query/document vectors, timeout/OOM/invalid vector/disabled tests; measure cold/warm CPU/GPU RAM/VRAM |
+| MEM-04 | P0 | Canonical product integration | Current nova10 project continuation flow, Goal Engine/Ledger references, restart and generation-model switch preserve relevant records; unavailable BILGE uses explicitly labeled local exact lookup only, no external call or execution grant |
+| MEM-05 | P1 | Independent quality and scale | Held-out synthetic Turkish project corpus with labeled relevant/irrelevant, stale/conflicting and denied records; compare lexical and semantic/hybrid recall@5, MRR, p95 latency and storage at stated hardware and scope; freeze proposed targets before run (recall@5 >= 90%, zero unauthorized hits, zero superseded policy returned as active); 10k then 100k and 1M benchmark, no claim above tested size |
+| MEM-06 | P1 | Operations and acceptance | Versioned reindex/switch/rollback, crash recovery, backup restore and deletion tests; Windows/Linux actual CLI smoke, Rust fmt/clippy/build, Python unit/contract, security/license/CI at final SHA; release/merge only with separate approval |
+
+First useful preview is MEM-01 through MEM-04, with all applicable
+security gates. Implement in meaningful batches, do not wait on model
+access for independent record/schema and lexical retrieval tests. The
+existing 500-case language/tokenizer corpus is NOT a held-out memory
+retrieval benchmark; create separate synthetic judgments. Example
+acceptance: record a synthetic project decision, restart NOVA10,
+request continuation using a Turkish paraphrase, retrieve correct
+current decision with source, exclude a similarly named unauthorized
+project, mark old decision superseded, switch generation provider
+without losing records, show no tool admission. Actual model and
+product acceptance are separate from mocked tests.
+
+This checkpoint changes documentation only; no runtime, DB, dependency,
+workflow, provider activation, new PR, merge or release. Build/unit/
+integration/real model/Windows runtime tests NOT RUN for this plan.
