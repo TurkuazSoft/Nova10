@@ -1,61 +1,22 @@
 # Dosya Yolu: REPO_ROOT/scripts/bilge_project_memory.py
 # Amac: Mevcut BILGE parca indeksini proje hafizasina baglar
 # Modul - Python Adapter
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Proje/kayit/revizyon/digest bagli turetilmis vektor indeksi
 # Bagimli Oldugu Katman: Retrieval Port | BILGE Adapter
 
-import hashlib
-import json
 import math
-import re
-from dataclasses import dataclass
-from enum import Enum
 from collections.abc import Callable
 
 from bilge_index_contracts import CHUNK_POLICY, MAX_SOURCE_CHARS
 from bilge_memory_store import BilgeMemoryStore
 from bilge_retrieval import Embedding, MAX_DOCUMENTS, MAX_RESULTS
 from bilge_source_indexer import BilgeSourceIndexer, digest
-from project_memory import Evidence, MemoryRecord, RecordRevision, validate_id, validate_revision
+from project_memory import Evidence, MemoryRecord, RecordRevision
 from project_memory_hybrid import SemanticCandidate
 
 
-@dataclass(frozen=True)
-class VectorRevisionRef:
-    """Minimal historical index identity; no retained plaintext required."""
-    project_id: str
-    record_id: str
-    revision: int
-    digest: str
-
-    def __post_init__(self):
-        validate_id(self.project_id)
-        validate_id(self.record_id)
-        validate_revision(self.revision)
-        if type(self.digest) is not str or not re.fullmatch(r'[0-9a-f]{64}', self.digest):
-            raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
-
-    @classmethod
-    def from_record(cls, record: MemoryRecord):
-        if not isinstance(record, MemoryRecord):
-            raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
-        return cls(record.project_id, record.record_id, record.revision, record.draft.digest)
-
-    @property
-    def source_id(self) -> str:
-        metadata = json.dumps([self.project_id, self.record_id, self.revision, self.digest],
-                              separators=(',', ':'), ensure_ascii=True)
-        return 'project.' + hashlib.sha256(metadata.encode('ascii')).hexdigest()
-
-
-def source_id(record: MemoryRecord) -> str:
-    return VectorRevisionRef.from_record(record).source_id
-
-
-class PruneResult(str, Enum):
-    REMOVED = 'removed'
-    ALREADY_ABSENT = 'already_absent'
+from project_memory_maintenance import PruneResult, VectorRevisionRef, source_id
 
 
 class BilgeProjectMemory:
@@ -75,7 +36,8 @@ class BilgeProjectMemory:
     # @purpose Index only an explicitly authorized current confirmed record.
     # @reason A stale or deleted version is never a retrievable current vector key.
     def index_current(self, record: MemoryRecord, *, get_current: Callable[[str, str], MemoryRecord | None],
-                      authorize: Callable[[str, str], bool]):
+                      authorize: Callable[[str, str], bool],
+                      on_stale: Callable[[VectorRevisionRef], None] | None = None):
         if not isinstance(record, MemoryRecord) or record.draft.evidence == Evidence.UNVERIFIED:
             raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
         def verify():
@@ -85,6 +47,10 @@ class BilgeProjectMemory:
                 raise ValueError('PROJECT_MEMORY_SEMANTIC_STALE')
         verify()
         state = self._indexer.index(source_id(record), record.draft.text)
+        if get_current(record.project_id, record.record_id) != record:
+            if on_stale is not None:
+                on_stale(VectorRevisionRef.from_record(record))
+            raise ValueError('PROJECT_MEMORY_SEMANTIC_STALE')
         verify()
         return state
 

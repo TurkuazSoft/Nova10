@@ -1,21 +1,24 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
                             MemoryRecord, RecordRevision, validate_id, validate_revision)
 from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
 from project_memory_retrieval import validate_scope
+from project_memory_maintenance import (CleanupClaim, LEASE_SECONDS, VectorRevisionRef,
+                                        retry_delay, validate_time)
 
 APPLICATION_ID = 0x4E31304D
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SQLiteProjectMemory:
@@ -63,8 +66,48 @@ class SQLiteProjectMemory:
             PRIMARY KEY(project_id, record_id))''')
         db.execute('''CREATE UNIQUE INDEX records_dedup ON records(project_id, kind, source, digest)
                       WHERE deleted=0''')
+        SQLiteProjectMemory._create_cleanup_schema(db)
         db.execute(f'PRAGMA application_id = {APPLICATION_ID}')
         db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+
+    @staticmethod
+    def _create_cleanup_schema(db):
+        db.execute('''CREATE TABLE memory_cleanup (
+            project_id TEXT NOT NULL, record_id TEXT NOT NULL,
+            revision INTEGER NOT NULL, digest TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','leased','done')),
+            available_at INTEGER NOT NULL CHECK(available_at >= 0),
+            attempts INTEGER NOT NULL CHECK(attempts >= 0),
+            lease_token TEXT, lease_until INTEGER,
+            CHECK((state='leased' AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
+                OR (state!='leased' AND lease_token IS NULL AND lease_until IS NULL)),
+            PRIMARY KEY(project_id,record_id,revision,digest))''')
+        db.execute('CREATE INDEX memory_cleanup_due ON memory_cleanup(project_id,state,available_at,lease_until)')
+
+    def migrate_v1(self) -> None:
+        """Explicit additive migration. Existing records are preserved."""
+        with closing(sqlite3.connect(self._path.as_uri() + '?mode=rw', uri=True, timeout=5)) as db, db:
+            db.execute('PRAGMA trusted_schema = OFF')
+            db.execute('BEGIN IMMEDIATE')
+            if (db.execute('PRAGMA application_id').fetchone()[0] != APPLICATION_ID
+                    or db.execute('PRAGMA user_version').fetchone()[0] != 1):
+                raise ValueError('PROJECT_MEMORY_DATABASE_INVALID')
+            self._create_cleanup_schema(db)
+            db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
+
+    @staticmethod
+    def _cleanup_ref(db, project_id, record_id, expected_revision):
+        row = db.execute('''SELECT digest,evidence FROM records WHERE project_id=? AND record_id=?
+                            AND revision=? AND deleted=0''', (project_id,record_id,expected_revision)).fetchone()
+        if row is None:
+            raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+        return None if Evidence(row[1]) == Evidence.UNVERIFIED else VectorRevisionRef(project_id,record_id,expected_revision,row[0])
+
+    @staticmethod
+    def _enqueue_cleanup(db, ref):
+        if ref is not None:
+            db.execute('''INSERT INTO memory_cleanup VALUES (?,?,?,?,'pending',0,0,NULL,NULL)
+                          ON CONFLICT DO NOTHING''', (ref.project_id,ref.record_id,ref.revision,ref.digest))
 
     @staticmethod
     def _values(record):
@@ -112,6 +155,7 @@ class SQLiteProjectMemory:
         if record.revision != expected_revision + 1:
             raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
         with self._transaction(write=True) as db:
+            ref = self._cleanup_ref(db, record.project_id, record.record_id, expected_revision)
             try:
                 cur = db.execute('''UPDATE records SET revision=?, kind=?, text=?, source=?,
                                      evidence=?, digest=?, updated_at=?
@@ -124,12 +168,14 @@ class SQLiteProjectMemory:
                 raise MemoryConflict('PROJECT_MEMORY_CONFLICT') from exc
             if cur.rowcount != 1:
                 raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+            self._enqueue_cleanup(db, ref)
 
     def delete(self, project_id: str, record_id: str, expected_revision: int) -> None:
         validate_id(project_id)
         validate_id(record_id)
         validate_revision(expected_revision)
         with self._transaction(write=True) as db:
+            ref = self._cleanup_ref(db, project_id, record_id, expected_revision)
             cur = db.execute('''UPDATE records SET revision=revision+1, deleted=1,
                                  kind=NULL, text=NULL, source=NULL, evidence=NULL,
                                  digest=NULL, updated_at=NULL
@@ -137,6 +183,7 @@ class SQLiteProjectMemory:
                              (project_id, record_id, expected_revision))
             if cur.rowcount != 1:
                 raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+            self._enqueue_cleanup(db, ref)
 
 
     def read_snapshot(self, project_id: str) -> MemorySnapshot:
@@ -198,3 +245,58 @@ class SQLiteProjectMemory:
             if type(row[1]) is not int or row[1] not in (0, 1):
                 raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
             return RecordRevision(project_id, record_id, row[0], bool(row[1]))
+
+
+    # @dev-id NOVA10-PROJECTMEM-110
+    # @purpose Atomically claim one due cleanup within a trusted scoped ID set.
+    # @reason A single active lease owns ACK; expired leases are recoverable.
+    def claim_cleanup(self, project_id: str, allowed_ids: frozenset[str], now: int) -> CleanupClaim | None:
+        validate_scope(project_id, allowed_ids)
+        validate_time(now)
+        if not allowed_ids:
+            return None
+        placeholders = ','.join('?' for _ in allowed_ids)
+        with self._transaction(write=True) as db:
+            row = db.execute(f'''SELECT record_id,revision,digest,attempts FROM memory_cleanup
+                WHERE project_id=? AND record_id IN ({placeholders}) AND
+                ((state='pending' AND available_at<=?) OR (state='leased' AND lease_until<=?))
+                ORDER BY available_at,record_id,revision,digest LIMIT 1''',
+                (project_id,*sorted(allowed_ids),now,now)).fetchone()
+            if row is None:
+                return None
+            ref = VectorRevisionRef(project_id,row[0],row[1],row[2])
+            claim = CleanupClaim(ref,uuid4().hex,now+LEASE_SECONDS,row[3]+1)
+            db.execute('''UPDATE memory_cleanup SET state='leased',lease_token=?,lease_until=?,attempts=?
+                          WHERE project_id=? AND record_id=? AND revision=? AND digest=?''',
+                       (claim.token,claim.lease_until,claim.attempts,project_id,ref.record_id,ref.revision,ref.digest))
+            return claim
+
+    def finish_cleanup(self, claim: CleanupClaim, *, success: bool, now: int) -> None:
+        validate_time(now)
+        if not isinstance(claim, CleanupClaim) or type(success) is not bool:
+            raise ValueError('PROJECT_MEMORY_CLEANUP_CLAIM_INVALID')
+        r = claim.ref
+        with self._transaction(write=True) as db:
+            cur = db.execute('''UPDATE memory_cleanup SET state=?,available_at=?,lease_token=NULL,lease_until=NULL
+                 WHERE project_id=? AND record_id=? AND revision=? AND digest=? AND state='leased'
+                 AND lease_token=? AND lease_until=? AND attempts=? AND lease_until>?''',
+                ('done' if success else 'pending', 0 if success else now+retry_delay(claim.attempts),
+                 r.project_id,r.record_id,r.revision,r.digest,claim.token,claim.lease_until,claim.attempts,now))
+            if cur.rowcount != 1:
+                raise MemoryConflict('PROJECT_MEMORY_CLEANUP_LEASE_CONFLICT')
+
+    # @dev-id NOVA10-PROJECTMEM-120
+    # @purpose Requeue a confirmed obsolete key if an overlapping index write finished late.
+    # @reason Invalidate prior ACK/lease; a durable retry can reclaim stale derived data.
+    def requeue_obsolete(self, ref: VectorRevisionRef) -> None:
+        if not isinstance(ref, VectorRevisionRef):
+            raise ValueError('PROJECT_MEMORY_PRUNE_INVALID')
+        with self._transaction(write=True) as db:
+            row = db.execute('SELECT revision FROM records WHERE project_id=? AND record_id=?',
+                             (ref.project_id,ref.record_id)).fetchone()
+            if row is None or row[0] <= ref.revision:
+                raise ValueError('PROJECT_MEMORY_PRUNE_NOT_OBSOLETE')
+            db.execute('''INSERT INTO memory_cleanup VALUES (?,?,?,?,'pending',0,0,NULL,NULL)
+                          ON CONFLICT(project_id,record_id,revision,digest) DO UPDATE SET
+                          state='pending',available_at=0,lease_token=NULL,lease_until=NULL''',
+                       (ref.project_id,ref.record_id,ref.revision,ref.digest))

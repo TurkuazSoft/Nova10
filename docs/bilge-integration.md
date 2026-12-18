@@ -1407,3 +1407,51 @@ runtime and full security qualification NOT RUN locally.
 Next: durable authorized cleanup event/retry boundary and real BILGE
 model qualification after authorized artifact access, then independent
 evaluation and canonical product integration.
+
+
+### MEM-02d checkpoint — transactional cleanup outbox and retry (2026-12-18)
+
+Baseline 3f40e344f12355303f4b5d6ea2de976ea5af3576: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50255748017 passed.
+No real BILGE or product execution qualification.
+
+- project_memory_maintenance.py: relocates the unchanged vector-key
+  identity and result enum behind the database/model-independent
+  maintenance port. CleanupWorker consumes one explicitly scoped
+  authorized job per poll, with host clock and cleanup adapter.
+- sqlite_project_memory.py: schema v2 adds memory_cleanup transactional
+  outbox. Correction/delete of a confirmed record enqueues the obsolete
+  revision and digest in the same transaction as CAS mutation. No old
+  plaintext stored. Explicit additive migrate_v1 preserves records;
+  initialize rejects v1 until migration is intentionally invoked.
+  Back up before migration; no live data migration performed.
+  One 60-second lease per claim, expiry recovery, token/revision/attempt
+  CAS ACK, capped exponential retry (30 seconds to 1 hour), persistent
+  done receipt. Scope/authorization prefilter and recheck. An expired
+  worker cannot ACK, but external prune is at-least-once, not exactly-once.
+- bilge_project_memory.py: reuses existing scoped prune. Optional trusted
+  on_stale callback requeues an obsolete key if indexing overlaps cleanup;
+  invalidates old lease/receipt and preserves current record. Tested
+  with SQLite requeue_obsolete. Caller must wire this callback and
+  independently authorize the actual prune. No automatic scheduler or
+  production admission. A crash between vector commit and requeue
+  remains possible; reconciliation and queue retention/bounds are open.
+  Restore snapshots contain canonical records/tombstones, not queue
+  state or vectors; restore into a new empty derived index is required.
+  Full DB backup retains the queue but no cryptographic erasure promise.
+- test_project_memory_queue.py: 12 new tests (rollback, migration,
+  concurrent claim, lost ACK, restart, scoped authorization, retry,
+  late indexing). Previous tests retained.
+
+Local Python 3.12.16 / SQLite test fixture: python -B -m unittest -q
+test_project_memory test_project_memory_snapshot test_project_memory_retrieval
+test_project_memory_hybrid test_project_memory_maintenance test_project_memory_queue
+test_evaluate_project_memory test_bilge_retrieval test_bilge_memory_store
+test_bilge_source_indexer test_bilge_context test_bilge_context_integration:
+126/126 PASS (0.549s); py_compile PASS. Actual temporary SQLite and
+synthetic vectors. No new dependency, product entrypoint, production
+data migration, merge or release. Candidate full CI, Windows, Rust and
+real model evaluation NOT RUN locally. Prior lexical baseline unchanged.
+Next: qualified local BILGE adapter after authorized artifact access,
+plus runtime scheduling/auth and recovery reconciliation before product
+activation. No claim of autonomous background maintenance yet.
