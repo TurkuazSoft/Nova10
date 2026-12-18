@@ -1487,3 +1487,38 @@ https://github.com/TurkuazSoft/Nova10/actions/runs/50314058207 passed.
   merge or release. Candidate platform CI not run locally.
 Next: authorized artifact admission and local model evaluation, then
 runtime wiring, lifecycle reconciliation and explicit product activation.
+
+### MEM-03b checkpoint — reproducible local model comparison (2026-12-18)
+
+Baseline f0b24af8db5b512a9dbcdef5a136172d71a02ada: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50315884610 passed.
+
+- evaluate_bilge_memory.py: fixed public development dataset (pinned
+  SHA-256), fresh temporary canonical and derived SQLite stores, 12
+  authorized current confirmed records indexed out of 16. Runs the
+  actual lexical and hybrid services on the same 20 queries, including
+  exact identifier bypass. Reports recall@5, MRR@5, negative false
+  positives and forbidden hits by category with host-declared identity
+  and explicit semantic threshold. No report on incomplete inference
+  or fallback; no production DB or custom corpus path.
+- Explicit --authorized-local-provider flag is a caller declaration,
+  NOT credential validation or artifact/process attestation. Model
+  revision, artifact SHA-256, vLLM backend version and configuration
+  SHA-256, and min-score must be specified. Run from scripts using
+  python -B evaluate_bilge_memory.py --help. Only invoke against a
+  separately admitted loopback instance; no server launch/download.
+  The CLI emits JSON only on complete comparison, nonzero on failure.
+- test_evaluate_bilge_memory.py: six tests; synthetic label-derived
+  orthogonal vectors verify real SQLite/index/fusion and fail-closed
+  comparison behavior. This is intentionally an oracle-style fixture,
+  NOT model-quality evidence. Local 143/143 selected unittest methods
+  passed (1.240s), py_compile PASS. Existing CI list extended only.
+- Official HF model file access requires accepting conditions
+  (https://huggingface.co/BILGEM-AI/Bilge-embedding-1B, checked
+  2026-12-18). Current execution environment has no torch/vLLM or
+  sentence-transformers installed. No actual model inference,
+  benchmark, download, license acceptance or production admission.
+  Threshold selection and independent held-out test data still needed;
+  do not tune and claim generalization on this development fixture.
+  Next: authorized local artifact/runtime and real comparison, plus
+  runtime recovery reconciliation. No merge or release.
