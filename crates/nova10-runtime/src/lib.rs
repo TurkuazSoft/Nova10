@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/lib.rs
 // Amac: Native runtime giris modulu
 // Modul - Rust
-// Version: 0.1.1
+// Version: 0.1.2
 // Aciklama: Yetkisiz worker gozlemi icin lifecycle politikasi
 // Bagimli Oldugu Katman: IPC
 
@@ -13,6 +13,7 @@ pub mod bundled_worker;
 pub mod child;
 pub mod diagnostic_policy;
 pub mod identity;
+pub mod memory_authority;
 pub mod observed_child;
 pub mod pipe_observer;
 #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]

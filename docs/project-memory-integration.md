@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.3.0
+Version: 0.4.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -170,3 +170,51 @@ Next: native principal/project binding and approved named intent handoff
 through the canonical host, then actual conversation/goal memory
 readback across sessions. Existing native formatting and audit gates
 must pass before delivery.
+
+
+## MEM-08a - Native disclosure binding and foundation remediation (2026-12-18)
+
+- Baseline 5ceb2070316bce34b363602edfa07b5cabf5cc4a, CI 50379654283:
+  memory contracts and dependency audit PASS, native cargo fmt FAIL.
+  Separate commit 516d6d213b2d99fa4a424cd2e531ef2dec98dfa1 applies
+  all 63 exact cargo fmt log hunks to 10 Rust files using verified
+  original source/context. CI 50380456930 then passed formatting and
+  default workspace Clippy on both platforms, but experimental-auth
+  Clippy failed format_collect in heartbeat hex formatting.
+  Replace those allocations with common lower_hex helper in core,
+  using identical lowercase two-digit byte encoding; existing
+  independent cryptographic vectors unchanged; one new unit vector.
+  No lint suppression or workflow gate changes.
+- Native memory_authority module adds a pure, fail-closed disclosure
+  assessment of an independently issued/current trusted snapshot.
+  Exact principal, project, session, request, goal, provider fingerprint,
+  serialized fragment SHA256, ordered record IDs/revisions/content SHA256,
+  active status, expiry and current policy revision are required.
+  1..20 distinct valid records; memory identifier syntax matches existing
+  Python memory IDs (including named./proposal. and up to 128 ASCII
+  bytes). Distinguish missing, stale, expired, invalid, and mismatched
+  scope without logging record content. Five native unit test methods
+  added. Eligibility is not an authentication result, capability,
+  grant issuer or proof of native session custody.
+- Existing MemoryContextBridge exports a metadata-only candidate from
+  a revalidated context. The host must supply principal/session/goal
+  and an exact target SHA256; target fingerprint must ultimately bind
+  canonical approved model and endpoint, not just a user string.
+  No raw text or credential returned as candidate; full payload digest
+  covers exact UTF-8 fragment and references cover record revision and
+  text digest. Empty, stale or retargeted fragments rejected.
+  Two additional Python unit tests; local 115/115 memory tests PASS.
+- No production native issuer or verified host-to-native IPC handoff
+  yet exists; no trusted project membership mapping supplied by the
+  current observation-only runtime. New evaluator is not connected to
+  a live grant. Nemotron remains proposal-only, existing fixed AURA
+  pilot unchanged. No model input sent, no memory feature enabled,
+  no new CLI, endpoint, schema, capability, or release.
+- Rust toolchain unavailable locally: new Rust fmt/build/Clippy/unit
+  NOT RUN locally; existing CI mandatory checks unchanged. Full
+  foundation result for final candidate pending.
+
+Next: reconcile native CI blockers, bind candidate assessment to the
+existing trusted host lifecycle and a real independently authorized
+grant source; then revalidate immediately before actual provider
+transport. No enabling remote disclosure based on a candidate alone.

@@ -1,10 +1,12 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_host.py
 # Amac: Hafiza baglamini mevcut host model akisina hazirlar
 # Modul - Python Service | Adapter
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Istek/hedef bagli veri taslagi ve teslim oncesi yeniden dogrulama
 # Bagimli Oldugu Katman: Domain | Retrieval | Host
 
+import hashlib
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -24,12 +26,21 @@ class HostMemoryScope:
     target_id: str
     allowed_ids: frozenset[str]
     principal_id: str | None = field(default=None, repr=False)
+    session_id: str | None = field(default=None, repr=False)
+    goal_id: str | None = None
+    target_sha256: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         validate_id(self.request_id)
         validate_id(self.target_id)
         if self.principal_id is not None:
             validate_id(self.principal_id)
+        for identifier in (self.session_id, self.goal_id):
+            if identifier is not None:
+                validate_id(identifier)
+        if self.target_sha256 is not None and (type(self.target_sha256) is not str
+                or not re.fullmatch(r'[0-9a-f]{64}', self.target_sha256)):
+            raise ValueError('PROJECT_MEMORY_HOST_TARGET_INVALID')
         validate_scope(self.project_id, self.allowed_ids)
 
 
@@ -39,6 +50,19 @@ class PreparedMemoryContext:
     draft: ContextDraft = field(repr=False)
     records: tuple[MemoryRecord, ...] = field(repr=False)
     mode: RetrievalMode
+
+
+@dataclass(frozen=True)
+class NativeDisclosureCandidate:
+    """Binding metadata only; never a grant or transport authorization."""
+    principal_id: str = field(repr=False)
+    project_id: str
+    session_id: str = field(repr=False)
+    request_id: str
+    goal_id: str
+    target_sha256: str = field(repr=False)
+    payload_sha256: str = field(repr=False)
+    records: tuple[tuple[str, int, str], ...] = field(repr=False)
 
 
 class _ScopedSemantic:
@@ -174,3 +198,22 @@ class MemoryContextBridge:
             raise ValueError('PROJECT_MEMORY_HOST_DRAFT_MISMATCH')
         self._check(scope)
         return rebuilt
+
+
+    # @dev-id NOVA10-PROJECTMEM-300
+    # @purpose Produce exact native disclosure assessment inputs from a revalidated draft.
+    # @reason Context preparation, model endpoint approval and process proof do not grant disclosure.
+    def disclosure_candidate(self, scope: HostMemoryScope, prepared: PreparedMemoryContext,
+                             *, token_budget: int) -> NativeDisclosureCandidate:
+        self._check(scope)
+        if any(value is None for value in (scope.principal_id, scope.session_id,
+                                            scope.goal_id, scope.target_sha256)):
+            raise PermissionError('PROJECT_MEMORY_HOST_NATIVE_BINDING_REQUIRED')
+        draft = self.revalidate(scope, prepared, token_budget=token_budget)
+        if not draft.references:
+            raise ValueError('PROJECT_MEMORY_HOST_EMPTY_DISCLOSURE')
+        return NativeDisclosureCandidate(
+            scope.principal_id, scope.project_id, scope.session_id, scope.request_id,
+            scope.goal_id, scope.target_sha256,
+            hashlib.sha256(draft.payload_json.encode('utf-8')).hexdigest(), draft.references,
+        )

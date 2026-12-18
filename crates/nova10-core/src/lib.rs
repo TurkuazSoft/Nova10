@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-core/src/lib.rs
 // Amac: Typed request identifier ve hata kontrati
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Typed request identifier ve hata kontrati
 // Bagimli Oldugu Katman: Core
 
@@ -49,9 +49,26 @@ impl RequestId {
     }
 }
 
+/// Lowercase hexadecimal encoding for bounded protocol fields.
+pub fn lower_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        result.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        result.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lower_hex_preserves_leading_zero_and_case() {
+        assert_eq!(lower_hex(&[0, 1, 15, 16, 128, 255]), "00010f1080ff");
+        assert_eq!(lower_hex(&[]), "");
+    }
 
     #[test]
     fn valid_id_round_trip() {

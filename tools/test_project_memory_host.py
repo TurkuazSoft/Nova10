@@ -1,10 +1,11 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_host.py
 # Amac: Hafiza host baglam sinirini dogrular
 # Modul - Python Test
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Gercek gecici SQLite, sentetik model ve ACL; aktarim yok
 # Bagimli Oldugu Katman: Test | Service
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -135,6 +136,36 @@ class HostContextTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.prepare(bridge, budget=0)
         self.assertEqual(self.query.call_count, 2)
+
+    def test_native_disclosure_candidate_binds_exact_payload_and_records(self):
+        scope = replace(self.scope, principal_id='user-a', session_id='session-a',
+                        goal_id='goal-a', target_sha256='a'*64)
+        bridge = self.bridge()
+        prepared = bridge.prepare(scope, self.search, token_budget=2048)
+        candidate = bridge.disclosure_candidate(scope, prepared, token_budget=2048)
+        self.assertEqual(candidate.payload_sha256,
+                         hashlib.sha256(prepared.draft.payload_json.encode('utf-8')).hexdigest())
+        self.assertEqual(candidate.records, prepared.draft.references)
+        self.assertEqual((candidate.principal_id, candidate.session_id, candidate.goal_id),
+                         ('user-a', 'session-a', 'goal-a'))
+        self.assertNotIn(self.a.draft.text, repr(candidate))
+        for changed in (replace(scope, session_id='other'), replace(scope, goal_id='other'),
+                        replace(scope, principal_id='other'), replace(scope, target_sha256='b'*64)):
+            with self.assertRaises(ValueError):
+                bridge.disclosure_candidate(changed, prepared, token_budget=2048)
+        self.memory.correct(self.a.record_id, self.a.revision, replace(self.a.draft, source='other'))
+        with self.assertRaises(ValueError):
+            bridge.disclosure_candidate(scope, prepared, token_budget=2048)
+
+    def test_native_disclosure_requires_binding_and_nonempty_records(self):
+        bridge = self.bridge()
+        with self.assertRaises(PermissionError):
+            bridge.disclosure_candidate(self.scope, self.prepare(bridge), token_budget=2048)
+        scope = replace(self.scope, principal_id='user-a', session_id='session-a',
+                        goal_id='goal-a', target_sha256='a'*64, allowed_ids=frozenset())
+        prepared = bridge.prepare(scope, self.search, token_budget=2048)
+        with self.assertRaises(ValueError):
+            bridge.disclosure_candidate(scope, prepared, token_budget=2048)
 
     def test_integrity_error_is_not_fallback(self):
         self.semantic.search.side_effect = ValueError('fixture integrity')

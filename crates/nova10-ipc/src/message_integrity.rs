@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-ipc/src/message_integrity.rs
 // Amac: Deneysel proof sonrasi iki yonlu heartbeat MAC ve sira kontrolu
 // Modul - Rust
-// Version: 0.1.3
+// Version: 0.1.4
 // Aciklama: Yonlere ozel domain separation ve terminal hata politikasi
 // Bagimli Oldugu Katman: IPC | Crypto
 
@@ -325,7 +325,7 @@ impl ObservationIntegrity {
             .verify_slice(tag)
             .map_err(|_| IntegrityError::InvalidTag)?;
         if let Some(nonce) = self.pending_challenge {
-            let id: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+            let id = nova10_core::lower_hex(&nonce);
             let expected = format!("{PROTOCOL_VERSION}\nHEARTBEAT\n{id}\n");
             if !crate::decode_frame(frame).is_ok_and(|body| body == expected) {
                 return Err(IntegrityError::ChallengeMismatch);
@@ -420,7 +420,7 @@ mod tests {
         let receiver = receiver(1, 2, 3);
         let now = receiver.started;
         let packet = receiver.startup_confirmation(now, &[4; 32]).unwrap();
-        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = nova10_core::lower_hex(&packet);
         assert_eq!(
             hex,
             concat!(
@@ -436,7 +436,7 @@ mod tests {
         let now = receiver.started;
         let (_, mut peer) = receiver.runtime_confirmation(now, &[4; 32]).unwrap();
         let packet = peer.challenge([4; 32]).unwrap();
-        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = nova10_core::lower_hex(&packet);
         assert_eq!(
             hex,
             concat!(
@@ -453,7 +453,7 @@ mod tests {
         )
         .finalize()
         .into_bytes();
-        let hex: String = expected.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = nova10_core::lower_hex(&expected);
         assert_eq!(
             hex,
             "75fcf0ebc0f9ec2df07a978477126116bf2d2f26abaa23dfaa26668191ddf778"
@@ -472,7 +472,7 @@ mod tests {
         let mut receiver = receiver(1, 2, 3);
         let now = receiver.started;
         let packet = receiver.challenge_packet(now, &[4; 32]).unwrap();
-        let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex = nova10_core::lower_hex(&packet);
         assert_eq!(
             hex,
             concat!(

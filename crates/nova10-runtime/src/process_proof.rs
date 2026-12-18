@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.6
+// Version: 0.1.7
 // Aciklama: Tek deneme, owned veya borrowed child custody ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -159,7 +159,7 @@ fn finish_owned_io(
 }
 
 fn matches_heartbeat_challenge(frame: &[u8], nonce: &Field) -> bool {
-    let id: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = nova10_core::lower_hex(nonce);
     let expected = format!("{}\nHEARTBEAT\n{id}\n", nova10_core::PROTOCOL_VERSION);
     nova10_ipc::decode_frame(frame).is_ok_and(|body| body == expected)
 }
