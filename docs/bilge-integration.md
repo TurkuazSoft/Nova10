@@ -1601,3 +1601,50 @@ regression. Actual Windows CI verification remains pending.
 Next: verify candidate Windows CI, then authorized canonical host
 integration and receipt retention policy; real model qualification
 still requires authorized artifact/runtime access.
+
+### MEM-05a checkpoint — host-facing memory context bridge (2026-12-18)
+
+Baseline 681138bb45afe2a4c4535c94c35fb5a655591dfd: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50331785152 passed.
+Windows checkout regression confirmed fixed by CI.
+
+- Inspect existing Foundation canonical CLI (help/version only) and
+  separate product draft PR #4, feat/nova9-revision at
+  8543a74841a94f9d44a9ad1f44d1ea776423b14c. Product documentation
+  describes native admission blockers and the existing Nemotron
+  GoalPlan preflight pilot. That pilot explicitly does not send user
+  data. Do not alter pilot payload or bypass native admission. BILGE
+  stays in this optional branch; product PR #4 unchanged. No new CLI,
+  endpoint, dependency or direct runtime launch.
+- project_memory_host.py: disabled-by-default MemoryContextBridge
+  composes existing repository/hybrid retrieval and bounded context
+  builder. Host-owned request ID, project, target ID and allowed
+  record IDs bind every draft. Independent request, read, content
+  disclosure and semantic query policies supplied by trusted host.
+  Exact lookup bypasses semantic query permission and provider.
+  Query policy rechecked just before semantic search; only current
+  confirmed authorized records are candidates. Unverified opt-in
+  rejected. Explicit target-specific fragment token count; invalid
+  budget fails before search. Context payload stays labelled
+  untrusted_retrieved_text, not instructions or execution authority.
+  Explicit lexical fallback only on provider unavailability.
+- Revalidation reconstructs the exact payload at proposed handoff,
+  rechecks request/target/scope, full current records (including
+  source/evidence/metadata), disclosure/read and token budget.
+  Matching IDs alone are not credentials. Draft contains plaintext
+  in process memory; repr hides payload and records, not a complete
+  logging/redaction guarantee. No secret screening beyond trusted
+  disclosure policy. Caller must qualify tokenizer and complete
+  prompt budget, bind identity and enforce final transfer admission;
+  preflight does not atomically prevent revocation after checking.
+  No actual provider send, persistence of draft, or automatic
+  background activation.
+- test_project_memory_host.py: 10 new focused tests, actual temporary
+  SQLite and synthetic BILGE adapter plus policy mocks. Local
+  168/168 targeted unittest methods PASS (1.638s), py_compile PASS.
+  Candidate Windows/full CI not run locally. Rust toolchain absent;
+  native product integration, real model inference, actual
+  credentials/data and runtime qualification NOT RUN. No merge or
+  release. Next: host-owned native admission and product branch
+  integration after branch coordination; separate memory proposals
+  and user-approved writes, keeping native authority intact.
