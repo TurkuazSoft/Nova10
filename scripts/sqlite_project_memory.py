@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -12,6 +12,7 @@ from pathlib import Path
 from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
                             MemoryRecord, validate_id, validate_revision)
 from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
+from project_memory_retrieval import validate_scope
 
 APPLICATION_ID = 0x4E31304D
 SCHEMA_VERSION = 1
@@ -170,3 +171,17 @@ class SQLiteProjectMemory:
                                    (row.project_id, row.record_id, row.revision, *self._values(row)))
             except sqlite3.IntegrityError as exc:
                 raise MemoryConflict('PROJECT_MEMORY_RESTORE_CONFLICT') from exc
+
+
+    def read_candidates(self, project_id: str, allowed_ids: frozenset[str]) -> tuple[MemoryRecord, ...]:
+        validate_scope(project_id, allowed_ids)
+        if not allowed_ids:
+            return ()
+        ids = tuple(sorted(allowed_ids))
+        placeholders = ','.join('?' for _ in ids)
+        with self._transaction() as db:
+            rows = db.execute(f'''SELECT record_id, revision, kind, text, source, evidence, digest, updated_at
+                                  FROM records WHERE project_id=? AND deleted=0
+                                  AND record_id IN ({placeholders}) ORDER BY record_id''',
+                              (project_id, *ids)).fetchall()
+            return tuple(self._record(project_id, row[0], row[1:]) for row in rows)

@@ -1237,3 +1237,51 @@ No data from real projects, new dependency, live DB change, GraphQL, new CLI,
 release/merge. MEM-01 in progress: production authorization/retention
 and verified source admission remain open. Next independent work:
 MEM-02 scoped lexical lookup and safe context retrieval without model access.
+
+
+### MEM-02a checkpoint — scoped lexical retrieval and context (2026-12-18)
+
+Baseline 91636d89703011405a3e23bb24238affecdf1897. Foundation CI run
+https://github.com/TurkuazSoft/Nova10/actions/runs/50232425621 was in
+progress at precheck (not PASS); safe independent local implementation
+continues. No new product entrypoint, GraphQL, dependencies or model call.
+
+- scripts/project_memory_retrieval.py: provider-neutral SearchRepository
+  port, typed query with exact identifier and Turkish Unicode NFC/case
+  folding word modes, optional kind filter and bounded deterministic
+  ranking. Exact matching uses whole case-sensitive Git identifiers, not
+  partial SHA/branch guessing. Words require all tokens; no stemming,
+  paraphrase or semantic claims. Confirmed evidence before opt-in unverified
+  records; relevance, current update time, ID tie-break. Scope and current
+  authorization supplied by trusted caller; unauthorized IDs filtered before
+  repository query. Returned project/scope/duplicate violations fail closed.
+- scripts/sqlite_project_memory.py: one consistent scoped query by allowed
+  IDs (bound SQL values; only placeholder count generated), deleted rows
+  excluded, no schema change. Repository/ORM independence kept.
+- Context draft accepts only current verified/user-approved records,
+  rechecks record equality/revision/digest and current permission before
+  use and again for accepted records. Bounded 8,192 UTF-8 bytes / 2,048
+  fragment tokens; actual generation tokenizer required in production.
+  Retrieved material serialized as untrusted text with source refs, never
+  system policy or a tool grant. Recheck is not atomic external send;
+  authenticated runtime admission and source verification still required.
+  Tests validate labeling, not model injection resistance.
+- scripts/test_project_memory_retrieval.py: 13 new local tests;
+  existing CI module list extended. Local Python 3.12.16 / SQLite 3.55.0:
+  python -B -m unittest -v test_project_memory test_project_memory_snapshot
+  test_project_memory_retrieval: 39/39 PASS (0.096s), py_compile PASS.
+  Real temporary SQLite, Turkish casing and exact identity, scope filtering,
+  ignored deleted/unverified records, ranking, stale revision/deletion,
+  forged hits, revocation, provenance and byte/token budget; synthetic
+  authorization/token callbacks. No production data or model access.
+
+Bounds: at most 512 explicitly allowed record IDs per query, 20 results.
+No full-corpus search/semantic quality claim; later candidate selection
+and ANN benchmarks necessary. No real user/tenant ACL, cryptographic
+source verification, provider transmission or action admission in this
+development module. Current candidate CI, native runtime, Windows,
+real BILGE inference/security acceptance NOT RUN locally. No new
+dependency, live schema migration, branch merge or release. MEM-02
+remains in progress: hybrid integration and a separate held-out corpus.
+Next: join verified source/revision-bound embedding candidates with exact
+and lexical retrieval; preserve fallback when BILGE is unavailable.
