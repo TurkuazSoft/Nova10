@@ -1648,3 +1648,48 @@ Windows checkout regression confirmed fixed by CI.
   release. Next: host-owned native admission and product branch
   integration after branch coordination; separate memory proposals
   and user-approved writes, keeping native authority intact.
+
+### MEM-05b checkpoint — model memory proposals and independent admission (2026-12-18)
+
+Baseline 86c4ead6594064518186b7fae28b9df76d150ca1: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50338082629 passed.
+
+- project_memory_proposals.py: strict bounded JSON decoder for a model
+  reply with only {"proposals":[{"kind":"decision","text":"..."}]};
+  up to 8 proposals, 16 KiB UTF-8 reply, 2 KiB per text. Reject
+  duplicate JSON keys, duplicate suggestions, extra fields, malformed
+  values and invalid text; no raw output in parser errors. Host
+  supplies request/project and conversation, decision, task-result
+  or error-event source identity. No model-provided source, record
+  ID, evidence, approval, mutation action or authority. Parsing
+  produces in-memory suggestions only; no DB write.
+- MemoryProposalAdmission: disabled by default; exact scoped
+  suggestion plus independently supplied host scope/storage/user
+  approval/event verification policies. Conversation or decision
+  needs user approval; task result/error may instead be verified by
+  an authoritative event callback. Never accept UNVERIFIED or
+  model-asserted evidence. Host must independently match exact
+  proposed content to the user approval/event evidence and screen
+  secret/sensitive data. Callback checks are preflight; production
+  authorization must be bound to native host admission. No actual
+  user UI, model call, event source hook, approval credential or
+  atomic external ACL verification is provided.
+- Stable record ID hashes project, host source, kind and text.
+  Uses the existing repository create CAS without schema changes.
+  Same independently approved content/source replays idempotently,
+  also across restart/concurrent creation; different evidence or
+  corrected/deleted records conflict, never overwrite or resurrect.
+  Pending proposals are not persisted; no semantic duplicate
+  detection across sources, automatic updates/deletions, receipt
+  retention policy or durable review queue yet. Full snapshots
+  retain canonical IDs/tombstones, not pending proposals.
+- Nine tests with real temporary SQLite: strict decode, disabled
+  and denied paths, user/event independence, scope/approval revocation,
+  repeat and concurrent write, correction/tombstone protection.
+  Local 177/177 selected unittest methods PASS (2.149s), py_compile
+  PASS. Existing CI test list extended only. No new dependency,
+  real BILGE/Nemotron call, product branch/runtime activation, live
+  user data, schema migration, merge or release.
+Next: persisted review queue/decision lifecycle and native host event
+integration, or explicit user-approved release scope. Real model
+qualification still depends on authorized runtime/artifact access.
