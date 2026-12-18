@@ -1522,3 +1522,40 @@ https://github.com/TurkuazSoft/Nova10/actions/runs/50315884610 passed.
   do not tune and claim generalization on this development fixture.
   Next: authorized local artifact/runtime and real comparison, plus
   runtime recovery reconciliation. No merge or release.
+
+### MEM-04a checkpoint — restart recovery and completed receipt reconciliation (2026-12-18)
+
+Baseline 061d4c19da2c3fddf6d85fbd7bafeb9762cb9487, Foundation CI
+run 50330332217 observed in_progress / not yet concluded.
+
+- project_memory_recovery.py: model/database-independent trusted
+  RecoveryRepository port and explicit MemoryRecovery service. One
+  authorized record, at most 32 completed cleanup receipts per page,
+  deterministic revision/digest cursor; validate full page before
+  probing. Recheck authorization and authoritative strictly newer
+  revision, inspect only exact obsolete derived key. Reopen a done
+  receipt if the stale vector exists, preserving current record.
+  No inference for cleanup checks; no active lease invalidation.
+- sqlite_project_memory.py: scoped keyset pagination and atomic CAS
+  reopen of an existing done receipt, rechecking canonical revision.
+  Existing schema v2 unchanged. No automatic deletion or migration.
+- bilge_project_memory.py: exact obsolete-key presence check validates
+  source digest and chunk policy; mismatch fails closed.
+- ensure_current uses the existing idempotent index_current adapter
+  and requeue callback for a confirmed current record. Missing,
+  deleted or unverified records are skipped; provider unavailability
+  propagates. The host must supply authorized record IDs, schedule
+  bounded calls, retry failed work and resume/restart receipt scans.
+  Cursor is returned, not persisted; restart from beginning is safe.
+  Late write after a scan is recoverable on the next sweep; no claim
+  of atomic cross-DB effects, exactly-once, complete orphan discovery
+  or physical erasure. Receipts must be retained; pre-outbox unknown
+  keys and retention/compaction policy remain open.
+- test_project_memory_recovery.py: seven new tests on actual temporary
+  SQLite stores and synthetic vectors. Fixed mock restoration in
+  prior evaluator failure test to prove both document and query
+  failure paths independently. 150/150 targeted unittest methods
+  PASS (1.368s), py_compile PASS. CI list extended only.
+  No real BILGE inference, automatic runtime worker, live data,
+  production activation, merge or release. Next: scoped host polling,
+  durable sweep cursor/retention and runtime admission.

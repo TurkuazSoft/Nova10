@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/bilge_project_memory.py
 # Amac: Mevcut BILGE parca indeksini proje hafizasina baglar
 # Modul - Python Adapter
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Proje/kayit/revizyon/digest bagli turetilmis vektor indeksi
 # Bagimli Oldugu Katman: Retrieval Port | BILGE Adapter
 
@@ -124,3 +124,15 @@ class BilgeProjectMemory:
         # If another writer replaces the source, the existing store CAS fails.
         self._store.remove_source(ref.source_id, expected_revision=state.revision)
         return PruneResult.REMOVED
+
+
+    def has_obsolete_index(self, ref: VectorRevisionRef) -> bool:
+        """Trusted maintenance probe; metadata only, no embedding or deletion."""
+        if not isinstance(ref, VectorRevisionRef):
+            raise ValueError('PROJECT_MEMORY_PRUNE_INVALID')
+        state = self._store.source_state(ref.source_id)
+        if state is None:
+            return False
+        if state.source_sha256 != ref.digest or state.chunk_policy != CHUNK_POLICY:
+            raise ValueError('PROJECT_MEMORY_PRUNE_INDEX_MISMATCH')
+        return True

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/test_evaluate_bilge_memory.py
 # Amac: Gercek retrieval zinciri ve model karsilastirma kontrati
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Sentetik embedding, gecici SQLite, gercek model cagrisi yok
 # Bagimli Oldugu Katman: Evaluation | Test
 
@@ -55,9 +55,15 @@ class ComparisonTests(unittest.TestCase):
 
     def test_unavailable_index_or_search_aborts(self):
         for callback in (self.document, self.query):
-            with self.subTest(callback=callback), patch.object(callback, 'side_effect', SemanticUnavailable('test')):
-                with self.assertRaises(SemanticUnavailable):
+            original = callback.side_effect
+            before = callback.call_count
+            callback.side_effect = SemanticUnavailable('test')
+            try:
+                with self.subTest(callback=callback), self.assertRaises(SemanticUnavailable):
                     self.run_compare()
+                self.assertGreater(callback.call_count, before)
+            finally:
+                callback.side_effect = original
 
     def test_threshold_and_identity_fail_closed(self):
         with self.assertRaises(ValueError):

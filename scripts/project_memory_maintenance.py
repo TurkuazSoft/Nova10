@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory_maintenance.py
 # Amac: Veri tabani ve embedding motorundan bagimsiz indeks bakim kuyrugu
 # Modul - Python Domain | Service
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Kalici outbox portu, lease/yeniden deneme ve sinirli tek is
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -46,6 +46,17 @@ class VectorRevisionRef:
 
 def source_id(record: MemoryRecord) -> str:
     return VectorRevisionRef.from_record(record).source_id
+
+
+RECEIPT_PAGE_SIZE = 32
+
+
+def validate_receipt_cursor(project_id, record_id, after):
+    validate_id(project_id)
+    validate_id(record_id)
+    if after is not None and (not isinstance(after, VectorRevisionRef)
+                              or (after.project_id, after.record_id) != (project_id, record_id)):
+        raise ValueError('PROJECT_MEMORY_RECOVERY_CURSOR_INVALID')
 
 
 class PruneResult(str, Enum):

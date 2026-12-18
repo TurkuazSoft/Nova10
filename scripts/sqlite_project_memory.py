@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -15,7 +15,8 @@ from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
 from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
 from project_memory_retrieval import validate_scope
 from project_memory_maintenance import (CleanupClaim, LEASE_SECONDS, VectorRevisionRef,
-                                        retry_delay, validate_time)
+                                        RECEIPT_PAGE_SIZE, retry_delay, validate_time,
+                                        validate_receipt_cursor)
 
 APPLICATION_ID = 0x4E31304D
 SCHEMA_VERSION = 2
@@ -300,3 +301,33 @@ class SQLiteProjectMemory:
                           ON CONFLICT(project_id,record_id,revision,digest) DO UPDATE SET
                           state='pending',available_at=0,lease_token=NULL,lease_until=NULL''',
                        (ref.project_id,ref.record_id,ref.revision,ref.digest))
+
+
+    # @dev-id NOVA10-PROJECTMEM-130
+    # @purpose Read bounded completed cleanup receipts for one trusted record.
+    # @reason A crash after late indexing may invalidate a previous completion.
+    def completed_cleanup_page(self, project_id: str, record_id: str,
+                               after: VectorRevisionRef | None = None) -> tuple[VectorRevisionRef, ...]:
+        validate_receipt_cursor(project_id, record_id, after)
+        with self._transaction() as db:
+            rows = db.execute("""SELECT revision,digest FROM memory_cleanup
+                WHERE project_id=? AND record_id=? AND state='done'
+                  AND (revision,digest)>(?,?)
+                ORDER BY revision,digest LIMIT ?""",
+                (project_id,record_id,after.revision if after else 0,
+                 after.digest if after else '',RECEIPT_PAGE_SIZE)).fetchall()
+            return tuple(VectorRevisionRef(project_id,record_id,*row) for row in rows)
+
+    def reopen_completed_cleanup(self, ref: VectorRevisionRef) -> bool:
+        """CAS only a known completed receipt; never steal an active lease."""
+        if not isinstance(ref, VectorRevisionRef):
+            raise ValueError('PROJECT_MEMORY_PRUNE_INVALID')
+        with self._transaction(write=True) as db:
+            row = db.execute('SELECT revision FROM records WHERE project_id=? AND record_id=?',
+                             (ref.project_id,ref.record_id)).fetchone()
+            if row is None or row[0] <= ref.revision:
+                raise ValueError('PROJECT_MEMORY_PRUNE_NOT_OBSOLETE')
+            cur = db.execute("""UPDATE memory_cleanup SET state='pending',available_at=0
+                 WHERE project_id=? AND record_id=? AND revision=? AND digest=? AND state='done'""",
+                (ref.project_id,ref.record_id,ref.revision,ref.digest))
+            return cur.rowcount == 1
