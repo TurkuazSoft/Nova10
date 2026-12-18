@@ -1693,3 +1693,65 @@ https://github.com/TurkuazSoft/Nova10/actions/runs/50338082629 passed.
 Next: persisted review queue/decision lifecycle and native host event
 integration, or explicit user-approved release scope. Real model
 qualification still depends on authorized runtime/artifact access.
+
+
+## Observed BILGE tokenizer development measurement (2026-12-18)
+
+GOAL: compare the locally supplied BILGE tokenizer with the previously
+measured Nemotron tokenizer on the exact same 500 public development
+prompts. ACCEPTANCE: PASS for raw text token counts and independent
+aggregate comparison only. Existing canonical nova10 CLI and model
+roles unchanged. Source checkpoint:
+ef047b72bea8bd9b4ab82e3b52199f500d4ffc9c.
+
+The operator supplied a local tokenizer.json identified as
+BILGEM-AI/Bilge-embedding-1B. SHA-256 of exact supplied bytes:
+14c464852f93d493f7a0814a28c62f3fecedfcc987ee2e6a3714266fb72cff88.
+JSON inspection: BPE, 144000 vocabulary entries, 143488 merge rules.
+Origin/revision and publisher digest have NOT been independently
+verified; license clearance for runtime/distribution remains pending.
+No model file, merge rules, token IDs, credentials or local path were
+published. No gated download, model weights or remote model code used.
+
+Linux isolated virtualenv, same tokenizers 1.0.0 Linux x86-64 abi3 wheel
+and pinned SHA-256 as the prior Nemotron CI measurement:
+18e87a922f1099519a03c72a515c9798dfdcce3d9cbd9e4d65f4459d958649dd.
+No dependency installation beyond this wheel. Exact Git blob checks
+for the corpus, plan, validator and both comparison/evaluation scripts
+PASS. Dataset structural validator PASS (500 rows).
+Dataset SHA-256 a61d61742dc9ce9bd3d6e0dbe2596584adfa856f603138ba81e94fb9d2672aa3;
+46401 UTF-8 prompt bytes. Used the existing development tool's
+load_cases, load_tokenizer and _measure functions directly because the
+CLI requires an immutable publisher revision that is not known yet.
+No fabricated revision; no production contract change. Two actual
+local measurements with the same engine yielded identical results.
+No special tokens, padding, truncation, query instruction prefix or
+chat template framing.
+
+| Category | Cases | BILGE tokens | Nemotron tokens | BILGE fewer |
+| --- | ---: | ---: | ---: | ---: |
+| understanding | 100 | 1619 | 2462 | 34.24% |
+| natural | 100 | 1930 | 3220 | 40.06% |
+| idiom | 75 | 1281 | 2006 | 36.14% |
+| translation | 75 | 1399 | 2332 | 40.01% |
+| technical | 50 | 978 | 1440 | 32.08% |
+| context | 50 | 1103 | 1652 | 33.23% |
+| safety | 50 | 930 | 1570 | 40.76% |
+| Total | 500 | 9240 | 14682 | 37.07% |
+
+Mean tokens/prompt: BILGE 18.48, Nemotron 29.364; difference 5442
+tokens (ratio 0.629342). BILGE counts are actual local observations;
+Nemotron counts are the independently recorded earlier CI aggregate
+(run 50119679225, source 530a0028d966d22eda1fdeb1ca30803a5e07321b),
+not a fresh simultaneous run. Corpus digest/engine match. This is
+descriptive public development corpus evidence, not independent held-out
+evaluation. Fewer tokens do not establish lower end-to-end latency,
+semantic retrieval accuracy, language generation quality or lower
+Nemotron token budgets. Nemotron must still use its own tokenizer.
+
+BLOCKERS: publisher revision/digest and approved license/runtime
+admission, actual embedding inference and retrieval quality on the
+independent evaluation dataset, complete target-model context budgets.
+No real model inference, native host integration, product activation,
+merge or release; runtime qualification NOT EVALUATED.
+This checkpoint changes documentation only; no CI workflow change.
