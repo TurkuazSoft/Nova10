@@ -251,16 +251,17 @@ fn bounded_snapshot_reads_successful_child() {
 
 #[test]
 fn bounded_snapshot_rejects_oversize_failed_and_stalled_child() {
-    use nova10_runtime::pipe_observer::{
-        collect_output, OutputPipe, OutputReadCause, ReaderStop,
-    };
+    use nova10_runtime::pipe_observer::{collect_output, OutputPipe, OutputReadCause, ReaderStop};
     for (mode, timeout, cause) in [
         ("oversize", WAIT, OutputReadCause::Oversized),
         ("failed", WAIT, OutputReadCause::ChildFailed),
-        ("stall", Duration::from_millis(250), OutputReadCause::Timeout),
+        (
+            "stall",
+            Duration::from_millis(250),
+            OutputReadCause::Timeout,
+        ),
     ] {
-        let error = collect_output(snapshot_child(mode), OutputPipe::Stderr, timeout)
-            .unwrap_err();
+        let error = collect_output(snapshot_child(mode), OutputPipe::Stderr, timeout).unwrap_err();
         assert_eq!(error.cause, cause);
         assert_eq!(error.cleanup_error, None);
         assert_eq!(error.reader, Some(ReaderStop::Joined));

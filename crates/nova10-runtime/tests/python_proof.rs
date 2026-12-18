@@ -894,7 +894,12 @@ fn caller_drives_bundled_pipe_session_and_cleanup() {
             getrandom::fill(&mut challenge).unwrap();
             let launch_key = LaunchKey::from_owned(Zeroizing::new(key.to_vec())).unwrap();
             let attempt = ProcessProofAttempt::begin(
-                &mut registry, &mut owned, session_id, challenge, launch_key, WAIT,
+                &mut registry,
+                &mut owned,
+                session_id,
+                challenge,
+                launch_key,
+                WAIT,
             )
             .unwrap();
             let mut session = attempt.open_challenged_session(key, 2).unwrap();
@@ -962,13 +967,8 @@ fn fixed_bundled_launcher_drives_scoped_session() {
             (1, Some(AttemptCause::IncompleteHeartbeatObservation)),
             (3, Some(AttemptCause::InvalidHeartbeatBudget)),
         ] {
-            let outcome = drive_bundled_worker_session(
-                &mut registry,
-                &root,
-                &python,
-                kind,
-                2,
-                |session| {
+            let outcome =
+                drive_bundled_worker_session(&mut registry, &root, &python, kind, 2, |session| {
                     assert_eq!(session.observed_heartbeats(), 0);
                     assert_eq!(session.tick(), Ok(()));
                     for index in 0..pulses {
@@ -983,9 +983,8 @@ fn fixed_bundled_launcher_drives_scoped_session() {
                             assert_eq!(session.tick(), Ok(()));
                         }
                     }
-                },
-            )
-            .unwrap();
+                })
+                .unwrap();
             assert!(outcome.child.is_ok());
             assert_eq!(outcome.reader, Some(ReaderStop::Joined));
             assert_eq!(outcome.observed_heartbeats, pulses.min(2));
@@ -1013,15 +1012,13 @@ fn fixed_owned_sessions_interleave_using_one_registry() {
         .canonicalize()
         .unwrap();
     let mut registry = ProofRegistry::new(Instant::now());
-    let mut goal = open_bundled_worker_session(
-        &mut registry, &root, &python, BundledWorkerKind::Goal, 2,
-    )
-    .unwrap();
+    let mut goal =
+        open_bundled_worker_session(&mut registry, &root, &python, BundledWorkerKind::Goal, 2)
+            .unwrap();
     assert_eq!(goal.pulse(), Ok(()));
-    let mut plugin = open_bundled_worker_session(
-        &mut registry, &root, &python, BundledWorkerKind::Plugin, 2,
-    )
-    .unwrap();
+    let mut plugin =
+        open_bundled_worker_session(&mut registry, &root, &python, BundledWorkerKind::Plugin, 2)
+            .unwrap();
     // The registry remains available while both child sessions are active.
     registry.tick(Instant::now()).unwrap();
     assert_eq!(goal.tick(), Ok(()));
@@ -1055,17 +1052,18 @@ fn incomplete_owned_session_does_not_stop_another_session() {
         .canonicalize()
         .unwrap();
     let mut registry = ProofRegistry::new(Instant::now());
-    let mut goal = open_bundled_worker_session(
-        &mut registry, &root, &python, BundledWorkerKind::Goal, 2,
-    )
-    .unwrap();
+    let mut goal =
+        open_bundled_worker_session(&mut registry, &root, &python, BundledWorkerKind::Goal, 2)
+            .unwrap();
     assert_eq!(goal.pulse(), Ok(()));
-    let mut plugin = open_bundled_worker_session(
-        &mut registry, &root, &python, BundledWorkerKind::Plugin, 2,
-    )
-    .unwrap();
+    let mut plugin =
+        open_bundled_worker_session(&mut registry, &root, &python, BundledWorkerKind::Plugin, 2)
+            .unwrap();
     let incomplete = goal.finish();
-    assert_eq!(incomplete.verdict.unwrap_err().cause, AttemptCause::IncompleteHeartbeatObservation);
+    assert_eq!(
+        incomplete.verdict.unwrap_err().cause,
+        AttemptCause::IncompleteHeartbeatObservation
+    );
     assert!(incomplete.child.is_ok());
     assert_eq!(incomplete.reader, Some(ReaderStop::Joined));
     for _ in 0..2 {
@@ -1083,8 +1081,8 @@ fn incomplete_owned_session_does_not_stop_another_session() {
 fn host_session_scope_rejects_duplicate_and_finishes_both_children() {
     use nova10_runtime::{
         bundled_worker::{
-            BundledWorkerError, BundledWorkerKind, BundledWorkerSessionError,
-            BundledWorkerSessions, preflight_bundled_workers,
+            preflight_bundled_workers, BundledWorkerError, BundledWorkerKind,
+            BundledWorkerSessionError, BundledWorkerSessions,
         },
         pipe_observer::ReaderStop,
     };
@@ -1102,7 +1100,9 @@ fn host_session_scope_rejects_duplicate_and_finishes_both_children() {
     sessions.pulse(goal).unwrap();
     assert!(matches!(
         sessions.open(&root, &python, goal, 2),
-        Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+        Err(BundledWorkerSessionError::Setup(
+            BundledWorkerError::SessionAlreadyStarted
+        ))
     ));
     sessions.open(&root, &python, plugin, 2).unwrap();
     sessions.tick(goal).unwrap();
@@ -1124,10 +1124,15 @@ fn host_session_scope_rejects_duplicate_and_finishes_both_children() {
         assert!(outcome.child.is_ok());
         assert_eq!(outcome.reader, Some(ReaderStop::Joined));
     }
-    assert!(sessions.finish_all().into_iter().all(|outcome| outcome.is_none()));
+    assert!(sessions
+        .finish_all()
+        .into_iter()
+        .all(|outcome| outcome.is_none()));
     assert!(matches!(
         sessions.open(&root, &python, plugin, 2),
-        Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+        Err(BundledWorkerSessionError::Setup(
+            BundledWorkerError::SessionAlreadyStarted
+        ))
     ));
     assert!(preflight_bundled_workers(&root, &python).is_ok());
 }

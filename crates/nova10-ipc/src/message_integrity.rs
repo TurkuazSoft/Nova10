@@ -90,7 +90,13 @@ fn runtime_key(key: &[u8], domain: &[u8], session: &Field) -> Zeroizing<Vec<u8>>
     Zeroizing::new(mac.finalize().into_bytes().to_vec())
 }
 
-fn runtime_mac(key: &[u8], domain: &[u8], session: &Field, sequence: u64, nonce: &Field) -> HmacSha256 {
+fn runtime_mac(
+    key: &[u8],
+    domain: &[u8],
+    session: &Field,
+    sequence: u64,
+    nonce: &Field,
+) -> HmacSha256 {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts fixed key");
     mac.update(domain);
     mac.update(&PROTOCOL_VERSION.to_be_bytes());
@@ -104,7 +110,10 @@ impl RuntimeIntegrity {
     // @dev-id NOVA10-IPC-RUNTIME-PULSE-001
     // @purpose Sign one liveness challenge for the original normal worker.
     // @contract Caller bounds IO; any invalid transition is terminal.
-    pub fn challenge(&mut self, nonce: Field) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
+    pub fn challenge(
+        &mut self,
+        nonce: Field,
+    ) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
         if self.closed {
             return Err(IntegrityError::Closed);
         }
@@ -113,8 +122,14 @@ impl RuntimeIntegrity {
             return Err(IntegrityError::InvalidChallenge);
         }
         let tag = runtime_mac(
-            &self.host_key, RUNTIME_CHALLENGE_DOMAIN, &self.session, self.sequence, &nonce,
-        ).finalize().into_bytes();
+            &self.host_key,
+            RUNTIME_CHALLENGE_DOMAIN,
+            &self.session,
+            self.sequence,
+            &nonce,
+        )
+        .finalize()
+        .into_bytes();
         let mut packet = [0; CHALLENGE_PACKET_BYTES];
         packet[..AUTH_FIELD_BYTES].copy_from_slice(&nonce);
         packet[AUTH_FIELD_BYTES..].copy_from_slice(&tag);
@@ -131,8 +146,15 @@ impl RuntimeIntegrity {
             return Err(IntegrityError::ChallengeMismatch);
         };
         if runtime_mac(
-            &self.worker_key, RUNTIME_REPLY_DOMAIN, &self.session, self.sequence, &nonce,
-        ).verify_slice(reply).is_err() {
+            &self.worker_key,
+            RUNTIME_REPLY_DOMAIN,
+            &self.session,
+            self.sequence,
+            &nonce,
+        )
+        .verify_slice(reply)
+        .is_err()
+        {
             self.closed = true;
             return Err(IntegrityError::InvalidTag);
         }
@@ -197,7 +219,8 @@ impl ObservationIntegrity {
         nonce: &Field,
     ) -> Result<[u8; CHALLENGE_PACKET_BYTES], IntegrityError> {
         self.tick(now)?;
-        if self.pending_challenge.is_some() || self.next_sequence != 1
+        if self.pending_challenge.is_some()
+            || self.next_sequence != 1
             || nonce.iter().all(|&byte| byte == 0)
         {
             return Err(IntegrityError::InvalidChallenge);
@@ -218,7 +241,9 @@ impl ObservationIntegrity {
     /// Derive distinct runtime liveness keys from a verified startup proof.
     /// Consumes diagnostic integrity and preserves all diagnostic limits.
     pub fn runtime_confirmation(
-        self, now: Instant, nonce: &Field,
+        self,
+        now: Instant,
+        nonce: &Field,
     ) -> Result<([u8; CHALLENGE_PACKET_BYTES], RuntimeIntegrity), IntegrityError> {
         let host_key = self.host_key.as_ref().ok_or(IntegrityError::Closed)?;
         let worker_key = self.key.as_ref().ok_or(IntegrityError::Closed)?;
@@ -396,10 +421,13 @@ mod tests {
         let now = receiver.started;
         let packet = receiver.startup_confirmation(now, &[4; 32]).unwrap();
         let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(hex, concat!(
-            "0404040404040404040404040404040404040404040404040404040404040404",
-            "569713a78fc842f109de892cb33f0c1104eb521a8992f1c85b9cbf17cc431e69"
-        ));
+        assert_eq!(
+            hex,
+            concat!(
+                "0404040404040404040404040404040404040404040404040404040404040404",
+                "569713a78fc842f109de892cb33f0c1104eb521a8992f1c85b9cbf17cc431e69"
+            )
+        );
     }
 
     #[test]
@@ -409,18 +437,33 @@ mod tests {
         let (_, mut peer) = receiver.runtime_confirmation(now, &[4; 32]).unwrap();
         let packet = peer.challenge([4; 32]).unwrap();
         let hex: String = packet.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(hex, concat!(
-            "0404040404040404040404040404040404040404040404040404040404040404",
-            "3a88bb1f158c7c99581254d562c281a862659236dc4729007646ef4393254ac5"
-        ));
+        assert_eq!(
+            hex,
+            concat!(
+                "0404040404040404040404040404040404040404040404040404040404040404",
+                "3a88bb1f158c7c99581254d562c281a862659236dc4729007646ef4393254ac5"
+            )
+        );
         let expected = runtime_mac(
-            &peer.worker_key, RUNTIME_REPLY_DOMAIN, &peer.session, 1, &[4; 32],
-        ).finalize().into_bytes();
+            &peer.worker_key,
+            RUNTIME_REPLY_DOMAIN,
+            &peer.session,
+            1,
+            &[4; 32],
+        )
+        .finalize()
+        .into_bytes();
         let hex: String = expected.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert_eq!(hex, "75fcf0ebc0f9ec2df07a978477126116bf2d2f26abaa23dfaa26668191ddf778");
+        assert_eq!(
+            hex,
+            "75fcf0ebc0f9ec2df07a978477126116bf2d2f26abaa23dfaa26668191ddf778"
+        );
         peer.verify_reply(&expected).unwrap();
         peer.challenge([5; 32]).unwrap();
-        assert_eq!(peer.verify_reply(&expected), Err(IntegrityError::InvalidTag));
+        assert_eq!(
+            peer.verify_reply(&expected),
+            Err(IntegrityError::InvalidTag)
+        );
         assert_eq!(peer.challenge([6; 32]), Err(IntegrityError::Closed));
     }
 

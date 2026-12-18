@@ -109,10 +109,21 @@ pub enum ObservationWorkerError {
     Setup(BundledWorkerError),
     ParentLifetimeModeMissing,
     StartupProof(AttemptFailure),
-    Monitor { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
-    Wait { error: io::ErrorKind, cleanup: Option<io::ErrorKind> },
-    ParentStopTimeout { cleanup: Option<io::ErrorKind> },
-    RuntimePulse { cause: RuntimePulseFailure, cleanup: Option<io::ErrorKind> },
+    Monitor {
+        error: io::ErrorKind,
+        cleanup: Option<io::ErrorKind>,
+    },
+    Wait {
+        error: io::ErrorKind,
+        cleanup: Option<io::ErrorKind>,
+    },
+    ParentStopTimeout {
+        cleanup: Option<io::ErrorKind>,
+    },
+    RuntimePulse {
+        cause: RuntimePulseFailure,
+        cleanup: Option<io::ErrorKind>,
+    },
 }
 
 #[derive(Debug)]
@@ -134,31 +145,42 @@ impl RuntimePulsePipe {
     // @dev-id NOVA10-RUNTIME-PULSE-001
     // @purpose Keep blocking pipe IO off the native custody loop.
     // @contract One outstanding request; owner enforces deadline and cleanup.
-    fn start(mut input: ChildStdin, mut output: ChildStdout, mut peer: RuntimeIntegrity)
-        -> io::Result<Self> {
+    fn start(
+        mut input: ChildStdin,
+        mut output: ChildStdout,
+        mut peer: RuntimeIntegrity,
+    ) -> io::Result<Self> {
         let (send, requests) = mpsc::sync_channel::<()>(1);
         let (results, replies) = mpsc::channel();
-        thread::Builder::new().name("nova10-runtime-pulse".into()).spawn(move || {
-            while requests.recv().is_ok() {
-                let result = (|| {
-                    let mut nonce = [0; AUTH_FIELD_BYTES];
-                    getrandom::fill(&mut nonce).map_err(|_| RuntimePulseFailure::Entropy)?;
-                    let packet = peer.challenge(nonce).map_err(RuntimePulseFailure::Integrity)?;
-                    input.write_all(&packet).and_then(|()| input.flush())
-                        .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
-                    let mut reply = [0; AUTH_FIELD_BYTES];
-                    output.read_exact(&mut reply)
-                        .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
-                    peer.verify_reply(&reply).map_err(RuntimePulseFailure::Integrity)
-                })();
-                let failed = result.is_err();
-                if results.send(result).is_err() || failed {
-                    break;
+        thread::Builder::new()
+            .name("nova10-runtime-pulse".into())
+            .spawn(move || {
+                while requests.recv().is_ok() {
+                    let result = (|| {
+                        let mut nonce = [0; AUTH_FIELD_BYTES];
+                        getrandom::fill(&mut nonce).map_err(|_| RuntimePulseFailure::Entropy)?;
+                        let packet = peer
+                            .challenge(nonce)
+                            .map_err(RuntimePulseFailure::Integrity)?;
+                        input
+                            .write_all(&packet)
+                            .and_then(|()| input.flush())
+                            .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
+                        let mut reply = [0; AUTH_FIELD_BYTES];
+                        output
+                            .read_exact(&mut reply)
+                            .map_err(|error| RuntimePulseFailure::Io(error.kind()))?;
+                        peer.verify_reply(&reply)
+                            .map_err(RuntimePulseFailure::Integrity)
+                    })();
+                    let failed = result.is_err();
+                    if results.send(result).is_err() || failed {
+                        break;
+                    }
                 }
-            }
-            // EOF requests normal worker shutdown. A blocked read is bounded
-            // by the owning supervisor, which can terminate the original child.
-        })?;
+                // EOF requests normal worker shutdown. A blocked read is bounded
+                // by the owning supervisor, which can terminate the original child.
+            })?;
         Ok(Self { send, replies })
     }
 }
@@ -182,7 +204,9 @@ pub fn supervise_observation_worker(
         return Err(ObservationWorkerError::ParentLifetimeModeMissing);
     }
     if !python.is_absolute() || !python.is_file() {
-        return Err(ObservationWorkerError::Setup(BundledWorkerError::InvalidInterpreter));
+        return Err(ObservationWorkerError::Setup(
+            BundledWorkerError::InvalidInterpreter,
+        ));
     }
     let script = resolve_entrypoint(root, kind).map_err(ObservationWorkerError::Setup)?;
     let mut session = [0; AUTH_FIELD_BYTES];
@@ -212,16 +236,25 @@ pub fn supervise_observation_worker(
     let mut child = OwnedChild::adopt(child);
     let mut registry = ProofRegistry::new(Instant::now());
     let attempt = ProcessProofAttempt::begin(
-        &mut registry, &mut child, session, challenge, launch_key, PROOF_TIMEOUT,
-    ).map_err(ObservationWorkerError::StartupProof)?;
-    let (input, output, peer, snapshot) = attempt.confirm_startup(key)
+        &mut registry,
+        &mut child,
+        session,
+        challenge,
+        launch_key,
+        PROOF_TIMEOUT,
+    )
+    .map_err(ObservationWorkerError::StartupProof)?;
+    let (input, output, peer, snapshot) = attempt
+        .confirm_startup(key)
         .map_err(ObservationWorkerError::StartupProof)?;
-    let mut pulse = Some(RuntimePulsePipe::start(input, output, peer).map_err(|error| {
-        ObservationWorkerError::RuntimePulse {
-            cause: RuntimePulseFailure::Io(error.kind()),
-            cleanup: cleanup_observation_child(&mut child),
-        }
-    })?);
+    let mut pulse = Some(
+        RuntimePulsePipe::start(input, output, peer).map_err(|error| {
+            ObservationWorkerError::RuntimePulse {
+                cause: RuntimePulseFailure::Io(error.kind()),
+                cleanup: cleanup_observation_child(&mut child),
+            }
+        })?,
+    );
 
     let (notify, parent_loss) = mpsc::channel();
     // A single blocking read belongs to this short-lived launcher process.
@@ -291,7 +324,10 @@ pub fn supervise_observation_worker(
                 } else if now >= next_pulse {
                     identity::verify(&mut child, &snapshot)
                         .map_err(RuntimePulseFailure::Identity)?;
-                    channel.send.try_send(()).map_err(|_| RuntimePulseFailure::Disconnected)?;
+                    channel
+                        .send
+                        .try_send(())
+                        .map_err(|_| RuntimePulseFailure::Disconnected)?;
                     pending = Some(now);
                 }
                 Ok(())
@@ -458,9 +494,8 @@ impl BundledWorkerSessions {
             return Err(BundledWorkerError::SessionAlreadyStarted.into());
         }
         self.attempted[slot] = true;
-        let session = open_bundled_worker_session(
-            &mut self.registry, root, python, kind, heartbeat_count,
-        )?;
+        let session =
+            open_bundled_worker_session(&mut self.registry, root, python, kind, heartbeat_count)?;
         self.sessions[slot] = Some(session);
         Ok(())
     }
@@ -567,21 +602,41 @@ mod tests {
         let mut sessions = BundledWorkerSessions::default();
         let kind = BundledWorkerKind::Goal;
         assert_eq!(sessions.tick(kind), Err(BundledWorkerError::SessionNotOpen));
-        assert_eq!(sessions.pulse(kind), Err(BundledWorkerError::SessionNotOpen));
-        assert!(matches!(sessions.finish(kind), Err(BundledWorkerError::SessionNotOpen)));
+        assert_eq!(
+            sessions.pulse(kind),
+            Err(BundledWorkerError::SessionNotOpen)
+        );
+        assert!(matches!(
+            sessions.finish(kind),
+            Err(BundledWorkerError::SessionNotOpen)
+        ));
         assert!(matches!(
             sessions.open(Path::new("."), Path::new("python"), kind, 0),
-            Err(BundledWorkerSessionError::Setup(BundledWorkerError::InvalidHeartbeatBudget))
+            Err(BundledWorkerSessionError::Setup(
+                BundledWorkerError::InvalidHeartbeatBudget
+            ))
         ));
         assert!(matches!(
             sessions.open(Path::new("."), Path::new("python"), kind, 1),
-            Err(BundledWorkerSessionError::Setup(BundledWorkerError::SessionAlreadyStarted))
+            Err(BundledWorkerSessionError::Setup(
+                BundledWorkerError::SessionAlreadyStarted
+            ))
         ));
         assert!(matches!(
-            sessions.open(Path::new("."), Path::new("python"), BundledWorkerKind::Plugin, 0),
-            Err(BundledWorkerSessionError::Setup(BundledWorkerError::InvalidHeartbeatBudget))
+            sessions.open(
+                Path::new("."),
+                Path::new("python"),
+                BundledWorkerKind::Plugin,
+                0
+            ),
+            Err(BundledWorkerSessionError::Setup(
+                BundledWorkerError::InvalidHeartbeatBudget
+            ))
         ));
-        assert!(sessions.finish_all().into_iter().all(|outcome| outcome.is_none()));
+        assert!(sessions
+            .finish_all()
+            .into_iter()
+            .all(|outcome| outcome.is_none()));
     }
 
     #[test]
@@ -598,8 +653,11 @@ mod tests {
         for count in [0, MAX_CHALLENGED_HEARTBEATS + 1] {
             assert!(matches!(
                 observe_bundled_worker(
-                    &mut registry, Path::new("."), Path::new("python"),
-                    BundledWorkerKind::Goal, count,
+                    &mut registry,
+                    Path::new("."),
+                    Path::new("python"),
+                    BundledWorkerKind::Goal,
+                    count,
                 ),
                 Err(BundledWorkerError::InvalidHeartbeatBudget)
             ));
@@ -617,7 +675,10 @@ mod tests {
             0,
             |_| panic!("driver must not be invoked before successful proof"),
         );
-        assert!(matches!(result, Err(BundledWorkerError::InvalidHeartbeatBudget)));
+        assert!(matches!(
+            result,
+            Err(BundledWorkerError::InvalidHeartbeatBudget)
+        ));
     }
 
     #[test]

@@ -135,7 +135,6 @@ pub fn observe_primary_claim(
     }
 }
 
-
 /// Non-secret durable assignment projection. These links are not OS custody.
 pub struct AssignmentSnapshot<'a> {
     pub envelope_id: &'a str,
@@ -268,7 +267,10 @@ mod assignment_tests {
         assert_eq!(observe(&item), AssignmentObservation::WorkerUnavailable);
         item = snapshot(now);
         item.state = "ASSIGNED";
-        assert_eq!(observe(&item), AssignmentObservation::AwaitingAcknowledgement);
+        assert_eq!(
+            observe(&item),
+            AssignmentObservation::AwaitingAcknowledgement
+        );
         item = snapshot(now);
         item.expires_at = now;
         assert_eq!(observe(&item), AssignmentObservation::AssignmentExpired);

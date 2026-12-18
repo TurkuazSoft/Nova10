@@ -299,10 +299,12 @@ pub fn collect_output(
         if remaining.is_zero() {
             return Err(OutputReadCause::Timeout);
         }
-        let data = receiver.recv_timeout(remaining).map_err(|error| match error {
-            RecvTimeoutError::Timeout => OutputReadCause::Timeout,
-            RecvTimeoutError::Disconnected => OutputReadCause::ReaderDisconnected,
-        })??;
+        let data = receiver
+            .recv_timeout(remaining)
+            .map_err(|error| match error {
+                RecvTimeoutError::Timeout => OutputReadCause::Timeout,
+                RecvTimeoutError::Disconnected => OutputReadCause::ReaderDisconnected,
+            })??;
         if data.len() > MAX_FRAME_BYTES {
             return Err(OutputReadCause::Oversized);
         }

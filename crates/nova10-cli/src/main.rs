@@ -108,8 +108,7 @@ fn launch(
         return ExitCode::from(2);
     };
     let script = root.join(script_name);
-    if !root.is_dir() || !script.is_file() || script.canonicalize().ok().as_ref() != Some(&script)
-    {
+    if !root.is_dir() || !script.is_file() || script.canonicalize().ok().as_ref() != Some(&script) {
         eprintln!("NOVA10_APPLICATION_ENTRYPOINT_MISSING");
         return ExitCode::from(2);
     }
@@ -190,8 +189,12 @@ fn supervise_worker(root: &Path, python: &Path, profile: &str) -> ExitCode {
             eprintln!("NOVA10_NATIVE_WORKER_SUPERVISION_FAILED: {error:?}");
             if matches!(
                 error,
-                ObservationWorkerError::StartupProof(nova10_runtime::process_proof::AttemptFailure { cleanup_error: None, .. })
-                    | ObservationWorkerError::Monitor { cleanup: None, .. }
+                ObservationWorkerError::StartupProof(
+                    nova10_runtime::process_proof::AttemptFailure {
+                        cleanup_error: None,
+                        ..
+                    }
+                ) | ObservationWorkerError::Monitor { cleanup: None, .. }
                     | ObservationWorkerError::Wait { cleanup: None, .. }
                     | ObservationWorkerError::ParentStopTimeout { cleanup: None }
                     | ObservationWorkerError::RuntimePulse { cleanup: None, .. }
@@ -219,11 +222,28 @@ fn dispatch_detail(
         Some("--internal-observe-worker") => supervise_worker(root, python, identifier),
         Some("action-authority") => authority_query::run(root, python, identifier),
         Some(
-            name @ ("driver" | "driver-provider" | "worker" | "scheduler-request"
-            | "goal" | "goal-plan" | "goal-actions" | "goal-milestones" | "goal-completion"
-            | "action" | "milestone" | "milestone-verifications" | "assignment"
-            | "plugin" | "plugin-capabilities"),
-        ) => launch(root, python, "nova9ctl.py", &["--", name, identifier], false),
+            name @ ("driver"
+            | "driver-provider"
+            | "worker"
+            | "scheduler-request"
+            | "goal"
+            | "goal-plan"
+            | "goal-actions"
+            | "goal-milestones"
+            | "goal-completion"
+            | "action"
+            | "milestone"
+            | "milestone-verifications"
+            | "assignment"
+            | "plugin"
+            | "plugin-capabilities"),
+        ) => launch(
+            root,
+            python,
+            "nova9ctl.py",
+            &["--", name, identifier],
+            false,
+        ),
         _ => invalid_arguments(),
     }
 }
@@ -259,7 +279,13 @@ fn main() -> ExitCode {
                 && python_flag == "--python"
                 && once == "--once" =>
         {
-            launch(Path::new(root), Path::new(python), "nova9.py", &["--once"], true)
+            launch(
+                Path::new(root),
+                Path::new(python),
+                "nova9.py",
+                &["--once"],
+                true,
+            )
         }
         _ => invalid_arguments(),
     }

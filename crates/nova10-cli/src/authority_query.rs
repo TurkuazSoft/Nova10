@@ -82,7 +82,9 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
     if data.len() > MAX_FRAME_BYTES {
         return None;
     }
-    let mut decoder = Decoder { remaining: data.strip_prefix(MAGIC)? };
+    let mut decoder = Decoder {
+        remaining: data.strip_prefix(MAGIC)?,
+    };
     if RequestId::parse(decoder.text()?).ok()?.as_str() != expected.as_str() {
         return None;
     }
@@ -129,7 +131,11 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
             resource_links_match: decoder.flag()?,
             resource_required: decoder.flag()?,
             scheduler_links_match: decoder.flag()?,
-            resource_expires_at: if decoder.flag()? { Some(decoder.time()?) } else { None },
+            resource_expires_at: if decoder.flag()? {
+                Some(decoder.time()?)
+            } else {
+                None
+            },
         }),
         _ => return None,
     };
@@ -185,7 +191,12 @@ fn assess(data: &[u8], expected: &RequestId, now: SystemTime) -> Option<String> 
     };
     let claim = observe_primary_claim(action_state, owner_present, owner_valid, lease_expiry, now);
     let assignment_observation = observe_assignment(
-        goal_state, &envelope_id, action_state, assignment_count, assignment.as_ref(), now,
+        goal_state,
+        &envelope_id,
+        action_state,
+        assignment_count,
+        assignment.as_ref(),
+        now,
     );
     Some(format!(
         "{{\"scope_assessment\":\"{result}\",\"claim_observation\":\"{claim:?}\",\"assignment_observation\":\"{assignment_observation:?}\",\"plan_observation\":\"{plan_observation}\",\"native_session_observation\":\"{native_session_observation}\",\"action_revision\":{action_revision},\"goal_revision\":{goal_revision},\"execution_enabled\":false}}"

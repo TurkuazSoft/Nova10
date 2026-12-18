@@ -52,8 +52,10 @@ mod native_startup {
     impl FixtureRoot {
         fn new() -> Self {
             let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let root = std::env::temp_dir()
-                .join(format!("nova10-cli-preflight-{}-{sequence}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "nova10-cli-preflight-{}-{sequence}",
+                std::process::id()
+            ));
             fs::create_dir(&root).unwrap();
             Self(root.canonicalize().unwrap())
         }
@@ -141,9 +143,14 @@ mod native_startup {
             std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
         );
         let fixture = FixtureRoot::new();
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
         fs::create_dir(fixture.0.join("tools")).unwrap();
-        for relative in ["tools/native_worker_probe.py", "tools/native_runtime_progress.py"] {
+        for relative in [
+            "tools/native_worker_probe.py",
+            "tools/native_runtime_progress.py",
+        ] {
             fs::copy(source.join(relative), fixture.0.join(relative)).unwrap();
         }
         for (profile, file) in [
@@ -193,7 +200,9 @@ mod native_startup {
             std::env::var_os("NOVA10_TEST_PYTHON").expect("trusted absolute Python path"),
         );
         assert!(python.is_absolute() && python.is_file());
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
         let fixture = FixtureRoot::new();
         fs::create_dir(fixture.0.join("tools")).unwrap();
         for relative in [

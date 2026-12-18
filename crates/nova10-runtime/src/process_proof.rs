@@ -19,7 +19,9 @@ use nova10_ipc::{
     auth_wire::{
         decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError,
     },
-    message_integrity::{IntegrityError, ObservationIntegrity, RuntimeIntegrity, CHALLENGE_PACKET_BYTES},
+    message_integrity::{
+        IntegrityError, ObservationIntegrity, RuntimeIntegrity, CHALLENGE_PACKET_BYTES,
+    },
     stream::{FrameReader, StreamError},
 };
 use sha2::{Digest, Sha256};
@@ -216,7 +218,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         lifetime: Duration,
     ) -> Result<Self, AttemptFailure> {
         Self::begin_with_child(
-            registry, ProofChild::Borrowed(child), session, challenge, key, lifetime,
+            registry,
+            ProofChild::Borrowed(child),
+            session,
+            challenge,
+            key,
+            lifetime,
         )
     }
 
@@ -285,16 +292,31 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         proof: &[u8],
         verify: impl FnOnce(&mut ProofRegistry, Instant, Field, &[u8]) -> Result<T, ProofError>,
     ) -> Result<T, AttemptFailure> {
-        if let Err(error) = identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot) {
+        if let Err(error) = identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        ) {
             return Err(self.abort(AttemptCause::Identity(error)));
         }
         let result = verify(self.registry, Instant::now(), self.session, proof);
         self.pending = false;
-        let value =
-            result.map_err(|error| stop_child(self.child.as_mut().expect("proof child").child_mut(), AttemptCause::Proof(error), None))?;
-        if let Err(error) = identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot) {
+        let value = result.map_err(|error| {
+            stop_child(
+                self.child.as_mut().expect("proof child").child_mut(),
+                AttemptCause::Proof(error),
+                None,
+            )
+        })?;
+        if let Err(error) = identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        ) {
             drop(value);
-            return Err(stop_child(self.child.as_mut().expect("proof child").child_mut(), AttemptCause::Identity(error), None));
+            return Err(stop_child(
+                self.child.as_mut().expect("proof child").child_mut(),
+                AttemptCause::Identity(error),
+                None,
+            ));
         }
         Ok(value)
     }
@@ -336,7 +358,11 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                     Err(error) => AttemptCause::Wire(error),
                 };
                 let revocation = self.revoke().err();
-                Err(stop_child(self.child.as_mut().expect("proof child").child_mut(), cause, revocation))
+                Err(stop_child(
+                    self.child.as_mut().expect("proof child").child_mut(),
+                    cause,
+                    revocation,
+                ))
             }
         }
     }
@@ -366,7 +392,10 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             if remaining.is_zero() {
                 return Err(self.abort(AttemptCause::ProofTimeout));
             }
-            if let Err(error) = identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot) {
+            if let Err(error) = identity::verify(
+                self.child.as_mut().expect("proof child").child_mut(),
+                &self.snapshot,
+            ) {
                 return Err(self.abort(AttemptCause::Identity(error)));
             }
             match frames.recv_timeout(TICK_INTERVAL.min(remaining)) {
@@ -396,7 +425,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             Err(cause) => return self.setup_failed(cause),
         };
         let verdict = self.wait_for_frame_inner(&io.frames);
-        finish_owned_io(self.child.as_mut().expect("proof child").child_mut(), io, verdict, 0)
+        finish_owned_io(
+            self.child.as_mut().expect("proof child").child_mut(),
+            io,
+            verdict,
+            0,
+        )
     }
 
     // @dev-id NOVA10-RUNTIME-020
@@ -450,32 +484,40 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         };
         let verified = (|| {
             let frame = self.receive_proof_frame(&io.frames)?;
-            let integrity = self.verify_frame_with(
-                &frame, ProofRegistry::verify_once_for_observation,
-            )?;
+            let integrity =
+                self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)?;
             let mut nonce = [0; AUTH_FIELD_BYTES];
             if getrandom::fill(&mut nonce).is_err() {
                 return Err(failure(AttemptCause::HeartbeatEntropy));
             }
-            let (packet, peer) = integrity.runtime_confirmation(Instant::now(), &nonce)
+            let (packet, peer) = integrity
+                .runtime_confirmation(Instant::now(), &nonce)
                 .map_err(|error| failure(AttemptCause::Integrity(error)))?;
             let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
             if remaining.is_zero() {
                 return Err(failure(AttemptCause::ProofTimeout));
             }
-            io.release.send(packet)
+            io.release
+                .send(packet)
                 .map_err(|_| failure(AttemptCause::TransportDisconnected))?;
-            let pipes = io.handoff.recv_timeout(remaining)
-                .map_err(|error| failure(match error {
-                    RecvTimeoutError::Timeout => AttemptCause::ProofTimeout,
-                    RecvTimeoutError::Disconnected => AttemptCause::TransportDisconnected,
-                }))?
+            let pipes = io
+                .handoff
+                .recv_timeout(remaining)
+                .map_err(|error| {
+                    failure(match error {
+                        RecvTimeoutError::Timeout => AttemptCause::ProofTimeout,
+                        RecvTimeoutError::Disconnected => AttemptCause::TransportDisconnected,
+                    })
+                })?
                 .map_err(|kind| failure(AttemptCause::Transport(StreamError::Io(kind))))?;
             if self.issued_at.elapsed() >= self.lifetime {
                 return Err(failure(AttemptCause::ProofTimeout));
             }
-            identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot)
-                .map_err(|error| failure(AttemptCause::Identity(error)))?;
+            identity::verify(
+                self.child.as_mut().expect("proof child").child_mut(),
+                &self.snapshot,
+            )
+            .map_err(|error| failure(AttemptCause::Identity(error)))?;
             Ok((pipes, peer))
         })();
         match verified {
@@ -493,7 +535,8 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                     drop(pipes);
                     return Err(stop_child(
                         self.child.as_mut().expect("proof child").child_mut(),
-                        AttemptCause::ReaderCleanup(joined), None,
+                        AttemptCause::ReaderCleanup(joined),
+                        None,
                     ));
                 }
                 Ok((pipes.0, pipes.1, peer, self.snapshot))
@@ -517,7 +560,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)
         });
         match integrity {
-            Err(failure) => Err(finish_owned_io(self.child.as_mut().expect("proof child").child_mut(), io, Err(failure), 0)),
+            Err(failure) => Err(finish_owned_io(
+                self.child.as_mut().expect("proof child").child_mut(),
+                io,
+                Err(failure),
+                0,
+            )),
             Ok(integrity) => Ok(ChallengedPipeSession {
                 observation: self.into_observation(integrity),
                 io: Some(io),
@@ -541,7 +589,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
             self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)
         });
         match integrity {
-            Err(failure) => finish_owned_io(self.child.as_mut().expect("proof child").child_mut(), io, Err(failure), 0),
+            Err(failure) => finish_owned_io(
+                self.child.as_mut().expect("proof child").child_mut(),
+                io,
+                Err(failure),
+                0,
+            ),
             Ok(integrity) => {
                 let mut observation = self.into_observation(integrity);
                 let mut accepted = 0;
@@ -586,7 +639,11 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
         if self.issued_at.elapsed() >= self.lifetime {
             return Err(AttemptCause::ProofTimeout);
         }
-        identity::verify(self.child.as_mut().expect("proof child").child_mut(), &self.snapshot).map_err(AttemptCause::Identity)?;
+        identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        )
+        .map_err(AttemptCause::Identity)?;
         let (mut input, mut output) = self
             .child
             .as_mut()
@@ -615,26 +672,30 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
                 {
                     let mut reader = FrameReader::new(&mut output);
                     for index in 0..frame_count {
-                    if challenged && index > 0 {
-                        let Ok(challenge_packet) = next_pulse.recv() else {
-                            break;
-                        };
-                        if let Err(error) = input.write_all(&challenge_packet).and_then(|()| input.flush()) {
-                            let _ = sender.send(Err(StreamError::Io(error.kind())));
+                        if challenged && index > 0 {
+                            let Ok(challenge_packet) = next_pulse.recv() else {
+                                break;
+                            };
+                            if let Err(error) = input
+                                .write_all(&challenge_packet)
+                                .and_then(|()| input.flush())
+                            {
+                                let _ = sender.send(Err(StreamError::Io(error.kind())));
+                                break;
+                            }
+                        }
+                        let result = reader.read_frame();
+                        let terminal = !matches!(&result, Ok(Some(_)));
+                        if sender.send(result).is_err() || terminal {
                             break;
                         }
                     }
-                    let result = reader.read_frame();
-                    let terminal = !matches!(&result, Ok(Some(_)));
-                    if sender.send(result).is_err() || terminal {
-                        break;
-                    }
-                }
                 }
                 // Diagnostic finish drops the sender. Normal startup returns
                 // both original endpoints after the signed confirmation.
                 if let Ok(confirmation) = hold.recv() {
-                    let result = input.write_all(&confirmation)
+                    let result = input
+                        .write_all(&confirmation)
                         .and_then(|()| input.flush())
                         .map(|()| (input, output))
                         .map_err(|error| error.kind());
@@ -653,7 +714,11 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
 
     fn abort(&mut self, cause: AttemptCause) -> AttemptFailure {
         let revocation = self.revoke().err();
-        stop_child(self.child.as_mut().expect("proof child").child_mut(), cause, revocation)
+        stop_child(
+            self.child.as_mut().expect("proof child").child_mut(),
+            cause,
+            revocation,
+        )
     }
 
     fn revoke(&mut self) -> Result<(), ProofError> {
@@ -664,7 +729,12 @@ impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
     pub fn cancel(mut self) -> CancelOutcome {
         CancelOutcome {
             revocation: self.revoke(),
-            child: self.child.as_mut().expect("proof child").child_mut().terminate_and_reap(),
+            child: self
+                .child
+                .as_mut()
+                .expect("proof child")
+                .child_mut()
+                .terminate_and_reap(),
         }
     }
 }
@@ -682,7 +752,12 @@ impl<'registry> ProcessProofAttempt<'registry, 'static> {
         lifetime: Duration,
     ) -> Result<Self, AttemptFailure> {
         Self::begin_with_child(
-            registry, ProofChild::Owned(child), session, challenge, key, lifetime,
+            registry,
+            ProofChild::Owned(child),
+            session,
+            challenge,
+            key,
+            lifetime,
         )
     }
 }
@@ -876,7 +951,12 @@ impl ChallengedPipeSession<'_> {
         self.observation.integrity.close();
         // The option is only taken here or in Drop; finish consumes self.
         let io = self.io.take().expect("owned observation IO");
-        finish_owned_io(self.observation.child.child_mut(), io, verdict, self.accepted)
+        finish_owned_io(
+            self.observation.child.child_mut(),
+            io,
+            verdict,
+            self.accepted,
+        )
     }
 }
 
@@ -907,7 +987,11 @@ mod completion_tests {
         let nonce = [7; AUTH_FIELD_BYTES];
         let id = "07".repeat(AUTH_FIELD_BYTES);
         let correct = nova10_ipc::encode_frame(&format!("1\nHEARTBEAT\n{id}\n")).unwrap();
-        let wrong = nova10_ipc::encode_frame(&format!("1\nHEARTBEAT\n{}\n", "08".repeat(AUTH_FIELD_BYTES))).unwrap();
+        let wrong = nova10_ipc::encode_frame(&format!(
+            "1\nHEARTBEAT\n{}\n",
+            "08".repeat(AUTH_FIELD_BYTES)
+        ))
+        .unwrap();
         let request = nova10_ipc::encode_frame(&format!("1\nREQUEST\n{id}\n")).unwrap();
         assert!(matches_heartbeat_challenge(&correct, &nonce));
         assert!(!matches_heartbeat_challenge(&wrong, &nonce));
