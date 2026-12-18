@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_provider_factory.py
 # Amac: Nemotron provider ve mevcut SECRET_STORE baglantisini host tarafinda kurar
 # Modul - Python Tool
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Varsayilan kapali; endpoint onayi ve sabit secret referansi gerekir
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -47,7 +47,7 @@ def build_nemotron_provider(
         endpoint, model = section["endpoint"], section["model"]
         # Validate both before retrieving any credential.
         transport = NemotronHttpTransport(endpoint)
-        provider = NemotronGoalProvider(model, transport)
+        provider = NemotronGoalProvider(model, transport, endpoint=endpoint)
     except (ValueError, OSError, TypeError, yaml.YAMLError):
         raise ValueError(ERROR_CONFIG) from None
     if endpoint != approved_endpoint:
@@ -61,4 +61,4 @@ def build_nemotron_provider(
         transport = NemotronHttpTransport(endpoint, token=result.value)
     except (ValueError, OSError, RuntimeError, TypeError, AttributeError):
         raise RuntimeError(ERROR_SECRET) from None
-    return NemotronGoalProvider(model, transport)
+    return NemotronGoalProvider(model, transport, endpoint=endpoint)

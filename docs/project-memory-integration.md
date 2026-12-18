@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.4.0
+Version: 0.5.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -218,3 +218,39 @@ Next: reconcile native CI blockers, bind candidate assessment to the
 existing trusted host lifecycle and a real independently authorized
 grant source; then revalidate immediately before actual provider
 transport. No enabling remote disclosure based on a candidate alone.
+
+
+## MEM-08b - Existing Nemotron transport handoff (2026-12-18)
+
+- Baseline 1d32cb72059ca9b4091fa785c25208dc32357d92; CI
+  50381232760 memory and dependency audit passed, native format failed
+  on one new valid_digest expression. Apply exact reported rustfmt
+  correction without weakening any checks.
+- Optional host-only MemoryPlanContext binds the verified goal, exact
+  UTF-8 payload, current record revisions and selected endpoint/model
+  fingerprint. Provider factory binds the approved endpoint and model.
+  Existing bridge rejects missing trusted assessment, goal/target
+  mismatch, stale context or denied assessment before sending.
+- Revalidate and assess before provider creation, immediately before
+  the single transport call, and after response. Late revocation
+  rejects the proposal but cannot undo a disclosure already sent.
+  Preflight is not atomic with an external authority. Bound request
+  size accounts for exact transport JSON encoding including Unicode.
+  Retrieved content stays untrusted user-role data; no new capability,
+  no automatic execution, and fixed AURA response validation retained.
+- Eight new local tests include real temporary SQLite, synthetic
+  policy and HTTP loopback with a fake model result; 156/156 total
+  memory and existing Nemotron tests PASS locally. Extended CI test
+  list. Native Rust build, fmt and Clippy not run locally (toolchain
+  absent); final CI pending.
+- No production caller, independently authorized native issuer,
+  trusted IPC lifecycle binding or native grant wired yet. The
+  assessment callback is an in-process contract, not proof of native
+  custody. Default bridge remains closed to memory and no real
+  Nemotron request or user memory disclosure was performed. No
+  storage schema, release, main merge or BILGE branch changes.
+
+Next: implement trusted native lifecycle/issuer integration with
+explicit user consent and single-use disclosure authorization before
+enabling production memory, then verify with real approved model
+readback and cross-session acceptance.

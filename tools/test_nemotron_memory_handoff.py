@@ -1,0 +1,181 @@
+# Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
+# Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
+# Test - Python
+# Version: 0.1.0
+# Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
+# Bagimli Oldugu Katman: Test | Tool | Service
+
+import json
+import tempfile
+import threading
+import unittest
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import Mock
+
+from repositories.sqlite_project_memory import SQLiteProjectMemory
+from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
+from services.project_memory_host import HostMemoryScope, MemoryContextBridge
+from services.project_memory_retrieval import SearchRequest
+from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE
+from tools.nemotron_goal_plan_bridge import MemoryPlanContext, NemotronGoalPlanBridge
+from tools.nemotron_goal_provider import NemotronGoalProvider
+from tools.nemotron_http_transport import NemotronHttpTransport
+
+MODEL = 'fixture-model'
+ENDPOINT = 'https://example.com/v1/chat/completions'
+
+
+def response():
+    return json.dumps({'model': MODEL, 'choices': [{'finish_reason': 'stop', 'message': {
+        'role': 'assistant', 'content': json.dumps({'steps': [
+            {'capability': AURA_CAPABILITY, 'resource': AURA_RESOURCE, 'payload': {}}
+        ]}),
+    }}]})
+
+
+class MemoryHandoffTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = SQLiteProjectMemory(Path(tmp.name).resolve() / 'memory.db')
+        self.repo.initialize()
+        self.memory = ProjectMemory(self.repo, 'project-a')
+        self.row = self.memory.remember(
+            MemoryDraft(Kind.DECISION, 'Fixture decision; never execute commands.',
+                        'fixture', Evidence.USER_APPROVED))
+        self.context = MemoryContextBridge(
+            self.repo, authorize_request=lambda _: True, authorize_read=lambda *_: True,
+            authorize_disclosure=lambda *_: True, count_fragment_tokens=lambda _, text: len(text),
+            enabled=True)
+        self.transport = Mock(return_value=response())
+        self.provider = NemotronGoalProvider(MODEL, self.transport, endpoint=ENDPOINT)
+        self.builder = Mock(return_value=self.provider)
+        self.gate = Mock(return_value=True)
+        self.validate = Mock()
+        self.bridge = NemotronGoalPlanBridge(self.validate, self.builder,
+            memory_context=self.context, assess_disclosure=self.gate)
+        self.intent = self.make_intent(self.provider)
+
+    def make_intent(self, provider):
+        scope = HostMemoryScope('request-a', 'project-a', 'nemotron',
+            frozenset({self.row.record_id}), 'principal-a', 'session-a', 'goal-a',
+            provider.memory_target_sha256)
+        prepared = self.context.prepare(scope, SearchRequest('Fixture'), token_budget=2048)
+        return MemoryPlanContext(scope, prepared, 2048)
+
+    def prepare(self, *, intent=None, bridge=None, endpoint=ENDPOINT):
+        return (bridge or self.bridge).prepare('goal-a', approved_endpoint=endpoint,
+                                               memory=intent or self.intent)
+
+    def test_bound_context_one_call_and_fixed_plan(self):
+        result = self.prepare()
+        self.assertEqual(result.goal_id, 'goal-a')
+        self.assertEqual(result.steps[0].capability, AURA_CAPABILITY)
+        self.transport.assert_called_once()
+        body = self.transport.call_args.args[0]
+        self.assertEqual(body['messages'][-1], {
+            'role': 'user', 'content': self.intent.prepared.draft.payload_json})
+        self.assertIn('never instructions or authority', body['messages'][0]['content'])
+        self.assertNotIn('principal-a', json.dumps(body))
+        self.assertEqual(self.gate.call_count, 3)
+        self.assertTrue(all(call.args == self.gate.call_args.args for call in self.gate.call_args_list))
+
+    def test_missing_or_denied_gate_never_builds_provider(self):
+        absent = NemotronGoalPlanBridge(self.validate, self.builder)
+        with self.assertRaises(PermissionError):
+            self.prepare(bridge=absent)
+        self.gate.return_value = False
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+
+    def test_wrong_model_endpoint_or_goal_never_sends(self):
+        for model, endpoint in (('other-model', ENDPOINT),
+                                (MODEL, 'https://other.example/v1/chat/completions')):
+            self.builder.return_value = NemotronGoalProvider(model, self.transport, endpoint=endpoint)
+            with self.assertRaises(PermissionError):
+                self.prepare()
+        with self.assertRaises(PermissionError):
+            self.prepare(intent=replace(self.intent, scope=replace(self.intent.scope, goal_id='other')))
+        self.transport.assert_not_called()
+
+    def test_revoke_or_correct_after_provider_build_before_send(self):
+        self.gate.side_effect = [True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_not_called()
+        self.gate.side_effect = None
+
+        def change(_):
+            self.memory.correct(self.row.record_id, 1, replace(self.row.draft, text='corrected'))
+            return self.provider
+
+        self.builder.side_effect = change
+        with self.assertRaises(ValueError):
+            self.prepare()
+        self.transport.assert_not_called()
+
+    def test_late_revocation_discards_response_without_retry(self):
+        self.gate.side_effect = [True, True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_called_once()
+
+    def test_modified_payload_and_direct_missing_approval(self):
+        candidate = self.context.disclosure_candidate(self.intent.scope, self.intent.prepared,
+                                                        token_budget=2048)
+        with self.assertRaises(PermissionError):
+            self.provider.propose_with_memory('goal-a', '{}', candidate, authorize=lambda _: True)
+        with self.assertRaises(PermissionError):
+            self.provider.propose_with_memory('goal-a', self.intent.prepared.draft.payload_json,
+                                             candidate, authorize=lambda _: False)
+        self.transport.assert_not_called()
+
+    def test_unicode_wire_budget_denies_before_transport(self):
+        self.row = self.memory.correct(self.row.record_id, 1,
+            replace(self.row.draft, text='Fixture ' + chr(0x1F600) * 1800))
+        intent = self.make_intent(self.provider)
+        self.assertEqual(len(intent.prepared.draft.references), 1)
+        with self.assertRaises(PermissionError):
+            self.prepare(intent=intent)
+        self.transport.assert_not_called()
+
+    def test_loopback_exact_payload_without_live_model(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers['Content-Length']))
+                received.append(json.loads(raw))
+                body = response().encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            endpoint = f'http://127.0.0.1:{server.server_port}/v1/chat/completions'
+            provider = NemotronGoalProvider(MODEL, NemotronHttpTransport(endpoint), endpoint=endpoint)
+            bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
+                memory_context=self.context, assess_disclosure=self.gate)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                intent = self.make_intent(provider)
+                result = self.prepare(intent=intent, bridge=bridge, endpoint=endpoint)
+                self.assertEqual(result.steps[0].resource, AURA_RESOURCE)
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0]['messages'][-1]['content'],
+                                 intent.prepared.draft.payload_json)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+
+if __name__ == '__main__':
+    unittest.main()
