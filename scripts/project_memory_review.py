@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory_review.py
 # Amac: Kalici hafiza oneri inceleme ve karar kontrati
 # Modul - Python Domain | Service
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Bekleyen oneri, acik onay/ret, atomik kanonik kayit portu
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -129,15 +129,21 @@ class MemoryReviewService:
     # @dev-id NOVA10-PROJECTMEM-210
     # @purpose Commit an independently approved review and canonical record together.
     # @reason No partial approval, lost ACK or replay may duplicate or resurrect memory.
-    def approve(self, scope: ProposalScope, record_id: str, *, evidence: Evidence) -> ReviewEntry:
+    def approve(self, scope: ProposalScope, record_id: str, *, evidence: Evidence,
+                commit_guard: Callable[[], bool] | None = None) -> ReviewEntry:
         entry = self._pending(scope, record_id)
         record = self._admission.prepare_record(scope, entry.proposal(), evidence=evidence)
         self._check(scope)
+        if commit_guard is not None and commit_guard() is not True:
+            raise PermissionError('PROJECT_MEMORY_REVIEW_COMMIT_DENIED')
         return self._repo.finish_review(entry, record=record)
 
-    def reject(self, scope: ProposalScope, record_id: str) -> ReviewEntry:
+    def reject(self, scope: ProposalScope, record_id: str, *,
+               commit_guard: Callable[[], bool] | None = None) -> ReviewEntry:
         entry = self._pending(scope, record_id)
         if self._reject(entry.proposal()) is not True:
             raise PermissionError('PROJECT_MEMORY_REVIEW_REJECT_DENIED')
         self._check(scope)
+        if commit_guard is not None and commit_guard() is not True:
+            raise PermissionError('PROJECT_MEMORY_REVIEW_COMMIT_DENIED')
         return self._repo.finish_review(entry, record=None)

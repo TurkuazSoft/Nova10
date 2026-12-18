@@ -1803,3 +1803,50 @@ not PASS. Candidate CI remains pending.
 Next: verify candidate CI, host-controlled review presentation and
 canonical product integration. Model artifact access and native
 authorization remain unresolved; no automatic production activation.
+
+### MEM-06a checkpoint — operator management service and presentation contract (2026-12-18)
+
+Baseline 3328232c701832619c5128d0190cde624531bc26: Foundation CI
+https://github.com/TurkuazSoft/Nova10/actions/runs/50339995555 passed.
+
+- Existing product PR #4 feat/nova9-revision at
+  8543a74841a94f9d44a9ad1f44d1ea776423b14c documents read-only
+  canonical operator queries and native execution admission blockers.
+  Keep canonical nova10 entrypoint and current product branch
+  unchanged; no independent dashboard, CLI, HTTP route or permission
+  shortcut. The management service is a development contract for that
+  existing operator interface, not a rendered or wired screen.
+- project_memory_management.py: disabled-by-default host service,
+  explicit project/session and current allowed IDs/review scopes.
+  Operation-specific trusted authorization; metadata-only paginated
+  listing (max 20, lexical record ID cursor, explicit kind/evidence
+  filter), separately authorized full detail. No broad enumeration or
+  secrets in list. Current revision and scope checks, no permissions
+  derived from a returned record. View model intended for existing
+  operator UI rather than a second frontend.
+- Correction/forget: immutable intent includes scope, record ID and
+  exact expected revision; host approves exact intent and record.
+  Correction independently checks storage policy, preserves source
+  provenance, records user-approved evidence; canonical CAS and
+  cleanup outbox reused. Forget retains tombstone. No automatic
+  model-driven mutation or new DB schema.
+- Review list/detail/approve/reject delegates to existing durable
+  review service with exact source scope and separate operation
+  policy. Operator approval can only use USER_APPROVED evidence;
+  independent review approval/reject checks still required.
+  project_memory_review.py: optional trusted commit guard rechecks
+  operator policy immediately before atomic review decision.
+  Preflight checks are not atomic with an external ACL; native
+  authority binding and trusted user confirmation remain required.
+- Eleven new tests: actual temporary SQLite, synthetic operator
+  policies, list/scope/action independence, correction and cleanup,
+  delete, concurrent revision race, review revocation and terminal
+  decisions. Local 198/198 selected unittest methods PASS (2.452s),
+  py_compile PASS. CI list extended only. No rendered screen,
+  product runtime, native CLI integration, real model or live data.
+  No new dependency, schema migration, merge or release.
+
+Next: coordinate product branch integration with existing native
+operator admission and canonical entrypoint; do not expose these
+Python services directly to a model or unauthenticated caller.
+Real BILGE inference and quality qualification remain open.
