@@ -1,0 +1,174 @@
+# Dosya Yolu: REPO_ROOT/tools/test_project_memory_goal_capture.py
+# Amac: Gercek goal tamamlama kaydi ve hafiza admission entegrasyon testi
+# Test - Python
+# Version: 0.1.0
+# Aciklama: Gecici goal/plan/completion/memory SQLite; sentetik host policy
+# Bagimli Oldugu Katman: Test | Service | Repository
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock
+
+from repositories.sqlite_goal_completion_repository import SqliteGoalCompletionRepository
+from repositories.sqlite_goal_plan_repository import SqliteGoalPlanRepository
+from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
+from repositories.sqlite_project_memory import SQLiteProjectMemory
+from services.goal_completion_contracts import GoalCompletionState
+from services.goal_completion_service import GoalCompletionService
+from services.goal_contracts import GoalState
+from services.goal_plan_contracts import GoalExecutionPlan, GoalPlanResult, GoalPlanState
+from services.goal_registry_service import GoalRegistryService
+from services.project_memory import Evidence, Kind, MemoryConflict
+from services.project_memory_goal_capture import GoalCapturePolicy, GoalCaptureScope, GoalMemoryCapture
+from services.project_memory_proposals import AdmissionOutcome
+from services.semantic_milestone_contracts import MilestoneVerificationOutcome
+from tools.checksum_tool import ChecksumTool
+from tools.id_generator import IdGenerator
+from tools.system_clock import SystemClock
+
+
+class GoalMemoryCaptureTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        path = str(self.root / 'goals.sqlite3')
+        self.goals = SqliteGoalRegistryRepository(path, 5000)
+        self.plans = SqliteGoalPlanRepository(path, 5000)
+        self.completions = SqliteGoalCompletionRepository(path, 5000)
+        for repo in (self.goals, self.plans, self.completions):
+            repo.initialize()
+        self.memory = SQLiteProjectMemory(self.root / 'memory.sqlite3')
+        self.memory.initialize()
+        self.clock = SystemClock()
+        self.registry = GoalRegistryService(self.goals, IdGenerator(), self.clock,
+                                            ChecksumTool(), 8192)
+        self.goal = self.registry.register_authorized_goal('principal-a', 'PRIVATE TITLE', 'auth-a')
+        self.gid = self.goal.goal_id
+        self.registry.transition(self.gid, GoalState.RUNNING)
+        self.plan = GoalExecutionPlan('plan-a', self.gid, 'auth-a', GoalPlanState.ACTIVE,
+                                      'a'*64, self.clock.now())
+        self.plans.save_new_revision(GoalPlanResult(self.plan, ()))
+        self.milestones = Mock()
+        self.milestones.list_for_goal.return_value = ()
+        self.verifications = Mock()
+        self.completion = GoalCompletionService(self.completions, self.registry, self.plans,
+                                                self.milestones, self.verifications, self.clock)
+        self.scope = GoalCaptureScope('project-a', 'request-a', 'principal-a', self.gid)
+        self.auth = Mock(side_effect=lambda scope: scope.project_id == 'project-a')
+        self.storage = Mock(return_value=True)
+        self.policy = GoalCapturePolicy(self.auth, self.storage)
+        self.capture = GoalMemoryCapture(self.memory, self.completion.read_finalized_evidence,
+                                         policy=self.policy)
+
+    def finish(self):
+        self.completion.record_execution_completed(self.gid, 'assignment-a', '{"secret":"PRIVATE OUTPUT"}')
+        return self.completion.finalize(self.gid)
+
+    def test_durable_completion_and_replay(self):
+        self.assertEqual(self.finish().state, GoalCompletionState.COMPLETED)
+        first = self.capture.capture(self.scope)
+        self.assertEqual(first.outcome, AdmissionOutcome.CREATED)
+        self.assertEqual(first.record.draft.evidence, Evidence.VERIFIED_EVENT)
+        self.assertEqual(first.record.draft.kind, Kind.TASK)
+        self.assertIn(self.gid, first.record.draft.text)
+        self.assertNotIn('PRIVATE', first.record.draft.text)
+        self.assertNotIn('PRIVATE', repr(self.completion.read_finalized_evidence(self.gid)))
+        second = self.capture.capture(replace(self.scope, request_id='request-b'))
+        self.assertEqual(second.outcome, AdmissionOutcome.ALREADY_CREATED)
+        self.assertEqual(first.record, second.record)
+        reopened = SQLiteProjectMemory(self.root / 'memory.sqlite3')
+        reopened.initialize()
+        self.assertEqual(reopened.get('project-a', first.record.record_id), first.record)
+
+    def test_absent_pending_or_unfinalized_goal(self):
+        self.assertIsNone(self.capture.capture(self.scope))
+        self.completion.record_execution_completed(self.gid, 'assignment-a', '{}')
+        self.assertEqual(self.completions.get(self.gid).state, GoalCompletionState.READY_TO_COMPLETE)
+        self.assertIsNone(self.capture.capture(self.scope))
+        self.storage.assert_not_called()
+
+    def test_required_milestone_failure_blocks_capture(self):
+        self.milestones.list_for_goal.return_value = (Mock(
+            required=True, plan_id='plan-a', plan_checksum='a'*64, authority_envelope_id='auth-a',
+            milestone_id='milestone-a'),)
+        self.verifications.get_latest_for_milestone.return_value = Mock(
+            outcome=MilestoneVerificationOutcome.FAIL)
+        self.assertEqual(self.finish().state, GoalCompletionState.VERIFICATION_PENDING)
+        self.assertIsNone(self.capture.capture(self.scope))
+        self.verifications.get_latest_for_milestone.return_value = Mock(
+            outcome=MilestoneVerificationOutcome.PASS)
+        self.completion.finalize(self.gid)
+        self.assertIsNotNone(self.capture.capture(self.scope))
+
+    def test_revoked_milestone_after_completion(self):
+        self.finish()
+        self.milestones.list_for_goal.return_value = (Mock(
+            required=True, plan_id='plan-a', plan_checksum='a'*64, authority_envelope_id='auth-a',
+            milestone_id='milestone-a'),)
+        self.verifications.get_latest_for_milestone.return_value = None
+        self.assertIsNone(self.capture.capture(self.scope))
+
+    def test_default_deny_and_project_policy_before_read(self):
+        reader = Mock()
+        for policy, scope in ((None, self.scope), (self.policy, replace(self.scope, project_id='other'))):
+            with self.assertRaises(PermissionError):
+                GoalMemoryCapture(self.memory, reader, policy=policy).capture(scope)
+        reader.assert_not_called()
+
+    def test_principal_and_storage_denied(self):
+        self.finish()
+        with self.assertRaises(PermissionError):
+            self.capture.capture(replace(self.scope, principal_id='other'))
+        self.storage.return_value = False
+        with self.assertRaises(PermissionError):
+            self.capture.capture(self.scope)
+        self.storage.return_value = True
+        self.assertEqual(self.capture.capture(self.scope).outcome, AdmissionOutcome.CREATED)
+
+    def test_superseded_plan_does_not_verify(self):
+        self.finish()
+        self.plans.save_new_revision(GoalPlanResult(replace(self.plan, plan_id='plan-b'), ()))
+        with self.assertRaisesRegex(ValueError, 'SNAPSHOT_MISMATCH'):
+            self.capture.capture(self.scope)
+
+    def test_evidence_change_before_admission_rejects(self):
+        self.finish()
+        event = self.completion.read_finalized_evidence(self.gid)
+        reader = Mock(side_effect=[event, replace(event, completion_revision=event.completion_revision+1)])
+        with self.assertRaises(PermissionError):
+            GoalMemoryCapture(self.memory, reader, policy=self.policy).capture(self.scope)
+        self.assertEqual(self.capture.capture(self.scope).outcome, AdmissionOutcome.CREATED)
+
+    def test_malformed_source_and_revocation_fail_closed(self):
+        self.finish()
+        event = self.completion.read_finalized_evidence(self.gid)
+        reader = Mock(return_value=replace(event, plan_checksum='invalid'))
+        with self.assertRaises(ValueError):
+            GoalMemoryCapture(self.memory, reader, policy=self.policy).capture(self.scope)
+
+        def revoke(*_):
+            self.auth.side_effect = None
+            self.auth.return_value = False
+            return True
+
+        self.storage.side_effect = revoke
+        with self.assertRaises(PermissionError):
+            self.capture.capture(self.scope)
+        self.auth.return_value = True
+        self.storage.side_effect = None
+        self.assertEqual(self.capture.capture(self.scope).outcome, AdmissionOutcome.CREATED)
+
+    def test_deleted_capture_is_not_resurrected(self):
+        self.finish()
+        row = self.capture.capture(self.scope).record
+        self.memory.delete('project-a', row.record_id, row.revision)
+        with self.assertRaises(MemoryConflict):
+            self.capture.capture(self.scope)
+        self.assertIsNone(self.memory.get('project-a', row.record_id))
+
+
+if __name__ == '__main__':
+    unittest.main()

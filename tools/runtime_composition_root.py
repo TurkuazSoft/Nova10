@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.34.0
+# Version: 1.35.0
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -13,6 +13,7 @@ from tools.application_paths import default_config_directory, resolve_runtime_pa
 from tools.bundled_worker_commands import bundled_worker_commands
 from tools.project_memory_storage import initialize_project_memory
 from services.project_memory_management import ManagementRepository
+from services.project_memory_goal_capture import GoalCapturePolicy, GoalMemoryCapture
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -265,6 +266,7 @@ class RuntimeComposition:
     authority_snapshots: SqliteActionAuthorityRepository | None = None
     nemotron_goal_plan: NemotronGoalPlanBridge | None = None
     project_memory_repository: ManagementRepository | None = None
+    goal_memory_capture: GoalMemoryCapture | None = None
 
 
 class RuntimeCompositionRoot:
@@ -274,6 +276,7 @@ class RuntimeCompositionRoot:
         *,
         observation_only: bool = True,
         native_worker_host: str | None = None,
+        memory_goal_capture_policy: GoalCapturePolicy | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -285,6 +288,11 @@ class RuntimeCompositionRoot:
             config_loader
         )
         config = config_service.load(config_directory)
+        if memory_goal_capture_policy is not None and (
+            observation_only or not config.host.project_memory_storage_enabled
+            or not isinstance(memory_goal_capture_policy, GoalCapturePolicy)
+        ):
+            raise PermissionError('PROJECT_MEMORY_GOAL_CAPTURE_DENIED')
         biometric_config = BiometricConfigService(
             config_loader
         ).load(config_directory)
@@ -1196,6 +1204,13 @@ class RuntimeCompositionRoot:
             idle_sleep_seconds=config.host.idle_sleep_seconds,
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
             project_memory_repository=project_memory_repository,
+            goal_memory_capture=(
+                GoalMemoryCapture(project_memory_repository,
+                                  goal_completion_service.read_finalized_evidence,
+                                  policy=memory_goal_capture_policy)
+                if project_memory_repository is not None and memory_goal_capture_policy is not None
+                else None
+            ),
             # Observation-only Rust host cannot acquire a model proposal bridge.
             # No provider config, credential or network is accessed at startup.
             nemotron_goal_plan=(

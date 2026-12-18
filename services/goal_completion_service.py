@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/goal_completion_service.py
 # Amac: Worker execution sonucu ile semantic milestone verification kanitini tek terminal completion authority altinda birlestirmek
 # Service - Python
-# Version: 1.23.1
+# Version: 1.24.0
 # Aciklama: Durable execution receipt, required milestone PASS gate, crash replay ve GoalState.COMPLETED finalization ownership'i uygular.
 
 # Bagimli Oldugu Katman: Service
@@ -22,6 +22,7 @@ from repositories.semantic_milestone_repository import (
     SemanticMilestoneRepository,
 )
 from services.goal_completion_contracts import (
+    FinalizedGoalEvidence,
     GoalCompletionRecord,
     GoalCompletionState,
     PENDING_GOAL_COMPLETION_STATES,
@@ -294,6 +295,38 @@ class GoalCompletionService:
             GoalState.COMPLETED,
         )
         return self._mark_completed(current)
+
+    # @dev-id NOVA10-PROJECTMEM-260
+    # @purpose Read finalized application evidence without changing goal state.
+    # @reason A model assertion or pending execution receipt is not a completed event.
+    def read_finalized_evidence(
+        self, goal_id: str,
+    ) -> FinalizedGoalEvidence | None:
+        current = self._repository.get(goal_id)
+        if current is None or current.state is not GoalCompletionState.COMPLETED:
+            return None
+        goal = self._goal_service.get_goal(goal_id)
+        if goal.state is not GoalState.COMPLETED:
+            return None
+        if (
+            current.goal_id != goal_id or goal.goal_id != goal_id
+            or current.execution_completed is not True
+            or not current.execution_assignment_id
+            or not goal.principal_id
+        ):
+            raise ValueError(self.ERROR_SNAPSHOT_MISMATCH)
+        self._assert_current_snapshot(current)
+        if not self._required_milestones_passed(goal_id):
+            return None
+        if (self._repository.get(goal_id) != current
+                or self._goal_service.get_goal(goal_id) != goal):
+            raise RuntimeError(self.ERROR_CONCURRENT_UPDATE)
+        self._assert_current_snapshot(current)
+        return FinalizedGoalEvidence(
+            goal_id, goal.principal_id, goal.revision, current.revision,
+            current.plan_id, current.plan_checksum, current.authority_envelope_id,
+            current.execution_assignment_id,
+        )
 
     def reconcile_pending(
         self,

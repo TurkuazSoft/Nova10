@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_storage.py
 # Amac: Runtime hafiza repository opt-in ve restart testleri
 # Test - Python
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gercek SQLite, gecici OS data root, model veya canli veri yok
 # Bagimli Oldugu Katman: Tool | Repository | Test
 
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,12 +77,12 @@ class StorageTests(unittest.TestCase):
         directory = self.root / MEMORY_DIRECTORY
         directory.mkdir(parents=True, mode=0o700)
         db = directory / MEMORY_DATABASE
-        with sqlite3.connect(db) as connection:
+        with closing(sqlite3.connect(db)) as connection, connection:
             connection.execute('CREATE TABLE foreign_data (val TEXT)')
             connection.execute("INSERT INTO foreign_data VALUES ('unchanged')")
         with self.assertRaises(ValueError):
             initialize_project_memory(self.config, enabled=True)
-        with sqlite3.connect(db) as connection:
+        with closing(sqlite3.connect(db)) as connection, connection:
             self.assertEqual(connection.execute('SELECT val FROM foreign_data').fetchone(),
                              ('unchanged',))
 

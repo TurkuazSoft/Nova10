@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.1.0
+Version: 0.2.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -74,3 +74,49 @@ Next: bind memory access to native authority for actual project/session
 selection in the existing product runtime, then implement authorized
 record capture and model context handoff with exact revision recheck.
 Do not enable storage or expose memory queries by default.
+
+
+## MEM-07b - Durable goal completion capture (2026-12-18)
+
+Baseline f9ecf7a7f73f5e7ca2222fc515855bc0c4bdbda1, PR #4. Foundation
+CI 50375370914: Linux memory tests PASS; Windows memory test FAIL
+(WinError 32 during cleanup of foreign database fixture); native Linux
+formatting FAIL, Windows native verification skipped after test failure.
+Dependency audit PASS. Fixed fixture connection lifetime using closing;
+Windows revalidation pending. No native gates removed.
+
+- Existing GoalCompletionService.read_finalized_evidence is read-only.
+  Requires a completed GoalRecord and completed durable receipt, actual
+  execution receipt/assignment identifier, matching current plan and
+  authority snapshot, required milestone checks, and repeated current
+  goal/receipt reads. No state mutation or worker invocation.
+  Minimal FinalizedGoalEvidence carries identity and revision metadata,
+  never raw output, title or model-generated content.
+- GoalMemoryCapture admits one deterministic TASK summary per project
+  and goal through existing MemoryProposalAdmission with VERIFIED_EVENT
+  (durable application event, NOT native worker attestation). Separate
+  trusted host policy for exact principal/project/request/goal and
+  storage, scope and evidence rechecked before admission. A different
+  request cannot duplicate a completed event, and deletion/correction
+  cannot be replayed to resurrect/overwrite the record. No automatic
+  capture of failed tasks, action payloads or conversation content.
+- RuntimeCompositionRoot has a trusted in-process capture policy port.
+  It rejects policy injection in observation-only mode or without storage
+  opt-in; existing callers do not supply a policy, hence no capture
+  service in canonical default runtime. No HTTP/CLI grant, no native
+  policy issuer, no model-provided authority. Project mapping is supplied
+  by trusted host policy; no inference from IDs. Preflight checks are
+  not atomic with an external authority or both databases.
+- Ten new tests: actual temporary SQLite goal, plan, completion and
+  memory repositories; actual completion service, synthetic milestone
+  verification and host policies; replay, missing/pending receipt,
+  milestone failure/revocation, project/principal/storage denial, plan
+  supersession, invalid/stale evidence, revocation and tombstone replay.
+  Local selected unittest 102/102 PASS; CI includes the new test module.
+  Python syntax PASS. No new dependencies, schema, data or model calls.
+
+Next: native-authorized host policy handoff and project mapping; attach
+capture to actual supported goal execution lifecycle only after that
+authority is available. User preferences and conversation decisions
+require independent explicit consent, not inferred goal verification.
+Full Windows/Linux runtime smoke and native CI gates remain open.

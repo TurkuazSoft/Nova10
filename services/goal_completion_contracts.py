@@ -1,12 +1,12 @@
-# 📄 Dosya Yolu: /nova9/services/goal_completion_contracts.py
+# 📄 Dosya Yolu: REPO_ROOT/services/goal_completion_contracts.py
 # 📌 Amac: Durable semantic goal completion orchestration kontratlarini tanimlamak
 # 📌 Service - Python
-# Version: 1.23.0
+# Version: 1.24.0
 # Aciklama: Execution completion kaniti, current plan snapshot'i ve semantic verification gate sonucunu tek completion state modelinde tanimlar.
 
 # Bagimli Oldugu Katman: Service
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
@@ -40,3 +40,17 @@ class GoalCompletionRecord:
     created_at: datetime
     updated_at: datetime
     revision: int
+
+
+@dataclass(frozen=True)
+class FinalizedGoalEvidence:
+    """Minimal durable application event, not native execution attestation."""
+
+    goal_id: str
+    principal_id: str = field(repr=False)
+    goal_revision: int
+    completion_revision: int
+    plan_id: str = field(repr=False)
+    plan_checksum: str = field(repr=False)
+    authority_envelope_id: str = field(repr=False)
+    assignment_id: str = field(repr=False)
