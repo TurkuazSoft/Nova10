@@ -1189,3 +1189,51 @@ new entrypoint, merge or release. MEM-01 remains in progress: portable
 migration/export, retention, source verification and runtime admission before
 claiming full completion. Next: portable snapshot/restore contract and
 authorized retrieval; benchmark before selecting alternative persistence.
+
+
+### MEM-01b checkpoint — portable snapshot and guarded restore (2026-12-18)
+
+Repository Pattern stays canonical; an ORM or GraphQL is not required for
+memory persistence. GraphQL is a future optional external API, not the
+storage port or a new product entrypoint. Decision applies to PR #2 only.
+Baseline MEM-01a 9d0141395c0f5a0ec692a24567200e8680def96c:
+Foundation CI https://github.com/TurkuazSoft/Nova10/actions/runs/50231702374
+success, separate from actual BILGE/runtime acceptance.
+
+- scripts/project_memory_snapshot.py: provider-neutral SnapshotRepository
+  port and trusted operator transfer service. Versioned deterministic UTF-8
+  JSON envelope, SHA-256 corruption check, strict fields/IDs/types, per-record
+  content digest, duplicate-key rejection, canonical order, same-project scope,
+  revision and tombstone preservation. No ORM, file/network I/O or automation.
+- scripts/sqlite_project_memory.py: consistent project snapshot read,
+  bounded records, atomic empty-target restore under BEGIN IMMEDIATE.
+  Active rows and tombstones are preserved; conflict rolls back the complete
+  transaction. Other project records untouched. Schema remains v1; no
+  existing data migration. A future adapter can implement the same port.
+- scripts/test_project_memory_snapshot.py: 12 new focused tests; CI existing
+  Python module list extended, permissions and other jobs unchanged.
+
+Limits: 1,024 entries including tombstones and 16 MiB encoded snapshot.
+No pagination/streaming or large-scale migration claim. Snapshot bytes are
+plaintext; SHA-256 is not a signature, identity proof or encryption. Trusted
+operator must verify source authenticity, authorize project and destination,
+protect backup at rest/in transit, and enforce retention/erasure. Model output
+cannot restore a snapshot. Runtime admission, key management, signed/encrypted
+backup, export UI/CLI integration, retention and derived-index invalidation
+remain open. Restoring cannot overwrite or merge, even if target contains
+only tombstones. Do not automatically import external untrusted snapshots.
+Physical erasure of old copies is not guaranteed.
+
+Local Python 3.12.16 / SQLite 3.55.0: python -B -m unittest -v
+test_project_memory test_project_memory_snapshot: 26/26 PASS (0.067s).
+Includes actual temporary DB roundtrip, Turkish UTF-8, revision/tombstone
+preservation, separate injected in-memory test double, project isolation,
+concurrent restore, malformed/tampered input, rehashed invalid schema,
+source corruption, full transaction rollback and size bounds.
+py_compile PASS. Baseline three source hashes matched Git. No native
+build, Windows, full CI on new candidate, actual model or product runtime
+test locally; connector-based source staging, no full Git checkout.
+No data from real projects, new dependency, live DB change, GraphQL, new CLI,
+release/merge. MEM-01 in progress: production authorization/retention
+and verified source admission remain open. Next independent work:
+MEM-02 scoped lexical lookup and safe context retrieval without model access.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -11,6 +11,7 @@ from pathlib import Path
 
 from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
                             MemoryRecord, validate_id, validate_revision)
+from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
 
 APPLICATION_ID = 0x4E31304D
 SCHEMA_VERSION = 1
@@ -91,11 +92,15 @@ class SQLiteProjectMemory:
                              (project_id, record_id)).fetchone()
             if row is None:
                 return None
-            revision, kind, text, source, evidence, digest, updated = row
-            draft = MemoryDraft(Kind(kind), text, source, Evidence(evidence))
-            if draft.digest != digest:
-                raise ValueError('PROJECT_MEMORY_DIGEST_INVALID')
-            return MemoryRecord(project_id, record_id, revision, draft, updated)
+            return self._record(project_id, record_id, row)
+
+    @staticmethod
+    def _record(project_id, record_id, row):
+        revision, kind, text, source, evidence, digest, updated = row
+        draft = MemoryDraft(Kind(kind), text, source, Evidence(evidence))
+        if draft.digest != digest:
+            raise ValueError('PROJECT_MEMORY_DIGEST_INVALID')
+        return MemoryRecord(project_id, record_id, revision, draft, updated)
 
     # @dev-id NOVA10-PROJECTMEM-020
     # @purpose Enforce revision and evidence policy atomically at the storage boundary.
@@ -131,3 +136,37 @@ class SQLiteProjectMemory:
                              (project_id, record_id, expected_revision))
             if cur.rowcount != 1:
                 raise MemoryConflict('PROJECT_MEMORY_CONFLICT')
+
+
+    def read_snapshot(self, project_id: str) -> MemorySnapshot:
+        validate_id(project_id)
+        with self._transaction() as db:
+            rows = db.execute('''SELECT record_id, deleted, revision, kind, text, source,
+                                 evidence, digest, updated_at FROM records WHERE project_id=?
+                                 ORDER BY record_id LIMIT ?''', (project_id, MAX_RECORDS + 1)).fetchall()
+            if len(rows) > MAX_RECORDS:
+                raise ValueError('PROJECT_MEMORY_SNAPSHOT_LIMIT')
+            return MemorySnapshot(project_id, tuple(
+                Tombstone(row[0], row[2]) if row[1] == 1 else self._record(project_id, row[0], row[2:])
+                for row in rows))
+
+    # @dev-id NOVA10-PROJECTMEM-040
+    # @purpose Atomically restore every record and tombstone into an empty project.
+    # @reason Existing data and concurrent writes cannot be silently overwritten.
+    def restore_snapshot(self, snapshot: MemorySnapshot) -> None:
+        if not isinstance(snapshot, MemorySnapshot):
+            raise ValueError('PROJECT_MEMORY_SNAPSHOT_INVALID')
+        with self._transaction(write=True) as db:
+            if db.execute('SELECT 1 FROM records WHERE project_id=? LIMIT 1',
+                          (snapshot.project_id,)).fetchone() is not None:
+                raise MemoryConflict('PROJECT_MEMORY_RESTORE_TARGET_NOT_EMPTY')
+            try:
+                for row in snapshot.entries:
+                    if isinstance(row, Tombstone):
+                        db.execute('''INSERT INTO records(project_id, record_id, revision, deleted)
+                                      VALUES (?, ?, ?, 1)''', (snapshot.project_id, row.record_id, row.revision))
+                    else:
+                        db.execute('''INSERT INTO records VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)''',
+                                   (row.project_id, row.record_id, row.revision, *self._values(row)))
+            except sqlite3.IntegrityError as exc:
+                raise MemoryConflict('PROJECT_MEMORY_RESTORE_CONFLICT') from exc
