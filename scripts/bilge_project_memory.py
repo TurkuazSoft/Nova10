@@ -1,29 +1,61 @@
 # Dosya Yolu: REPO_ROOT/scripts/bilge_project_memory.py
 # Amac: Mevcut BILGE parca indeksini proje hafizasina baglar
 # Modul - Python Adapter
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Proje/kayit/revizyon/digest bagli turetilmis vektor indeksi
 # Bagimli Oldugu Katman: Retrieval Port | BILGE Adapter
 
 import hashlib
 import json
 import math
+import re
+from dataclasses import dataclass
+from enum import Enum
 from collections.abc import Callable
 
 from bilge_index_contracts import CHUNK_POLICY, MAX_SOURCE_CHARS
 from bilge_memory_store import BilgeMemoryStore
 from bilge_retrieval import Embedding, MAX_DOCUMENTS, MAX_RESULTS
 from bilge_source_indexer import BilgeSourceIndexer, digest
-from project_memory import Evidence, MemoryRecord
+from project_memory import Evidence, MemoryRecord, RecordRevision, validate_id, validate_revision
 from project_memory_hybrid import SemanticCandidate
 
 
+@dataclass(frozen=True)
+class VectorRevisionRef:
+    """Minimal historical index identity; no retained plaintext required."""
+    project_id: str
+    record_id: str
+    revision: int
+    digest: str
+
+    def __post_init__(self):
+        validate_id(self.project_id)
+        validate_id(self.record_id)
+        validate_revision(self.revision)
+        if type(self.digest) is not str or not re.fullmatch(r'[0-9a-f]{64}', self.digest):
+            raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
+
+    @classmethod
+    def from_record(cls, record: MemoryRecord):
+        if not isinstance(record, MemoryRecord):
+            raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
+        return cls(record.project_id, record.record_id, record.revision, record.draft.digest)
+
+    @property
+    def source_id(self) -> str:
+        metadata = json.dumps([self.project_id, self.record_id, self.revision, self.digest],
+                              separators=(',', ':'), ensure_ascii=True)
+        return 'project.' + hashlib.sha256(metadata.encode('ascii')).hexdigest()
+
+
 def source_id(record: MemoryRecord) -> str:
-    if not isinstance(record, MemoryRecord):
-        raise ValueError('PROJECT_MEMORY_SEMANTIC_INVALID')
-    metadata = json.dumps([record.project_id, record.record_id, record.revision, record.draft.digest],
-                          separators=(',', ':'), ensure_ascii=True)
-    return 'project.' + hashlib.sha256(metadata.encode('ascii')).hexdigest()
+    return VectorRevisionRef.from_record(record).source_id
+
+
+class PruneResult(str, Enum):
+    REMOVED = 'removed'
+    ALREADY_ABSENT = 'already_absent'
 
 
 class BilgeProjectMemory:
@@ -97,3 +129,32 @@ class BilgeProjectMemory:
         rows_by_id = {row.record_id: row for row in keyed.values()}
         return tuple(SemanticCandidate(rid, rows_by_id[rid].revision, rows_by_id[rid].draft.digest, score)
                      for rid, score in sorted(best.items(), key=lambda item: (-item[1], item[0])))
+
+
+    # @dev-id NOVA10-PROJECTMEM-090
+    # @purpose Remove an explicitly identified obsolete revision from the derived index.
+    # @reason Never infer deletion from a missing record, or erase a current index.
+    def prune_obsolete(self, ref: VectorRevisionRef, *,
+                       read_revision: Callable[[str, str], RecordRevision | None],
+                       authorize_maintenance: Callable[[str, str], bool]) -> PruneResult:
+        if not isinstance(ref, VectorRevisionRef):
+            raise ValueError('PROJECT_MEMORY_PRUNE_INVALID')
+
+        def verify():
+            if authorize_maintenance(ref.project_id, ref.record_id) is not True:
+                raise PermissionError('PROJECT_MEMORY_PRUNE_DENIED')
+            current = read_revision(ref.project_id, ref.record_id)
+            if (not isinstance(current, RecordRevision) or current.project_id != ref.project_id
+                    or current.record_id != ref.record_id or current.revision <= ref.revision):
+                raise ValueError('PROJECT_MEMORY_PRUNE_NOT_OBSOLETE')
+
+        verify()
+        state = self._store.source_state(ref.source_id)
+        if state is None:
+            return PruneResult.ALREADY_ABSENT
+        if state.source_sha256 != ref.digest or state.chunk_policy != CHUNK_POLICY:
+            raise ValueError('PROJECT_MEMORY_PRUNE_INDEX_MISMATCH')
+        verify()
+        # If another writer replaces the source, the existing store CAS fails.
+        self._store.remove_source(ref.source_id, expected_revision=state.revision)
+        return PruneResult.REMOVED

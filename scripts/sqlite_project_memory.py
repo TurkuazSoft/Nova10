@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from project_memory import (Evidence, Kind, MemoryConflict, MemoryDraft,
-                            MemoryRecord, validate_id, validate_revision)
+                            MemoryRecord, RecordRevision, validate_id, validate_revision)
 from project_memory_snapshot import MAX_RECORDS, MemorySnapshot, Tombstone
 from project_memory_retrieval import validate_scope
 
@@ -185,3 +185,16 @@ class SQLiteProjectMemory:
                                   AND record_id IN ({placeholders}) ORDER BY record_id''',
                               (project_id, *ids)).fetchall()
             return tuple(self._record(project_id, row[0], row[1:]) for row in rows)
+
+
+    def read_revision(self, project_id: str, record_id: str) -> RecordRevision | None:
+        validate_id(project_id)
+        validate_id(record_id)
+        with self._transaction() as db:
+            row = db.execute('SELECT revision, deleted FROM records WHERE project_id=? AND record_id=?',
+                             (project_id, record_id)).fetchone()
+            if row is None:
+                return None
+            if type(row[1]) is not int or row[1] not in (0, 1):
+                raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
+            return RecordRevision(project_id, record_id, row[0], bool(row[1]))

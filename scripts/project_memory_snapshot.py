@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory_snapshot.py
 # Amac: Veri tabanindan bagimsiz hafiza snapshot sozlesmesi
 # Modul - Python Domain | Service
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Sinirli JSON, SHA-256 butunluk ve bos hedefe atomik aktarim
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from project_memory import (Evidence, Kind, MemoryDraft, MemoryRecord,
-                            validate_id, validate_revision)
+                            validate_id)
 
 FORMAT = 'nova10-project-memory'
 VERSION = 1
@@ -27,8 +27,7 @@ class Tombstone:
 
     def __post_init__(self):
         validate_id(self.record_id)
-        validate_revision(self.revision)
-        if self.revision < 2:
+        if type(self.revision) is not int or not 2 <= self.revision <= 2**63 - 1:
             raise ValueError('PROJECT_MEMORY_SNAPSHOT_INVALID')
 
 

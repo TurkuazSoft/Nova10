@@ -1338,3 +1338,72 @@ Windows or full candidate CI/security acceptance locally. No live data,
 download, merge or release. Next: explicit derived-vector cleanup and
 independent held-out memory retrieval corpus/metrics, then real model
 qualification after authorized artifact access.
+
+
+### MEM-02c checkpoint — explicit obsolete vector cleanup and lexical evaluation (2026-12-18)
+
+Baseline 4349dae930691e7ff86f9fcc6fdf16151695de6f:
+Foundation CI https://github.com/TurkuazSoft/Nova10/actions/runs/50248696489
+completed successfully. No production model/runtime qualification.
+
+- project_memory.py / sqlite_project_memory.py: typed non-content
+  RecordRevision lookup includes live and tombstone states, scoped by
+  project and record. Missing state is not proof of deletion. SQLite
+  schema unchanged. Explicit maintenance uses an already authorized
+  principal. project_memory_snapshot.py: allow the largest valid
+  tombstone revision (2^63-1), reached by deletion of the last valid
+  live revision, without changing the JSON schema version.
+- bilge_project_memory.py: VectorRevisionRef preserves only project ID,
+  record ID, revision and digest, no old plaintext. Same source-key
+  calculation as MEM-02b. prune_obsolete requires explicit ref,
+  independent maintenance permission and authoritative strictly newer
+  revision; rechecks before CAS removal of the exact source and chunks.
+  Missing/current/future/wrong-scope revision denied; missing indexed
+  source idempotent ALREADY_ABSENT. Digest/policy mismatch fails closed.
+  No broad deletion or model call. This is a callable verified cleanup
+  primitive, NOT an automatically scheduled job. Lifecycle event queue,
+  retry after reindex race, enumeration of already orphaned keys,
+  durable retention, backup erasure and runtime admission remain open.
+  No physical erasure guarantee; concurrent stale indexing could
+  recreate a derived key, so retry/coordination is still required.
+- docs/project-memory-eval.json (Modul: JSON Evaluation, Version 1,
+  REPO_ROOT/docs/project-memory-eval.json; layer Test/Retrieval):
+  separate authored synthetic development dataset, 16 records, 20
+  queries (15 positive, five negative). Not independent held-out data.
+  No real user/project data. SHA-256
+  5898497b3267a378fad31c2ff1b847d8f57a0e6e6b295da2f4ae2c330d0b2293.
+- evaluate_project_memory.py / test_evaluate_project_memory.py:
+  actual SQLite lexical baseline, strict ranked IDs validation and
+  generic callback for future model comparison. Positive-case macro
+  recall@5 and MRR@5; negative false positives and forbidden hits
+  separately counted. No score inferred for BILGE.
+
+Observed local lexical baseline (Python 3.12.16, SQLite 3.55.0):
+
+| Category | Positive cases | Recall@5 | MRR@5 |
+| --- | ---: | ---: | ---: |
+| Exact identifier | 2 | 1.00 | 1.00 |
+| Literal lexical | 6 | 1.00 | 1.00 |
+| Multi-relevant | 1 | 1.00 | 1.00 |
+| Paraphrase | 6 | 0.00 | 0.00 |
+| Total positive | 15 | 0.60 | 0.60 |
+
+0 forbidden hits, 0 false positives across five negative cases. These
+are intentionally diagnostic fixture outcomes, not production-recall
+or security guarantees. Real BILGE evaluation and independent larger
+held-out labels remain NOT RUN.
+
+Actual local command python -B -m unittest -q test_project_memory
+test_project_memory_snapshot test_project_memory_retrieval
+test_project_memory_hybrid test_project_memory_maintenance
+test_evaluate_project_memory test_bilge_retrieval test_bilge_memory_store
+test_bilge_source_indexer test_bilge_context test_bilge_context_integration:
+114/114 PASS (0.344s), 7 maintenance + 2 evaluator tests added;
+py_compile PASS. Exact staged Git blobs verified; local source staging,
+not full repository checkout. Existing CI list extended only; no
+workflow permission/job changes, new dependency, real model download,
+live DB change, merge or release. Current candidate CI, Windows/native
+runtime and full security qualification NOT RUN locally.
+Next: durable authorized cleanup event/retry boundary and real BILGE
+model qualification after authorized artifact access, then independent
+evaluation and canonical product integration.

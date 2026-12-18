@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/project_memory.py
 # Amac: Veri tabanindan bagimsiz kalici hafiza kontrati
 # Modul - Python Domain | Service
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Proje kapsamli kayit, olusturma, revizyon ve silme
 # Bagimli Oldugu Katman: Domain | Repository Port
 
@@ -87,6 +87,24 @@ class MemoryRecord:
         parsed = datetime.fromisoformat(self.updated_at)
         if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(None):
             raise ValueError('PROJECT_MEMORY_TIME_INVALID')
+
+
+@dataclass(frozen=True)
+class RecordRevision:
+    """Non-content state for monotonic index maintenance, including deletion."""
+    project_id: str
+    record_id: str
+    revision: int
+    deleted: bool
+
+    def __post_init__(self):
+        validate_id(self.project_id)
+        validate_id(self.record_id)
+        # Delete may advance the last admitted live revision by one.
+        if (type(self.revision) is not int or not 1 <= self.revision <= 2**63 - 1
+                or type(self.deleted) is not bool or (self.deleted and self.revision < 2)
+                or (not self.deleted and self.revision == 2**63 - 1)):
+            raise ValueError('PROJECT_MEMORY_REVISION_INVALID')
 
 
 class MemoryRepository(Protocol):
