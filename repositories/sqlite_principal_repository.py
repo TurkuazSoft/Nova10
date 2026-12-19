@@ -1,10 +1,9 @@
-# 📄 Dosya Yolu: /nova9/repositories/sqlite_principal_repository.py
-# 📌 Amac: Principal ve presence lease verisini SQLite uzerinde kalici saklamak
-# 📌 Repo - Python
-# Version: 1.17.0
-# Aciklama: Principal identity ve son presence lease kaydini WAL/FULL SQLite backend ile yonetir.
-
-# Bagimli Oldugu Katman: Repo
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_principal_repository.py
+# Amac: Principal, presence ve proje uyeligi kalici storage adaptoru
+# Modul - Python Repository
+# Version: 1.18.0
+# Aciklama: WAL/FULL SQLite, uyelik CAS ve iptal revizyonu
+# Bagimli Oldugu Katman: Repository | Domain
 
 from contextlib import closing
 import sqlite3
@@ -13,6 +12,8 @@ from pathlib import Path
 from typing import Optional
 
 from repositories.principal_repository import PrincipalRepository
+from services.project_memory import MemoryConflict, validate_id, validate_revision
+from services.project_memory_membership import MAX_MEMBERSHIP_REVISION, MemoryProjectMembership
 from services.contracts import (
     PresenceLease,
     PresenceState,
@@ -54,6 +55,15 @@ class SqlitePrincipalRepository(PrincipalRepository):
                 REFERENCES principals(principal_id)
                 ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS memory_project_memberships (
+            project_id TEXT NOT NULL,
+            principal_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            active INTEGER NOT NULL CHECK(active IN (0, 1)),
+            PRIMARY KEY(project_id, principal_id),
+            FOREIGN KEY(principal_id) REFERENCES principals(principal_id)
+                ON DELETE RESTRICT
+        );
         CREATE INDEX IF NOT EXISTS idx_principal_status
             ON principals(status);
         CREATE INDEX IF NOT EXISTS idx_presence_expiry
@@ -82,6 +92,17 @@ class SqlitePrincipalRepository(PrincipalRepository):
                     principal.created_at.isoformat(),
                 ),
             )
+            if principal.status is not PrincipalStatus.ACTIVE:
+                # No automatic restoration of memberships after account reactivation.
+                connection.execute(
+                    """
+                    UPDATE memory_project_memberships
+                    SET active = 0, revision = CASE
+                        WHEN revision < ? THEN revision + 1
+                        ELSE revision END
+                    WHERE principal_id = ? AND active = 1
+                    """, (MAX_MEMBERSHIP_REVISION, principal.principal_id),
+                )
 
     def get_principal(
         self,
@@ -103,6 +124,76 @@ class SqlitePrincipalRepository(PrincipalRepository):
             authority_profile_id=row["authority_profile_id"],
             created_at=datetime.fromisoformat(row["created_at"]),
         )
+
+    # @dev-id NOVA10-PROJECTMEM-331
+    # @purpose Read exact membership and active principal in one query.
+    # @contract Absent/inactive principal never confers membership.
+    def get_memory_membership(self, project_id: str,
+                              principal_id: str) -> MemoryProjectMembership | None:
+        validate_id(project_id)
+        validate_id(principal_id)
+        try:
+            with closing(self._connect()) as connection, connection:
+                row = connection.execute(
+                    """
+                    SELECT m.revision, m.active, p.status
+                    FROM memory_project_memberships AS m
+                    JOIN principals AS p ON p.principal_id = m.principal_id
+                    WHERE m.project_id = ? AND m.principal_id = ?
+                    """, (project_id, principal_id),
+                ).fetchone()
+                if row is None:
+                    return None
+                if row["active"] not in (0, 1):
+                    raise ValueError("PROJECT_MEMORY_MEMBERSHIP_INVALID")
+                return MemoryProjectMembership(
+                    project_id, principal_id, row["revision"],
+                    row["active"] == 1 and PrincipalStatus(row["status"]) is PrincipalStatus.ACTIVE,
+                )
+        except sqlite3.Error:
+            raise ValueError("PROJECT_MEMORY_MEMBERSHIP_UNAVAILABLE") from None
+
+    # @dev-id NOVA10-PROJECTMEM-332
+    # @purpose Persist explicit trusted-admin membership revisions with atomic CAS.
+    # @contract Internal repository write only; never exposed to model/HTTP input.
+    def set_memory_membership(self, membership: MemoryProjectMembership,
+                              expected_revision: int | None) -> None:
+        if not isinstance(membership, MemoryProjectMembership):
+            raise ValueError("PROJECT_MEMORY_MEMBERSHIP_INVALID")
+        if expected_revision is not None:
+            validate_revision(expected_revision)
+        if (membership.revision != (1 if expected_revision is None else expected_revision + 1)
+                or (expected_revision is None and not membership.active)):
+            raise ValueError("PROJECT_MEMORY_MEMBERSHIP_INVALID")
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            principal = connection.execute(
+                "SELECT status FROM principals WHERE principal_id = ?",
+                (membership.principal_id,),
+            ).fetchone()
+            if (principal is None or (membership.active and
+                    PrincipalStatus(principal["status"]) is not PrincipalStatus.ACTIVE)):
+                raise PermissionError("PROJECT_MEMORY_MEMBERSHIP_PRINCIPAL_DENIED")
+            if expected_revision is None:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO memory_project_memberships VALUES (?, ?, ?, ?)
+                    ON CONFLICT(project_id, principal_id) DO NOTHING
+                    """,
+                    (membership.project_id, membership.principal_id,
+                     membership.revision, int(membership.active)),
+                )
+            else:
+                cursor = connection.execute(
+                    """
+                    UPDATE memory_project_memberships SET revision = ?, active = ?
+                    WHERE project_id = ? AND principal_id = ? AND revision = ?
+                    """,
+                    (membership.revision, int(membership.active), membership.project_id,
+                     membership.principal_id, expected_revision),
+                )
+            if cursor.rowcount != 1:
+                raise MemoryConflict("PROJECT_MEMORY_MEMBERSHIP_CONFLICT")
 
     def get_presence(
         self,

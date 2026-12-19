@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -22,6 +22,7 @@ from repositories.sqlite_principal_repository import SqlitePrincipalRepository
 from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal, PrincipalStatus
 from services.goal_registry_service import GoalRegistryService
 from services.project_memory_goal_guard import MemoryGoalGuard
+from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from tools.checksum_tool import ChecksumTool
 from tools.id_generator import IdGenerator
 from tools.system_clock import SystemClock
@@ -68,15 +69,17 @@ class MemoryHandoffTests(unittest.TestCase):
         self.gate.finish.return_value = True
         self.validate = Mock()
         self.goal_owner = Mock(return_value=True)
+        self.membership = Mock(return_value=True)
         self.bridge = NemotronGoalPlanBridge(self.validate, self.builder,
             memory_context=self.context, disclosure_gate=self.gate,
-            authorize_memory_goal=self.goal_owner)
+            authorize_memory_goal=self.goal_owner,
+            authorize_memory_membership=self.membership)
         self.intent = self.make_intent(self.provider)
 
     def make_intent(self, provider):
         scope = HostMemoryScope('request-a', 'project-a', 'nemotron',
             frozenset({self.row.record_id}), 'principal-a', 'session-a', 'goal-a',
-            provider.memory_target_sha256)
+            provider.memory_target_sha256, membership_revision=1)
         prepared = self.context.prepare(scope, SearchRequest('Fixture'), token_budget=2048)
         return MemoryPlanContext(scope, prepared, 2048)
 
@@ -132,7 +135,7 @@ class MemoryHandoffTests(unittest.TestCase):
         self.assertTrue(all(c.args == ('principal-a', 'goal-a')
                             for c in self.goal_owner.call_args_list))
 
-    def test_real_durable_goal_guard_blocks_suspended_owner_before_transport(self):
+    def test_real_durable_goal_guard_blocks_regranted_membership_and_suspended_owner(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = str(Path(tmp.name).resolve() / 'goals.db')
@@ -145,6 +148,8 @@ class MemoryHandoffTests(unittest.TestCase):
         now = clock.now()
         principal = Principal('principal-a', PrincipalStatus.ACTIVE, 'profile-a', now)
         principals.upsert_principal(principal)
+        principals.set_memory_membership(MemoryProjectMembership(
+            'project-a', principal.principal_id, 1, True), None)
         registry = GoalRegistryService(goals, IdGenerator(), clock, ChecksumTool(), 8192)
         goal = registry.register_authorized_goal(principal.principal_id, 'fixture', 'auth-a')
         authorities.save_new_revision(GoalAuthorityEnvelope(
@@ -155,16 +160,54 @@ class MemoryHandoffTests(unittest.TestCase):
         scope = replace(self.intent.scope, goal_id=goal.goal_id)
         prepared = self.context.prepare(scope, SearchRequest('Fixture'), token_budget=2048)
         intent = MemoryPlanContext(scope, prepared, 2048)
+        def regrant_during_build(_):
+            principals.set_memory_membership(MemoryProjectMembership(
+                'project-a', principal.principal_id, 2, False), 1)
+            principals.set_memory_membership(MemoryProjectMembership(
+                'project-a', principal.principal_id, 3, True), 2)
+            return self.provider
+        bridge = NemotronGoalPlanBridge(self.validate, regrant_during_build,
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=guard.ready,
+            authorize_memory_membership=MemoryMembershipGuard(principals).allows)
+        with self.assertRaises(PermissionError):
+            bridge.prepare(goal.goal_id, approved_endpoint=ENDPOINT, memory=intent)
+        self.transport.assert_not_called()
+        self.gate.begin.assert_not_called()
+        scope = replace(scope, membership_revision=3)
+        prepared = self.context.prepare(scope, SearchRequest('Fixture'), token_budget=2048)
+        intent = MemoryPlanContext(scope, prepared, 2048)
         def suspend_during_build(_):
             principals.upsert_principal(replace(principal, status=PrincipalStatus.SUSPENDED))
             return self.provider
         bridge = NemotronGoalPlanBridge(self.validate, suspend_during_build,
             memory_context=self.context, disclosure_gate=self.gate,
-            authorize_memory_goal=guard.ready)
+            authorize_memory_goal=guard.ready,
+            authorize_memory_membership=MemoryMembershipGuard(principals).allows)
         with self.assertRaises(PermissionError):
             bridge.prepare(goal.goal_id, approved_endpoint=ENDPOINT, memory=intent)
         self.transport.assert_not_called()
         self.gate.begin.assert_not_called()
+
+    def test_membership_absent_or_revoked_never_sends_and_late_denial_burns(self):
+        self.membership.return_value = False
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+        self.membership.side_effect = [True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_not_called()
+        self.gate.begin.assert_not_called()
+        self.membership.side_effect = [True, True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_called_once()
+        self.gate.revoke.assert_called_once()
+        self.gate.finish.assert_not_called()
+        self.assertTrue(all(call.args == ('project-a', 'principal-a', 1)
+                            for call in self.membership.call_args_list))
 
     def test_wrong_model_endpoint_or_goal_never_sends(self):
         for model, endpoint in (('other-model', ENDPOINT),
@@ -258,7 +301,8 @@ class MemoryHandoffTests(unittest.TestCase):
             provider = NemotronGoalProvider(MODEL, NemotronHttpTransport(endpoint), endpoint=endpoint)
             bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
                 memory_context=self.context, disclosure_gate=self.gate,
-                authorize_memory_goal=self.goal_owner)
+                authorize_memory_goal=self.goal_owner,
+                authorize_memory_membership=self.membership)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

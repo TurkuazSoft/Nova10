@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_host.py
 # Amac: Hafiza host baglam sinirini dogrular
 # Modul - Python Test
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Gercek gecici SQLite, sentetik model ve ACL; aktarim yok
 # Bagimli Oldugu Katman: Test | Service
 
@@ -66,6 +66,26 @@ class HostContextTests(unittest.TestCase):
         self.assertNotIn(self.b.draft.text, out.draft.payload_json)
         self.assertEqual(bridge.revalidate(self.scope,out,token_budget=2048), out.draft)
         self.assertTrue(all(c.args[0] == self.scope for c in self.counter.call_args_list))
+
+    def test_membership_preflight_before_repository_and_stale_context(self):
+        membership = Mock(return_value=False)
+        bridge = MemoryContextBridge(self.repo, authorize_request=self.request,
+            authorize_read=self.read, authorize_disclosure=self.disclose,
+            count_fragment_tokens=self.counter, enabled=True,
+            authorize_membership=membership)
+        scope = replace(self.scope, principal_id='principal-a', membership_revision=1,
+                        session_id='session-a', goal_id='goal-a', target_sha256='a' * 64)
+        with self.assertRaises(PermissionError):
+            bridge.prepare(scope, self.search, token_budget=2048)
+        self.read.assert_not_called()
+        self.request.assert_not_called()
+        membership.return_value = True
+        draft = bridge.prepare(scope, self.search, token_budget=2048)
+        candidate = bridge.disclosure_candidate(scope, draft, token_budget=2048)
+        self.assertEqual(candidate.membership_revision, 1)
+        membership.return_value = False
+        with self.assertRaises(PermissionError):
+            bridge.disclosure_candidate(scope, draft, token_budget=2048)
 
     def test_disabled_or_denied_no_model_or_reads(self):
         with self.assertRaises(PermissionError):

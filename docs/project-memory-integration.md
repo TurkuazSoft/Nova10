@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.8.0
+Version: 0.9.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -374,3 +374,50 @@ synthetic session persistence tests with live user authentication.
 Next: add verified principal-to-session and explicit project
 membership/consent source to canonical host, retaining fail-closed
 policy until native send custody and real end-to-end tests are proven.
+
+
+## MEM-08f - Explicit versioned project membership (2026-12-19)
+
+- Baseline 1e35e6892deff13a96a2125b55dcb903a282e257:
+  CI 50460456613 all three jobs PASS (Windows/Linux Foundation and
+  dependency audit). Baseline evidence is not the new candidate CI.
+- Existing principal repository adds an additive
+  memory_project_memberships table to the existing runtime identity
+  database, not the project-memory database. No memory schema version
+  change, new datastore, or implicit membership. Separate typed
+  membership repository port; create/update uses bounded positive
+  monotonic revision, BEGIN IMMEDIATE and CAS. Revocation keeps the
+  row; regrant requires an explicit next revision. Principal
+  suspension/revocation atomically disables existing memberships;
+  reactivation does not restore them. No new admin API or automatic
+  role assignment.
+- Host scope and native disclosure candidate now carry membership
+  revision; existing Rust exact binding also requires positive current
+  revision and rejects rebinding. The provider rejects missing/invalid
+  revisions. Context bridge supports a membership guard before any
+  retrieval; Nemotron bridge requires it before provider creation,
+  before transport and after response. Composition uses actual
+  principal repository for membership and the existing durable goal
+  guard for owner checks. Opt-in completion capture also requires
+  matching membership and its original independent storage policy.
+- Five additional Python tests, including real SQLite reopen,
+  CAS/regrant/ABA, suspension/reactivation, legacy principal schema
+  additive initialization, capture approval, and pre-retrieval/transport
+  denials. 167/167 local Python tests PASS. Rust existing tests
+  extended for membership rebinding and zero revision; Rust toolchain
+  unavailable locally; new native CI pending. Full runtime startup
+  and actual existing-install migration NOT RUN.
+- Membership is not a login, per-request consent, or native grant.
+  Changes are restricted to trusted internal repository callers;
+  no real membership provisioned. No authenticated client-session
+  issuer or native transport custody is connected. Current native
+  observation-only host remains disabled for model memory. Policy
+  must verify membership revision together with independently issued
+  consent; a revoked request cannot be restored by membership regrant.
+  Preflight checks do not close the cross-database/network race.
+  No live user data/model call, BILGE change, main merge or release.
+
+Next: connect explicit user-approved consent to an independently
+authenticated session in the canonical host and retain native
+single-use send authority; verify revoke/restart and end-to-end
+readback before enabling production memory.

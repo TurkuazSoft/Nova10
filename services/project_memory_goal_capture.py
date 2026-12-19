@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_goal_capture.py
 # Amac: Kalici tamamlanmis goal kanitini hafiza admission akisana baglamak
 # Service - Python
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Host kapsamli, minimum olay metni, tekrarsiz kayit ve default deny
 # Bagimli Oldugu Katman: Service | Repository
 
@@ -23,10 +23,13 @@ class GoalCaptureScope:
     request_id: str
     principal_id: str = field(repr=False)
     goal_id: str
+    membership_revision: int | None = None
 
     def __post_init__(self):
         for value in (self.project_id, self.request_id, self.principal_id, self.goal_id):
             validate_id(value)
+        if self.membership_revision is not None:
+            validate_revision(self.membership_revision)
 
 
 @dataclass(frozen=True)

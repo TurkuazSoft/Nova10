@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/memory_authority.rs
 // Amac: Native hafiza disclosure kapsam uygunlugu
 // Modul - Rust
-// Version: 0.3.0
+// Version: 0.4.0
 // Aciklama: Tam kimlik, hedef, payload ve kayit revizyonu eslestirmesi
 // Bagimli Oldugu Katman: Runtime | Authority
 
@@ -35,6 +35,7 @@ pub struct MemoryDisclosureBinding<'a> {
     pub target_sha256: &'a str,
     /// Digest of the exact outbound memory fragment, not a model-provided hash.
     pub payload_sha256: &'a str,
+    pub membership_revision: u64,
     pub records: &'a [MemoryRecordBinding<'a>],
 }
 
@@ -93,6 +94,7 @@ fn valid_binding(binding: &MemoryDisclosureBinding<'_>) -> bool {
     .all(valid_id)
         || !valid_digest(binding.target_sha256)
         || !valid_digest(binding.payload_sha256)
+        || !(1..i64::MAX as u64).contains(&binding.membership_revision)
         || binding.records.is_empty()
         || binding.records.len() > MAX_DISCLOSURE_RECORDS
     {
@@ -188,6 +190,7 @@ struct OwnedDisclosureGrant {
     goal_id: String,
     target_sha256: String,
     payload_sha256: String,
+    membership_revision: u64,
     records: Vec<(String, u64, String)>,
 }
 
@@ -207,6 +210,7 @@ impl OwnedDisclosureGrant {
             goal_id: binding.goal_id.to_owned(),
             target_sha256: binding.target_sha256.to_owned(),
             payload_sha256: binding.payload_sha256.to_owned(),
+            membership_revision: binding.membership_revision,
             records: binding
                 .records
                 .iter()
@@ -252,6 +256,7 @@ impl OwnedDisclosureGrant {
                 goal_id: &self.goal_id,
                 target_sha256: &self.target_sha256,
                 payload_sha256: &self.payload_sha256,
+                membership_revision: self.membership_revision,
                 records: &records,
             },
         };
@@ -473,6 +478,7 @@ mod tests {
             goal_id: "goal-a",
             target_sha256: A,
             payload_sha256: B,
+            membership_revision: 1,
             records,
         }
     }
@@ -535,6 +541,10 @@ mod tests {
             },
             MemoryDisclosureBinding {
                 payload_sha256: A,
+                ..request
+            },
+            MemoryDisclosureBinding {
+                membership_revision: 3,
                 ..request
             },
         ] {
@@ -783,6 +793,14 @@ mod tests {
                 MemoryDisclosureAssessment::Denied(MemoryDisclosureDenial::BindingInvalid)
             );
         }
+        let no_membership = MemoryDisclosureBinding {
+            membership_revision: 0,
+            ..binding(&RECORDS)
+        };
+        assert_eq!(
+            assess_memory_disclosure(Some(&grant), &no_membership, 2, now),
+            MemoryDisclosureAssessment::Denied(MemoryDisclosureDenial::BindingInvalid)
+        );
         let invalid = MemoryDisclosureBinding {
             target_sha256: "not-a-digest",
             ..binding(&RECORDS)

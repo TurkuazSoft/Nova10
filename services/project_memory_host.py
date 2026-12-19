@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_host.py
 # Amac: Hafiza baglamini mevcut host model akisina hazirlar
 # Modul - Python Service | Adapter
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Istek/hedef bagli veri taslagi ve teslim oncesi yeniden dogrulama
 # Bagimli Oldugu Katman: Domain | Retrieval | Host
 
@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from services.project_memory import Evidence, MemoryRecord, validate_id
+from services.project_memory import Evidence, MemoryRecord, validate_id, validate_revision
 from services.project_memory_named import named_visible
 from services.project_memory_hybrid import ProjectMemoryHybrid, RetrievalMode, SemanticSearch
 from services.project_memory_retrieval import (ContextDraft, MAX_CONTEXT_TOKENS, MAX_HITS, MemoryHit,
@@ -29,6 +29,7 @@ class HostMemoryScope:
     session_id: str | None = field(default=None, repr=False)
     goal_id: str | None = None
     target_sha256: str | None = field(default=None, repr=False)
+    membership_revision: int | None = None
 
     def __post_init__(self):
         validate_id(self.request_id)
@@ -41,6 +42,8 @@ class HostMemoryScope:
         if self.target_sha256 is not None and (type(self.target_sha256) is not str
                 or not re.fullmatch(r'[0-9a-f]{64}', self.target_sha256)):
             raise ValueError('PROJECT_MEMORY_HOST_TARGET_INVALID')
+        if self.membership_revision is not None:
+            validate_revision(self.membership_revision)
         validate_scope(self.project_id, self.allowed_ids)
 
 
@@ -63,6 +66,7 @@ class NativeDisclosureCandidate:
     target_sha256: str = field(repr=False)
     payload_sha256: str = field(repr=False)
     records: tuple[tuple[str, int, str], ...] = field(repr=False)
+    membership_revision: int | None = None
 
 
 class _ScopedSemantic:
@@ -94,6 +98,7 @@ class MemoryContextBridge:
                  count_fragment_tokens: Callable[[HostMemoryScope, str], int],
                  semantic: SemanticSearch | None = None,
                  authorize_semantic_query: Callable[[HostMemoryScope, str], bool] | None = None,
+                 authorize_membership: Callable[[str, str, int], bool] | None = None,
                  enabled: bool = False):
         if type(enabled) is not bool:
             raise ValueError('PROJECT_MEMORY_HOST_CONFIG_INVALID')
@@ -105,12 +110,20 @@ class MemoryContextBridge:
         self._semantic = semantic
         self._authorize_query = authorize_semantic_query
         self._enabled = enabled
+        if authorize_membership is not None and not callable(authorize_membership):
+            raise ValueError('PROJECT_MEMORY_HOST_CONFIG_INVALID')
+        self._authorize_membership = authorize_membership
 
     def _check(self, scope):
         if not self._enabled:
             raise PermissionError('PROJECT_MEMORY_HOST_DISABLED')
         if not isinstance(scope, HostMemoryScope):
             raise ValueError('PROJECT_MEMORY_HOST_SCOPE_INVALID')
+        if self._authorize_membership is not None and (
+                scope.principal_id is None or scope.membership_revision is None
+                or self._authorize_membership(scope.project_id, scope.principal_id,
+                                              scope.membership_revision) is not True):
+            raise PermissionError('PROJECT_MEMORY_HOST_MEMBERSHIP_DENIED')
         if self._authorize_request(scope) is not True:
             raise PermissionError('PROJECT_MEMORY_HOST_DENIED')
 
@@ -216,4 +229,5 @@ class MemoryContextBridge:
             scope.principal_id, scope.project_id, scope.session_id, scope.request_id,
             scope.goal_id, scope.target_sha256,
             hashlib.sha256(draft.payload_json.encode('utf-8')).hexdigest(), draft.references,
+            scope.membership_revision,
         )

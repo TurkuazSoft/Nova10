@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_provider.py
 # Amac: Nemotron chat completion yanitini AURA goal proposal kontratina baglar
 # Modul - Python Tool
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Host kontrollu transport; varsayilan ag baglantisi veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -12,6 +12,7 @@ from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest
 from services.project_memory_host import NativeDisclosureCandidate
+from services.project_memory import validate_revision
 from services.project_memory_retrieval import MAX_CONTEXT_BYTES, MAX_HITS
 from tools.nemotron_http_transport import MAX_REQUEST_BYTES
 from tools.aura_goal_proposal import (
@@ -71,6 +72,7 @@ class NemotronGoalProvider:
                 or candidate.target_sha256 != self._target_sha256):
             raise PermissionError(ERROR_MEMORY)
         try:
+            validate_revision(candidate.membership_revision)
             if (type(payload) is not str or len(payload.encode("utf-8")) > MAX_CONTEXT_BYTES
                     or hashlib.sha256(payload.encode("utf-8")).hexdigest() != candidate.payload_sha256):
                 raise ValueError(ERROR_MEMORY)

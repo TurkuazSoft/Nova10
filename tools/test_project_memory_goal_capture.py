@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_goal_capture.py
 # Amac: Gercek goal tamamlama kaydi ve hafiza admission entegrasyon testi
 # Test - Python
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Gecici goal/plan/completion/memory SQLite; sentetik host policy
 # Bagimli Oldugu Katman: Test | Service | Repository
 
@@ -18,6 +18,7 @@ from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRep
 from repositories.sqlite_principal_repository import SqlitePrincipalRepository
 from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal, PrincipalStatus
 from services.project_memory_goal_guard import MemoryGoalGuard
+from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from repositories.sqlite_goal_completion_repository import SqliteGoalCompletionRepository
 from repositories.sqlite_goal_plan_repository import SqliteGoalPlanRepository
 from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
@@ -131,6 +132,70 @@ class GoalMemoryCaptureTests(unittest.TestCase):
         self.storage.assert_not_called()
         self.principals.upsert_principal(self.principal)
         self.assertEqual(gated.capture(self.scope).outcome, AdmissionOutcome.CREATED)
+
+    def test_membership_reopen_cas_and_regrant_reject_old_revision(self):
+        self.make_owner_guard()
+        guard = MemoryMembershipGuard(self.principals)
+        member = MemoryProjectMembership('project-a', 'principal-a', 1, True)
+        self.assertFalse(guard.allows('project-a', 'principal-a', 1))
+        self.principals.set_memory_membership(member, None)
+        self.assertTrue(guard.allows('project-a', 'principal-a', 1))
+        self.assertFalse(guard.allows('project-b', 'principal-a', 1))
+        self.assertFalse(guard.allows('project-a', 'principal-b', 1))
+        with self.assertRaises(MemoryConflict):
+            self.principals.set_memory_membership(member, None)
+        self.principals.set_memory_membership(replace(member, revision=2, active=False), 1)
+        with self.assertRaises(MemoryConflict):
+            self.principals.set_memory_membership(replace(member, revision=2), 1)
+        reopened = SqlitePrincipalRepository(str(self.root / 'goals.sqlite3'), 5000)
+        reopened.initialize()
+        guard = MemoryMembershipGuard(reopened)
+        self.assertFalse(guard.allows('project-a', 'principal-a', 1))
+        self.assertFalse(guard.allows('project-a', 'principal-a', 2))
+        reopened.set_memory_membership(replace(member, revision=3), 2)
+        self.assertTrue(guard.allows('project-a', 'principal-a', 3))
+        self.assertFalse(guard.allows('project-a', 'principal-a', 1))
+        reopened.upsert_principal(replace(self.principal, status=PrincipalStatus.SUSPENDED))
+        reopened.upsert_principal(self.principal)
+        self.assertFalse(guard.allows('project-a', 'principal-a', 3))
+        self.assertFalse(guard.allows('project-a', 'principal-a', 4))
+        self.assertEqual(reopened.get_memory_membership('project-a', 'principal-a').revision, 4)
+
+    def test_additive_membership_table_preserves_existing_principal(self):
+        path = str(self.root / 'legacy-principals.db')
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("""CREATE TABLE principals (
+                principal_id TEXT PRIMARY KEY, status TEXT NOT NULL,
+                authority_profile_id TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            conn.execute("INSERT INTO principals VALUES (?, ?, ?, ?)",
+                ('legacy-user', 'ACTIVE', 'legacy-profile', self.clock.now().isoformat()))
+        repo = SqlitePrincipalRepository(path, 5000)
+        repo.initialize()
+        repo.initialize()
+        self.assertEqual(repo.get_principal('legacy-user').authority_profile_id, 'legacy-profile')
+        self.assertIsNone(repo.get_memory_membership('project-a', 'legacy-user'))
+        self.assertFalse(MemoryMembershipGuard(repo).allows('project-a', 'legacy-user', 1))
+
+    def test_goal_capture_requires_membership_and_independent_storage_approval(self):
+        goal_guard = self.make_owner_guard()
+        membership_guard = MemoryMembershipGuard(self.principals)
+        self.finish()
+        scope = replace(self.scope, membership_revision=1)
+        gated = GoalMemoryCapture(self.memory, self.completion.read_finalized_evidence,
+            policy=GoalCapturePolicy(
+                lambda item: membership_guard.allows(item.project_id, item.principal_id,
+                    item.membership_revision) and goal_guard.completed(item.principal_id, item.goal_id)
+                    and self.auth(item) is True, self.storage))
+        with self.assertRaises(PermissionError):
+            gated.capture(scope)
+        self.principals.set_memory_membership(
+            MemoryProjectMembership('project-a', 'principal-a', 1, True), None)
+        self.storage.return_value = False
+        with self.assertRaises(PermissionError):
+            gated.capture(scope)
+        self.storage.return_value = True
+        result = gated.capture(scope)
+        self.assertEqual(result.outcome, AdmissionOutcome.CREATED)
 
     def test_durable_completion_and_replay(self):
         self.assertEqual(self.finish().state, GoalCompletionState.COMPLETED)

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.1
+# Version: 1.35.2
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -15,6 +15,7 @@ from tools.project_memory_storage import initialize_project_memory
 from services.project_memory_management import ManagementRepository
 from services.project_memory_goal_capture import GoalCapturePolicy, GoalMemoryCapture
 from services.project_memory_goal_guard import MemoryGoalGuard
+from services.project_memory_membership import MemoryMembershipGuard
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -541,6 +542,7 @@ class RuntimeCompositionRoot:
             )
         )
         memory_goal_guard = MemoryGoalGuard(authority_repository.read_memory_goal_identity, clock.now)
+        memory_membership_guard = MemoryMembershipGuard(principal_repository)
         goal_execution_lock = (
             GoalExecutionCoordinationLock()
         )
@@ -1210,7 +1212,10 @@ class RuntimeCompositionRoot:
                 GoalMemoryCapture(project_memory_repository,
                                   goal_completion_service.read_finalized_evidence,
                                   policy=GoalCapturePolicy(
-                                      lambda scope: memory_goal_guard.completed(
+                                      lambda scope: memory_membership_guard.allows(
+                                          scope.project_id, scope.principal_id,
+                                          scope.membership_revision)
+                                      and memory_goal_guard.completed(
                                           scope.principal_id, scope.goal_id)
                                       and memory_goal_capture_policy.authorize(scope) is True,
                                       memory_goal_capture_policy.authorize_storage,
@@ -1229,6 +1234,7 @@ class RuntimeCompositionRoot:
                         approved_endpoint=endpoint,
                     ),
                     authorize_memory_goal=memory_goal_guard.ready,
+                    authorize_memory_membership=memory_membership_guard.allows,
                 )
             ),
         )
