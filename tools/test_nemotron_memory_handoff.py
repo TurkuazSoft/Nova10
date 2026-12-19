@@ -1,11 +1,12 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.6.0
+# Version: 0.7.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -24,6 +25,9 @@ from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal,
 from services.goal_registry_service import GoalRegistryService
 from services.project_memory_goal_guard import MemoryGoalGuard
 from services.project_memory_consent import MemoryConsentService, MemoryConsentPreview
+from services.project_memory_session import (
+    MAX_SESSION_SECONDS, WindowsAccountObservation, WindowsMemoryAccount, WindowsMemorySession)
+from tools.windows_memory_account import _read_process_identity, read_windows_account
 from services.project_memory import MemoryConflict
 from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from tools.checksum_tool import ChecksumTool
@@ -334,6 +338,107 @@ class MemoryHandoffTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.prepare(bridge=bridge)
         self.transport.assert_called_once()
+
+    def windows_session_fixture(self):
+        repo, _, preview = self.real_consent()
+        principal = Principal('principal-a', PrincipalStatus.ACTIVE, 'profile-a', SystemClock().now())
+        repo.upsert_principal(principal)
+        binding = WindowsMemoryAccount(principal.principal_id, 'b' * 64, 1, True)
+        repo.set_memory_windows_account(binding, None)
+        observation = WindowsAccountObservation(binding.sid_sha256, (42, 0), 1)
+        self.os_account = Mock(return_value=observation)
+        self.monotonic_ns = 1_000_000_000
+        session = WindowsMemorySession(repo, principal.principal_id, observe=self.os_account,
+                                      monotonic_ns=lambda: self.monotonic_ns)
+        return repo, principal, binding, observation, session, preview
+
+    def test_windows_session_binds_os_account_and_exact_consent(self):
+        repo, principal, binding, observation, session, preview = self.windows_session_fixture()
+        approve = Mock(return_value=True)
+        policy = session.consent_policy(approve)
+        consent = MemoryConsentService(repo, authenticate=policy.authenticate,
+            approve=policy.approve, now=lambda: self.consent_time)
+        with self.assertRaises(PermissionError):
+            consent.confirm(preview)
+        approve.assert_not_called()
+        candidate = replace(preview.candidate, session_id=session.session_id)
+        current = replace(preview, candidate=candidate)
+        consent.confirm(current)
+        self.assertTrue(consent.preflight(candidate))
+        self.assertFalse(session.authenticate('other-principal', session.session_id))
+        self.os_account.return_value = replace(observation, authentication_id=(43, 0))
+        self.assertFalse(consent.begin(candidate))
+        self.os_account.return_value = observation
+        self.assertFalse(consent.begin(candidate))
+        self.assertNotIn(binding.sid_sha256, repr(binding))
+        self.assertNotIn(binding.sid_sha256, repr(observation))
+
+    def test_windows_session_expiry_close_and_restart(self):
+        repo, principal, _, _, session, _ = self.windows_session_fixture()
+        self.monotonic_ns += MAX_SESSION_SECONDS * 1_000_000_000
+        self.assertFalse(session.authenticate(principal.principal_id, session.session_id))
+        new = WindowsMemorySession(repo, principal.principal_id, observe=self.os_account,
+                                  monotonic_ns=lambda: self.monotonic_ns)
+        self.assertNotEqual(new.session_id, session.session_id)
+        self.assertFalse(new.authenticate(principal.principal_id, session.session_id))
+        self.assertTrue(new.authenticate(principal.principal_id, new.session_id))
+        new.close()
+        self.assertFalse(new.authenticate(principal.principal_id, new.session_id))
+
+    def test_windows_account_explicit_enrollment_unique_and_suspension(self):
+        repo, principal, binding, observation, session, _ = self.windows_session_fixture()
+        other = replace(principal, principal_id='principal-b')
+        repo.upsert_principal(other)
+        with self.assertRaises(MemoryConflict):
+            repo.set_memory_windows_account(replace(binding, principal_id=other.principal_id), None)
+        with self.assertRaises(PermissionError):
+            WindowsMemorySession(repo, other.principal_id, observe=self.os_account)
+        with self.assertRaises(MemoryConflict):
+            repo.set_memory_windows_account(replace(binding, revision=2, sid_sha256='c' * 64), 1)
+        repo.upsert_principal(replace(principal, status=PrincipalStatus.SUSPENDED))
+        repo.upsert_principal(principal)
+        reopened = SqlitePrincipalRepository(repo._database_path, 5000)
+        reopened.initialize()
+        disabled = reopened.get_memory_windows_account(principal.principal_id)
+        self.assertEqual(disabled, replace(binding, revision=2, active=False))
+        with self.assertRaises(PermissionError):
+            WindowsMemorySession(reopened, principal.principal_id, observe=self.os_account)
+        reopened.set_memory_windows_account(replace(binding, revision=3), 2)
+        self.assertFalse(session.authenticate(principal.principal_id, session.session_id))
+        self.os_account.return_value = replace(observation, sid_sha256='d' * 64)
+        with self.assertRaises(PermissionError):
+            WindowsMemorySession(reopened, principal.principal_id, observe=self.os_account)
+
+    def test_windows_session_clock_and_observation_failure_are_terminal(self):
+        repo, principal, _, observation, session, _ = self.windows_session_fixture()
+        self.monotonic_ns -= 1
+        self.assertFalse(session.authenticate(principal.principal_id, session.session_id))
+        self.monotonic_ns += 2
+        self.assertFalse(session.authenticate(principal.principal_id, session.session_id))
+        new = WindowsMemorySession(repo, principal.principal_id, observe=self.os_account)
+        self.os_account.side_effect = OSError('fixture')
+        self.assertFalse(new.authenticate(principal.principal_id, new.session_id))
+        self.os_account.side_effect = None
+        self.os_account.return_value = observation
+        self.assertFalse(new.authenticate(principal.principal_id, new.session_id))
+
+    def test_windows_native_account_probe_contract(self):
+        observation = read_windows_account()
+        if os.name != 'nt':
+            self.assertIsNone(observation)
+        else:
+            # Fail CI if the real Win32 token ABI/handle query fails, even on
+            # a service runner that cannot establish a local console session.
+            raw = _read_process_identity()
+            self.assertIsNotNone(raw)
+            self.assertTrue(len(raw[0]) == 64 and all(c in '0123456789abcdef' for c in raw[0]))
+            self.assertEqual(len(raw[1]), 2)
+            self.assertGreaterEqual(raw[2], 0)
+            if observation is not None:
+                self.assertIsInstance(observation, WindowsAccountObservation)
+                self.assertGreater(observation.console_session_id, 0)
+        # A service/remote CI runner can legitimately have no console observation.
+        # This checks the probe contract, not successful user authentication.
 
     def review_bridge(self, consent, target):
         return NemotronGoalPlanBridge(self.validate, self.builder,

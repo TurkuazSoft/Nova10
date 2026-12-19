@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_principal_repository.py
 # Amac: Principal, presence ve proje uyeligi kalici storage adaptoru
 # Modul - Python Repository
-# Version: 1.19.0
+# Version: 1.20.0
 # Aciklama: WAL/FULL SQLite, uyelik CAS ve iptal revizyonu
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -15,6 +15,7 @@ from repositories.principal_repository import PrincipalRepository
 from services.project_memory import MemoryConflict, validate_id, validate_revision
 from services.project_memory_membership import MAX_MEMBERSHIP_REVISION, MemoryProjectMembership
 from services.project_memory_consent import MemoryConsentReceipt
+from services.project_memory_session import MAX_ACCOUNT_REVISION, WindowsMemoryAccount
 from services.contracts import (
     PresenceLease,
     PresenceState,
@@ -65,6 +66,14 @@ class SqlitePrincipalRepository(PrincipalRepository):
             FOREIGN KEY(principal_id) REFERENCES principals(principal_id)
                 ON DELETE RESTRICT
         );
+        CREATE TABLE IF NOT EXISTS memory_windows_accounts (
+            principal_id TEXT PRIMARY KEY,
+            sid_sha256 TEXT UNIQUE NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            active INTEGER NOT NULL CHECK(active IN (0, 1)),
+            FOREIGN KEY(principal_id) REFERENCES principals(principal_id)
+                ON DELETE RESTRICT
+        );
         CREATE TABLE IF NOT EXISTS memory_disclosure_consents (
             session_id TEXT NOT NULL,
             request_id TEXT NOT NULL,
@@ -112,6 +121,15 @@ class SqlitePrincipalRepository(PrincipalRepository):
                         ELSE revision END
                     WHERE principal_id = ? AND active = 1
                     """, (MAX_MEMBERSHIP_REVISION, principal.principal_id),
+                )
+
+                connection.execute(
+                    """
+                    UPDATE memory_windows_accounts
+                    SET active = 0, revision = CASE
+                        WHEN revision < ? THEN revision + 1 ELSE revision END
+                    WHERE principal_id = ? AND active = 1
+                    """, (MAX_ACCOUNT_REVISION, principal.principal_id),
                 )
 
     def get_principal(
@@ -204,6 +222,61 @@ class SqlitePrincipalRepository(PrincipalRepository):
                 )
             if cursor.rowcount != 1:
                 raise MemoryConflict("PROJECT_MEMORY_MEMBERSHIP_CONFLICT")
+
+    # @dev-id NOVA10-PROJECTMEM-362
+    # @purpose Read explicit Windows account enrollment and current principal together.
+    # @contract No automatic enrollment or implicit grant from a local OS login.
+    def get_memory_windows_account(self, principal_id: str) -> WindowsMemoryAccount | None:
+        validate_id(principal_id)
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                """
+                SELECT a.sid_sha256, a.revision, a.active, p.status
+                FROM memory_windows_accounts a
+                JOIN principals p ON p.principal_id = a.principal_id
+                WHERE a.principal_id = ?
+                """, (principal_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if row['active'] not in (0, 1):
+            raise ValueError('PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID')
+        return WindowsMemoryAccount(principal_id, row['sid_sha256'], row['revision'],
+            row['active'] == 1 and PrincipalStatus(row['status']) is PrincipalStatus.ACTIVE)
+
+    def set_memory_windows_account(self, account: WindowsMemoryAccount,
+                                   expected_revision: int | None) -> None:
+        if not isinstance(account, WindowsMemoryAccount):
+            raise ValueError('PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID')
+        if expected_revision is not None:
+            validate_revision(expected_revision)
+        if (account.revision != (1 if expected_revision is None else expected_revision + 1)
+                or (expected_revision is None and not account.active)):
+            raise ValueError('PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID')
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute('BEGIN IMMEDIATE')
+                principal = connection.execute('SELECT status FROM principals WHERE principal_id = ?',
+                                               (account.principal_id,)).fetchone()
+                if (principal is None or (account.active and
+                        PrincipalStatus(principal['status']) is not PrincipalStatus.ACTIVE)):
+                    raise PermissionError('PROJECT_MEMORY_WINDOWS_ACCOUNT_DENIED')
+                if expected_revision is None:
+                    cursor = connection.execute(
+                        """INSERT INTO memory_windows_accounts VALUES (?, ?, ?, ?)
+                           ON CONFLICT(principal_id) DO NOTHING""",
+                        (account.principal_id, account.sid_sha256, account.revision, int(account.active)))
+                else:
+                    # Keep the enrolled SID stable; revoke rather than silently moving an account.
+                    cursor = connection.execute(
+                        """UPDATE memory_windows_accounts SET revision = ?, active = ?
+                           WHERE principal_id = ? AND sid_sha256 = ? AND revision = ?""",
+                        (account.revision, int(account.active), account.principal_id,
+                         account.sid_sha256, expected_revision))
+                if cursor.rowcount != 1:
+                    raise MemoryConflict('PROJECT_MEMORY_WINDOWS_ACCOUNT_CONFLICT')
+        except sqlite3.IntegrityError:
+            raise MemoryConflict('PROJECT_MEMORY_WINDOWS_ACCOUNT_CONFLICT') from None
 
     # @dev-id NOVA10-PROJECTMEM-341
     # @purpose Retain one-use review receipts, including terminal replay tombstones.

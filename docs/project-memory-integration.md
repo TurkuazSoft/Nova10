@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.11.0
+Version: 0.12.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -513,3 +513,51 @@ and persistent memory end-to-end acceptance without bypassing gates.
   and interaction mechanism, then implement native send custody and
   actual model smoke with synthetic data. A callback or receipt alone
   is not proof of actual user interaction or an atomic external send.
+
+
+## MEM-08i - Windows process-account session binding (2026-12-19)
+
+- Baseline f44c6534404c20de847dee81316ac9d0e1596f05:
+  CI 50467471981 completed SUCCESS. New candidate CI is separate.
+- Existing runtime identity repository has an additive Windows account
+  enrollment table. Explicit internal enrollment stores only the local
+  SID SHA256, principal, active flag and monotonic revision; unique
+  account mapping, stable SID, CAS and no automatic enrollment.
+  Principal suspension invalidates the binding atomically; reactivation
+  never restores it. No actual account provisioned. Reassignment to
+  another SID/account is intentionally unavailable in this pilot;
+  enrollment administration and recovery require an explicit design.
+- Windows adapter reads the current process primary token with TOKEN_QUERY
+  via GetTokenInformation (TokenUser, TokenStatistics, TokenSessionId).
+  Uses system-directory DLL resolution, bounded buffers, handles
+  closed, SID string freed, rejects impersonating threads and nonlocal
+  console process sessions. A process account/logon observation is not
+  proof of an unlocked desktop, physical presence, or the identity of the
+  human looking at the display. RunAs, lock/logout races and same-account
+  malicious software are not solved by token observation.
+- Trusted local host may explicitly inject WindowsMemoryOperator into
+  the existing composition root only with memory-storage opt-in and
+  outside observation mode. It opens an ephemeral random session ID
+  bound to the enrolled account, current token logon ID and console
+  session. No auto-open, HTTP route, CLI or face enrollment. Recheck
+  exact durable enrollment and OS observation at each consent check;
+  failure, clock regression, explicit closure or 900-second absolute
+  expiry terminates it. Separate independent per-request approval,
+  membership, goal, read/disclosure and native authority remain required.
+  The production canonical observation path remains default deny.
+- Five new focused Python tests: real temporary SQLite enrollment and
+  restart/suspension CAS, mismatched account, changed logon during consent,
+  expiry/close/new session, clock regression and native probe contract.
+  Local 184/184 PASS; Linux probe returned unavailable as intended.
+  Real Win32 token ABI test is included in the existing Windows CI
+  suite; local Windows, real desktop login, full runtime and model smoke
+  NOT RUN. A Windows service runner can test token query, not human
+  interaction; physical console behavior requires Windows client UAT.
+- Reference: Microsoft GetTokenInformation, TOKEN_STATISTICS,
+  ConvertSidToStringSidW and WTSGetActiveConsoleSessionId documentation
+  (read-only API contracts, not platform qualification).
+- No new dependency, production release, BILGE or native send enablement.
+  Remaining packages: real local operator approval interaction and
+  enrollment, native transfer custody, end-to-end Windows/model
+  acceptance. The Windows process-account binding is not production
+  authentication on its own; no consent dialog or live model configured.

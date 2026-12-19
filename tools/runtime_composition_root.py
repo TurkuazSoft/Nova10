@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.4
+# Version: 1.35.5
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -18,6 +18,8 @@ from services.project_memory_goal_guard import MemoryGoalGuard
 from services.project_memory_consent import MemoryConsentPolicy, MemoryConsentService
 from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
+from services.project_memory_session import WindowsMemoryOperator, WindowsMemorySession
+from tools.windows_memory_account import read_windows_account
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -273,6 +275,7 @@ class RuntimeComposition:
     goal_memory_capture: GoalMemoryCapture | None = None
     memory_consent_review: MemoryConsentService | None = None
     memory_context: MemoryContextBridge | None = None
+    memory_windows_session: WindowsMemorySession | None = None
 
 
 class RuntimeCompositionRoot:
@@ -285,6 +288,7 @@ class RuntimeCompositionRoot:
         memory_goal_capture_policy: GoalCapturePolicy | None = None,
         memory_consent_policy: MemoryConsentPolicy | None = None,
         memory_context_policy: MemoryContextPolicy | None = None,
+        windows_memory_operator: WindowsMemoryOperator | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -306,8 +310,14 @@ class RuntimeCompositionRoot:
             or not isinstance(memory_consent_policy, MemoryConsentPolicy)
         ):
             raise PermissionError('PROJECT_MEMORY_CONSENT_DENIED')
+        if windows_memory_operator is not None and (
+            observation_only or not config.host.project_memory_storage_enabled
+            or memory_consent_policy is not None
+            or not isinstance(windows_memory_operator, WindowsMemoryOperator)
+        ):
+            raise PermissionError('PROJECT_MEMORY_WINDOWS_SESSION_DENIED')
         if memory_context_policy is not None and (
-            memory_consent_policy is None
+            (memory_consent_policy is None and windows_memory_operator is None)
             or not isinstance(memory_context_policy, MemoryContextPolicy)
         ):
             raise PermissionError('PROJECT_MEMORY_HOST_DENIED')
@@ -559,6 +569,13 @@ class RuntimeCompositionRoot:
         )
         memory_goal_guard = MemoryGoalGuard(authority_repository.read_memory_goal_identity, clock.now)
         memory_membership_guard = MemoryMembershipGuard(principal_repository)
+        memory_windows_session = (
+            WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
+                                 observe=read_windows_account)
+            if windows_memory_operator is not None else None
+        )
+        if memory_windows_session is not None:
+            memory_consent_policy = memory_windows_session.consent_policy(windows_memory_operator.approve)
         memory_consent_review = (
             MemoryConsentService(
                 principal_repository,
@@ -1249,6 +1266,7 @@ class RuntimeCompositionRoot:
             project_memory_repository=project_memory_repository,
             memory_consent_review=memory_consent_review,
             memory_context=memory_context,
+            memory_windows_session=memory_windows_session,
             goal_memory_capture=(
                 GoalMemoryCapture(project_memory_repository,
                                   goal_completion_service.read_finalized_evidence,
