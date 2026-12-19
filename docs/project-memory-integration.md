@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.10.0
+Version: 0.11.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -473,3 +473,43 @@ readback before enabling production memory.
 Next: canonical authenticated operator session and explicit approval
 interaction, native gate adapter/custody, then actual model smoke
 and persistent memory end-to-end acceptance without bypassing gates.
+
+
+## MEM-08h - Canonical host review orchestration (2026-12-19)
+
+- Baseline 2b5a05457ea4031183c51e623cab7d7c5104d9a5:
+  CI 50466991788 Windows/Linux verification and dependency review PASS.
+  This is baseline evidence, not the new commit's CI.
+- Existing runtime composition supports an explicit trusted
+  MemoryContextPolicy only when the separate consent policy and
+  storage opt-in exist outside observation mode. It binds the actual
+  memory repository, independent read/disclosure/token policy, current
+  session authentication, durable goal and membership checks.
+  No semantic provider, new CLI or HTTP route is added.
+- Existing Nemotron bridge review_memory orchestrates the exact preview
+  and durable consent before any live provider or native send grant.
+  The factory now reads and validates the same enabled model/endpoint
+  config without secrets or network. After the user approval callback,
+  recheck authenticated session, project membership, current goal,
+  canonical plan, destination and entire memory draft; do not persist
+  approval if any check fails. Existing prepare retains consent and
+  native gate checks independently. No implicit grant or request retry.
+- Six new Python tests, including real temporary SQLite record mutation
+  during review, target/policy/session/goal changes, denial before read
+  or target lookup, no early transport, successful fixture review then
+  proposal, and secret-free target resolution. 179/179 focused tests
+  PASS; eight changed Python sources parsed. Full canonical runtime,
+  real user interaction, Rust and platform smoke NOT RUN locally.
+- Security: shared control-plane installation bearer and active principal
+  status do not authenticate an individual user session; existing
+  presence lease is not a session binding. No user authentication
+  mechanism was selected or activated. The host still needs an actual
+  authenticated local user session issuer and interactive approval
+  adapter; no automatic face enrollment, credential prompt or live
+  model access is introduced. Native custody remains independently
+  required and is not connected. No raw preview persistence/logging,
+  production enablement, BILGE change, main merge or release.
+- Remaining: choose and qualify the canonical operator authentication
+  and interaction mechanism, then implement native send custody and
+  actual model smoke with synthetic data. A callback or receipt alone
+  is not proof of actual user interaction or an atomic external send.

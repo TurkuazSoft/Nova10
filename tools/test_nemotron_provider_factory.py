@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_provider_factory.py
 # Amac: Nemotron config, secret ve HTTP proposal birlesik kontrat testi
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Gecici YAML, sentetik secret ve loopback HTTP; gercek model yok
 # Bagimli Oldugu Katman: Test
 
@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 from services.secret_store_contracts import SecretStoreReadResult, SecretStoreReadStatus
 from tools.nemotron_provider_factory import (
     CONFIG_FILE, ERROR_APPROVAL, ERROR_CONFIG, ERROR_SECRET, SECRET_NAME,
-    build_nemotron_provider,
+    build_nemotron_provider, read_nemotron_target,
 )
 from tools.yaml_config_loader import YamlConfigLoader
 
@@ -86,6 +86,20 @@ class NemotronProviderFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^" + ERROR_CONFIG + "$"):
             self.build()
         self.resolve.assert_not_called()
+
+    def test_review_target_does_not_connect_or_read_secret(self):
+        self.config()
+        with patch("tools.nemotron_http_transport.http.client.HTTPSConnection") as connection:
+            self.assertEqual(read_nemotron_target(
+                self.directory.name, YamlConfigLoader(), approved_endpoint=ENDPOINT),
+                (ENDPOINT, MODEL))
+            connection.assert_not_called()
+        self.resolve.assert_not_called()
+        with self.assertRaises(PermissionError):
+            read_nemotron_target(self.directory.name, YamlConfigLoader(), approved_endpoint=None)
+        self.config(enabled=False)
+        self.assertIsNone(read_nemotron_target(self.directory.name, YamlConfigLoader(),
+                                                approved_endpoint=ENDPOINT))
 
     def test_secret_store_fixed_reference(self):
         self.config()

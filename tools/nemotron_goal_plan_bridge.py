@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_plan_bridge.py
 # Amac: Nemotron onerilerini mevcut GoalPlanService dogrulamasina baglar
 # Modul - Python Tool
-# Version: 0.6.0
+# Version: 0.7.0
 # Aciklama: Salt proposal; plan kaydi, authority grant veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest, GoalPlanStepRequest
-from services.project_memory_consent import MemoryConsentService
+from services.project_memory_consent import (MemoryConsentPreview, MemoryConsentReceipt,
+                                             MemoryConsentService)
 from services.project_memory_host import (HostMemoryScope, MemoryContextBridge,
                                           NativeDisclosureCandidate, PreparedMemoryContext)
 from tools.nemotron_goal_provider import NemotronGoalProvider
@@ -48,13 +49,56 @@ class NemotronGoalPlanBridge:
                  disclosure_gate: MemoryDisclosureGate | None = None,
                  authorize_memory_goal: Callable[[str, str], bool] | None = None,
                  authorize_memory_membership: Callable[[str, str, int], bool] | None = None,
-                 memory_consent: MemoryConsentService | None = None) -> None:
+                 memory_consent: MemoryConsentService | None = None,
+                 read_memory_target: Callable[[str], tuple[str, str] | None] | None = None) -> None:
         self._validate = validate
         self._build_provider = build_provider
         self._memory_context, self._disclosure_gate = memory_context, disclosure_gate
         self._authorize_memory_goal = authorize_memory_goal
         self._authorize_memory_membership = authorize_memory_membership
         self._memory_consent = memory_consent
+        self._read_memory_target = read_memory_target
+
+    # @dev-id NOVA10-PROJECTMEM-350
+    # @purpose Host-only review of the same goal/context before native send admission.
+    # @contract No live transport, credential access, or native grant.
+    def review_memory(self, goal_id: str, *, approved_endpoint: str,
+                      memory: MemoryPlanContext) -> MemoryConsentReceipt:
+        if not isinstance(approved_endpoint, str) or not approved_endpoint.strip():
+            raise PermissionError(ERROR_APPROVAL)
+        if (not isinstance(memory, MemoryPlanContext) or not isinstance(memory.scope, HostMemoryScope)
+                or memory.scope.goal_id != goal_id or memory.scope.principal_id is None
+                or memory.scope.session_id is None or memory.scope.membership_revision is None
+                or not isinstance(self._memory_consent, MemoryConsentService)
+                or self._memory_context is None or not callable(self._read_memory_target)
+                or not callable(self._authorize_memory_membership)
+                or not callable(self._authorize_memory_goal)):
+            raise PermissionError(ERROR_MEMORY)
+        scope = memory.scope
+        expected = GoalPlanRequest(goal_id, (GoalPlanStepRequest(
+            AURA_CAPABILITY, AURA_RESOURCE, "{}"),))
+
+        def preview_current():
+            if (not self._memory_consent.authenticate_session(scope.principal_id, scope.session_id)
+                    or self._authorize_memory_membership(scope.project_id, scope.principal_id,
+                                                         scope.membership_revision) is not True
+                    or self._authorize_memory_goal(scope.principal_id, goal_id) is not True):
+                raise PermissionError(ERROR_MEMORY)
+            self._validate(expected)
+            target = self._read_memory_target(approved_endpoint)
+            if target is None:
+                raise RuntimeError(ERROR_DISABLED)
+            endpoint, model = target
+            if endpoint != approved_endpoint:
+                raise PermissionError(ERROR_APPROVAL)
+            candidate = self._memory_context.disclosure_candidate(
+                scope, memory.prepared, token_budget=memory.token_budget)
+            return MemoryConsentPreview(candidate, memory.prepared.draft.payload_json, endpoint, model)
+
+        preview = preview_current()
+        return self._memory_consent.confirm(
+            preview, revalidate=lambda: preview_current() == preview)
+
 
     # @dev-id NOVA10-NEMOTRON-BRIDGE-010
     # @purpose Validate the fixed pilot goal before and after provider inference.

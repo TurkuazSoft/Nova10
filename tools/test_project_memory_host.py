@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_host.py
 # Amac: Hafiza host baglam sinirini dogrular
 # Modul - Python Test
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Gercek gecici SQLite, sentetik model ve ACL; aktarim yok
 # Bagimli Oldugu Katman: Test | Service
 
@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
-from services.project_memory_host import HostMemoryScope, MemoryContextBridge
+from services.project_memory_host import HostMemoryScope, MemoryContextBridge, MemoryContextPolicy
 from services.project_memory_hybrid import RetrievalMode, SemanticCandidate, SemanticUnavailable
 from services.project_memory_retrieval import LookupMode, SearchRequest
 from repositories.sqlite_project_memory import SQLiteProjectMemory
@@ -84,6 +84,26 @@ class HostContextTests(unittest.TestCase):
         candidate = bridge.disclosure_candidate(scope, draft, token_budget=2048)
         self.assertEqual(candidate.membership_revision, 1)
         membership.return_value = False
+        with self.assertRaises(PermissionError):
+            bridge.disclosure_candidate(scope, draft, token_budget=2048)
+
+    def test_bound_host_policy_requires_session_goal_and_membership_before_read(self):
+        auth, goal, membership = (Mock(return_value=True) for _ in range(3))
+        policy = MemoryContextPolicy(self.request, self.read, self.disclose, self.counter)
+        bridge = policy.bind(self.repo, authenticate=auth, authorize_goal=goal,
+                             authorize_membership=membership)
+        scope = replace(self.scope, principal_id='principal-a', session_id='session-a',
+                        goal_id='goal-a', membership_revision=1, target_sha256='a' * 64)
+        for guard in (auth, goal, membership, self.request):
+            guard.return_value = False
+            with self.assertRaises(PermissionError):
+                bridge.prepare(scope, self.search, token_budget=2048)
+            self.read.assert_not_called()
+            guard.return_value = True
+        draft = bridge.prepare(scope, self.search, token_budget=2048)
+        self.assertEqual(draft.records, (self.a,))
+        auth.assert_called_with('principal-a', 'session-a')
+        auth.return_value = False
         with self.assertRaises(PermissionError):
             bridge.disclosure_candidate(scope, draft, token_budget=2048)
 

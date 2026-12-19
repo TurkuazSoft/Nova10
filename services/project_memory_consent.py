@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_consent.py
 # Amac: Acik hafiza paylasim onayini kesin aktarim kapsaminda kaydetmek
 # Modul - Python Service | Repository Port
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Onay kaniti, replay mezar tasi; native gonderim yetkisi degil
 # Bagimli Oldugu Katman: Domain | Host | Repository
 
@@ -143,6 +143,11 @@ class MemoryConsentService:
         self._repository = repository
         self._authenticate, self._approve, self._now = authenticate, approve, now
 
+    def authenticate_session(self, principal_id: str, session_id: str) -> bool:
+        validate_id(principal_id)
+        validate_id(session_id)
+        return self._authenticate(principal_id, session_id) is True
+
     def _current(self, candidate, state):
         digest = candidate_digest(candidate)
         if self._authenticate(candidate.principal_id, candidate.session_id) is not True:
@@ -160,7 +165,8 @@ class MemoryConsentService:
     # @dev-id NOVA10-PROJECTMEM-340
     # @purpose Record exact independently approved preview without retaining its contents.
     # @contract No implicit approval; independent authenticated session is mandatory.
-    def confirm(self, preview: MemoryConsentPreview) -> MemoryConsentReceipt:
+    def confirm(self, preview: MemoryConsentPreview, *,
+                revalidate: Callable[[], bool] | None = None) -> MemoryConsentReceipt:
         if not isinstance(preview, MemoryConsentPreview):
             raise PermissionError(CONSENT_ERROR)
         candidate = preview.candidate
@@ -171,6 +177,8 @@ class MemoryConsentService:
         if self._repository.get_memory_consent(candidate.session_id, candidate.request_id) is not None:
             raise MemoryConflict("PROJECT_MEMORY_CONSENT_CONFLICT")
         if (self._approve(preview) is not True
+                or self._authenticate(candidate.principal_id, candidate.session_id) is not True
+                or (revalidate is not None and revalidate() is not True)
                 or self._authenticate(candidate.principal_id, candidate.session_id) is not True):
             raise PermissionError(CONSENT_ERROR)
         now = self._now()

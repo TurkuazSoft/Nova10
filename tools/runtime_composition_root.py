@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.3
+# Version: 1.35.4
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -17,6 +17,7 @@ from services.project_memory_goal_capture import GoalCapturePolicy, GoalMemoryCa
 from services.project_memory_goal_guard import MemoryGoalGuard
 from services.project_memory_consent import MemoryConsentPolicy, MemoryConsentService
 from services.project_memory_membership import MemoryMembershipGuard
+from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -193,7 +194,7 @@ from tools.composite_plugin_adapter_factory import (
 )
 from tools.http_json_transport import HttpJsonTransport
 from tools.nemotron_goal_plan_bridge import NemotronGoalPlanBridge
-from tools.nemotron_provider_factory import build_nemotron_provider
+from tools.nemotron_provider_factory import build_nemotron_provider, read_nemotron_target
 from tools.host_resource_inventory_adapter import (
     HostResourceInventoryAdapter,
 )
@@ -271,6 +272,7 @@ class RuntimeComposition:
     project_memory_repository: ManagementRepository | None = None
     goal_memory_capture: GoalMemoryCapture | None = None
     memory_consent_review: MemoryConsentService | None = None
+    memory_context: MemoryContextBridge | None = None
 
 
 class RuntimeCompositionRoot:
@@ -282,6 +284,7 @@ class RuntimeCompositionRoot:
         native_worker_host: str | None = None,
         memory_goal_capture_policy: GoalCapturePolicy | None = None,
         memory_consent_policy: MemoryConsentPolicy | None = None,
+        memory_context_policy: MemoryContextPolicy | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -303,6 +306,11 @@ class RuntimeCompositionRoot:
             or not isinstance(memory_consent_policy, MemoryConsentPolicy)
         ):
             raise PermissionError('PROJECT_MEMORY_CONSENT_DENIED')
+        if memory_context_policy is not None and (
+            memory_consent_policy is None
+            or not isinstance(memory_context_policy, MemoryContextPolicy)
+        ):
+            raise PermissionError('PROJECT_MEMORY_HOST_DENIED')
         biometric_config = BiometricConfigService(
             config_loader
         ).load(config_directory)
@@ -564,6 +572,15 @@ class RuntimeCompositionRoot:
                 now=lambda: int(clock.now().timestamp()),
             )
             if memory_consent_policy is not None else None
+        )
+        memory_context = (
+            memory_context_policy.bind(
+                project_memory_repository, authenticate=memory_consent_review.authenticate_session,
+                authorize_goal=memory_goal_guard.ready,
+                authorize_membership=memory_membership_guard.allows,
+            )
+            if memory_context_policy is not None and project_memory_repository is not None
+            and memory_consent_review is not None else None
         )
         goal_execution_lock = (
             GoalExecutionCoordinationLock()
@@ -1231,6 +1248,7 @@ class RuntimeCompositionRoot:
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
             project_memory_repository=project_memory_repository,
             memory_consent_review=memory_consent_review,
+            memory_context=memory_context,
             goal_memory_capture=(
                 GoalMemoryCapture(project_memory_repository,
                                   goal_completion_service.read_finalized_evidence,
@@ -1259,6 +1277,9 @@ class RuntimeCompositionRoot:
                     authorize_memory_goal=memory_goal_guard.ready,
                     authorize_memory_membership=memory_membership_guard.allows,
                     memory_consent=memory_consent_review,
+                    memory_context=memory_context,
+                    read_memory_target=lambda endpoint: read_nemotron_target(
+                        config_directory, config_loader, approved_endpoint=endpoint),
                 )
             ),
         )

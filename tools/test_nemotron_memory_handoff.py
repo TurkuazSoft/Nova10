@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -334,6 +334,78 @@ class MemoryHandoffTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.prepare(bridge=bridge)
         self.transport.assert_called_once()
+
+    def review_bridge(self, consent, target):
+        return NemotronGoalPlanBridge(self.validate, self.builder,
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=self.goal_owner,
+            authorize_memory_membership=self.membership, memory_consent=consent,
+            read_memory_target=target)
+
+    def test_review_then_existing_prepare_without_early_transport(self):
+        repo, consent, preview = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        receipt = bridge.review_memory('goal-a', approved_endpoint=ENDPOINT, memory=self.intent)
+        self.assertEqual(receipt.state, 'approved')
+        self.assertEqual(self.user_approval.call_args.args[0], preview)
+        self.assertEqual(target.call_count, 2)
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+        self.assertEqual(self.gate.mock_calls, [])
+        self.prepare(bridge=bridge)
+        self.transport.assert_called_once()
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'finished')
+
+    def test_review_denied_session_before_target_or_user_preview(self):
+        repo, consent, _ = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        self.session_verified.return_value = False
+        with self.assertRaises(PermissionError):
+            bridge.review_memory('goal-a', approved_endpoint=ENDPOINT, memory=self.intent)
+        target.assert_not_called()
+        self.user_approval.assert_not_called()
+        self.builder.assert_not_called()
+        self.assertIsNone(repo.get_memory_consent('session-a', 'request-a'))
+
+    def test_review_invalidated_during_approval(self):
+        repo, consent, _ = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        for mutation in (
+            lambda: setattr(self.membership, 'return_value', False),
+            lambda: setattr(self.goal_owner, 'return_value', False),
+            lambda: setattr(self.session_verified, 'return_value', False),
+            lambda: setattr(target, 'return_value', (ENDPOINT, 'changed-model')),
+            lambda: setattr(target, 'return_value', None),
+        ):
+            self.membership.return_value = self.goal_owner.return_value = True
+            self.session_verified.return_value = True
+            target.return_value = (ENDPOINT, MODEL)
+            def approve(_):
+                mutation()
+                return True
+            self.user_approval.side_effect = approve
+            with self.assertRaises((PermissionError, ValueError, RuntimeError)):
+                bridge.review_memory('goal-a', approved_endpoint=ENDPOINT, memory=self.intent)
+            self.assertIsNone(repo.get_memory_consent('session-a', 'request-a'))
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+
+    def test_review_fails_when_record_changes_during_approval(self):
+        repo, consent, _ = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        def approve(_):
+            self.memory.correct(self.row.record_id, self.row.revision,
+                MemoryDraft(Kind.DECISION, 'Changed fixture decision.', 'fixture', Evidence.USER_APPROVED))
+            return True
+        self.user_approval.side_effect = approve
+        with self.assertRaisesRegex(ValueError, 'PROJECT_MEMORY_HOST_DRAFT_STALE'):
+            bridge.review_memory('goal-a', approved_endpoint=ENDPOINT, memory=self.intent)
+        self.assertIsNone(repo.get_memory_consent('session-a', 'request-a'))
+        self.transport.assert_not_called()
 
     def test_consent_consumed_even_if_native_begin_denied(self):
         repo, consent, preview = self.real_consent()

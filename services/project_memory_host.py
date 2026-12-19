@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_host.py
 # Amac: Hafiza baglamini mevcut host model akisina hazirlar
 # Modul - Python Service | Adapter
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Istek/hedef bagli veri taslagi ve teslim oncesi yeniden dogrulama
 # Bagimli Oldugu Katman: Domain | Retrieval | Host
 
@@ -67,6 +67,37 @@ class NativeDisclosureCandidate:
     payload_sha256: str = field(repr=False)
     records: tuple[tuple[str, int, str], ...] = field(repr=False)
     membership_revision: int | None = None
+
+
+@dataclass(frozen=True)
+class MemoryContextPolicy:
+    """Explicit independent host read/disclosure/token policies, not user-input grants."""
+    authorize_request: Callable[[HostMemoryScope], bool] = field(repr=False)
+    authorize_read: Callable[[HostMemoryScope, str], bool] = field(repr=False)
+    authorize_disclosure: Callable[[HostMemoryScope, MemoryRecord], bool] = field(repr=False)
+    count_fragment_tokens: Callable[[HostMemoryScope, str], int] = field(repr=False)
+
+    def __post_init__(self):
+        if not all(callable(value) for value in (
+                self.authorize_request, self.authorize_read,
+                self.authorize_disclosure, self.count_fragment_tokens)):
+            raise ValueError('PROJECT_MEMORY_HOST_CONFIG_INVALID')
+
+    def bind(self, repository: SearchRepository, *,
+             authenticate: Callable[[str, str], bool],
+             authorize_goal: Callable[[str, str], bool],
+             authorize_membership: Callable[[str, str, int], bool]):
+        def authorize(scope):
+            return (scope.principal_id is not None and scope.session_id is not None
+                    and scope.goal_id is not None
+                    and authenticate(scope.principal_id, scope.session_id) is True
+                    and authorize_goal(scope.principal_id, scope.goal_id) is True
+                    and self.authorize_request(scope) is True)
+
+        return MemoryContextBridge(repository, authorize_request=authorize,
+            authorize_read=self.authorize_read, authorize_disclosure=self.authorize_disclosure,
+            count_fragment_tokens=self.count_fragment_tokens,
+            authorize_membership=authorize_membership, enabled=True)
 
 
 class _ScopedSemantic:

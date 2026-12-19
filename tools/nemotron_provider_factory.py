@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_provider_factory.py
 # Amac: Nemotron provider ve mevcut SECRET_STORE baglantisini host tarafinda kurar
 # Modul - Python Tool
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Varsayilan kapali; endpoint onayi ve sabit secret referansi gerekir
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -26,16 +26,15 @@ ERROR_SECRET = "NEMOTRON_FACTORY_SECRET_UNAVAILABLE"
 _FIELDS = frozenset({"enabled", "model", "endpoint"})
 
 
-# @dev-id NOVA10-NEMOTRON-FACTORY-010
-# @purpose Compose an explicitly approved endpoint with the existing secret store.
-# @reason A model or configuration alone must not enable external access.
-# @contract Disabled returns None before any secret lookup; no request is sent here.
-def build_nemotron_provider(
+# @dev-id NOVA10-NEMOTRON-FACTORY-020
+# @purpose Resolve the exact approved destination without credentials or network.
+# @contract Disabled remains inert; review cannot build a live provider.
+def read_nemotron_target(
     config_directory: str,
     loader: YamlConfigLoader,
-    resolve_secret_store: Callable[[], SecretStoreAdapter],
-    *, approved_endpoint: str | None = None,
-) -> NemotronGoalProvider | None:
+    *,
+    approved_endpoint: str | None = None,
+) -> tuple[str, str] | None:
     try:
         config = loader.load(str(Path(config_directory) / CONFIG_FILE))
         section = config.get(ROOT_SECTION)
@@ -47,13 +46,30 @@ def build_nemotron_provider(
         endpoint, model = section["endpoint"], section["model"]
         # Validate both before retrieving any credential.
         transport = NemotronHttpTransport(endpoint)
-        provider = NemotronGoalProvider(model, transport, endpoint=endpoint)
+        NemotronGoalProvider(model, transport, endpoint=endpoint)
     except (ValueError, OSError, TypeError, yaml.YAMLError):
         raise ValueError(ERROR_CONFIG) from None
     if endpoint != approved_endpoint:
         raise PermissionError(ERROR_APPROVAL)
+    return endpoint, model
+
+
+# @dev-id NOVA10-NEMOTRON-FACTORY-010
+# @purpose Compose an explicitly approved endpoint with the existing secret store.
+# @contract Disabled returns None before any secret lookup; no request is sent here.
+def build_nemotron_provider(
+    config_directory: str,
+    loader: YamlConfigLoader,
+    resolve_secret_store: Callable[[], SecretStoreAdapter],
+    *,
+    approved_endpoint: str | None = None,
+) -> NemotronGoalProvider | None:
+    target = read_nemotron_target(config_directory, loader, approved_endpoint=approved_endpoint)
+    if target is None:
+        return None
+    endpoint, model = target
     if urlsplit(endpoint).scheme == "http":
-        return provider
+        return NemotronGoalProvider(model, NemotronHttpTransport(endpoint), endpoint=endpoint)
     try:
         result = resolve_secret_store().read(SECRET_NAME)
         if result.status is not SecretStoreReadStatus.FOUND or not result.value:
