@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.12.0
+Version: 0.13.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -561,3 +561,52 @@ and persistent memory end-to-end acceptance without bypassing gates.
   enrollment, native transfer custody, end-to-end Windows/model
   acceptance. The Windows process-account binding is not production
   authentication on its own; no consent dialog or live model configured.
+
+
+## MEM-08j - Native local operator review dialog (2026-12-19)
+
+- Baseline 6e6e83e91f460b23912bcd8f4d7af72bcb4af3bb:
+  CI 50493034836 completed SUCCESS. New candidate CI is separate.
+- The existing opt-in WindowsMemoryOperator can omit its alternate
+  trusted in-process approval callback; runtime composition then uses
+  MemoryConsentView with the existing WindowsMemorySession
+  authenticate callback and native Windows TaskDialogIndirect.
+  No new CLI, web route, service, runtime mode or automatic operator
+  enrollment. Canonical observation-only process still denies model
+  and memory transfer. No live provider is constructed during review.
+- Exact project, goal, request, endpoint, model and full payload appear
+  in a reversible JSON display; control characters, bidi/invisible and
+  unsafe markup characters are escaped. Turkish Latin letters remain
+  readable. Bounded pages, explicit next and then final one-request
+  approval; no silent truncation. Default cancel, close/Escape,
+  unavailable native dialog, non-Windows, reentrancy, clock regression,
+  session loss and review deadline deny. Deadline is 295 seconds inside
+  the existing 300-second receipt bound. Page wrapping is display only.
+  The OS timer checks session/deadline periodically; service rechecks
+  exact current binding after interaction before durable receipt.
+- Win32 common-controls v6 uses the fixed module-relative assembly
+  manifest and scoped activation context; no downloaded dependency.
+  Native TaskDialog uses OS-controlled controls (no separate themed
+  application, custom palette or preference store); native accessibility
+  settings are not overridden. Transient dialog is not a new main UI
+  or version source. Custom three-theme application settings remain
+  outside this CLI/native-modal scope. Physical Windows UAT must verify
+  actual rendering, text wrapping, DPI, keyboard, high contrast and
+  cancel/focus behavior; not claimed as passed.
+- Five new Python tests: exact reversible visible content, receipt
+  only after final explicit decision, cancel/session-loss refusal,
+  timeout/clock/reentrancy/backend error, Win32 ABI/platform contract.
+  189/189 local focused tests PASS; five changed Python sources parsed
+  and XML manifest parsed. Windows CI includes real activation-context
+  and TaskDialogIndirect export check, not modal interaction.
+- Limitations: local process-account binding does not prove the human
+  viewing the window; malicious same-account applications, UI automation,
+  locked desktop and OS races are not qualified. Native dialog does
+  not claim secure desktop, proof of user presence or native send
+  authority. No raw payload printed or persisted by the view. Actual
+  Windows interactive consent and local enrollment remain UAT gates.
+  Manifest must be included in any eventual packaged runtime.
+- References: Microsoft TaskDialogIndirect, TASKDIALOGCONFIG,
+  TDN_TIMER, TDM_CLICK_BUTTON and Enabling Visual Styles.
+- Remaining packages: native Rust transfer custody and end-to-end
+  Windows/model acceptance. No BILGE change, main merge or release.

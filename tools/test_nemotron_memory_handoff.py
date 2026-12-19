@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.7.0
+# Version: 0.8.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -28,6 +28,11 @@ from services.project_memory_consent import MemoryConsentService, MemoryConsentP
 from services.project_memory_session import (
     MAX_SESSION_SECONDS, WindowsAccountObservation, WindowsMemoryAccount, WindowsMemorySession)
 from tools.windows_memory_account import _read_process_identity, read_windows_account
+from tools.windows_memory_consent_dialog import (
+    _TaskDialogConfig, _common_controls_context, _dialog_libraries, show_windows_memory_review)
+from views.memory_consent_view import (
+    MemoryConsentView, REVIEW_SECONDS, review_document, review_pages)
+import ctypes
 from services.project_memory import MemoryConflict
 from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from tools.checksum_tool import ChecksumTool
@@ -439,6 +444,106 @@ class MemoryHandoffTests(unittest.TestCase):
                 self.assertGreater(observation.console_session_id, 0)
         # A service/remote CI runner can legitimately have no console observation.
         # This checks the probe contract, not successful user authentication.
+
+    def test_exact_review_document_roundtrip_and_no_markup_or_invisible_text(self):
+        _, _, preview = self.real_consent()
+        payload = 'Türkçe <link>& fake\u202e\x00\n\\u202e 🧠'
+        import hashlib
+        candidate = replace(preview.candidate,
+                            payload_sha256=hashlib.sha256(payload.encode('utf-8')).hexdigest())
+        preview = replace(preview, candidate=candidate, payload=payload)
+        document = review_document(preview)
+        values = json.loads(document)
+        self.assertEqual(values['payload'], payload)
+        self.assertEqual(values['endpoint'], preview.endpoint)
+        self.assertEqual(values['model'], preview.model)
+        self.assertIn('Türkçe', document)
+        self.assertNotIn('<link>', document)
+        self.assertNotIn('\u202e', document)
+        self.assertNotIn('\x00', document)
+        pages = review_pages(preview)
+        self.assertEqual(''.join(page.content.replace('\n', '') for page in pages[:-1]),
+                         document)
+        self.assertTrue(all('Sonraki' == page.action for page in pages[:-1]))
+        self.assertEqual(pages[-1].action, 'Bu isteği onayla')
+        self.assertNotIn(document, repr(pages))
+
+    def test_native_review_produces_receipt_only_after_final_decision(self):
+        repo, principal, _, _, session, preview = self.windows_session_fixture()
+        preview = replace(preview, candidate=replace(preview.candidate,
+                                                      session_id=session.session_id))
+        shown = []
+        def show(page, current):
+            self.assertTrue(current())
+            self.assertIsNone(repo.get_memory_consent(session.session_id, preview.candidate.request_id))
+            shown.append(page)
+            return True
+        view = MemoryConsentView(authenticate=session.authenticate, show=show)
+        policy = session.consent_policy(view.approve)
+        consent = MemoryConsentService(repo, authenticate=policy.authenticate,
+            approve=policy.approve, now=lambda: self.consent_time)
+        receipt = consent.confirm(preview)
+        self.assertEqual(receipt.state, 'approved')
+        self.assertEqual(tuple(shown), review_pages(preview))
+
+    def test_review_cancel_and_session_loss_never_persist(self):
+        repo, principal, _, _, session, preview = self.windows_session_fixture()
+        preview = replace(preview, candidate=replace(preview.candidate,
+                                                      session_id=session.session_id))
+        for abort in ('first', 'final', 'session'):
+            seen = []
+            def show(page, current):
+                seen.append(page)
+                if abort == 'session':
+                    session.close()
+                    self.assertFalse(current())
+                    return True
+                return not (abort == 'first' or page.action == 'Bu isteği onayla')
+            view = MemoryConsentView(authenticate=session.authenticate, show=show)
+            consent = MemoryConsentService(repo, authenticate=session.authenticate,
+                approve=view.approve, now=lambda: self.consent_time)
+            with self.assertRaises(PermissionError):
+                consent.confirm(preview)
+            self.assertIsNone(repo.get_memory_consent(session.session_id, preview.candidate.request_id))
+            self.assertEqual(len(seen), len(review_pages(preview)) if abort == 'final' else 1)
+
+    def test_review_deadline_clock_regression_reentrancy_and_error(self):
+        _, _, preview = self.real_consent()
+        now = [10]
+        auth = Mock(return_value=True)
+        def timeout(page, current):
+            now[0] += REVIEW_SECONDS * 1_000_000_000
+            self.assertFalse(current())
+            return True
+        view = MemoryConsentView(authenticate=auth, show=timeout, monotonic_ns=lambda: now[0])
+        self.assertFalse(view.approve(preview))
+        def rollback(page, current):
+            now[0] -= 1
+            self.assertFalse(current())
+            return True
+        self.assertFalse(MemoryConsentView(authenticate=auth, show=rollback,
+                                            monotonic_ns=lambda: now[0]).approve(preview))
+        def recursive(page, current):
+            self.assertFalse(recursive_view.approve(preview))
+            raise OSError('private backend failure')
+        recursive_view = MemoryConsentView(authenticate=auth, show=recursive)
+        self.assertFalse(recursive_view.approve(preview))
+        denied = Mock(return_value=False)
+        show = Mock(return_value=True)
+        self.assertFalse(MemoryConsentView(authenticate=denied, show=show).approve(preview))
+        show.assert_not_called()
+
+    def test_native_dialog_abi_and_platform_gate(self):
+        _, _, preview = self.real_consent()
+        size = ctypes.sizeof(ctypes.c_void_p)
+        self.assertEqual(ctypes.sizeof(_TaskDialogConfig), 160 if size == 8 else 96)
+        if os.name != 'nt':
+            self.assertFalse(show_windows_memory_review(review_pages(preview)[0], lambda: True))
+        else:
+            # Real assembly resolution and export, no modal or approval on CI.
+            with _common_controls_context():
+                common, _ = _dialog_libraries()
+                self.assertTrue(callable(common.TaskDialogIndirect))
 
     def review_bridge(self, consent, target):
         return NemotronGoalPlanBridge(self.validate, self.builder,

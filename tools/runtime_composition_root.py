@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.5
+# Version: 1.35.6
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -20,6 +20,8 @@ from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
 from services.project_memory_session import WindowsMemoryOperator, WindowsMemorySession
 from tools.windows_memory_account import read_windows_account
+from tools.windows_memory_consent_dialog import show_windows_memory_review
+from views.memory_consent_view import MemoryConsentView
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -575,7 +577,13 @@ class RuntimeCompositionRoot:
             if windows_memory_operator is not None else None
         )
         if memory_windows_session is not None:
-            memory_consent_policy = memory_windows_session.consent_policy(windows_memory_operator.approve)
+            approve = windows_memory_operator.approve
+            if approve is None:
+                approve = MemoryConsentView(
+                    authenticate=memory_windows_session.authenticate,
+                    show=show_windows_memory_review,
+                ).approve
+            memory_consent_policy = memory_windows_session.consent_policy(approve)
         memory_consent_review = (
             MemoryConsentService(
                 principal_repository,

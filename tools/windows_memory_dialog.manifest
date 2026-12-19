@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+Dosya Yolu: REPO_ROOT/tools/windows_memory_dialog.manifest
+Amac: Native Windows Common Controls 6 activation context
+Modul - XML Manifest
+Version: 0.1.0
+Aciklama: Yalniz hafiza onay diyalogu icin OS assembly bagimliligi
+Bagimli Oldugu Katman: OS | Tool
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="NOVA10.MemoryConsentDialog" version="1.0.0.0" processorArchitecture="*" />
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />
+    </dependentAssembly>
+  </dependency>
+</assembly>
