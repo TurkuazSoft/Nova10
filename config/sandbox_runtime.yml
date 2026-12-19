@@ -1,0 +1,15 @@
+# 📄 Dosya Yolu: /nova9/config/sandbox_runtime.yml
+# 📌 Amac: SANDBOX_RUNTIME provider executable ve fail-closed izolasyon ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.32.0
+# Aciklama: bubblewrap, nsjail ve container-backed providerlar icin secret icermeyen merkezi runtime ayarlarini tutar.
+
+# Bagimli Oldugu Katman: Service
+
+sandbox_runtime:
+  bubblewrap_executable: bwrap
+  nsjail_executable: nsjail
+  container_executable: docker
+  container_image: python:3.12-slim
+  allow_network_permission: network.outbound
+  filesystem_write_permission: filesystem.write

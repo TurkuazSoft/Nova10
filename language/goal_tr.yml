@@ -1,0 +1,18 @@
+# 📄 Dosya Yolu: /nova9/language/goal_tr.yml
+# 📌 Amac: Durable Goal Registry reason code etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.3.0
+# Aciklama: Goal lifecycle ve recovery mesajlarini magic string kullanmadan etiketler.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  GOAL_NOT_FOUND: "Goal bulunamadi"
+  INVALID_GOAL_TRANSITION: "Goal state gecisi gecersiz"
+  GOAL_CONCURRENT_UPDATE: "Goal baska bir islem tarafindan guncellendi"
+  GOAL_TERMINAL: "Terminal durumdaki goal degistirilemez"
+  CHECKPOINT_TOO_LARGE: "Checkpoint payload izin verilen boyutu asti"
+  RECOVERY_READY: "Goal recovery icin hazir"
+  RECOVERY_AUTHORITY_MISSING: "Recovery icin mevcut authority envelope bulunamadi"
+  RECOVERY_AUTHORITY_INVALID: "Recovery icin authority envelope artik gecerli degil"
+  RECOVERY_LIMIT_REACHED: "Goal recovery deneme sinirina ulasti"

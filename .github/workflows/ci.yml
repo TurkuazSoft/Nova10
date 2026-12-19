@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/ci.yml
 # Amac: Windows Linux foundation dogrulamasi
 # Modul - YAML
-# Version: 0.1.0
+# Version: 0.1.4
 # Aciklama: Windows Linux foundation dogrulamasi
 # Bagimli Oldugu Katman: Tool
 
@@ -26,6 +26,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Persistent memory repository and host contracts
+        shell: pwsh
+        run: |
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Foundation platform verification
         shell: pwsh
         run: |

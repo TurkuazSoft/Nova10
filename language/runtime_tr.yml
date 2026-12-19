@@ -1,0 +1,30 @@
+# 📄 Dosya Yolu: /nova9/language/runtime_tr.yml
+# 📌 Amac: Runtime Supervisor reason code, resource lease ve health etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.5.0
+# Aciklama: Worker lifecycle, restart, resource lease ve health mesajlarini magic string kullanmadan etiketler.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  WORKER_NOT_FOUND: "Worker bulunamadi"
+  WORKER_EXISTS: "Worker zaten kayitli"
+  INVALID_WORKER_STATE: "Worker state gecisi gecersiz"
+  RESTART_BACKOFF: "Worker restart backoff suresi devam ediyor"
+  WORKER_QUARANTINED: "Worker restart limiti nedeniyle karantinada"
+  WORKER_CONCURRENT_UPDATE: "Worker baska bir supervisor islemi tarafindan guncellendi"
+  WORKER_HEARTBEAT_STALE: "Worker heartbeat suresi asildi"
+  WORKER_PROCESS_MISSING: "Worker process artik calismiyor"
+  WORKER_PROCESS_LAUNCH_FAILED: "Worker process baslatilamadi"
+  RESOURCE_LEASE_BUSY: "Istenen resource baska bir worker tarafindan kullaniliyor"
+  RESOURCE_LEASE_LOST: "Worker resource lease kaydini kaybetti"
+  RUNTIME_OK: "Runtime saglikli"
+  HOST_RESOURCES_OK: "Host CPU ve bellek kaynaklari saglikli"
+  HOST_RESOURCES_INVALID: "Host CPU veya bellek kaynagi gecersiz"
+  GPU_OK: "GPU saglikli"
+  GPU_UNHEALTHY: "GPU saglik kontrolu basarisiz"
+  WORKER_OK: "Worker saglikli"
+  WORKER_TRANSITION: "Worker gecis durumunda"
+  WORKER_BACKOFF: "Worker restart backoff durumunda"
+  WORKER_CRASHED: "Worker crash durumunda"
+  WORKER_DESIRED_RUNNING_NOT_ACTIVE: "Calismasi gereken worker aktif degil"

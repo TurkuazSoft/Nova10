@@ -1,0 +1,19 @@
+# 📄 Dosya Yolu: /nova9/language/tr.yml
+# 📌 Amac: Identity ve authority reason code etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.2.0
+# Aciklama: View veya UI icin magic string yerine merkezi label kaynagi saglar.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  ALLOWED: "Isleme izin verildi"
+  PRINCIPAL_NOT_FOUND: "Principal bulunamadi"
+  PRINCIPAL_NOT_ACTIVE: "Principal aktif degil"
+  PRESENCE_REQUIRED: "Bu islem icin aktif presence gerekli"
+  FACE_MATCH_FAILED: "Yuz dogrulamasi basarisiz"
+  ENVELOPE_NOT_ACTIVE: "Goal authority envelope aktif degil"
+  ENVELOPE_EXPIRED: "Goal authority envelope suresi doldu"
+  CAPABILITY_OUT_OF_SCOPE: "Capability envelope kapsami disinda"
+  RESOURCE_OUT_OF_SCOPE: "Resource envelope kapsami disinda"
+  RISK_CEILING_EXCEEDED: "Action risk seviyesi izin verilen siniri asti"

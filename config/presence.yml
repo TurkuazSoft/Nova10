@@ -1,0 +1,19 @@
+# 📄 Dosya Yolu: /nova9/config/presence.yml
+# 📌 Amac: Presence lease ve periodic face check ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.2.0
+# Aciklama: Presence kaybinda hangi islemlerin kilitlenecegini merkezi olarak tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+presence:
+  lease_seconds: 900
+  periodic_face_check:
+    enabled: true
+    interval_seconds: 300
+  lock_rules:
+    new_goal: true
+    authority_expansion: true
+    management_action: true
+    existing_goal_execution: false
+  fail_closed: true

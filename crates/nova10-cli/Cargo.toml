@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/crates/nova10-cli/Cargo.toml
 # Amac: CLI crate manifesti
 # Modul - TOML
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: CLI crate manifesti
 # Bagimli Oldugu Katman: Core
 
@@ -15,8 +15,13 @@ rust-version.workspace = true
 name = "nova10"
 path = "src/main.rs"
 
+[features]
+default = []
+experimental-auth = ["nova10-runtime/experimental-auth"]
+
 [dependencies]
 nova10-core = { path = "../nova10-core" }
+nova10-runtime = { path = "../nova10-runtime" }
 
 [lints]
 workspace = true

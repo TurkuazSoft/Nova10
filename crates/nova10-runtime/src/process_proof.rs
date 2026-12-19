@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/process_proof.rs
 // Amac: Deneysel process instance ve MAC proof yasam dongusu
 // Modul - Rust
-// Version: 0.1.0
-// Aciklama: Tek deneme, host-owned child borrow ve typed cleanup
+// Version: 0.1.7
+// Aciklama: Tek deneme, owned veya borrowed child custody ve typed cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
 //! Diagnostic composition only. No peer attestation, key distribution,
@@ -19,14 +19,16 @@ use nova10_ipc::{
     auth_wire::{
         decode_observation_frame, decode_worker_proof, ObservationWireError, ProofWireError,
     },
-    message_integrity::{IntegrityError, ObservationIntegrity},
+    message_integrity::{
+        IntegrityError, ObservationIntegrity, RuntimeIntegrity, CHALLENGE_PACKET_BYTES,
+    },
     stream::{FrameReader, StreamError},
 };
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
-    process::ExitStatus,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    process::{ChildStdin, ChildStdout, ExitStatus},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -38,6 +40,7 @@ const BOOTSTRAP_BYTES: usize = AUTH_FIELD_BYTES * 4;
 const DOMAIN: &[u8] = b"NOVA10/DIAGNOSTIC-PROCESS/2\0";
 const TICK_INTERVAL: Duration = Duration::from_millis(20);
 const DIAGNOSTIC_HEARTBEATS: usize = 2;
+pub const MAX_CHALLENGED_HEARTBEATS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptCause {
@@ -55,6 +58,10 @@ pub enum AttemptCause {
     TransportDisconnected,
     ProofTimeout,
     InvalidBootstrapKey,
+    InvalidHeartbeatBudget,
+    IncompleteHeartbeatObservation,
+    HeartbeatEntropy,
+    HeartbeatChallengeMismatch,
     MissingPipe,
     ReaderStart(io::ErrorKind),
 }
@@ -84,7 +91,9 @@ pub struct OwnedPipeOutcome {
 
 struct OwnedProofIo {
     frames: Receiver<ReadResult>,
-    release: Sender<()>,
+    pulse: Option<SyncSender<[u8; CHALLENGE_PACKET_BYTES]>>,
+    release: Sender<[u8; CHALLENGE_PACKET_BYTES]>,
+    handoff: Receiver<Result<(ChildStdin, ChildStdout), io::ErrorKind>>,
     reader: JoinHandle<()>,
 }
 
@@ -134,7 +143,9 @@ fn finish_owned_io(
     observed_heartbeats: usize,
 ) -> OwnedPipeOutcome {
     drop(io.frames);
+    drop(io.pulse);
     drop(io.release);
+    drop(io.handoff);
     let child = child.terminate_and_reap().map_err(|error| error.kind());
     let mut reader = Some(io.reader);
     let reader = join_reader_with_budget(&mut reader);
@@ -147,6 +158,12 @@ fn finish_owned_io(
     }
 }
 
+fn matches_heartbeat_challenge(frame: &[u8], nonce: &Field) -> bool {
+    let id = nova10_core::lower_hex(nonce);
+    let expected = format!("{}\nHEARTBEAT\n{id}\n", nova10_core::PROTOCOL_VERSION);
+    nova10_ipc::decode_frame(frame).is_ok_and(|body| body == expected)
+}
+
 fn diagnostic_binding(snapshot: &ProcessSnapshot, session: Field) -> Field {
     let mut hasher = Sha256::new();
     hasher.update(DOMAIN);
@@ -155,13 +172,29 @@ fn diagnostic_binding(snapshot: &ProcessSnapshot, session: Field) -> Field {
     hasher.finalize().into()
 }
 
-/// Borrows the same host-owned child and proof registry for one attempt.
-/// Serializes attempts using this registry; does not own or attest the pipe.
+// A verified session can keep the original child without retaining a
+// mutable borrow of the single-use proof registry.
+enum ProofChild<'child> {
+    Borrowed(&'child mut OwnedChild),
+    Owned(OwnedChild),
+}
+
+impl ProofChild<'_> {
+    fn child_mut(&mut self) -> &mut OwnedChild {
+        match self {
+            Self::Borrowed(child) => child,
+            Self::Owned(child) => child,
+        }
+    }
+}
+
+/// Owns or borrows the original child and borrows the registry for one proof.
 /// Explicit cancellation reports cleanup; Drop is only best effort.
+/// A successful observation consumes the attempt and releases the registry.
 #[must_use]
-pub struct ProcessProofAttempt<'a> {
-    registry: &'a mut ProofRegistry,
-    child: &'a mut OwnedChild,
+pub struct ProcessProofAttempt<'registry, 'child> {
+    registry: &'registry mut ProofRegistry,
+    child: Option<ProofChild<'child>>,
     snapshot: ProcessSnapshot,
     session: Field,
     challenge: Field,
@@ -171,19 +204,38 @@ pub struct ProcessProofAttempt<'a> {
     pending: bool,
 }
 
-impl<'a> ProcessProofAttempt<'a> {
+impl<'registry, 'child> ProcessProofAttempt<'registry, 'child> {
     // @dev-id NOVA10-RUNTIME-013
     // @purpose Ayni owned child ve registry uzerinde proof denemesi baslatir.
     // @reason Host disinda secilen process baglami kullanilmamali.
     // @contract Diagnostic only; trusted bootstrap and real peer binding remain open.
     pub fn begin(
-        registry: &'a mut ProofRegistry,
-        child: &'a mut OwnedChild,
+        registry: &'registry mut ProofRegistry,
+        child: &'child mut OwnedChild,
         session: Field,
         challenge: Field,
         key: LaunchKey,
         lifetime: Duration,
     ) -> Result<Self, AttemptFailure> {
+        Self::begin_with_child(
+            registry,
+            ProofChild::Borrowed(child),
+            session,
+            challenge,
+            key,
+            lifetime,
+        )
+    }
+
+    fn begin_with_child(
+        registry: &'registry mut ProofRegistry,
+        mut custody: ProofChild<'child>,
+        session: Field,
+        challenge: Field,
+        key: LaunchKey,
+        lifetime: Duration,
+    ) -> Result<Self, AttemptFailure> {
+        let child = custody.child_mut();
         let snapshot = identity::capture(child)
             .map_err(|error| stop_child(child, AttemptCause::Identity(error), None))?;
         let binding = diagnostic_binding(&snapshot, session);
@@ -195,7 +247,7 @@ impl<'a> ProcessProofAttempt<'a> {
             .map_err(|error| stop_child(child, AttemptCause::Proof(error), None))?;
         Ok(Self {
             registry,
-            child,
+            child: Some(custody),
             snapshot,
             session,
             challenge,
@@ -204,6 +256,18 @@ impl<'a> ProcessProofAttempt<'a> {
             lifetime,
             pending: true,
         })
+    }
+
+    // @dev-id NOVA10-RUNTIME-SESSION-002
+    // @purpose Transfer only verified child custody and integrity into observation.
+    // @contract The consumed proof registry is not borrowed by the live session.
+    fn into_observation(mut self, integrity: ObservationIntegrity) -> ProcessObservation<'child> {
+        debug_assert!(!self.pending);
+        ProcessObservation {
+            child: self.child.take().expect("verified proof child"),
+            snapshot: self.snapshot,
+            integrity,
+        }
     }
 
     /// Public diagnostic context for the trusted host bootstrap.
@@ -228,16 +292,31 @@ impl<'a> ProcessProofAttempt<'a> {
         proof: &[u8],
         verify: impl FnOnce(&mut ProofRegistry, Instant, Field, &[u8]) -> Result<T, ProofError>,
     ) -> Result<T, AttemptFailure> {
-        if let Err(error) = identity::verify(self.child, &self.snapshot) {
+        if let Err(error) = identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        ) {
             return Err(self.abort(AttemptCause::Identity(error)));
         }
         let result = verify(self.registry, Instant::now(), self.session, proof);
         self.pending = false;
-        let value =
-            result.map_err(|error| stop_child(self.child, AttemptCause::Proof(error), None))?;
-        if let Err(error) = identity::verify(self.child, &self.snapshot) {
+        let value = result.map_err(|error| {
+            stop_child(
+                self.child.as_mut().expect("proof child").child_mut(),
+                AttemptCause::Proof(error),
+                None,
+            )
+        })?;
+        if let Err(error) = identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        ) {
             drop(value);
-            return Err(stop_child(self.child, AttemptCause::Identity(error), None));
+            return Err(stop_child(
+                self.child.as_mut().expect("proof child").child_mut(),
+                AttemptCause::Identity(error),
+                None,
+            ));
         }
         Ok(value)
     }
@@ -249,12 +328,9 @@ impl<'a> ProcessProofAttempt<'a> {
     pub fn verify_for_observation(
         mut self,
         proof: &[u8],
-    ) -> Result<ProcessObservation<'a>, AttemptFailure> {
+    ) -> Result<ProcessObservation<'child>, AttemptFailure> {
         let integrity = self.verify_with(proof, ProofRegistry::verify_once_for_observation)?;
-        Ok(ProcessObservation {
-            attempt: self,
-            integrity,
-        })
+        Ok(self.into_observation(integrity))
     }
 
     // @dev-id NOVA10-RUNTIME-015
@@ -282,7 +358,11 @@ impl<'a> ProcessProofAttempt<'a> {
                     Err(error) => AttemptCause::Wire(error),
                 };
                 let revocation = self.revoke().err();
-                Err(stop_child(self.child, cause, revocation))
+                Err(stop_child(
+                    self.child.as_mut().expect("proof child").child_mut(),
+                    cause,
+                    revocation,
+                ))
             }
         }
     }
@@ -312,7 +392,10 @@ impl<'a> ProcessProofAttempt<'a> {
             if remaining.is_zero() {
                 return Err(self.abort(AttemptCause::ProofTimeout));
             }
-            if let Err(error) = identity::verify(self.child, &self.snapshot) {
+            if let Err(error) = identity::verify(
+                self.child.as_mut().expect("proof child").child_mut(),
+                &self.snapshot,
+            ) {
                 return Err(self.abort(AttemptCause::Identity(error)));
             }
             match frames.recv_timeout(TICK_INTERVAL.min(remaining)) {
@@ -337,20 +420,168 @@ impl<'a> ProcessProofAttempt<'a> {
     // @reason Disaridan verilen receiver veya stream child'a bagli olmayabilir.
     // @contract Trusted fresh child; always close after diagnostic verdict.
     pub fn exchange_owned(mut self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
-        let io = match self.start_owned_io(key, 1) {
+        let io = match self.start_owned_io(key, 1, false) {
             Ok(io) => io,
             Err(cause) => return self.setup_failed(cause),
         };
         let verdict = self.wait_for_frame_inner(&io.frames);
-        finish_owned_io(self.child, io, verdict, 0)
+        finish_owned_io(
+            self.child.as_mut().expect("proof child").child_mut(),
+            io,
+            verdict,
+            0,
+        )
     }
 
     // @dev-id NOVA10-RUNTIME-020
     // @purpose Ayni original pipe uzerinde proof ve sinirli heartbeat alisverisi.
     // @reason Host-supplied frame yerine sahip olunan stream kullanilmali.
     // @contract Diagnostic only; exactly two heartbeats, then close.
-    pub fn exchange_owned_observation(mut self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
-        let io = match self.start_owned_io(key, 1 + DIAGNOSTIC_HEARTBEATS) {
+    pub fn exchange_owned_observation(self, key: Zeroizing<Vec<u8>>) -> OwnedPipeOutcome {
+        self.exchange_observation(key, DIAGNOSTIC_HEARTBEATS)
+    }
+
+    // @dev-id NOVA10-RUNTIME-CHALLENGE-001
+    // @purpose Require a fresh host challenge for each observed heartbeat.
+    // @reason Buffered heartbeats do not demonstrate response to the current host request.
+    // @contract Bounded diagnostic exchange on original pipes; no task dispatch.
+    pub fn exchange_owned_challenged_observation(
+        self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+    ) -> OwnedPipeOutcome {
+        let mut session = match self.open_challenged_session(key, heartbeat_count) {
+            Ok(session) => session,
+            Err(outcome) => return outcome,
+        };
+        for _ in 0..heartbeat_count {
+            if session.pulse().is_err() {
+                break;
+            }
+        }
+        session.finish()
+    }
+
+    // @dev-id NOVA10-RUNTIME-SESSION-001
+    // @purpose Keep original proof pipes and the same child between host-driven pulses.
+    // @contract Bounded observation only; host drives tick; verified session owns or borrows child.
+    // @dev-id NOVA10-RUNTIME-STARTUP-001
+    // @purpose Verify the actual normal worker on its original pipes before
+    // returning the original pipes and separate runtime liveness verifier.
+    // @contract Borrowed child only; bounded startup IO, no execution admission.
+    pub(crate) fn confirm_startup(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+    ) -> Result<(ChildStdin, ChildStdout, RuntimeIntegrity, ProcessSnapshot), AttemptFailure> {
+        let io = match self.start_owned_io(key, 1, false) {
+            Ok(io) => io,
+            Err(cause) => return Err(self.abort(cause)),
+        };
+        let failure = |cause| AttemptFailure {
+            cause,
+            revocation_error: None,
+            cleanup_error: None,
+        };
+        let verified = (|| {
+            let frame = self.receive_proof_frame(&io.frames)?;
+            let integrity =
+                self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)?;
+            let mut nonce = [0; AUTH_FIELD_BYTES];
+            if getrandom::fill(&mut nonce).is_err() {
+                return Err(failure(AttemptCause::HeartbeatEntropy));
+            }
+            let (packet, peer) = integrity
+                .runtime_confirmation(Instant::now(), &nonce)
+                .map_err(|error| failure(AttemptCause::Integrity(error)))?;
+            let remaining = self.lifetime.saturating_sub(self.issued_at.elapsed());
+            if remaining.is_zero() {
+                return Err(failure(AttemptCause::ProofTimeout));
+            }
+            io.release
+                .send(packet)
+                .map_err(|_| failure(AttemptCause::TransportDisconnected))?;
+            let pipes = io
+                .handoff
+                .recv_timeout(remaining)
+                .map_err(|error| {
+                    failure(match error {
+                        RecvTimeoutError::Timeout => AttemptCause::ProofTimeout,
+                        RecvTimeoutError::Disconnected => AttemptCause::TransportDisconnected,
+                    })
+                })?
+                .map_err(|kind| failure(AttemptCause::Transport(StreamError::Io(kind))))?;
+            if self.issued_at.elapsed() >= self.lifetime {
+                return Err(failure(AttemptCause::ProofTimeout));
+            }
+            identity::verify(
+                self.child.as_mut().expect("proof child").child_mut(),
+                &self.snapshot,
+            )
+            .map_err(|error| failure(AttemptCause::Identity(error)))?;
+            Ok((pipes, peer))
+        })();
+        match verified {
+            Err(original) => {
+                let child = self.child.as_mut().expect("proof child").child_mut();
+                let outcome = finish_owned_io(child, io, Err(original), 0);
+                let mut result = outcome.verdict.expect_err("startup failed");
+                result.cleanup_error = outcome.child.err().or(result.cleanup_error);
+                Err(result)
+            }
+            Ok((pipes, peer)) => {
+                let mut reader = Some(io.reader);
+                let joined = join_reader_with_budget(&mut reader);
+                if joined != ReaderStop::Joined {
+                    drop(pipes);
+                    return Err(stop_child(
+                        self.child.as_mut().expect("proof child").child_mut(),
+                        AttemptCause::ReaderCleanup(joined),
+                        None,
+                    ));
+                }
+                Ok((pipes.0, pipes.1, peer, self.snapshot))
+            }
+        }
+    }
+
+    pub fn open_challenged_session(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+    ) -> Result<ChallengedPipeSession<'child>, OwnedPipeOutcome> {
+        if !(1..=MAX_CHALLENGED_HEARTBEATS).contains(&heartbeat_count) {
+            return Err(self.setup_failed(AttemptCause::InvalidHeartbeatBudget));
+        }
+        let io = match self.start_owned_io(key, 1 + heartbeat_count, true) {
+            Ok(io) => io,
+            Err(cause) => return Err(self.setup_failed(cause)),
+        };
+        let integrity = self.receive_proof_frame(&io.frames).and_then(|frame| {
+            self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)
+        });
+        match integrity {
+            Err(failure) => Err(finish_owned_io(
+                self.child.as_mut().expect("proof child").child_mut(),
+                io,
+                Err(failure),
+                0,
+            )),
+            Ok(integrity) => Ok(ChallengedPipeSession {
+                observation: self.into_observation(integrity),
+                io: Some(io),
+                budget: heartbeat_count,
+                accepted: 0,
+                failure: None,
+            }),
+        }
+    }
+
+    fn exchange_observation(
+        mut self,
+        key: Zeroizing<Vec<u8>>,
+        heartbeat_count: usize,
+    ) -> OwnedPipeOutcome {
+        let io = match self.start_owned_io(key, 1 + heartbeat_count, false) {
             Ok(io) => io,
             Err(cause) => return self.setup_failed(cause),
         };
@@ -358,22 +589,24 @@ impl<'a> ProcessProofAttempt<'a> {
             self.verify_frame_with(&frame, ProofRegistry::verify_once_for_observation)
         });
         match integrity {
-            Err(failure) => finish_owned_io(self.child, io, Err(failure), 0),
+            Err(failure) => finish_owned_io(
+                self.child.as_mut().expect("proof child").child_mut(),
+                io,
+                Err(failure),
+                0,
+            ),
             Ok(integrity) => {
-                let mut observation = ProcessObservation {
-                    attempt: self,
-                    integrity,
-                };
+                let mut observation = self.into_observation(integrity);
                 let mut accepted = 0;
                 let verdict = (|| {
-                    for _ in 0..DIAGNOSTIC_HEARTBEATS {
-                        observation.wait_for_heartbeat(&io.frames)?;
+                    for _ in 0..heartbeat_count {
+                        observation.wait_for_heartbeat(&io.frames, None)?;
                         accepted += 1;
                     }
                     Ok(())
                 })();
                 observation.integrity.close();
-                finish_owned_io(observation.attempt.child, io, verdict, accepted)
+                finish_owned_io(observation.child.child_mut(), io, verdict, accepted)
             }
         }
     }
@@ -384,6 +617,9 @@ impl<'a> ProcessProofAttempt<'a> {
             verdict: Err(failure),
             child: self
                 .child
+                .as_mut()
+                .expect("proof child")
+                .child_mut()
                 .terminate_and_reap()
                 .map_err(|error| error.kind()),
             reader: None,
@@ -395,6 +631,7 @@ impl<'a> ProcessProofAttempt<'a> {
         &mut self,
         key: Zeroizing<Vec<u8>>,
         frame_count: usize,
+        challenged: bool,
     ) -> Result<OwnedProofIo, AttemptCause> {
         if key.len() != AUTH_FIELD_BYTES || key.iter().all(|&byte| byte == 0) {
             return Err(AttemptCause::InvalidBootstrapKey);
@@ -402,9 +639,16 @@ impl<'a> ProcessProofAttempt<'a> {
         if self.issued_at.elapsed() >= self.lifetime {
             return Err(AttemptCause::ProofTimeout);
         }
-        identity::verify(self.child, &self.snapshot).map_err(AttemptCause::Identity)?;
-        let (mut input, output) = self
+        identity::verify(
+            self.child.as_mut().expect("proof child").child_mut(),
+            &self.snapshot,
+        )
+        .map_err(AttemptCause::Identity)?;
+        let (mut input, mut output) = self
             .child
+            .as_mut()
+            .expect("proof child")
+            .child_mut()
             .take_proof_pipes()
             .ok_or(AttemptCause::MissingPipe)?;
         let mut packet = Zeroizing::new(vec![0; BOOTSTRAP_BYTES]);
@@ -414,7 +658,9 @@ impl<'a> ProcessProofAttempt<'a> {
         packet[3 * AUTH_FIELD_BYTES..].copy_from_slice(&self.binding);
         drop(key);
         let (sender, frames) = mpsc::sync_channel(1);
-        let (release, hold) = mpsc::channel();
+        let (pulse, next_pulse) = mpsc::sync_channel::<[u8; CHALLENGE_PACKET_BYTES]>(1);
+        let (release, hold) = mpsc::channel::<[u8; CHALLENGE_PACKET_BYTES]>();
+        let (handoff_sender, handoff) = mpsc::channel();
         let reader = thread::Builder::new()
             .spawn(move || {
                 let sent = input.write_all(&packet).and_then(|()| input.flush());
@@ -423,29 +669,56 @@ impl<'a> ProcessProofAttempt<'a> {
                     let _ = sender.send(Err(StreamError::Io(error.kind())));
                     return;
                 }
-                let mut reader = FrameReader::new(output);
-                for _ in 0..frame_count {
-                    let result = reader.read_frame();
-                    let terminal = !matches!(&result, Ok(Some(_)));
-                    if sender.send(result).is_err() || terminal {
-                        break;
+                {
+                    let mut reader = FrameReader::new(&mut output);
+                    for index in 0..frame_count {
+                        if challenged && index > 0 {
+                            let Ok(challenge_packet) = next_pulse.recv() else {
+                                break;
+                            };
+                            if let Err(error) = input
+                                .write_all(&challenge_packet)
+                                .and_then(|()| input.flush())
+                            {
+                                let _ = sender.send(Err(StreamError::Io(error.kind())));
+                                break;
+                            }
+                        }
+                        let result = reader.read_frame();
+                        let terminal = !matches!(&result, Ok(Some(_)));
+                        if sender.send(result).is_err() || terminal {
+                            break;
+                        }
                     }
                 }
-                // Keep stdin open until the host finishes its live checks.
-                let _ = hold.recv();
-                drop(input);
+                // Diagnostic finish drops the sender. Normal startup returns
+                // both original endpoints after the signed confirmation.
+                if let Ok(confirmation) = hold.recv() {
+                    let result = input
+                        .write_all(&confirmation)
+                        .and_then(|()| input.flush())
+                        .map(|()| (input, output))
+                        .map_err(|error| error.kind());
+                    let _ = handoff_sender.send(result);
+                }
             })
             .map_err(|error| AttemptCause::ReaderStart(error.kind()))?;
         Ok(OwnedProofIo {
             frames,
+            pulse: challenged.then_some(pulse),
             release,
+            handoff,
             reader,
         })
     }
 
     fn abort(&mut self, cause: AttemptCause) -> AttemptFailure {
         let revocation = self.revoke().err();
-        stop_child(self.child, cause, revocation)
+        stop_child(
+            self.child.as_mut().expect("proof child").child_mut(),
+            cause,
+            revocation,
+        )
     }
 
     fn revoke(&mut self) -> Result<(), ProofError> {
@@ -456,33 +729,65 @@ impl<'a> ProcessProofAttempt<'a> {
     pub fn cancel(mut self) -> CancelOutcome {
         CancelOutcome {
             revocation: self.revoke(),
-            child: self.child.terminate_and_reap(),
+            child: self
+                .child
+                .as_mut()
+                .expect("proof child")
+                .child_mut()
+                .terminate_and_reap(),
         }
     }
 }
 
-impl Drop for ProcessProofAttempt<'_> {
+impl<'registry> ProcessProofAttempt<'registry, 'static> {
+    /// Adopt a trusted direct child for a bounded diagnostic session.
+    /// On a successful observation, custody moves into the session. On
+    /// failure or a proof-only verdict the owned child is cleaned up.
+    pub fn begin_owned(
+        registry: &'registry mut ProofRegistry,
+        child: OwnedChild,
+        session: Field,
+        challenge: Field,
+        key: LaunchKey,
+        lifetime: Duration,
+    ) -> Result<Self, AttemptFailure> {
+        Self::begin_with_child(
+            registry,
+            ProofChild::Owned(child),
+            session,
+            challenge,
+            key,
+            lifetime,
+        )
+    }
+}
+
+impl Drop for ProcessProofAttempt<'_, '_> {
     fn drop(&mut self) {
         if self.pending {
             let _ = self.revoke();
-            let _ = self.child.terminate_and_reap();
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.child_mut().terminate_and_reap();
+            }
         }
     }
 }
 
 /// Host-driven diagnostic continuation of the same consumed proof.
-/// Retains the original child borrow; does not own or attest the transport.
-/// No message may dispatch a task. Drop attempts direct-child cleanup.
+/// Retains original child custody, not the consumed proof registry.
+/// Does not attest the transport or dispatch tasks.
+/// Drop attempts direct-child cleanup.
 #[must_use]
 pub struct ProcessObservation<'a> {
-    attempt: ProcessProofAttempt<'a>,
+    child: ProofChild<'a>,
+    snapshot: ProcessSnapshot,
     integrity: ObservationIntegrity,
 }
 
 impl ProcessObservation<'_> {
     fn stop(&mut self, cause: AttemptCause) -> AttemptFailure {
         self.integrity.close();
-        stop_child(self.attempt.child, cause, None)
+        stop_child(self.child.child_mut(), cause, None)
     }
 
     // @dev-id NOVA10-RUNTIME-019
@@ -493,7 +798,7 @@ impl ProcessObservation<'_> {
         if let Err(error) = self.integrity.tick(Instant::now()) {
             return Err(self.stop(AttemptCause::Integrity(error)));
         }
-        if let Err(error) = identity::verify(self.attempt.child, &self.attempt.snapshot) {
+        if let Err(error) = identity::verify(self.child.child_mut(), &self.snapshot) {
             return Err(self.stop(AttemptCause::Identity(error)));
         }
         Ok(())
@@ -512,7 +817,7 @@ impl ProcessObservation<'_> {
         if let Err(error) = result {
             return Err(self.stop(AttemptCause::Integrity(error)));
         }
-        if let Err(error) = identity::verify(self.attempt.child, &self.attempt.snapshot) {
+        if let Err(error) = identity::verify(self.child.child_mut(), &self.snapshot) {
             return Err(self.stop(AttemptCause::Identity(error)));
         }
         if self.integrity.is_closed() {
@@ -525,13 +830,22 @@ impl ProcessObservation<'_> {
         Ok(())
     }
 
-    fn wait_for_heartbeat(&mut self, frames: &Receiver<ReadResult>) -> Result<(), AttemptFailure> {
+    fn wait_for_heartbeat(
+        &mut self,
+        frames: &Receiver<ReadResult>,
+        nonce: Option<Field>,
+    ) -> Result<(), AttemptFailure> {
         loop {
             self.tick()?;
             match frames.recv_timeout(TICK_INTERVAL) {
                 Ok(Ok(Some(frame))) => {
                     let record = decode_observation_frame(&frame)
                         .map_err(|error| self.stop(AttemptCause::ObservationWire(error)))?;
+                    if let Some(nonce) = nonce {
+                        if !matches_heartbeat_challenge(&record.frame, &nonce) {
+                            return Err(self.stop(AttemptCause::HeartbeatChallengeMismatch));
+                        }
+                    }
                     return self.verify_heartbeat(record.sequence, &record.frame, &record.tag);
                 }
                 Ok(Ok(None)) => return Err(self.stop(AttemptCause::TransportEof)),
@@ -547,7 +861,7 @@ impl ProcessObservation<'_> {
     /// Explicit shutdown evidence; safe to retry if cleanup fails.
     pub fn shutdown(&mut self) -> io::Result<ExitStatus> {
         self.integrity.close();
-        self.attempt.child.terminate_and_reap()
+        self.child.child_mut().terminate_and_reap()
     }
 }
 
@@ -557,9 +871,132 @@ impl Drop for ProcessObservation<'_> {
     }
 }
 
+/// A host-driven bounded observation session on the original child pipes.
+/// The caller can perform other work between pulses, but must drive tick
+/// within the existing idle/lifetime limits. No RPC admission or task API.
+#[must_use]
+pub struct ChallengedPipeSession<'a> {
+    observation: ProcessObservation<'a>,
+    io: Option<OwnedProofIo>,
+    budget: usize,
+    accepted: usize,
+    failure: Option<AttemptFailure>,
+}
+
+impl ChallengedPipeSession<'_> {
+    pub fn observed_heartbeats(&self) -> usize {
+        self.accepted
+    }
+
+    pub fn tick(&mut self) -> Result<(), AttemptFailure> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        let result = self.observation.tick();
+        if let Err(failure) = result {
+            self.failure = Some(failure);
+        }
+        result
+    }
+
+    pub fn pulse(&mut self) -> Result<(), AttemptFailure> {
+        self.tick()?;
+        let result = self.pulse_inner();
+        if let Err(failure) = result {
+            self.failure = Some(failure);
+        }
+        result
+    }
+
+    fn pulse_inner(&mut self) -> Result<(), AttemptFailure> {
+        let observation = &mut self.observation;
+        if self.accepted >= self.budget {
+            return Err(observation.stop(AttemptCause::InvalidHeartbeatBudget));
+        }
+        let Some(io) = self.io.as_ref() else {
+            return Err(observation.stop(AttemptCause::TransportDisconnected));
+        };
+        let Some(pulse) = io.pulse.as_ref() else {
+            return Err(observation.stop(AttemptCause::TransportDisconnected));
+        };
+        let mut nonce = [0; AUTH_FIELD_BYTES];
+        if getrandom::fill(&mut nonce).is_err() || nonce.iter().all(|&byte| byte == 0) {
+            return Err(observation.stop(AttemptCause::HeartbeatEntropy));
+        }
+        let challenge_packet = observation
+            .integrity
+            .challenge_packet(Instant::now(), &nonce)
+            .map_err(|error| observation.stop(AttemptCause::Integrity(error)))?;
+        pulse
+            .try_send(challenge_packet)
+            .map_err(|_| observation.stop(AttemptCause::TransportDisconnected))?;
+        observation.wait_for_heartbeat(&io.frames, Some(nonce))?;
+        self.accepted += 1;
+        Ok(())
+    }
+
+    /// Require all requested pulses and explicit cleanup before reporting success.
+    pub fn finish(mut self) -> OwnedPipeOutcome {
+        let verdict = if let Some(failure) = self.failure {
+            Err(failure)
+        } else if self.accepted != self.budget {
+            Err(AttemptFailure {
+                cause: AttemptCause::IncompleteHeartbeatObservation,
+                revocation_error: None,
+                cleanup_error: None,
+            })
+        } else {
+            self.tick()
+        };
+        self.observation.integrity.close();
+        // The option is only taken here or in Drop; finish consumes self.
+        let io = self.io.take().expect("owned observation IO");
+        finish_owned_io(
+            self.observation.child.child_mut(),
+            io,
+            verdict,
+            self.accepted,
+        )
+    }
+}
+
+impl Drop for ChallengedPipeSession<'_> {
+    fn drop(&mut self) {
+        if let Some(io) = self.io.take() {
+            self.observation.integrity.close();
+            let _ = finish_owned_io(
+                self.observation.child.child_mut(),
+                io,
+                Err(self.failure.unwrap_or(AttemptFailure {
+                    cause: AttemptCause::IncompleteHeartbeatObservation,
+                    revocation_error: None,
+                    cleanup_error: None,
+                })),
+                self.accepted,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod completion_tests {
     use super::*;
+
+    #[test]
+    fn challenge_requires_exact_heartbeat_body() {
+        let nonce = [7; AUTH_FIELD_BYTES];
+        let id = "07".repeat(AUTH_FIELD_BYTES);
+        let correct = nova10_ipc::encode_frame(&format!("1\nHEARTBEAT\n{id}\n")).unwrap();
+        let wrong = nova10_ipc::encode_frame(&format!(
+            "1\nHEARTBEAT\n{}\n",
+            "08".repeat(AUTH_FIELD_BYTES)
+        ))
+        .unwrap();
+        let request = nova10_ipc::encode_frame(&format!("1\nREQUEST\n{id}\n")).unwrap();
+        assert!(matches_heartbeat_challenge(&correct, &nonce));
+        assert!(!matches_heartbeat_challenge(&wrong, &nonce));
+        assert!(!matches_heartbeat_challenge(&request, &nonce));
+    }
 
     #[test]
     fn successful_proof_requires_successful_cleanup() {

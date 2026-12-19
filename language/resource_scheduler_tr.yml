@@ -1,0 +1,39 @@
+# 📄 Dosya Yolu: /nova9/language/resource_scheduler_tr.yml
+# 📌 Amac: Resource Scheduler state, reason code ve hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.7.2
+# Aciklama: Admission, placement, queue, recovery ve Runtime Supervisor handoff mesajlarini tanimlar.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  SCHEDULER_REQUEST_NOT_FOUND: "Scheduler request bulunamadi"
+  SCHEDULER_REQUEST_STATE_INVALID: "Scheduler request state bu islem icin uygun degil"
+  SCHEDULER_REQUEST_INVALID: "Scheduler resource request gecersiz"
+  SCHEDULER_PRIORITY_INVALID: "Scheduler priority policy araligi disinda"
+  SCHEDULER_GPU_COUNT_INVALID: "Scheduler GPU count kurali gecersiz"
+  SCHEDULER_CONCURRENT_UPDATE: "Scheduler request baska bir islem tarafindan guncellendi"
+  SCHEDULER_HANDOFF_FAILED: "Scheduler Runtime Supervisor handoff islemi basarisiz"
+  SCHEDULER_ACTIVE_REQUEST_EXISTS: "Worker icin zaten aktif scheduler request var"
+  SCHEDULER_WORKER_NOT_SCHEDULABLE: "Worker scheduler tarafindan yeni placement icin uygun state'te degil"
+  SCHEDULER_CPU_CAPACITY_INSUFFICIENT: "Host CPU kapasitesi request icin yetersiz"
+  SCHEDULER_MEMORY_CAPACITY_INSUFFICIENT: "Host RAM kapasitesi request icin yetersiz"
+  SCHEDULER_GPU_CAPACITY_INSUFFICIENT: "Toplam GPU VRAM kapasitesi request icin yetersiz"
+  SCHEDULER_GPU_COUNT_INSUFFICIENT: "GPU sayisi request icin yetersiz"
+  SCHEDULER_CPU_CAPACITY_OK: "CPU admission kosulu saglandi"
+  SCHEDULER_MEMORY_CAPACITY_OK: "RAM admission kosulu saglandi"
+  SCHEDULER_GPU_SINGLE_SELECTED: "Tek GPU placement secildi"
+  SCHEDULER_GPU_MULTI_SELECTED: "Multi-GPU placement secildi"
+  SCHEDULER_CPU_ONLY_SELECTED: "CPU-only placement secildi"
+  SCHEDULER_CPU_FALLBACK_SELECTED: "GPU yerine CPU fallback secildi"
+  SCHEDULER_PREFERRED_BACKEND_MATCH: "Tercih edilen GPU backend eslesti"
+  SCHEDULER_PREFERRED_ARCHITECTURE_MATCH: "Tercih edilen GPU mimarisi eslesti"
+  SCHEDULER_VRAM_FIT: "VRAM gereksinimi placement tarafindan karsilandi"
+  SCHEDULER_DEVICE_BUSY: "Uygun cihaz su anda lease altinda"
+  SCHEDULER_MEMORY_BUSY: "Yeterli toplam RAM var fakat anlik bos RAM yetersiz"
+  SCHEDULER_DEVICE_UNHEALTHY: "Kapasitesi uygun cihaz su anda sagliksiz"
+  SCHEDULER_GPU_VRAM_PRESSURE: "GPU toplam VRAM yeterli fakat anlik kullanilabilir VRAM yetersiz"
+  SCHEDULER_RESOURCE_LEASE_RACE: "Placement sonrasi device lease baska worker tarafindan alindi"
+  SCHEDULER_RECOVERED_PLACING: "Crash recovery PLACING requesti yeniden kuyruga aldi"
+  SCHEDULER_RECOVERED_PLACED: "Crash recovery PLACED requesti yeniden kuyruga aldi"
+  SCHEDULER_RECOVERED_RUNNING: "Crash recovery calisan worker handoffunu dogruladi"
