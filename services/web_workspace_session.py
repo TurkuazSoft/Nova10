@@ -1,0 +1,120 @@
+# Dosya Yolu: REPO_ROOT/services/web_workspace_session.py
+# Amac: Yerel WebUI icin tek kullanimlik esleme ve gecici oturum
+# Modul - Python Service
+# Version: 0.1.0
+# Aciklama: Bellek ici, sureli, yetkisiz workspace oturumu; native grant degil
+# Bagimli Oldugu Katman: Service
+
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from threading import Lock
+
+PAIR_SECONDS = 300
+SESSION_SECONDS = 900
+MAX_ATTEMPTS = 8
+_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
+
+
+def _digest(value):
+    if type(value) is not str or _TOKEN.fullmatch(value) is None:
+        return None
+    return hashlib.sha256(value.encode('ascii')).digest()
+
+
+def _matches(value, expected):
+    digest = _digest(value)
+    return digest is not None and expected is not None and hmac.compare_digest(digest, expected)
+
+
+class WorkspaceSession:
+    """Local UI admission only; never a Control Plane principal or worker grant."""
+    def __init__(self, *, clock=time.monotonic):
+        self._clock = clock
+        self._lock = Lock()
+        self._reset()
+
+    def _reset(self):
+        self._running = False
+        self._last = 0
+        self._pair = self._session = self._csrf = None
+        self._pair_until = self._session_until = 0
+        self._attempts = 0
+
+    def start(self):
+        with self._lock:
+            self._reset()
+            self._running = True
+
+    def stop(self):
+        with self._lock:
+            self._reset()
+
+    def _now(self):
+        try:
+            now = self._clock()
+            if not self._running or not self._last <= now < float('inf'):
+                raise ValueError()
+            self._last = now
+            return now
+        except Exception:
+            self._reset()
+            return None
+
+    # @dev-id NOVA10-WEB-001
+    # @contract Only the trusted in-process interactive operator may issue a code.
+    def issue(self):
+        with self._lock:
+            now = self._now()
+            if now is None:
+                raise PermissionError('WEB_WORKSPACE_NOT_RUNNING')
+            code = secrets.token_urlsafe(32)
+            self._pair = _digest(code)
+            self._pair_until = now + PAIR_SECONDS
+            self._attempts = 0
+            self._session = self._csrf = None
+            return code
+
+    def _pair_ready(self, now):
+        return (now is not None and self._pair is not None
+                and now < self._pair_until and self._attempts < MAX_ATTEMPTS)
+
+    def login(self, code):
+        with self._lock:
+            now = self._now()
+            if not self._pair_ready(now):
+                return None
+            self._attempts += 1
+            if not _matches(code, self._pair):
+                if self._attempts >= MAX_ATTEMPTS:
+                    self._pair = None
+                return None
+            token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            self._pair = None
+            self._session, self._csrf = _digest(token), csrf
+            self._session_until = now + SESSION_SECONDS
+            return token
+
+    def _active(self, token, now):
+        return now is not None and now < self._session_until and _matches(token, self._session)
+
+    def status(self, token):
+        with self._lock:
+            now = self._now()
+            if self._active(token, now):
+                return {'ok': True, 'product': 'nova10', 'authenticated': True,
+                        'username': 'Yerel operatör', 'role': 'user', 'permissions': [],
+                        'csrf': self._csrf, 'workspace_ready': False}
+            return {'ok': True, 'product': 'nova10', 'authenticated': False,
+                    'setup_required': not self._pair_ready(now)}
+
+    def logout(self, token, csrf):
+        with self._lock:
+            now = self._now()
+            if (not self._active(token, now) or _digest(csrf) is None
+                    or not hmac.compare_digest(csrf, self._csrf)):
+                return False
+            self._session = self._csrf = None
+            return True

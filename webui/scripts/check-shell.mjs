@@ -62,7 +62,8 @@ assert.match(login, /credentials: "same-origin"/);
 assert.doesNotMatch(login, /nova(?:9|10)-docker\.ps1/);
 assert.doesNotMatch(settings, /nova(?:9|10)-docker\.ps1/);
 assert.match(app, /raw\.product !== "nova10"/);
-assert.match(app, /recoveryLink && \(auth\.state === "signed-in" \|\| auth\.state === "signed-out"\)/);
+assert.match(app, /if \(!auth\.workspaceReady\)/);
+assert.match(app, /raw\.workspace_ready === true/);
 assert.match(theme, /nova10_appearance/);
 assert.match(vite, /port: 5174/);
 assert.match(vite, /port: 4174/);
@@ -307,10 +308,10 @@ assert.match(app, /fetch\(`\/api\/chat\/\$\{jobId\}`/);
 assert.equal((app.match(/fetch\s*\(/g) ?? []).length, 14);
 assert.equal((memories.match(/fetch\s*\(/g) ?? []).length, 2);
 assert.equal((settings.match(/fetch\s*\(/g) ?? []).length, 1);
-// Explicit allowlist: login and generic forgot-password request only.
+// Explicit allowlist: one-time pairing only, no password or recovery API.
 assert.match(login, /fetch\("\/api\/auth\/login"/);
-assert.match(login, /fetch\("\/api\/auth\/recovery\/request"/);
-assert.equal((login.match(/fetch\s*\(/g) ?? []).length, 2);
+assert.doesNotMatch(login, /\/api\/auth\/recovery/);
+assert.equal((login.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.equal((inventory.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.doesNotMatch(app + sidebar + richMessage + settings + admin + memories + login + inventory + downloads + hub + discovery + entry, /\bWebSocket\s*\(|\blocalStorage\b|\bsessionStorage\b|dangerouslySetInnerHTML|\binnerHTML\b/);
 console.log("NOVA10_WEBUI_STATIC_CONTRACT_OK");

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/control_plane_http_server.py
 # Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
 # Tool - Python
-# Version: 1.10.15
+# Version: 1.10.16
 # Aciklama: HTTP parse, request-id, bounded body read, JSON response ve server lifecycle islemlerini uygular; business routing Controller/Service katmaninda kalir.
 
 # Bagimli Oldugu Katman: Tool
@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 from controllers.memory_web_controller import MAX_FORM_BYTES, MemoryWebController, THEME_COOKIE
 from views.memory_consent_view import denied_page
+from controllers.web_workspace_controller import (
+    WebWorkspaceController, MAX_BODY as WORKSPACE_MAX_BODY, denied as workspace_denied,
+)
 from services.control_plane_contracts import (
     CONTROL_PLANE_LOOPBACK_HOSTS,
     ControlPlaneError,
@@ -62,13 +65,15 @@ class ControlPlaneHttpServer:
         request_timeout_seconds: int,
         max_body_bytes: int,
         memory_web: MemoryWebController | None = None,
+        web_workspace: WebWorkspaceController | None = None,
     ) -> None:
         if bind_host not in CONTROL_PLANE_LOOPBACK_HOSTS:
             raise ValueError(self.ERROR_BIND_HOST)
 
-        if memory_web is not None and bind_host not in ('127.0.0.1', '::1'):
+        if (memory_web is not None or web_workspace is not None) and bind_host not in ('127.0.0.1', '::1'):
             raise ValueError(self.ERROR_BIND_HOST)
         self._memory_web = memory_web
+        self._web_workspace = web_workspace
         self._web_origin = None
         self._controller = controller
         self._bind_host = bind_host
@@ -143,16 +148,21 @@ class ControlPlaneHttpServer:
             name="nova10-control-plane",
         )
         try:
-            if self._memory_web is not None:
+            if self._memory_web is not None or self._web_workspace is not None:
                 addr, actual_port = server.server_address[:2]
                 host = f'[{addr}]' if ':' in addr else addr
                 self._web_origin = f'http://{host}:{actual_port}'
-                self._memory_web.review.start(self._web_origin)
+                if self._memory_web is not None:
+                    self._memory_web.review.start(self._web_origin)
+                if self._web_workspace is not None:
+                    self._web_workspace.session.start()
             thread.start()
         except Exception:
             if self._memory_web is not None:
                 self._memory_web.review.stop()
-                self._web_origin = None
+            if self._web_workspace is not None:
+                self._web_workspace.session.stop()
+            self._web_origin = None
             server.server_close()
             raise
         self._server = server
@@ -169,7 +179,9 @@ class ControlPlaneHttpServer:
         self._thread = None
         if self._memory_web is not None:
             self._memory_web.review.stop()
-            self._web_origin = None
+        if self._web_workspace is not None:
+            self._web_workspace.session.stop()
+        self._web_origin = None
         server.shutdown()
         server.server_close()
         if thread is not None:
@@ -186,6 +198,11 @@ class ControlPlaneHttpServer:
 
         if self._memory_web is not None and handler.path.startswith('/memory/'):
             self._handle_memory_web(handler)
+            return
+
+        if self._web_workspace is not None and (handler.path == "/"
+                or handler.path.startswith(("/assets/", "/api/"))):
+            self._handle_workspace(handler)
             return
 
         request_id = self._request_id(handler)
@@ -216,6 +233,56 @@ class ControlPlaneHttpServer:
             response.body,
             response.request_id,
         )
+
+    def issue_workspace_pairing(self):
+        if self._server is None or self._web_workspace is None or self._web_origin is None:
+            raise RuntimeError("WEB_WORKSPACE_NOT_RUNNING")
+        return self._web_origin + "/", self._web_workspace.session.issue()
+
+    # @dev-id NOVA10-WEB-002
+    # @contract No browser cookie or CSRF header is forwarded to the native /v1 API.
+    def _handle_workspace(self, handler):
+        response = workspace_denied()
+        try:
+            headers = {}
+            for name in ("Host", "Origin", "Content-Type", "Content-Length",
+                         "Transfer-Encoding", "Cookie", "X-Nova10-CSRF",
+                         "Sec-Fetch-Site", "Authorization", "Expect"):
+                values = handler.headers.get_all(name) or []
+                if len(values) > 1:
+                    raise ValueError("WEB_WORKSPACE_HEADERS")
+                if values:
+                    headers[name] = values[0]
+            raw = headers.get("Content-Length", "0")
+            if (not raw.isascii() or not raw.isdecimal() or len(raw) > 3
+                    or int(raw) > WORKSPACE_MAX_BODY or "Transfer-Encoding" in headers
+                    or "Expect" in headers
+                    or (handler.command == "GET" and int(raw) != 0)
+                    or (handler.command == "POST" and "Content-Length" not in headers)):
+                raise ValueError("WEB_WORKSPACE_BODY")
+            body = handler.rfile.read(int(raw))
+            if len(body) != int(raw) or self._web_origin is None:
+                raise ValueError("WEB_WORKSPACE_BODY")
+            response = self._web_workspace.handle(handler.command, handler.path, headers, body,
+                                                  origin=self._web_origin)
+        except Exception:
+            pass
+        handler.send_response(response.status)
+        for name, value in (
+            ("Content-Type", response.content_type), ("Content-Length", str(len(response.body))),
+            ("Connection", "close"), ("Cache-Control", "no-store, max-age=0"),
+            ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
+            ("X-Frame-Options", "DENY"),
+            ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+             "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+        ):
+            handler.send_header(name, value)
+        if response.cookie is not None:
+            handler.send_header("Set-Cookie", response.cookie)
+        handler.end_headers()
+        if handler.command != "HEAD":
+            handler.wfile.write(response.body)
 
     # @dev-id NOVA10-PROJECTMEM-381
     # @purpose Serve only the explicitly enabled local review on the existing listener.

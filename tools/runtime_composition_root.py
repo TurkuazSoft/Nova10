@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.7
+# Version: 1.35.8
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -22,6 +22,9 @@ from services.project_memory_session import WindowsMemoryOperator, WindowsMemory
 from tools.windows_memory_account import read_windows_account
 from services.project_memory_web_review import WebMemoryReview
 from controllers.memory_web_controller import MemoryWebController
+from controllers.web_workspace_controller import WebWorkspaceController
+from services.web_workspace_session import WorkspaceSession
+from tools.webui_assets import load_webui_assets
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -291,12 +294,20 @@ class RuntimeCompositionRoot:
         memory_consent_policy: MemoryConsentPolicy | None = None,
         memory_context_policy: MemoryContextPolicy | None = None,
         windows_memory_operator: WindowsMemoryOperator | None = None,
+        enable_webui: bool = False,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
             or Path(config_directory).resolve() != Path(default_config_directory())
         ):
             raise ValueError("NOVA10_NATIVE_WORKER_OBSERVATION_REQUIRED")
+        web_workspace = None
+        if enable_webui:
+            if (native_worker_host is not None or not observation_only
+                    or Path(config_directory).resolve() != Path(default_config_directory())):
+                raise PermissionError("NOVA10_WEBUI_RUNTIME_DENIED")
+            assets = load_webui_assets(Path(__file__).resolve().parents[1] / "webui" / "dist")
+            web_workspace = WebWorkspaceController(WorkspaceSession(), assets)
         config_loader = YamlConfigLoader()
         config_service = BootstrapConfigService(
             config_loader
@@ -1266,6 +1277,7 @@ class RuntimeCompositionRoot:
                 config.control_plane.max_body_bytes
             ),
             memory_web=memory_web,
+            web_workspace=web_workspace,
         )
 
         return RuntimeComposition(

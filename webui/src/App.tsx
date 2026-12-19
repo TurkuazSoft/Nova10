@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/App.tsx
 // Amac: Nova10'in ilk gercek React Workspace arayuz kabugu
 // Modul - View TypeScript React
-// Version: 0.2.6-preview
+// Version: 0.2.7-preview
 // Aciklama: PostgreSQL sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
@@ -14,8 +14,7 @@ import type { ProjectAction } from "./ProjectActionDialog";
 import { createProject, readProjects, patchProject, deleteProject } from "./projectApi";
 import type { Project } from "./projectApi";
 import { LocalLogin } from "./LocalLogin";
-import { RecoveryLink, consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
-import type { RecoveryLinkState } from "./RecoveryLink";
+import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
 import { ChatSidebar } from "./ChatSidebar";
 import { AdminPanel } from "./AdminPanel";
 import { RichMessage } from "./RichMessage";
@@ -1160,18 +1159,17 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 type Auth =
   | { state: "loading" }
   | { state: "signed-out"; setupRequired: boolean }
-  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[] }
+  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean }
   | { state: "unavailable" };
 
 export function App() {
   const [theme, setTheme] = useState<NovaTheme>(() => readTheme());
   useEffect(() => { applyTheme(theme, true); }, [theme]);
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
-  const [recoveryLink, setRecoveryLink] = useState<RecoveryLinkState | null>(() => consumeRecoveryLink());
   useLayoutEffect(() => {
     // Runs before useEffect/network requests and is repeat-safe in StrictMode.
-    if (recoveryLink) redactRecoveryFragment();
-  }, [recoveryLink]);
+    if (consumeRecoveryLink()) redactRecoveryFragment();
+  }, []);
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -1196,7 +1194,8 @@ export function App() {
             raw.permissions.length <= 20 &&
             raw.permissions.every((item) => typeof item === "string" && item.length <= 64)) {
           if (active) setAuth({ state: "signed-in", username: raw.username,
-            csrf: raw.csrf, role: raw.role, permissions: raw.permissions });
+            csrf: raw.csrf, role: raw.role, permissions: raw.permissions,
+            workspaceReady: "workspace_ready" in raw && raw.workspace_ready === true });
         } else if ("authenticated" in raw && raw.authenticated === false) {
           if (active) setAuth({ state: "signed-out", setupRequired:
             "setup_required" in raw && raw.setup_required === true });
@@ -1219,19 +1218,13 @@ export function App() {
         headers: { "X-Nova10-CSRF": auth.csrf },
       });
       if (!response.ok) throw new Error("LOGOUT_FAILED");
-      setAuth({ state: "signed-out", setupRequired: false });
+      setVersion((v) => v + 1);
     } catch {
       // An unsuccessful server-side revocation must never appear as a logout.
       setVersion((v) => v + 1);
     }
   };
 
-  if (recoveryLink && (auth.state === "signed-in" || auth.state === "signed-out")) {
-    return <RecoveryLink request={recoveryLink} onClose={() => {
-      setRecoveryLink(null);
-      setVersion((v) => v + 1);
-    }} />;
-  }
   if (auth.state === "loading") {
     return <main className="login-shell"><p role="status">Yerel oturum doğrulanıyor…</p></main>;
   }
@@ -1246,6 +1239,14 @@ export function App() {
     return <LocalLogin theme={theme} onThemeChange={setTheme} setupRequired={auth.setupRequired}
       onRefresh={() => setVersion((v) => v + 1)}
       onAuthenticated={() => setVersion((v) => v + 1)} />;
+  }
+  if (!auth.workspaceReady) {
+    return <main className="login-shell"><div className="login-card">
+      <h1>NOVA10 oturumu eşleştirildi</h1>
+      <p>Sohbet, proje ve hafıza API'leri henüz bağlı değil. Bu oturum çalışma veya yönetim yetkisi vermez.</p>
+      <button type="button" onClick={() => setVersion((v) => v + 1)}>Oturumu kontrol et</button>
+      <button type="button" onClick={() => { void logout(); }}>Çıkış yap</button>
+    </div></main>;
   }
   return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
     canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}

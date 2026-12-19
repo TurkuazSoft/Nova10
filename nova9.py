@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.11
+# Version: 1.10.12
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -24,6 +24,7 @@ ARG_CONFIG_DIRECTORY = "--config-dir"
 ARG_ONCE = "--once"
 ARG_CHECK_CONFIG = "--check-config"
 ARG_NATIVE_HOST_OBSERVATION = "--native-host-observation"
+WEBUI_ENABLE_ENV = "NOVA10_WEBUI_ENABLED"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -112,6 +113,12 @@ def main() -> int:
     if stop_event.is_set():
         return EXIT_OK
 
+    enable_webui = os.environ.get(WEBUI_ENABLE_ENV) == "1"
+    if enable_webui and (args.once or native_worker_host is not None
+                         or not sys.stdin.isatty() or not sys.stderr.isatty()):
+        failure("webui", "NOVA10_WEBUI_INTERACTIVE_REQUIRED")
+        return EXIT_STARTUP_FAILED
+
     with ExitStack() as stack:
         try:
             stack.enter_context(hold_runtime_instance(default_data_root()))
@@ -125,14 +132,14 @@ def main() -> int:
             RuntimeCompositionRoot, OperatorCliCompositionRoot,
             verify_observation_ready, args.config_dir, args.once,
             stop_event=stop_event,
-            native_worker_host=native_worker_host,
+            native_worker_host=native_worker_host, enable_webui=enable_webui,
         )
 
 
 def run_observation(composition_root, operator_root, readiness_check,
                     config_directory: str, once: bool,
                     *, stop_event: threading.Event | None = None,
-                    native_worker_host: str | None = None) -> int:
+                    native_worker_host: str | None = None, enable_webui: bool = False) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -151,6 +158,8 @@ def run_observation(composition_root, operator_root, readiness_check,
         native_options = (
             {} if native_worker_host is None else {"native_worker_host": native_worker_host}
         )
+        if enable_webui:
+            native_options["enable_webui"] = True
         composition = composition_root().build(
             config_directory, observation_only=True, **native_options
         )
@@ -183,6 +192,15 @@ def run_observation(composition_root, operator_root, readiness_check,
                 "control_plane": {"host": host, "port": port},
                 "execution_enabled": False,
             })
+            if enable_webui:
+                stage = "webui_pairing"
+                # No code in JSON stdout, command-line, URL, log or persistent store.
+                if not sys.stdin.isatty() or not sys.stderr.isatty():
+                    raise PermissionError("NOVA10_WEBUI_INTERACTIVE_REQUIRED")
+                url, code = composition.control_plane_server.issue_workspace_pairing()
+                print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
+                      file=sys.stderr, flush=True)
+                del code
             stage = "runtime_tick"
             if once:
                 emit(composition.controller.tick())
