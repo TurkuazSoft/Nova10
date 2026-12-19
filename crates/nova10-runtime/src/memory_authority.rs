@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/memory_authority.rs
 // Amac: Native hafiza disclosure kapsam uygunlugu
 // Modul - Rust
-// Version: 0.2.0
+// Version: 0.3.0
 // Aciklama: Tam kimlik, hedef, payload ve kayit revizyonu eslestirmesi
 // Bagimli Oldugu Katman: Runtime | Authority
 
@@ -10,7 +10,10 @@
 //! independently authorized current memory disclosure grant.
 
 use crate::authority::EnvelopeStatus;
-use std::{collections::BTreeSet, time::SystemTime};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::SystemTime,
+};
 
 pub const MAX_DISCLOSURE_RECORDS: usize = 20;
 
@@ -145,14 +148,14 @@ pub fn assess_memory_disclosure(
 
 /// A host-owned, bounded consent session. Not a peer authentication mechanism,
 /// persistent grant store, or externally exposed API.
-pub struct MemoryDisclosureSession<'a> {
-    principal_id: &'a str,
-    project_id: &'a str,
-    session_id: &'a str,
+pub struct MemoryDisclosureSession {
+    principal_id: String,
+    project_id: String,
+    session_id: String,
     policy_revision: u64,
     last_tick: SystemTime,
     closed: bool,
-    entries: std::collections::BTreeMap<&'a str, DisclosureEntry<'a>>,
+    entries: BTreeMap<String, DisclosureEntry>,
 }
 
 const MAX_SESSION_REQUESTS: usize = 256;
@@ -165,9 +168,93 @@ enum DisclosurePhase {
     Terminal,
 }
 
-struct DisclosureEntry<'a> {
-    grant: MemoryDisclosureSnapshot<'a>,
+struct DisclosureEntry {
+    grant: OwnedDisclosureGrant,
     phase: DisclosurePhase,
+}
+
+/// Only validated binding metadata is copied, never the underlying memory text.
+/// Ownership allows the source IPC buffer to be dropped after admission.
+struct OwnedDisclosureGrant {
+    grant_id: String,
+    status: EnvelopeStatus,
+    issued_at: SystemTime,
+    expires_at: SystemTime,
+    policy_revision: u64,
+    principal_id: String,
+    project_id: String,
+    session_id: String,
+    request_id: String,
+    goal_id: String,
+    target_sha256: String,
+    payload_sha256: String,
+    records: Vec<(String, u64, String)>,
+}
+
+impl OwnedDisclosureGrant {
+    fn from_validated(grant: MemoryDisclosureSnapshot<'_>) -> Self {
+        let binding = grant.binding;
+        Self {
+            grant_id: grant.grant_id.to_owned(),
+            status: grant.status,
+            issued_at: grant.issued_at,
+            expires_at: grant.expires_at,
+            policy_revision: grant.policy_revision,
+            principal_id: binding.principal_id.to_owned(),
+            project_id: binding.project_id.to_owned(),
+            session_id: binding.session_id.to_owned(),
+            request_id: binding.request_id.to_owned(),
+            goal_id: binding.goal_id.to_owned(),
+            target_sha256: binding.target_sha256.to_owned(),
+            payload_sha256: binding.payload_sha256.to_owned(),
+            records: binding
+                .records
+                .iter()
+                .map(|record| {
+                    (
+                        record.record_id.to_owned(),
+                        record.revision,
+                        record.content_sha256.to_owned(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn assess(
+        &self,
+        requested: &MemoryDisclosureBinding<'_>,
+        policy_revision: u64,
+        now: SystemTime,
+    ) -> MemoryDisclosureAssessment {
+        let records: Vec<_> = self
+            .records
+            .iter()
+            .map(|(record_id, revision, content_sha256)| MemoryRecordBinding {
+                record_id,
+                revision: *revision,
+                content_sha256,
+            })
+            .collect();
+        let snapshot = MemoryDisclosureSnapshot {
+            grant_id: &self.grant_id,
+            status: self.status,
+            issued_at: self.issued_at,
+            expires_at: self.expires_at,
+            policy_revision: self.policy_revision,
+            binding: MemoryDisclosureBinding {
+                principal_id: &self.principal_id,
+                project_id: &self.project_id,
+                session_id: &self.session_id,
+                request_id: &self.request_id,
+                goal_id: &self.goal_id,
+                target_sha256: &self.target_sha256,
+                payload_sha256: &self.payload_sha256,
+                records: &records,
+            },
+        };
+        assess_memory_disclosure(Some(&snapshot), requested, policy_revision, now)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,13 +269,13 @@ pub enum MemorySessionDenial {
     Policy(MemoryDisclosureDenial),
 }
 
-impl<'a> MemoryDisclosureSession<'a> {
+impl MemoryDisclosureSession {
     /// The caller must independently authenticate the principal and establish
     /// project membership. Creating this state does not establish either.
     pub fn new(
-        principal_id: &'a str,
-        project_id: &'a str,
-        session_id: &'a str,
+        principal_id: &str,
+        project_id: &str,
+        session_id: &str,
         policy_revision: u64,
         now: SystemTime,
     ) -> Result<Self, MemorySessionDenial> {
@@ -200,18 +287,19 @@ impl<'a> MemoryDisclosureSession<'a> {
             return Err(MemorySessionDenial::InvalidSession);
         }
         Ok(Self {
-            principal_id,
-            project_id,
-            session_id,
+            principal_id: principal_id.to_owned(),
+            project_id: project_id.to_owned(),
+            session_id: session_id.to_owned(),
             policy_revision,
             last_tick: now,
             closed: false,
-            entries: std::collections::BTreeMap::new(),
+            entries: BTreeMap::new(),
         })
     }
 
     pub fn close(&mut self) {
         self.closed = true;
+        self.entries.clear();
     }
 
     /// Any policy change invalidates this session, including pending responses.
@@ -252,7 +340,7 @@ impl<'a> MemoryDisclosureSession<'a> {
     // @contract The caller is the trusted consent authority, never a worker/model.
     pub fn admit(
         &mut self,
-        grant: MemoryDisclosureSnapshot<'a>,
+        grant: MemoryDisclosureSnapshot<'_>,
         now: SystemTime,
     ) -> Result<(), MemorySessionDenial> {
         self.tick(now)?;
@@ -284,9 +372,9 @@ impl<'a> MemoryDisclosureSession<'a> {
             return Err(MemorySessionDenial::Capacity);
         }
         self.entries.insert(
-            grant.binding.request_id,
+            grant.binding.request_id.to_owned(),
             DisclosureEntry {
-                grant,
+                grant: OwnedDisclosureGrant::from_validated(grant),
                 phase: DisclosurePhase::Ready,
             },
         );
@@ -298,19 +386,19 @@ impl<'a> MemoryDisclosureSession<'a> {
         requested: &MemoryDisclosureBinding<'_>,
         now: SystemTime,
         phase: DisclosurePhase,
-    ) -> Result<&mut DisclosureEntry<'a>, MemorySessionDenial> {
+    ) -> Result<&mut DisclosureEntry, MemorySessionDenial> {
         self.tick(now)?;
         self.check_scope(requested)?;
-        let entry = self
-            .entries
-            .get_mut(requested.request_id)
-            .ok_or(MemorySessionDenial::Policy(
-                MemoryDisclosureDenial::GrantMissing,
-            ))?;
+        let entry =
+            self.entries
+                .get_mut(requested.request_id)
+                .ok_or(MemorySessionDenial::Policy(
+                    MemoryDisclosureDenial::GrantMissing,
+                ))?;
         if entry.phase != phase {
             return Err(MemorySessionDenial::WrongPhase);
         }
-        match assess_memory_disclosure(Some(&entry.grant), requested, self.policy_revision, now) {
+        match entry.grant.assess(requested, self.policy_revision, now) {
             MemoryDisclosureAssessment::Eligible => Ok(entry),
             MemoryDisclosureAssessment::Denied(reason) => Err(MemorySessionDenial::Policy(reason)),
         }
@@ -353,6 +441,10 @@ impl<'a> MemoryDisclosureSession<'a> {
     pub fn revoke(&mut self, request_id: &str) {
         if let Some(entry) = self.entries.get_mut(request_id) {
             entry.phase = DisclosurePhase::Terminal;
+        } else {
+            // A consent revocation preceding admission must never be lost.
+            // Closing prevents admitting that stale snapshot later.
+            self.close();
         }
     }
 }
@@ -507,7 +599,9 @@ mod tests {
         let request = binding(&RECORDS);
         assert_eq!(
             session.begin(&request, now),
-            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantMissing))
+            Err(MemorySessionDenial::Policy(
+                MemoryDisclosureDenial::GrantMissing
+            ))
         );
         session.admit(grant(now), now).unwrap();
         session.preflight(&request, now).unwrap();
@@ -563,7 +657,9 @@ mod tests {
         long.expires_at = now + MAX_GRANT_LIFETIME + Duration::from_secs(1);
         assert_eq!(
             session.admit(long, now),
-            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantTimeInvalid))
+            Err(MemorySessionDenial::Policy(
+                MemoryDisclosureDenial::GrantTimeInvalid
+            ))
         );
         session.admit(grant(now), now).unwrap();
         assert_eq!(
@@ -592,7 +688,80 @@ mod tests {
         session.begin(&request, now).unwrap();
         assert_eq!(
             session.finish(&request, now + Duration::from_secs(20)),
-            Err(MemorySessionDenial::Policy(MemoryDisclosureDenial::GrantExpired))
+            Err(MemorySessionDenial::Policy(
+                MemoryDisclosureDenial::GrantExpired
+            ))
+        );
+    }
+
+    #[test]
+    fn session_owns_admitted_metadata_after_input_is_dropped() {
+        let now = UNIX_EPOCH;
+        let mut session = {
+            let principal = String::from("principal-a");
+            MemoryDisclosureSession::new(&principal, "project-a", "session-a", 2, now).unwrap()
+        };
+        {
+            let request_id = String::from("request-a");
+            let record_id = RECORDS[0].record_id.to_owned();
+            let records = [MemoryRecordBinding {
+                record_id: &record_id,
+                ..RECORDS[0]
+            }];
+            let source = MemoryDisclosureSnapshot {
+                binding: MemoryDisclosureBinding {
+                    request_id: &request_id,
+                    ..binding(&records)
+                },
+                ..grant(now)
+            };
+            session.admit(source, now).unwrap();
+        }
+        let request = binding(&RECORDS);
+        session.begin(&request, now).unwrap();
+        session.finish(&request, now).unwrap();
+    }
+
+    #[test]
+    fn unknown_revocation_closes_session_before_grant_admission() {
+        let now = UNIX_EPOCH;
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        session.revoke("request-a");
+        assert_eq!(
+            session.admit(grant(now), now),
+            Err(MemorySessionDenial::Closed)
+        );
+    }
+
+    #[test]
+    fn session_capacity_never_evicts_consumed_grants() {
+        let now = UNIX_EPOCH;
+        let mut session =
+            MemoryDisclosureSession::new("principal-a", "project-a", "session-a", 2, now).unwrap();
+        for index in 0..MAX_SESSION_REQUESTS {
+            let id = format!("request-{index}");
+            let source = MemoryDisclosureSnapshot {
+                grant_id: &id,
+                binding: MemoryDisclosureBinding {
+                    request_id: &id,
+                    ..binding(&RECORDS)
+                },
+                ..grant(now)
+            };
+            session.admit(source, now).unwrap();
+            session.revoke(&id);
+        }
+        assert_eq!(
+            session.admit(grant(now), now),
+            Err(MemorySessionDenial::Capacity)
+        );
+        let mut source = grant(now);
+        source.grant_id = "request-0";
+        source.binding.request_id = "request-0";
+        assert_eq!(
+            session.admit(source, now),
+            Err(MemorySessionDenial::Duplicate)
         );
     }
 

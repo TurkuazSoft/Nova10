@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_named.py
 # Amac: Isimli tercih ve proje karari revizyon kontrati
 # Test - Python
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Gercek gecici SQLite, kapsam, kullanici onayi, CAS ve silme
 # Bagimli Oldugu Katman: Test | Repository | Service
 
@@ -117,6 +117,43 @@ class NamedMemoryTests(unittest.TestCase):
             bridge.revalidate(other, first, token_budget=2048)
         anonymous = replace(origin, principal_id=None)
         self.assertEqual(bridge.prepare(anonymous, SearchRequest('Local'),
+                                        token_budget=2048).records, ())
+
+    def test_reopened_session_retrieves_current_memory_but_not_old_disclosure(self):
+        row = self.apply(value='Local preference Turkish')
+        old_scope = HostMemoryScope(
+            'req-a', self.scope.project_id, 'model-a', frozenset({row.record_id}),
+            'user-a', 'session-a', 'goal-a', 'a' * 64)
+        active = {'scope': old_scope}
+        def make_bridge(repo):
+            return MemoryContextBridge(
+                repo, authorize_request=lambda scope: scope == active['scope'],
+                authorize_read=lambda *_: True, authorize_disclosure=lambda *_: True,
+                count_fragment_tokens=lambda _, text: len(text), enabled=True)
+        first = make_bridge(self.repo)
+        prepared = first.prepare(old_scope, SearchRequest('Local'), token_budget=2048)
+        candidate = first.disclosure_candidate(old_scope, prepared, token_budget=2048)
+        # New repository instance and independently authorized new session.
+        repo = SQLiteProjectMemory(self.path)
+        repo.initialize()
+        new_scope = replace(old_scope, request_id='req-b', session_id='session-b')
+        active['scope'] = new_scope
+        second = make_bridge(repo)
+        with self.assertRaises(PermissionError):
+            first.disclosure_candidate(old_scope, prepared, token_budget=2048)
+        with self.assertRaises(ValueError):
+            second.disclosure_candidate(new_scope, prepared, token_budget=2048)
+        restored = second.prepare(new_scope, SearchRequest('Local'), token_budget=2048)
+        current = second.disclosure_candidate(new_scope, restored, token_budget=2048)
+        self.assertEqual(restored.records, (row,))
+        self.assertEqual(current.payload_sha256, candidate.payload_sha256)
+        self.assertNotEqual(current, candidate)
+        self.assertEqual(current.session_id, 'session-b')
+        # The same stored record must not survive a later withdrawal.
+        ProjectMemory(repo, self.scope.project_id).forget(row.record_id, row.revision)
+        with self.assertRaises(PermissionError):
+            second.disclosure_candidate(new_scope, restored, token_budget=2048)
+        self.assertEqual(second.prepare(new_scope, SearchRequest('Local'),
                                         token_budget=2048).records, ())
 
     def test_project_rule_and_experience_are_named(self):

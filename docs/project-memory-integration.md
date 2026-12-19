@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.6.0
+Version: 0.7.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -295,3 +295,41 @@ readback and cross-session acceptance.
 Next: bind a genuine authenticated principal/project/consent source,
 owned lifecycle state, and trusted native transport custody rather
 than treating observation, a Python callback or a model as authority.
+
+
+## MEM-08d - Owned consent state and cross-session recall (2026-12-19)
+
+- Baseline 5dc0564751d443cd2cb2cf840469adc10e10935b:
+  CI 50383402882 Python memory/transport contracts (149 tests on each
+  platform) and dependency audit PASS; both native jobs failed at
+  rustfmt (four hunks in memory_authority.rs). Apply reported format
+  corrections, retain all CI gates. New native build/fmt/Clippy/unit
+  NOT RUN locally (no Rust toolchain); new CI pending.
+- Native session now owns its validated principal/project/session
+  strings and admitted grant metadata; a transient caller buffer may
+  be discarded immediately after admission. No raw memory text,
+  credentials or new dependency. Reuse existing exact binding
+  evaluator on the owned snapshot. Bounded grants remain 256/session;
+  revocation of an unknown request closes the session fail-closed
+  instead of allowing a later stale admission. Closed sessions release
+  stored metadata and cannot reopen. Three native unit tests added:
+  dynamic input ownership, revocation before admission and capacity
+  without replay tombstone eviction.
+- Existing named-memory tests now exercise real temporary SQLite
+  reopen with a new independently authorized synthetic session.
+  Same remembered preference and payload digest, different request
+  and session binding; old session and old draft denied. Forgetting
+  the record prevents subsequent disclosure. 158/158 local Python
+  tests PASS, including the new cross-session case; no real model call.
+- No production identity or consent issuer available in current
+  observation-only host. Owned state is not a durable replay ledger,
+  nor a trusted principal source or a native IPC binding. Session
+  recreation must use a fresh authenticated ID and independent consent;
+  do not expose the public library API to untrusted Python/model code.
+  No schema/CLI/IPC route/dependency change, no BILGE branch change,
+  no production memory enablement, main merge or release.
+
+Next: verified CI for the owned lifecycle, then real local principal
+and project membership binding with explicit consent in the existing
+canonical host, followed by native transport admission. Do not equate
+synthetic session persistence tests with live user authentication.
