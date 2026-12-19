@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_provider.py
 # Amac: Nemotron chat completion yanitini AURA goal proposal kontratina baglar
 # Modul - Python Tool
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Host kontrollu transport; varsayilan ag baglantisi veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -12,6 +12,7 @@ from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest
 from services.project_memory_host import NativeDisclosureCandidate
+from services.project_memory_consent import MemoryConsentPreview
 from services.project_memory import validate_revision
 from services.project_memory_retrieval import MAX_CONTEXT_BYTES, MAX_HITS
 from tools.nemotron_http_transport import MAX_REQUEST_BYTES
@@ -43,6 +44,7 @@ class NemotronGoalProvider:
                 or not callable(complete)):
             raise ValueError(ERROR_CONFIG)
         self._model = model
+        self._endpoint = endpoint
         self._complete = complete
         if endpoint is not None and (not isinstance(endpoint, str) or not endpoint):
             raise ValueError(ERROR_CONFIG)
@@ -53,6 +55,12 @@ class NemotronGoalProvider:
     @property
     def memory_target_sha256(self) -> str | None:
         return self._target_sha256
+
+    def memory_consent_preview(self, candidate: NativeDisclosureCandidate,
+                               payload: str) -> MemoryConsentPreview:
+        if self._endpoint is None or self._target_sha256 != candidate.target_sha256:
+            raise PermissionError(ERROR_MEMORY)
+        return MemoryConsentPreview(candidate, payload, self._endpoint, self._model)
 
     # @dev-id NOVA10-NEMOTRON-010
     # @purpose Obtain a bounded read-only proposal from an explicit provider.

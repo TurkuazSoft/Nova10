@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_principal_repository.py
 # Amac: Principal, presence ve proje uyeligi kalici storage adaptoru
 # Modul - Python Repository
-# Version: 1.18.0
+# Version: 1.19.0
 # Aciklama: WAL/FULL SQLite, uyelik CAS ve iptal revizyonu
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -14,6 +14,7 @@ from typing import Optional
 from repositories.principal_repository import PrincipalRepository
 from services.project_memory import MemoryConflict, validate_id, validate_revision
 from services.project_memory_membership import MAX_MEMBERSHIP_REVISION, MemoryProjectMembership
+from services.project_memory_consent import MemoryConsentReceipt
 from services.contracts import (
     PresenceLease,
     PresenceState,
@@ -63,6 +64,15 @@ class SqlitePrincipalRepository(PrincipalRepository):
             PRIMARY KEY(project_id, principal_id),
             FOREIGN KEY(principal_id) REFERENCES principals(principal_id)
                 ON DELETE RESTRICT
+        );
+        CREATE TABLE IF NOT EXISTS memory_disclosure_consents (
+            session_id TEXT NOT NULL,
+            request_id TEXT NOT NULL,
+            binding_sha256 TEXT NOT NULL,
+            issued_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('approved','spent','finished','revoked')),
+            PRIMARY KEY(session_id, request_id)
         );
         CREATE INDEX IF NOT EXISTS idx_principal_status
             ON principals(status);
@@ -194,6 +204,67 @@ class SqlitePrincipalRepository(PrincipalRepository):
                 )
             if cursor.rowcount != 1:
                 raise MemoryConflict("PROJECT_MEMORY_MEMBERSHIP_CONFLICT")
+
+    # @dev-id NOVA10-PROJECTMEM-341
+    # @purpose Retain one-use review receipts, including terminal replay tombstones.
+    # @contract Only hashes and receipt metadata; no memory contents or secrets.
+    def save_memory_consent(self, receipt: MemoryConsentReceipt) -> None:
+        if not isinstance(receipt, MemoryConsentReceipt) or receipt.state != "approved":
+            raise ValueError("PROJECT_MEMORY_CONSENT_INVALID")
+        with closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO memory_disclosure_consents VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id, request_id) DO NOTHING
+                """, (receipt.session_id, receipt.request_id, receipt.binding_sha256,
+                      receipt.issued_at, receipt.expires_at, receipt.state),
+            )
+            if cursor.rowcount != 1:
+                raise MemoryConflict("PROJECT_MEMORY_CONSENT_CONFLICT")
+
+    def get_memory_consent(self, session_id: str, request_id: str) -> MemoryConsentReceipt | None:
+        validate_id(session_id)
+        validate_id(request_id)
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                """
+                SELECT session_id, request_id, binding_sha256, issued_at, expires_at, state
+                FROM memory_disclosure_consents WHERE session_id = ? AND request_id = ?
+                """, (session_id, request_id),
+            ).fetchone()
+        return None if row is None else MemoryConsentReceipt(*row)
+
+    def transition_memory_consent(self, receipt: MemoryConsentReceipt, state: str) -> bool:
+        if (not isinstance(receipt, MemoryConsentReceipt)
+                or (receipt.state, state) not in (
+                    ("approved", "spent"), ("approved", "revoked"),
+                    ("spent", "finished"), ("spent", "revoked"))):
+            raise ValueError("PROJECT_MEMORY_CONSENT_INVALID")
+        with closing(self._connect()) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE memory_disclosure_consents SET state = ?
+                WHERE session_id = ? AND request_id = ? AND binding_sha256 = ?
+                    AND issued_at = ? AND expires_at = ? AND state = ?
+                """, (state, receipt.session_id, receipt.request_id, receipt.binding_sha256,
+                      receipt.issued_at, receipt.expires_at, receipt.state),
+            )
+            return cursor.rowcount == 1
+
+    def revoke_memory_consent(self, receipt: MemoryConsentReceipt) -> None:
+        if not isinstance(receipt, MemoryConsentReceipt) or receipt.state != "revoked":
+            raise ValueError("PROJECT_MEMORY_CONSENT_INVALID")
+        # Retain a tombstone even when cancellation arrives before approval.
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                """
+                INSERT INTO memory_disclosure_consents VALUES (?, ?, ?, ?, ?, 'revoked')
+                ON CONFLICT(session_id, request_id) DO UPDATE SET state = 'revoked'
+                WHERE memory_disclosure_consents.binding_sha256 = excluded.binding_sha256
+                    AND memory_disclosure_consents.state IN ('approved', 'spent')
+                """, (receipt.session_id, receipt.request_id, receipt.binding_sha256,
+                      receipt.issued_at, receipt.expires_at),
+            )
 
     def get_presence(
         self,

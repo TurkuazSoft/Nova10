@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_plan_bridge.py
 # Amac: Nemotron onerilerini mevcut GoalPlanService dogrulamasina baglar
 # Modul - Python Tool
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Salt proposal; plan kaydi, authority grant veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest, GoalPlanStepRequest
+from services.project_memory_consent import MemoryConsentService
 from services.project_memory_host import (HostMemoryScope, MemoryContextBridge,
                                           NativeDisclosureCandidate, PreparedMemoryContext)
 from tools.nemotron_goal_provider import NemotronGoalProvider
@@ -46,12 +47,14 @@ class NemotronGoalPlanBridge:
                  memory_context: MemoryContextBridge | None = None,
                  disclosure_gate: MemoryDisclosureGate | None = None,
                  authorize_memory_goal: Callable[[str, str], bool] | None = None,
-                 authorize_memory_membership: Callable[[str, str, int], bool] | None = None) -> None:
+                 authorize_memory_membership: Callable[[str, str, int], bool] | None = None,
+                 memory_consent: MemoryConsentService | None = None) -> None:
         self._validate = validate
         self._build_provider = build_provider
         self._memory_context, self._disclosure_gate = memory_context, disclosure_gate
         self._authorize_memory_goal = authorize_memory_goal
         self._authorize_memory_membership = authorize_memory_membership
+        self._memory_consent = memory_consent
 
     # @dev-id NOVA10-NEMOTRON-BRIDGE-010
     # @purpose Validate the fixed pilot goal before and after provider inference.
@@ -77,6 +80,9 @@ class NemotronGoalPlanBridge:
                     or not callable(self._authorize_memory_goal)
                     or self._authorize_memory_goal(memory.scope.principal_id, goal_id) is not True
                     or self._memory_context is None or self._disclosure_gate is None
+                    or self._memory_consent is None
+                    or not all(callable(getattr(self._memory_consent, name, None))
+                               for name in ("preflight", "begin", "finish", "revoke"))
                     or not all(callable(getattr(self._disclosure_gate, name, None))
                                for name in ("preflight", "begin", "finish", "revoke"))):
                 raise PermissionError(ERROR_MEMORY)
@@ -84,6 +90,7 @@ class NemotronGoalPlanBridge:
                 memory.scope, memory.prepared, token_budget=memory.token_budget)
             if (not isinstance(candidate, NativeDisclosureCandidate)
                     or candidate.membership_revision != memory.scope.membership_revision
+                    or self._memory_consent.preflight(candidate) is not True
                     or self._disclosure_gate.preflight(candidate) is not True):
                 raise PermissionError(ERROR_MEMORY)
         provider = self._build_provider(approved_endpoint)
@@ -97,6 +104,7 @@ class NemotronGoalPlanBridge:
                 raise PermissionError(ERROR_MEMORY)
 
             gate = self._disclosure_gate
+            consent = self._memory_consent
             attempted = False
             finished = False
 
@@ -116,20 +124,24 @@ class NemotronGoalPlanBridge:
                 if attempted or not current_binding(bound):
                     return False
                 attempted = True
-                return gate.begin(bound) is True
+                return consent.begin(bound) is True and gate.begin(bound) is True
 
             try:
                 result = provider.propose_with_memory(
                     goal_id, memory.prepared.draft.payload_json, candidate, authorize=begin)
                 if (not attempted or result != expected or not current_binding(candidate)
-                        or gate.finish(candidate) is not True):
+                        or gate.finish(candidate) is not True
+                        or consent.finish(candidate) is not True):
                     raise PermissionError(ERROR_MEMORY)
                 finished = True
             finally:
                 # If transport, decoding, policy, or validation fails after the
                 # send attempt, burn the grant; never automatically retry.
                 if attempted and not finished:
-                    gate.revoke(candidate)
+                    try:
+                        consent.revoke(candidate)
+                    finally:
+                        gate.revoke(candidate)
         if result != expected:
             raise ValueError(ERROR_PROPOSAL)
         self._validate(result)

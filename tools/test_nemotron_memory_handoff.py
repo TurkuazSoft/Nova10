@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -9,6 +9,7 @@ import json
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,8 @@ from repositories.sqlite_principal_repository import SqlitePrincipalRepository
 from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal, PrincipalStatus
 from services.goal_registry_service import GoalRegistryService
 from services.project_memory_goal_guard import MemoryGoalGuard
+from services.project_memory_consent import MemoryConsentService, MemoryConsentPreview
+from services.project_memory import MemoryConflict
 from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from tools.checksum_tool import ChecksumTool
 from tools.id_generator import IdGenerator
@@ -70,10 +73,14 @@ class MemoryHandoffTests(unittest.TestCase):
         self.validate = Mock()
         self.goal_owner = Mock(return_value=True)
         self.membership = Mock(return_value=True)
+        self.consent = Mock(spec=["preflight", "begin", "finish", "revoke"])
+        self.consent.preflight.return_value = True
+        self.consent.begin.return_value = True
+        self.consent.finish.return_value = True
         self.bridge = NemotronGoalPlanBridge(self.validate, self.builder,
             memory_context=self.context, disclosure_gate=self.gate,
             authorize_memory_goal=self.goal_owner,
-            authorize_memory_membership=self.membership)
+            authorize_memory_membership=self.membership, memory_consent=self.consent)
         self.intent = self.make_intent(self.provider)
 
     def make_intent(self, provider):
@@ -169,7 +176,8 @@ class MemoryHandoffTests(unittest.TestCase):
         bridge = NemotronGoalPlanBridge(self.validate, regrant_during_build,
             memory_context=self.context, disclosure_gate=self.gate,
             authorize_memory_goal=guard.ready,
-            authorize_memory_membership=MemoryMembershipGuard(principals).allows)
+            authorize_memory_membership=MemoryMembershipGuard(principals).allows,
+            memory_consent=self.consent)
         with self.assertRaises(PermissionError):
             bridge.prepare(goal.goal_id, approved_endpoint=ENDPOINT, memory=intent)
         self.transport.assert_not_called()
@@ -183,7 +191,8 @@ class MemoryHandoffTests(unittest.TestCase):
         bridge = NemotronGoalPlanBridge(self.validate, suspend_during_build,
             memory_context=self.context, disclosure_gate=self.gate,
             authorize_memory_goal=guard.ready,
-            authorize_memory_membership=MemoryMembershipGuard(principals).allows)
+            authorize_memory_membership=MemoryMembershipGuard(principals).allows,
+            memory_consent=self.consent)
         with self.assertRaises(PermissionError):
             bridge.prepare(goal.goal_id, approved_endpoint=ENDPOINT, memory=intent)
         self.transport.assert_not_called()
@@ -208,6 +217,137 @@ class MemoryHandoffTests(unittest.TestCase):
         self.gate.finish.assert_not_called()
         self.assertTrue(all(call.args == ('project-a', 'principal-a', 1)
                             for call in self.membership.call_args_list))
+
+    def real_consent(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = str(Path(tmp.name).resolve() / 'consents.db')
+        repo = SqlitePrincipalRepository(path, 5000)
+        repo.initialize()
+        self.consent_time = 1000
+        self.session_verified = Mock(return_value=True)
+        self.user_approval = Mock(return_value=True)
+        service = MemoryConsentService(repo, authenticate=self.session_verified,
+            approve=self.user_approval, now=lambda: self.consent_time)
+        candidate = self.context.disclosure_candidate(
+            self.intent.scope, self.intent.prepared, token_budget=2048)
+        preview = self.provider.memory_consent_preview(
+            candidate, self.intent.prepared.draft.payload_json)
+        return repo, service, preview
+
+    def test_exact_consent_preview_and_restart_receipt_one_use(self):
+        repo, consent, preview = self.real_consent()
+        candidate = preview.candidate
+        self.assertFalse(consent.preflight(candidate))
+        self.assertNotIn(preview.payload, repr(preview))
+        for change in ({'payload': '{}'}, {'endpoint': 'https://other.example/v1/chat/completions'},
+                       {'model': 'other'}):
+            with self.assertRaises(ValueError):
+                replace(preview, **change)
+        self.session_verified.return_value = False
+        with self.assertRaises(PermissionError):
+            consent.confirm(preview)
+        self.user_approval.assert_not_called()
+        self.session_verified.return_value = True
+        self.user_approval.return_value = False
+        with self.assertRaises(PermissionError):
+            consent.confirm(preview)
+        self.user_approval.return_value = True
+        receipt = consent.confirm(preview)
+        self.assertEqual(self.user_approval.call_args.args[0], preview)
+        self.assertNotIn(preview.payload, repr(receipt))
+        self.assertFalse(consent.preflight(replace(candidate, membership_revision=2)))
+        self.assertFalse(consent.preflight(replace(candidate, session_id='other')))
+        self.assertTrue(consent.begin(candidate))
+        self.assertFalse(consent.begin(candidate))
+        # Reopen the same durable ledger; a spent request never returns to approved.
+        reopened = SqlitePrincipalRepository(repo._database_path, 5000)
+        reopened.initialize()
+        other = MemoryConsentService(reopened, authenticate=self.session_verified,
+            approve=self.user_approval, now=lambda: self.consent_time)
+        self.assertFalse(other.preflight(candidate))
+        with self.assertRaises(MemoryConflict):
+            other.confirm(preview)
+        self.assertTrue(other.finish(candidate))
+        self.assertFalse(other.finish(candidate))
+
+    def test_two_concurrent_consent_consumers_only_one_wins(self):
+        repo, consent, preview = self.real_consent()
+        consent.confirm(preview)
+        barrier = threading.Barrier(2)
+        other_repo = SqlitePrincipalRepository(repo._database_path, 5000)
+        other = MemoryConsentService(other_repo, authenticate=self.session_verified,
+            approve=self.user_approval, now=lambda: self.consent_time)
+        def attempt(service):
+            barrier.wait(timeout=3)
+            return service.begin(preview.candidate)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(attempt, consent)
+            second = executor.submit(attempt, other)
+            self.assertEqual(sorted([first.result(timeout=10), second.result(timeout=10)]),
+                             [False, True])
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'spent')
+
+    def test_consent_expiry_withdrawal_and_session_loss(self):
+        repo, consent, preview = self.real_consent()
+        receipt = consent.confirm(preview)
+        self.consent_time = receipt.expires_at
+        self.assertFalse(consent.begin(preview.candidate))
+        self.consent_time = receipt.issued_at - 1
+        self.assertFalse(consent.preflight(preview.candidate))
+        self.consent_time = receipt.issued_at
+        self.session_verified.return_value = False
+        self.assertFalse(consent.begin(preview.candidate))
+        consent.revoke(preview.candidate)
+        self.session_verified.return_value = True
+        self.assertFalse(consent.begin(preview.candidate))
+        self.assertEqual(repo.get_memory_consent(receipt.session_id, receipt.request_id).state, 'revoked')
+
+    def test_cancellation_before_confirmation_keeps_tombstone(self):
+        repo, consent, preview = self.real_consent()
+        def cancel_during_review(_):
+            consent.revoke(preview.candidate)
+            return True
+        self.user_approval.side_effect = cancel_during_review
+        with self.assertRaises(MemoryConflict):
+            consent.confirm(preview)
+        self.assertFalse(consent.preflight(preview.candidate))
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'revoked')
+        with self.assertRaises(MemoryConflict):
+            consent.confirm(preview)
+        self.user_approval.assert_called_once()
+
+    def test_real_consent_and_native_gate_both_required(self):
+        repo, consent, preview = self.real_consent()
+        bridge = NemotronGoalPlanBridge(self.validate, self.builder,
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=self.goal_owner,
+            authorize_memory_membership=self.membership, memory_consent=consent)
+        with self.assertRaises(PermissionError):
+            self.prepare(bridge=bridge)
+        self.builder.assert_not_called()
+        consent.confirm(preview)
+        result = self.prepare(bridge=bridge)
+        self.assertEqual(result.goal_id, 'goal-a')
+        self.transport.assert_called_once()
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'finished')
+        with self.assertRaises(PermissionError):
+            self.prepare(bridge=bridge)
+        self.transport.assert_called_once()
+
+    def test_consent_consumed_even_if_native_begin_denied(self):
+        repo, consent, preview = self.real_consent()
+        consent.confirm(preview)
+        self.gate.begin.return_value = False
+        bridge = NemotronGoalPlanBridge(self.validate, self.builder,
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=self.goal_owner,
+            authorize_memory_membership=self.membership, memory_consent=consent)
+        with self.assertRaises(PermissionError):
+            self.prepare(bridge=bridge)
+        self.transport.assert_not_called()
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'revoked')
+        self.assertFalse(consent.begin(preview.candidate))
 
     def test_wrong_model_endpoint_or_goal_never_sends(self):
         for model, endpoint in (('other-model', ENDPOINT),
@@ -302,7 +442,7 @@ class MemoryHandoffTests(unittest.TestCase):
             bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
                 memory_context=self.context, disclosure_gate=self.gate,
                 authorize_memory_goal=self.goal_owner,
-                authorize_memory_membership=self.membership)
+                authorize_memory_membership=self.membership, memory_consent=self.consent)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

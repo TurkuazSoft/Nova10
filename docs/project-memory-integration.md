@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.9.0
+Version: 0.10.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -421,3 +421,55 @@ Next: connect explicit user-approved consent to an independently
 authenticated session in the canonical host and retain native
 single-use send authority; verify revoke/restart and end-to-end
 readback before enabling production memory.
+
+
+## MEM-08g - Exact disclosure review and durable single-use consent (2026-12-19)
+
+- Baseline 9567281394cffebbe96de4c60f5240409a141b31:
+  CI 50466344381 all three jobs PASS (Windows/Linux Foundation and
+  dependency audit). New candidate CI remains separate.
+- New MemoryConsentPreview carries exact revalidated fragment and
+  actual Nemotron destination/model; verifies both hashes, ordered
+  record references, membership revision, session, principal and
+  request/goal. The preview is transient and excluded from repr.
+  Trusted host must independently authenticate the specific session
+  and obtain explicit approval of this exact preview; reauthenticate
+  before recording. Initial consent lifetime at most 300 seconds
+  from review start; no auto approval or reuse.
+- Existing runtime identity repository adds
+  memory_disclosure_consents table, not a memory repository schema
+  migration. Persist only session/request identifiers, canonical
+  SHA256 binding digest, times and state; not raw fragment, query,
+  credentials or endpoint/model strings. Atomic CAS marks approved
+  receipt spent before transport; finished and revoked are terminal.
+  Cancellation before confirmation records an irreversible tombstone.
+  Concurrent consumers of the same receipt cannot both win; reopen
+  preserves terminal state. No deletion/eviction of replay tombstones
+  in this slice; retention and durable session uniqueness still open.
+- Existing Nemotron bridge requires both durable consent service and
+  independent native gate plus current membership, goal and context.
+  Consume durable record before native begin, finish both after
+  response and revoke on failure; a failed native begin burns consent.
+  Existing no-memory proposal path unchanged. Runtime composition
+  provides review service only for explicit trusted policy and
+  storage opt-in outside observation mode; existing default stays
+  closed. Provider can produce exact preview without calling model.
+- Six additional tests: exact preview and target, denied approval or
+  session, expiry, cancellation before grant, concurrent CAS, restart
+  replay, successful fixture send with both gates and failed native
+  begin. 173/173 local Python tests PASS, six changed Python files
+  parsed. New Rust/Windows/Linux CI and full app startup NOT RUN
+  locally; no Rust source changed this slice.
+- Receipt is user-review evidence, not native authority or a login.
+  Existing host has no verified client-user session/interactive
+  approval source or native send custody. Callback fixture and
+  durable proof are not a genuine authenticated user interaction.
+  No real user data or model call. Wall-clock bounds do not establish
+  cross-restart monotonic time; use fresh independently authenticated
+  session IDs. Preflight/CAS does not make external I/O atomic;
+  revocation cannot undo bytes already sent. No new CLI/HTTP route,
+  BILGE change, main merge or release.
+
+Next: canonical authenticated operator session and explicit approval
+interaction, native gate adapter/custody, then actual model smoke
+and persistent memory end-to-end acceptance without bypassing gates.

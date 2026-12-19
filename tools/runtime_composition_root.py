@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.2
+# Version: 1.35.3
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -15,6 +15,7 @@ from tools.project_memory_storage import initialize_project_memory
 from services.project_memory_management import ManagementRepository
 from services.project_memory_goal_capture import GoalCapturePolicy, GoalMemoryCapture
 from services.project_memory_goal_guard import MemoryGoalGuard
+from services.project_memory_consent import MemoryConsentPolicy, MemoryConsentService
 from services.project_memory_membership import MemoryMembershipGuard
 
 from controllers.control_plane_controller import ControlPlaneController
@@ -269,6 +270,7 @@ class RuntimeComposition:
     nemotron_goal_plan: NemotronGoalPlanBridge | None = None
     project_memory_repository: ManagementRepository | None = None
     goal_memory_capture: GoalMemoryCapture | None = None
+    memory_consent_review: MemoryConsentService | None = None
 
 
 class RuntimeCompositionRoot:
@@ -279,6 +281,7 @@ class RuntimeCompositionRoot:
         observation_only: bool = True,
         native_worker_host: str | None = None,
         memory_goal_capture_policy: GoalCapturePolicy | None = None,
+        memory_consent_policy: MemoryConsentPolicy | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -295,6 +298,11 @@ class RuntimeCompositionRoot:
             or not isinstance(memory_goal_capture_policy, GoalCapturePolicy)
         ):
             raise PermissionError('PROJECT_MEMORY_GOAL_CAPTURE_DENIED')
+        if memory_consent_policy is not None and (
+            observation_only or not config.host.project_memory_storage_enabled
+            or not isinstance(memory_consent_policy, MemoryConsentPolicy)
+        ):
+            raise PermissionError('PROJECT_MEMORY_CONSENT_DENIED')
         biometric_config = BiometricConfigService(
             config_loader
         ).load(config_directory)
@@ -543,6 +551,20 @@ class RuntimeCompositionRoot:
         )
         memory_goal_guard = MemoryGoalGuard(authority_repository.read_memory_goal_identity, clock.now)
         memory_membership_guard = MemoryMembershipGuard(principal_repository)
+        memory_consent_review = (
+            MemoryConsentService(
+                principal_repository,
+                authenticate=memory_consent_policy.authenticate,
+                approve=lambda preview: memory_membership_guard.allows(
+                    preview.candidate.project_id, preview.candidate.principal_id,
+                    preview.candidate.membership_revision)
+                and memory_goal_guard.ready(
+                    preview.candidate.principal_id, preview.candidate.goal_id)
+                and memory_consent_policy.approve(preview) is True,
+                now=lambda: int(clock.now().timestamp()),
+            )
+            if memory_consent_policy is not None else None
+        )
         goal_execution_lock = (
             GoalExecutionCoordinationLock()
         )
@@ -1208,6 +1230,7 @@ class RuntimeCompositionRoot:
             idle_sleep_seconds=config.host.idle_sleep_seconds,
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
             project_memory_repository=project_memory_repository,
+            memory_consent_review=memory_consent_review,
             goal_memory_capture=(
                 GoalMemoryCapture(project_memory_repository,
                                   goal_completion_service.read_finalized_evidence,
@@ -1235,6 +1258,7 @@ class RuntimeCompositionRoot:
                     ),
                     authorize_memory_goal=memory_goal_guard.ready,
                     authorize_memory_membership=memory_membership_guard.allows,
+                    memory_consent=memory_consent_review,
                 )
             ),
         )
