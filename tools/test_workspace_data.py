@@ -1,10 +1,11 @@
 # Dosya Yolu: REPO_ROOT/tools/test_workspace_data.py
 # Amac: Workspace metadata CRUD, oturum proof ve kalicilik HTTP testleri
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Gecici SQLite ve gercek loopback; model/native servis mock
 # Bagimli Oldugu Katman: Test | Service | Repository
 
+from contextlib import closing
 import json
 import sqlite3
 import tempfile
@@ -109,8 +110,9 @@ class WorkspaceDataTests(unittest.TestCase):
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")
-        with sqlite3.connect(another) as c:
-            c.execute("CREATE TABLE sample(x)")
+        with closing(sqlite3.connect(another)) as c:
+            with c:
+                c.execute("CREATE TABLE sample(x)")
         with self.assertRaises(ValueError):
             SQLiteWorkspace(another).initialize()
 
