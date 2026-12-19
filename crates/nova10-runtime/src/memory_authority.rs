@@ -230,11 +230,13 @@ impl OwnedDisclosureGrant {
         let records: Vec<_> = self
             .records
             .iter()
-            .map(|(record_id, revision, content_sha256)| MemoryRecordBinding {
-                record_id,
-                revision: *revision,
-                content_sha256,
-            })
+            .map(
+                |(record_id, revision, content_sha256)| MemoryRecordBinding {
+                    record_id,
+                    revision: *revision,
+                    content_sha256,
+                },
+            )
             .collect();
         let snapshot = MemoryDisclosureSnapshot {
             grant_id: &self.grant_id,

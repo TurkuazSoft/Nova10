@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_plan_bridge.py
 # Amac: Nemotron onerilerini mevcut GoalPlanService dogrulamasina baglar
 # Modul - Python Tool
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Salt proposal; plan kaydi, authority grant veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -44,10 +44,12 @@ class NemotronGoalPlanBridge:
     def __init__(self, validate: Callable[[GoalPlanRequest], None],
                  build_provider: Callable[[str], ProposalProvider | None], *,
                  memory_context: MemoryContextBridge | None = None,
-                 disclosure_gate: MemoryDisclosureGate | None = None) -> None:
+                 disclosure_gate: MemoryDisclosureGate | None = None,
+                 authorize_memory_goal: Callable[[str, str], bool] | None = None) -> None:
         self._validate = validate
         self._build_provider = build_provider
         self._memory_context, self._disclosure_gate = memory_context, disclosure_gate
+        self._authorize_memory_goal = authorize_memory_goal
 
     # @dev-id NOVA10-NEMOTRON-BRIDGE-010
     # @purpose Validate the fixed pilot goal before and after provider inference.
@@ -65,7 +67,9 @@ class NemotronGoalPlanBridge:
         candidate = None
         if memory is not None:
             if (not isinstance(memory, MemoryPlanContext) or not isinstance(memory.scope, HostMemoryScope)
-                    or memory.scope.goal_id != goal_id
+                    or memory.scope.goal_id != goal_id or memory.scope.principal_id is None
+                    or not callable(self._authorize_memory_goal)
+                    or self._authorize_memory_goal(memory.scope.principal_id, goal_id) is not True
                     or self._memory_context is None or self._disclosure_gate is None
                     or not all(callable(getattr(self._disclosure_gate, name, None))
                                for name in ("preflight", "begin", "finish", "revoke"))):
@@ -91,6 +95,8 @@ class NemotronGoalPlanBridge:
 
             def current_binding(bound):
                 self._validate(expected)
+                if self._authorize_memory_goal(candidate.principal_id, goal_id) is not True:
+                    return False
                 current = self._memory_context.disclosure_candidate(
                     memory.scope, memory.prepared, token_budget=memory.token_budget)
                 return bound == candidate == current

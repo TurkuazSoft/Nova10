@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -10,11 +10,21 @@ import tempfile
 import threading
 import unittest
 from dataclasses import replace
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock
 
 from repositories.sqlite_project_memory import SQLiteProjectMemory
+from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
+from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
+from repositories.sqlite_principal_repository import SqlitePrincipalRepository
+from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal, PrincipalStatus
+from services.goal_registry_service import GoalRegistryService
+from services.project_memory_goal_guard import MemoryGoalGuard
+from tools.checksum_tool import ChecksumTool
+from tools.id_generator import IdGenerator
+from tools.system_clock import SystemClock
 from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
 from services.project_memory_host import HostMemoryScope, MemoryContextBridge
 from services.project_memory_retrieval import SearchRequest
@@ -57,8 +67,10 @@ class MemoryHandoffTests(unittest.TestCase):
         self.gate.begin.return_value = True
         self.gate.finish.return_value = True
         self.validate = Mock()
+        self.goal_owner = Mock(return_value=True)
         self.bridge = NemotronGoalPlanBridge(self.validate, self.builder,
-            memory_context=self.context, disclosure_gate=self.gate)
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=self.goal_owner)
         self.intent = self.make_intent(self.provider)
 
     def make_intent(self, provider):
@@ -95,6 +107,64 @@ class MemoryHandoffTests(unittest.TestCase):
             self.prepare()
         self.builder.assert_not_called()
         self.transport.assert_not_called()
+
+    def test_durable_goal_owner_guard_before_send_and_after_response(self):
+        missing = NemotronGoalPlanBridge(self.validate, self.builder,
+            memory_context=self.context, disclosure_gate=self.gate)
+        with self.assertRaises(PermissionError):
+            self.prepare(bridge=missing)
+        self.goal_owner.return_value = False
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+        self.goal_owner.side_effect = [True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_not_called()
+        self.gate.begin.assert_not_called()
+        self.goal_owner.side_effect = [True, True, False]
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.transport.assert_called_once()
+        self.gate.finish.assert_not_called()
+        self.gate.revoke.assert_called_once()
+        self.assertTrue(all(c.args == ('principal-a', 'goal-a')
+                            for c in self.goal_owner.call_args_list))
+
+    def test_real_durable_goal_guard_blocks_suspended_owner_before_transport(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = str(Path(tmp.name).resolve() / 'goals.db')
+        principals = SqlitePrincipalRepository(path, 5000)
+        goals = SqliteGoalRegistryRepository(path, 5000)
+        authorities = SqliteGoalAuthorityRepository(path, 5000)
+        for repo in (principals, goals, authorities):
+            repo.initialize()
+        clock = SystemClock()
+        now = clock.now()
+        principal = Principal('principal-a', PrincipalStatus.ACTIVE, 'profile-a', now)
+        principals.upsert_principal(principal)
+        registry = GoalRegistryService(goals, IdGenerator(), clock, ChecksumTool(), 8192)
+        goal = registry.register_authorized_goal(principal.principal_id, 'fixture', 'auth-a')
+        authorities.save_new_revision(GoalAuthorityEnvelope(
+            'auth-a', goal.goal_id, principal.principal_id, frozenset({AURA_CAPABILITY}),
+            frozenset({AURA_RESOURCE}), 1, now - timedelta(seconds=1),
+            now + timedelta(minutes=5), 'a' * 64, EnvelopeStatus.ACTIVE))
+        guard = MemoryGoalGuard(authorities.read_memory_goal_identity, clock.now)
+        scope = replace(self.intent.scope, goal_id=goal.goal_id)
+        prepared = self.context.prepare(scope, SearchRequest('Fixture'), token_budget=2048)
+        intent = MemoryPlanContext(scope, prepared, 2048)
+        def suspend_during_build(_):
+            principals.upsert_principal(replace(principal, status=PrincipalStatus.SUSPENDED))
+            return self.provider
+        bridge = NemotronGoalPlanBridge(self.validate, suspend_during_build,
+            memory_context=self.context, disclosure_gate=self.gate,
+            authorize_memory_goal=guard.ready)
+        with self.assertRaises(PermissionError):
+            bridge.prepare(goal.goal_id, approved_endpoint=ENDPOINT, memory=intent)
+        self.transport.assert_not_called()
+        self.gate.begin.assert_not_called()
 
     def test_wrong_model_endpoint_or_goal_never_sends(self):
         for model, endpoint in (('other-model', ENDPOINT),
@@ -187,7 +257,8 @@ class MemoryHandoffTests(unittest.TestCase):
             endpoint = f'http://127.0.0.1:{server.server_port}/v1/chat/completions'
             provider = NemotronGoalProvider(MODEL, NemotronHttpTransport(endpoint), endpoint=endpoint)
             bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
-                memory_context=self.context, disclosure_gate=self.gate)
+                memory_context=self.context, disclosure_gate=self.gate,
+                authorize_memory_goal=self.goal_owner)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

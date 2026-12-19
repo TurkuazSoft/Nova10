@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.7.0
+Version: 0.8.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -333,3 +333,44 @@ Next: verified CI for the owned lifecycle, then real local principal
 and project membership binding with explicit consent in the existing
 canonical host, followed by native transport admission. Do not equate
 synthetic session persistence tests with live user authentication.
+
+
+## MEM-08e - Durable principal and goal-owner guard (2026-12-19)
+
+- Baseline 1100bb66d99059189b8b3a799e055e924c56fad6:
+  CI 50458524709 both Python contract runs (150 tests per platform)
+  and dependency audit PASS. Native jobs failed at one rustfmt closure
+  layout; apply the exact logged correction. No CI gate changes.
+- Existing SQLite goal authority repository reads goal owner, principal
+  status, goal state and uniquely matching active envelope in one
+  read transaction; no title, payload, secret or session token read.
+  Reuse the existing unique active envelope query; ambiguous, missing,
+  expired, future-issued and mismatched grants fail closed for READY
+  goal memory planning. Completed goal capture checks the active
+  durable principal/owner and existing finalized evidence.
+- Existing runtime composition adds this guard to separately enabled
+  goal capture policy and Nemotron proposal bridge. The memory path
+  requires explicit guard, context policy and native disclosure gate;
+  repeat owner check before transport and after response. Normal
+  no-memory plan path unchanged. A disabled/suspended principal
+  cannot send through an otherwise permissive memory fixture.
+- Four new Python tests include real temporary SQLite principals,
+  goal registry, unique envelope, duplicate envelope rejection,
+  completed goal admission and revoked owner, plus real durable
+  owner suspension before a mocked model transport. 162/162 local
+  Python tests PASS, six changed Python sources AST parsed.
+  Full runtime composition startup NOT RUN locally; new Rust
+  compile/fmt/Clippy/unit/CI pending.
+- This is a durable owner preflight, not authenticated client session,
+  membership or consent issuer. The existing control-plane bearer
+  is installation-scoped and does not prove a specific principal.
+  No project membership inferred from goal ID or principal status.
+  Explicit project policy and independently authenticated user
+  consent still mandatory; native transport custody not connected.
+  Read transaction does not make later external transport atomic.
+  No real model call, schema/dependency/CLI change or new route.
+  BILGE, observation-only mode, main and release unchanged.
+
+Next: add verified principal-to-session and explicit project
+membership/consent source to canonical host, retaining fail-closed
+policy until native send custody and real end-to-end tests are proven.

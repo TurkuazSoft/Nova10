@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_goal_authority_repository.py
 # Amac: Goal Authority Envelope revisionlarini SQLite uzerinde kalici saklamak
 # Repo - Python
-# Version: 1.17.1
+# Version: 1.17.2
 # Aciklama: Immutable grant alanlarini JSON olarak saklar, yeni revision ekler ve eski ACTIVE envelope'i SUPERSEDED yapar.
 
 # Bagimli Oldugu Katman: Repo
@@ -17,7 +17,10 @@ from repositories.goal_authority_repository import GoalAuthorityRepository
 from services.contracts import (
     EnvelopeStatus,
     GoalAuthorityEnvelope,
+    PrincipalStatus,
 )
+from services.goal_contracts import GoalState
+from services.project_memory_goal_guard import MemoryGoalIdentity
 
 
 class SqliteGoalAuthorityRepository(GoalAuthorityRepository):
@@ -110,6 +113,41 @@ class SqliteGoalAuthorityRepository(GoalAuthorityRepository):
             ):
                 return None
         return SqliteGoalAuthorityRepository._map(row)
+
+    # @dev-id NOVA10-PROJECTMEM-321
+    # @purpose Read current durable goal owner, active principal and unique grant.
+    # @contract One read transaction; no title, payload, session token or mutation.
+    def read_memory_goal_identity(self, goal_id: str) -> MemoryGoalIdentity | None:
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute("BEGIN")
+                row = connection.execute(
+                    """
+                    SELECT g.goal_id, g.principal_id, g.state,
+                           g.authority_envelope_id, p.status AS principal_status
+                    FROM goals AS g
+                    JOIN principals AS p ON p.principal_id = g.principal_id
+                    WHERE g.goal_id = ?
+                    """,
+                    (goal_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                state = GoalState(row["state"])
+                grant = (
+                    self.read_unique_active_for_goal(connection, goal_id)
+                    if state is GoalState.READY else None
+                )
+                return MemoryGoalIdentity(
+                    goal_id=row["goal_id"],
+                    principal_id=row["principal_id"],
+                    principal_status=PrincipalStatus(row["principal_status"]),
+                    goal_state=state,
+                    authority_envelope_id=row["authority_envelope_id"],
+                    authority=grant,
+                )
+        except sqlite3.Error:
+            raise ValueError("PROJECT_MEMORY_GOAL_IDENTITY_UNAVAILABLE") from None
 
     def save_new_revision(
         self,

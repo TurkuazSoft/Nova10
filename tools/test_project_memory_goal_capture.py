@@ -1,16 +1,23 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_goal_capture.py
 # Amac: Gercek goal tamamlama kaydi ve hafiza admission entegrasyon testi
 # Test - Python
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Gecici goal/plan/completion/memory SQLite; sentetik host policy
 # Bagimli Oldugu Katman: Test | Service | Repository
 
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import timedelta
+from contextlib import closing
+import sqlite3
 from pathlib import Path
 from unittest.mock import Mock
 
+from repositories.sqlite_goal_authority_repository import SqliteGoalAuthorityRepository
+from repositories.sqlite_principal_repository import SqlitePrincipalRepository
+from services.contracts import EnvelopeStatus, GoalAuthorityEnvelope, Principal, PrincipalStatus
+from services.project_memory_goal_guard import MemoryGoalGuard
 from repositories.sqlite_goal_completion_repository import SqliteGoalCompletionRepository
 from repositories.sqlite_goal_plan_repository import SqliteGoalPlanRepository
 from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
@@ -66,6 +73,64 @@ class GoalMemoryCaptureTests(unittest.TestCase):
     def finish(self):
         self.completion.record_execution_completed(self.gid, 'assignment-a', '{"secret":"PRIVATE OUTPUT"}')
         return self.completion.finalize(self.gid)
+
+    def make_owner_guard(self):
+        path = str(self.root / 'goals.sqlite3')
+        self.principals = SqlitePrincipalRepository(path, 5000)
+        self.authority = SqliteGoalAuthorityRepository(path, 5000)
+        self.principals.initialize()
+        self.authority.initialize()
+        now = self.clock.now()
+        self.principal = Principal('principal-a', PrincipalStatus.ACTIVE, 'profile-a', now)
+        self.principals.upsert_principal(self.principal)
+        return MemoryGoalGuard(self.authority.read_memory_goal_identity, self.clock.now)
+
+    def test_durable_ready_owner_unique_authority_and_revocation(self):
+        guard = self.make_owner_guard()
+        ready = self.registry.register_authorized_goal('principal-a', 'fixture', 'ready-auth')
+        self.assertFalse(guard.ready('principal-a', ready.goal_id))
+        now = self.clock.now()
+        grant = GoalAuthorityEnvelope('ready-auth', ready.goal_id, 'principal-a',
+            frozenset({'test'}), frozenset({'fixture'}), 1,
+            now - timedelta(seconds=1), now + timedelta(minutes=5),
+            'a' * 64, EnvelopeStatus.ACTIVE)
+        self.authority.save_new_revision(grant)
+        self.assertTrue(guard.ready('principal-a', ready.goal_id))
+        self.assertFalse(guard.ready('principal-b', ready.goal_id))
+        self.assertFalse(guard.ready('principal-a', 'missing'))
+        self.principals.upsert_principal(replace(self.principal, status=PrincipalStatus.SUSPENDED))
+        self.assertFalse(guard.ready('principal-a', ready.goal_id))
+        self.principals.upsert_principal(self.principal)
+        # A second active envelope must not be selected by newest timestamp.
+        with closing(sqlite3.connect(str(self.root / 'goals.sqlite3'))) as conn, conn:
+            conn.execute("""
+                INSERT INTO goal_authority_envelopes
+                SELECT 'duplicate', goal_id, principal_id, capability_set_json,
+                    resource_scope_json, risk_ceiling, issued_at, expires_at,
+                    grant_hash, status FROM goal_authority_envelopes WHERE envelope_id = ?
+                """, (grant.envelope_id,))
+        self.assertFalse(guard.ready('principal-a', ready.goal_id))
+        self.authority.save_new_revision(replace(grant, envelope_id='new-auth'))
+        self.assertFalse(guard.ready('principal-a', ready.goal_id))
+
+    def test_completed_capture_requires_active_durable_owner_and_separate_policy(self):
+        guard = self.make_owner_guard()
+        self.assertFalse(guard.completed('principal-a', self.gid))
+        self.finish()
+        self.assertTrue(guard.completed('principal-a', self.gid))
+        self.assertFalse(guard.completed('principal-b', self.gid))
+        gated = GoalMemoryCapture(self.memory, self.completion.read_finalized_evidence,
+            policy=GoalCapturePolicy(
+                lambda scope: guard.completed(scope.principal_id, scope.goal_id)
+                and self.auth(scope) is True, self.storage))
+        with self.assertRaises(PermissionError):
+            gated.capture(replace(self.scope, project_id='project-b'))
+        self.principals.upsert_principal(replace(self.principal, status=PrincipalStatus.REVOKED))
+        with self.assertRaises(PermissionError):
+            gated.capture(self.scope)
+        self.storage.assert_not_called()
+        self.principals.upsert_principal(self.principal)
+        self.assertEqual(gated.capture(self.scope).outcome, AdmissionOutcome.CREATED)
 
     def test_durable_completion_and_replay(self):
         self.assertEqual(self.finish().state, GoalCompletionState.COMPLETED)
