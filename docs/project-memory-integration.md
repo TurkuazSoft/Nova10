@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.13.0
+Version: 0.14.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -610,3 +610,59 @@ and persistent memory end-to-end acceptance without bypassing gates.
   TDN_TIMER, TDM_CLICK_BUTTON and Enabling Visual Styles.
 - Remaining packages: native Rust transfer custody and end-to-end
   Windows/model acceptance. No BILGE change, main merge or release.
+
+
+## MEM-08j-WEB - Operator web UI replaces native dialog (2026-12-19)
+
+- User explicitly chose web-based UI. Baseline
+  d5f9cf8b1d82e34b3b03e235a23df7dca2c1eefb CI 50508655891 SUCCESS.
+  Earlier native task dialog section is historical; remove the native
+  dialog and manifest, replace review view and tests instead of keeping
+  two UI paths. Windows account binding remains separate from UI.
+- Existing ControlPlaneHttpServer is reused, not another application
+  server. Optional host-only WindowsMemoryOperator.announce_review
+  callback enables WebMemoryReview via the existing composition root,
+  only outside observation mode with storage enabled. Existing trusted
+  non-UI approve callback remains injectable for tests/host contracts;
+  no native modal default. No new CLI command. Numeric loopback only,
+  no remote binding, no shared bearer as user identity. GET
+  /memory/review returns only pairing form; exact POST review and
+  decision routes carry short bounded urlencoded forms.
+- Broker holds at most one pending preview, generates 256-bit random
+  one-use pairing code and independent one-use decision ticket, stores
+  hashes in memory only. Host callback explicitly delivers secret-free
+  local URL and code to the selected operator; must not log or persist
+  the code. No token in URLs, no automatic browser-authentication
+  inference. The host must actually provide this trusted handoff channel
+  (not yet connected in the canonical observation application).
+  Exact authenticated session is checked before claim, decision and
+  return; cancel, stop, expiry (295 seconds), clock regression, replay
+  and concurrent review deny. Host consent service still revalidates
+  current goal, membership, payload and destination before durable
+  approval. Native send custody remains independently disabled.
+- Exact Host and POST Origin, bounded forms, duplicate/invalid header
+  rejection, no transfer encoding, no CORS, no-store, no-referrer,
+  frame denial, restricted CSP, no JavaScript, escaped exact text and
+  explicit confirmation checkbox. The user must still have the pairing
+  code; localhost or shared control-plane token alone does not suffice.
+  Browser response accepts decision, not confirmation of real transfer.
+  Loopback HTTP is not TLS/remote login. Same-account malware, browser
+  extensions, POST resubmission retention, user presence and host
+  handoff custody remain UAT/security constraints.
+- Responsive HTML and light/dark/turkuaz colors from DevStandards
+  v3.6.0 design tokens; auto local time 07:00-19:00 and system preference.
+  Appearance-only SameSite Strict cookie, no auth cookie or credential
+  persistence. The transient review page does not introduce global
+  settings or a fabricated product version; custom transition times,
+  shared app settings/version header and visual accessibility acceptance
+  remain for the actual web dashboard.
+- Replace five native UI tests with five web tests; 189/189 local
+  focused Python tests PASS, including real loopback HTTP request,
+  origin/host rejection, stale/replayed code/ticket, missing explicit
+  confirmation, denial/session loss/server stop and theme contracts.
+  Local headless browser attempted; installed Chromium launcher points
+  to a missing binary, so render/browser smoke NOT RUN, not PASS.
+  Full canonical runtime and physical Windows/model UAT NOT RUN.
+- Remaining: native transfer custody, actual operator handoff and
+  end-to-end web + Windows/model acceptance. No BILGE change, main
+  merge, release, remote exposure or live model request.

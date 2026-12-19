@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.6
+# Version: 1.35.7
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -20,8 +20,8 @@ from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
 from services.project_memory_session import WindowsMemoryOperator, WindowsMemorySession
 from tools.windows_memory_account import read_windows_account
-from tools.windows_memory_consent_dialog import show_windows_memory_review
-from views.memory_consent_view import MemoryConsentView
+from services.project_memory_web_review import WebMemoryReview
+from controllers.memory_web_controller import MemoryWebController
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -576,13 +576,16 @@ class RuntimeCompositionRoot:
                                  observe=read_windows_account)
             if windows_memory_operator is not None else None
         )
+        memory_web = None
         if memory_windows_session is not None:
             approve = windows_memory_operator.approve
-            if approve is None:
-                approve = MemoryConsentView(
+            if windows_memory_operator.announce_review is not None:
+                web_review = WebMemoryReview(
                     authenticate=memory_windows_session.authenticate,
-                    show=show_windows_memory_review,
-                ).approve
+                    announce=windows_memory_operator.announce_review,
+                )
+                memory_web = MemoryWebController(web_review)
+                approve = web_review.approve
             memory_consent_policy = memory_windows_session.consent_policy(approve)
         memory_consent_review = (
             MemoryConsentService(
@@ -1262,6 +1265,7 @@ class RuntimeCompositionRoot:
             max_body_bytes=(
                 config.control_plane.max_body_bytes
             ),
+            memory_web=memory_web,
         )
 
         return RuntimeComposition(

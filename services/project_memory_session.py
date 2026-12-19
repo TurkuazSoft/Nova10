@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_session.py
 # Amac: Yerel Windows hesap eslemesi ve gecici host oturumu
 # Modul - Python Service | Repository Port
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: OS hesap kaniti, acik enrollment ve tek oturum; native grant degil
 # Bagimli Oldugu Katman: Domain | Host | Repository
 
@@ -68,10 +68,13 @@ class WindowsMemoryOperator:
     """Trusted local host choice, not a remote principal selector."""
     principal_id: str = field(repr=False)
     approve: Callable[[MemoryConsentPreview], bool] | None = field(default=None, repr=False)
+    announce_review: Callable[[str, str], None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         validate_id(self.principal_id)
-        if self.approve is not None and not callable(self.approve):
+        if ((self.approve is None) == (self.announce_review is None)
+                or (self.approve is not None and not callable(self.approve))
+                or (self.announce_review is not None and not callable(self.announce_review))):
             raise ValueError(SESSION_ERROR)
 
 

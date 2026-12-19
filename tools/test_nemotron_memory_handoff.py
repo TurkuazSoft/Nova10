@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.8.0
+# Version: 0.9.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -28,11 +28,14 @@ from services.project_memory_consent import MemoryConsentService, MemoryConsentP
 from services.project_memory_session import (
     MAX_SESSION_SECONDS, WindowsAccountObservation, WindowsMemoryAccount, WindowsMemorySession)
 from tools.windows_memory_account import _read_process_identity, read_windows_account
-from tools.windows_memory_consent_dialog import (
-    _TaskDialogConfig, _common_controls_context, _dialog_libraries, show_windows_memory_review)
-from views.memory_consent_view import (
-    MemoryConsentView, REVIEW_SECONDS, review_document, review_pages)
-import ctypes
+from services.project_memory_web_review import WebMemoryReview, REVIEW_PATH, DECISION_PATH, REVIEW_SECONDS
+from controllers.memory_web_controller import MemoryWebController
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from views.memory_consent_view import review_document, landing, preview_page
+from queue import Queue
+from http.client import HTTPConnection
+from urllib.parse import urlencode
+import re
 from services.project_memory import MemoryConflict
 from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
 from tools.checksum_tool import ChecksumTool
@@ -461,89 +464,132 @@ class MemoryHandoffTests(unittest.TestCase):
         self.assertNotIn('<link>', document)
         self.assertNotIn('\u202e', document)
         self.assertNotIn('\x00', document)
-        pages = review_pages(preview)
-        self.assertEqual(''.join(page.content.replace('\n', '') for page in pages[:-1]),
-                         document)
-        self.assertTrue(all('Sonraki' == page.action for page in pages[:-1]))
-        self.assertEqual(pages[-1].action, 'Bu isteği onayla')
-        self.assertNotIn(document, repr(pages))
+        page = preview_page(preview, 'fixture-ticket').decode('utf-8')
+        self.assertNotIn('<link>', page)
+        self.assertIn('Türkçe', page)
+        self.assertIn('fixture-ticket', page)
+        self.assertIn('Bu isteği onayla', page)
 
-    def test_native_review_produces_receipt_only_after_final_decision(self):
-        repo, principal, _, _, session, preview = self.windows_session_fixture()
+    def web_fixture(self):
+        repo, _, _, _, session, preview = self.windows_session_fixture()
         preview = replace(preview, candidate=replace(preview.candidate,
                                                       session_id=session.session_id))
-        shown = []
-        def show(page, current):
-            self.assertTrue(current())
-            self.assertIsNone(repo.get_memory_consent(session.session_id, preview.candidate.request_id))
-            shown.append(page)
-            return True
-        view = MemoryConsentView(authenticate=session.authenticate, show=show)
-        policy = session.consent_policy(view.approve)
+        announced = Queue()
+        broker = WebMemoryReview(authenticate=session.authenticate,
+                                  announce=lambda url, code: announced.put((url, code)))
+        controller = MemoryWebController(broker)
+        server = ControlPlaneHttpServer(Mock(), '127.0.0.1', 0, 2, 1024, memory_web=controller)
+        addr, port = server.start()
+        self.addCleanup(server.stop)
+        origin = f'http://{addr}:{port}'
+        policy = session.consent_policy(broker.approve)
         consent = MemoryConsentService(repo, authenticate=policy.authenticate,
             approve=policy.approve, now=lambda: self.consent_time)
-        receipt = consent.confirm(preview)
-        self.assertEqual(receipt.state, 'approved')
-        self.assertEqual(tuple(shown), review_pages(preview))
+        executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown)
+        self.addCleanup(broker.stop)
+        future = executor.submit(consent.confirm, preview)
+        url, code = announced.get(timeout=3)
+        self.assertEqual(url, origin + REVIEW_PATH)
+        self.assertNotIn(code, url)
+        def http(method, path, params=None, *, host=None, source=None, extra=None):
+            conn = HTTPConnection(addr, port, timeout=3)
+            try:
+                headers = {'Host': host or f'{addr}:{port}'}
+                body = None
+                if params is not None:
+                    headers.update({'Origin': source or origin,
+                                    'Content-Type': 'application/x-www-form-urlencoded'})
+                    body = urlencode(params)
+                if extra:
+                    headers.update(extra)
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+                return response.status, dict(response.getheaders()), response.read().decode('utf-8')
+            finally:
+                conn.close()
+        return repo, session, preview, broker, future, code, http
 
-    def test_review_cancel_and_session_loss_never_persist(self):
-        repo, principal, _, _, session, preview = self.windows_session_fixture()
-        preview = replace(preview, candidate=replace(preview.candidate,
-                                                      session_id=session.session_id))
-        for abort in ('first', 'final', 'session'):
-            seen = []
-            def show(page, current):
-                seen.append(page)
-                if abort == 'session':
-                    session.close()
-                    self.assertFalse(current())
-                    return True
-                return not (abort == 'first' or page.action == 'Bu isteği onayla')
-            view = MemoryConsentView(authenticate=session.authenticate, show=show)
-            consent = MemoryConsentService(repo, authenticate=session.authenticate,
-                approve=view.approve, now=lambda: self.consent_time)
+    def test_web_review_actual_http_and_exact_single_use_consent(self):
+        repo, session, preview, broker, future, code, http = self.web_fixture()
+        status, headers, body = http('GET', REVIEW_PATH)
+        self.assertEqual(status, 200)
+        self.assertIn('no-store', headers['Cache-Control'])
+        self.assertEqual(headers['X-Frame-Options'], 'DENY')
+        self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
+        self.assertNotIn(preview.endpoint, body)
+        self.assertNotIn(code, body)
+        self.assertEqual(http('POST', REVIEW_PATH, {'code': code, 'theme': 'dark'}, source='http://evil.example')[0], 403)
+        self.assertEqual(http('POST', REVIEW_PATH, {'code': code, 'theme': 'dark'}, host='evil.example')[0], 403)
+        self.assertEqual(http('POST', REVIEW_PATH, {'code': 'a' * 43, 'theme': 'dark'})[0], 403)
+        status, headers, body = http('POST', REVIEW_PATH, {'code': code, 'theme': 'dark'})
+        self.assertEqual(status, 200)
+        self.assertIn('nova10_review_theme=dark', headers['Set-Cookie'])
+        self.assertIn(preview.endpoint, body)
+        self.assertIn(preview.model, body)
+        self.assertIn('Fixture decision', body)
+        self.assertNotIn(code, body)
+        ticket = re.search(r'name="ticket" value="([A-Za-z0-9_-]{43})"', body).group(1)
+        self.assertEqual(http('POST', REVIEW_PATH, {'code': code, 'theme': 'dark'})[0], 403)
+        self.assertIsNone(repo.get_memory_consent(session.session_id, preview.candidate.request_id))
+        self.assertEqual(http('POST', DECISION_PATH, {'ticket': ticket, 'decision': 'approve'})[0], 400)
+        self.assertEqual(http('POST', DECISION_PATH, {'ticket': ticket, 'decision': 'approve', 'confirm': 'yes'})[0], 200)
+        self.assertEqual(future.result(timeout=3).state, 'approved')
+        self.assertEqual(http('POST', DECISION_PATH, {'ticket': ticket, 'decision': 'approve', 'confirm': 'yes'})[0], 403)
+
+    def test_web_review_reject_and_cancel_on_session_loss(self):
+        for action in ('reject', 'session', 'stop'):
+            repo, session, preview, broker, future, code, http = self.web_fixture()
+            status, _, body = http('POST', REVIEW_PATH, {'code': code, 'theme': 'auto'})
+            self.assertEqual(status, 200)
+            ticket = re.search(r'name="ticket" value="([A-Za-z0-9_-]{43})"', body).group(1)
+            if action == 'reject':
+                self.assertEqual(http('POST', DECISION_PATH, {'ticket': ticket, 'decision': 'reject'})[0], 200)
+            elif action == 'session':
+                session.close()
+                self.assertEqual(http('POST', DECISION_PATH, {'ticket': ticket, 'decision': 'approve', 'confirm': 'yes'})[0], 403)
+            else:
+                broker.stop()
             with self.assertRaises(PermissionError):
-                consent.confirm(preview)
+                future.result(timeout=3)
             self.assertIsNone(repo.get_memory_consent(session.session_id, preview.candidate.request_id))
-            self.assertEqual(len(seen), len(review_pages(preview)) if abort == 'final' else 1)
 
-    def test_review_deadline_clock_regression_reentrancy_and_error(self):
+    def test_web_review_clock_expiry_and_no_concurrent_review(self):
         _, _, preview = self.real_consent()
-        now = [10]
-        auth = Mock(return_value=True)
-        def timeout(page, current):
-            now[0] += REVIEW_SECONDS * 1_000_000_000
-            self.assertFalse(current())
-            return True
-        view = MemoryConsentView(authenticate=auth, show=timeout, monotonic_ns=lambda: now[0])
-        self.assertFalse(view.approve(preview))
-        def rollback(page, current):
+        now = [100]
+        announced = Queue()
+        broker = WebMemoryReview(authenticate=lambda *_: True,
+                                  announce=lambda url, code: announced.put(code),
+                                  monotonic_ns=lambda: now[0])
+        broker.start('http://127.0.0.1:8766')
+        self.addCleanup(broker.stop)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(broker.approve, preview)
+            code = announced.get(timeout=3)
+            self.assertFalse(broker.approve(preview))
+            now[0] += REVIEW_SECONDS * 10**9
+            self.assertIsNone(broker.claim(code))
+            self.assertFalse(future.result(timeout=3))
+            future = executor.submit(broker.approve, preview)
+            code = announced.get(timeout=3)
             now[0] -= 1
-            self.assertFalse(current())
-            return True
-        self.assertFalse(MemoryConsentView(authenticate=auth, show=rollback,
-                                            monotonic_ns=lambda: now[0]).approve(preview))
-        def recursive(page, current):
-            self.assertFalse(recursive_view.approve(preview))
-            raise OSError('private backend failure')
-        recursive_view = MemoryConsentView(authenticate=auth, show=recursive)
-        self.assertFalse(recursive_view.approve(preview))
-        denied = Mock(return_value=False)
-        show = Mock(return_value=True)
-        self.assertFalse(MemoryConsentView(authenticate=denied, show=show).approve(preview))
-        show.assert_not_called()
+            self.assertIsNone(broker.claim(code))
+            self.assertFalse(future.result(timeout=3))
+        broker.stop()
+        self.assertFalse(broker.approve(preview))
 
-    def test_native_dialog_abi_and_platform_gate(self):
+    def test_web_review_theme_and_refusal_without_explicit_listener(self):
+        for theme, color in (('light', '#F8FAFC'), ('dark', '#0F172A'), ('turkuaz', '#E9FBF9')):
+            body = landing(theme).decode('utf-8')
+            self.assertIn('--background:' + color, body)
+            self.assertIn('name="code"', body)
+            self.assertNotIn('<script', body)
+        self.assertIn('prefers-color-scheme:dark', landing('system').decode('utf-8'))
         _, _, preview = self.real_consent()
-        size = ctypes.sizeof(ctypes.c_void_p)
-        self.assertEqual(ctypes.sizeof(_TaskDialogConfig), 160 if size == 8 else 96)
-        if os.name != 'nt':
-            self.assertFalse(show_windows_memory_review(review_pages(preview)[0], lambda: True))
-        else:
-            # Real assembly resolution and export, no modal or approval on CI.
-            with _common_controls_context():
-                common, _ = _dialog_libraries()
-                self.assertTrue(callable(common.TaskDialogIndirect))
+        announce = Mock()
+        broker = WebMemoryReview(authenticate=lambda *_: True, announce=announce)
+        self.assertFalse(broker.approve(preview))
+        announce.assert_not_called()
 
     def review_bridge(self, consent, target):
         return NemotronGoalPlanBridge(self.validate, self.builder,
