@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -27,26 +27,28 @@ class SessionTests(unittest.TestCase):
 
     def test_single_use_and_revocation(self):
         code = self.session.issue()
-        token = self.session.login(code)
+        token, proof = self.session.login(code)
         self.assertIsNotNone(token)
         self.assertIsNone(self.session.login(code))
-        status = self.session.status(token)
+        status = self.session.status(token, proof)
+        self.assertFalse(self.session.status(token)['authenticated'])
+        self.assertTrue(status['authenticated'])
         self.assertEqual(status['permissions'], [])
         self.assertFalse(status['workspace_ready'])
         self.assertFalse(self.session.logout(token, 'x' * 43))
         self.assertTrue(self.session.logout(token, status['csrf']))
-        self.assertFalse(self.session.status(token)['authenticated'])
+        self.assertFalse(self.session.status(token, proof)['authenticated'])
 
     def test_expiry_and_clock_rollback(self):
         code = self.session.issue()
         self.now += PAIR_SECONDS
         self.assertIsNone(self.session.login(code))
-        token = self.session.login(self.session.issue())
+        token, proof = self.session.login(self.session.issue())
         self.now += SESSION_SECONDS
-        self.assertFalse(self.session.status(token)['authenticated'])
-        token = self.session.login(self.session.issue())
+        self.assertFalse(self.session.status(token, proof)['authenticated'])
+        token, proof = self.session.login(self.session.issue())
         self.now -= 1
-        self.assertFalse(self.session.status(token)['authenticated'])
+        self.assertFalse(self.session.status(token, proof)['authenticated'])
         with self.assertRaises(PermissionError):
             self.session.issue()
 
@@ -55,15 +57,15 @@ class SessionTests(unittest.TestCase):
         for _ in range(8):
             self.assertIsNone(self.session.login('x' * 43))
         self.assertIsNone(self.session.login(code))
-        token = self.session.login(self.session.issue())
+        token, proof = self.session.login(self.session.issue())
         self.session.stop()
         self.session.start()
-        self.assertFalse(self.session.status(token)['authenticated'])
+        self.assertFalse(self.session.status(token, proof)['authenticated'])
 
     def test_issue_replaces_existing_session(self):
-        token = self.session.login(self.session.issue())
+        token, proof = self.session.login(self.session.issue())
         self.session.issue()
-        self.assertFalse(self.session.status(token)['authenticated'])
+        self.assertFalse(self.session.status(token, proof)['authenticated'])
 
 
 class HttpTests(unittest.TestCase):
@@ -91,8 +93,9 @@ class HttpTests(unittest.TestCase):
             conn.close()
 
     def login(self):
-        status, headers, _ = self.request('POST', '/api/auth/login', {'code': self.code}, {'Origin': self.origin})
+        status, headers, body = self.request('POST', '/api/auth/login', {'code': self.code}, {'Origin': self.origin})
         self.assertEqual(status, 200)
+        self.proof = json.loads(body)['csrf']
         cookie = headers['Set-Cookie']
         self.assertIn('HttpOnly', cookie)
         self.assertIn('SameSite=Strict', cookie)
@@ -108,7 +111,7 @@ class HttpTests(unittest.TestCase):
         self.assertFalse(json.loads(self.request('GET', '/api/auth/me')[2])['authenticated'])
         cookie = self.login()
         self.assertEqual(self.request('POST', '/api/auth/login', {'code': self.code}, {'Origin': self.origin})[0], 403)
-        auth = json.loads(self.request('GET', '/api/auth/me', headers={'Cookie': cookie})[2])
+        auth = json.loads(self.request('GET', '/api/auth/me', headers={'Cookie': cookie, 'X-Nova10-CSRF': self.proof})[2])
         self.assertTrue(auth['authenticated'])
         self.assertFalse(auth['workspace_ready'])
         self.assertEqual(self.request('POST', '/api/auth/logout', b'', {'Cookie': cookie, 'Origin': self.origin})[0], 403)
@@ -159,7 +162,7 @@ class HttpTests(unittest.TestCase):
             inactive.stop()
         cookie = self.login().split('=', 1)[1]
         self.server.stop()
-        self.assertFalse(self.session.status(cookie)['authenticated'])
+        self.assertFalse(self.session.status(cookie,self.proof)['authenticated'])
 
     def test_native_and_unimplemented_apis_denied(self):
         cookie = self.login()
@@ -172,7 +175,7 @@ class HttpTests(unittest.TestCase):
 
     def test_duplicate_cookie_rejected(self):
         cookie = self.login()
-        status = json.loads(self.request('GET', '/api/auth/me', headers={'Cookie': cookie + '; ' + cookie})[2])
+        status = json.loads(self.request('GET', '/api/auth/me', headers={'Cookie': cookie + '; ' + cookie, 'X-Nova10-CSRF': self.proof})[2])
         self.assertFalse(status['authenticated'])
 
 

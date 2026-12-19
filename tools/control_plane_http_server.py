@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/control_plane_http_server.py
 # Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
 # Tool - Python
-# Version: 1.10.16
+# Version: 1.10.17
 # Aciklama: HTTP parse, request-id, bounded body read, JSON response ve server lifecycle islemlerini uygular; business routing Controller/Service katmaninda kalir.
 
 # Bagimli Oldugu Katman: Tool
@@ -254,11 +254,11 @@ class ControlPlaneHttpServer:
                 if values:
                     headers[name] = values[0]
             raw = headers.get("Content-Length", "0")
-            if (not raw.isascii() or not raw.isdecimal() or len(raw) > 3
+            if (not raw.isascii() or not raw.isdecimal() or len(raw) > 5
                     or int(raw) > WORKSPACE_MAX_BODY or "Transfer-Encoding" in headers
                     or "Expect" in headers
                     or (handler.command == "GET" and int(raw) != 0)
-                    or (handler.command == "POST" and "Content-Length" not in headers)):
+                    or (handler.command in ("POST", "PATCH") and "Content-Length" not in headers)):
                 raise ValueError("WEB_WORKSPACE_BODY")
             body = handler.rfile.read(int(raw))
             if len(body) != int(raw) or self._web_origin is None:

@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/ChatSummaryDialog.tsx
-// Amac: Sohbet sahibinin PostgreSQL'de tutulan kalici ozeti okumasini/duzenlemesini saglar
+// Amac: Sohbet sahibinin workspace DB'de tutulan kalici ozeti okumasini/duzenlemesini saglar
 // Modul - View React
-// Version: 0.1.0-preview
+// Version: 0.2.0-preview
 // Aciklama: Otomatik ozet uretimi yoktur; kayit sadece kullanici eylemiyle yapilir.
 import { useEffect, useRef, useState } from "react";
 
@@ -28,7 +28,7 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
       if (!CHAT_ID.test(chat.id)) throw new Error("INVALID_CONVERSATION");
       const response = await fetch("/api/conversations/" + chat.id, {
         method: "GET", credentials: "same-origin", cache: "no-store",
-        signal: controller.signal,
+        signal: controller.signal, headers: { "X-Nova10-CSRF": csrf },
       });
       if (!response.ok) throw new Error("MEMORY_UNAVAILABLE");
       const raw: unknown = await response.json();

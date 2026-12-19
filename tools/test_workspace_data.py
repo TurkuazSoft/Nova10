@@ -1,0 +1,120 @@
+# Dosya Yolu: REPO_ROOT/tools/test_workspace_data.py
+# Amac: Workspace metadata CRUD, oturum proof ve kalicilik HTTP testleri
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Gecici SQLite ve gercek loopback; model/native servis mock
+# Bagimli Oldugu Katman: Test | Service | Repository
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from controllers.web_workspace_controller import WebWorkspaceController
+from repositories.sqlite_workspace import SQLiteWorkspace
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.test_web_workspace import HttpTests as _HttpHarness
+
+class WorkspaceDataTests(unittest.TestCase):
+    request = _HttpHarness.request
+    login = _HttpHarness.login
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)/"workspace.db"
+        self.repo=SQLiteWorkspace(self.path)
+        self.repo.initialize()
+        self.native=Mock()
+        self.native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        self.session=WorkspaceSession()
+        self.server=ControlPlaneHttpServer(self.native,"127.0.0.1",0,2,1024,
+            web_workspace=WebWorkspaceController(self.session,{},WorkspaceData(self.repo)))
+        self.host,self.port=self.server.start()
+        self.addCleanup(self.server.stop)
+        self.origin,self.code=self.server.issue_workspace_pairing()
+        self.origin=self.origin.rstrip("/")
+        self.cookie=self.login()
+
+    def call(self, method, path, body=None):
+        status, _, payload=self.request(method,path,body,{"Cookie":self.cookie,
+             "X-Nova10-CSRF":self.proof,"Origin":self.origin})
+        return status,json.loads(payload)
+
+    def create(self):
+        status,p=self.call("POST","/api/projects",{"name":"Deneme"})
+        self.assertEqual(status,201)
+        project=p["project"]
+        status,r=self.call("POST","/api/conversations",{"mode":"Auto","project_id":project["id"]})
+        self.assertEqual(status,201)
+        return project,r["conversation"]
+
+    def test_persistent_project_and_conversation_crud(self):
+        p,c=self.create()
+        pid,cid=p["id"],c["id"]
+        self.assertEqual(self.call("PATCH","/api/projects/"+pid,{"name":"Güncel","description":"Açıklama","summary":"Özet"})[1]["project"]["name"],"Güncel")
+        self.assertEqual(self.call("PATCH","/api/conversations/"+cid,{"title":"Başlık"})[1]["conversation"]["title"],"Başlık")
+        self.assertTrue(self.call("PATCH","/api/conversations/"+cid,{"pinned":True})[1]["conversation"]["pinned"])
+        self.assertTrue(self.call("PATCH","/api/conversations/"+cid,{"archived":True})[1]["conversation"]["archived"])
+        self.assertEqual(self.call("PATCH","/api/conversations/"+cid,{"summary":"Özet"})[1]["conversation"]["summary"],"Özet")
+        reopened=SQLiteWorkspace(self.path)
+        reopened.initialize()
+        self.assertEqual(reopened.list_projects()[0]["name"],"Güncel")
+        record,messages=reopened.read_conversation(cid)
+        self.assertEqual(record["project_id"],pid)
+        self.assertEqual(messages,[])
+        self.assertEqual(self.call("GET","/api/conversations/"+cid+"/export")[1]["export"]["conversation"]["id"],cid)
+
+    def test_delete_project_unlinks_conversation_and_confirmation(self):
+        p,c=self.create()
+        self.assertEqual(self.call("POST","/api/projects/delete",{"id":p["id"],"confirm":False})[0],400)
+        self.assertEqual(self.call("POST","/api/projects/delete",{"id":p["id"],"confirm":True})[1]["unlinked_conversations"],1)
+        self.assertIsNone(self.call("GET","/api/conversations/"+c["id"])[1]["conversation"]["project_id"])
+        self.assertEqual(self.call("POST","/api/conversations/delete",{"id":c["id"],"confirm":True})[0],200)
+        self.assertEqual(self.call("GET","/api/conversations")[1]["conversations"],[])
+
+    def test_cookie_alone_cannot_retrieve_proof_or_read_data(self):
+        p,c=self.create()
+        status,_,body=self.request("GET","/api/auth/me",headers={"Cookie":self.cookie})
+        status_data=json.loads(body)
+        self.assertFalse(status_data["authenticated"])
+        self.assertNotIn("csrf",status_data)
+        self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.request("GET","/api/conversations/"+c["id"],headers={"X-Nova10-CSRF":self.proof})[0],403)
+        self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
+        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view"])
+
+    def test_validation_and_other_capability_denied(self):
+        self.assertEqual(self.call("POST","/api/projects",{"name":"x","owner":"fake"})[0],400)
+        self.assertEqual(self.call("POST","/api/conversations",{"mode":"Auto","project_id":"f"*32})[0],404)
+        self.assertEqual(self.call("POST","/api/conversations",{"mode":"unknown"})[0],400)
+        self.assertEqual(self.call("POST","/api/chat",{"prompt":"not executed"})[0],404)
+        self.assertEqual(self.call("POST","/api/memories",{"content":"not saved"})[0],404)
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/conversations/search",{"query":"test"})[1]["results"],[])
+        self.assertEqual(self.call("GET","/v1/runtime/status")[0],401)
+        self.assertNotIn("X-Nova10-CSRF",self.native.handle.call_args.args[0].headers)
+
+    def test_logout_immediately_denies_reads_and_writes(self):
+        self.create()
+        self.assertEqual(self.call("POST","/api/auth/logout",b"")[0],200)
+        self.assertEqual(self.call("GET","/api/projects")[0],403)
+        self.assertEqual(self.call("POST","/api/projects",{"name":"no"})[0],403)
+        self.assertEqual(len(self.repo.list_projects()),1)
+
+    def test_unknown_database_not_migrated(self):
+        another=self.path.with_name("unknown.db")
+        with sqlite3.connect(another) as c:
+            c.execute("CREATE TABLE sample(x)")
+        with self.assertRaises(ValueError):
+            SQLiteWorkspace(another).initialize()
+
+del _HttpHarness
+
+if __name__=="__main__":
+    unittest.main()

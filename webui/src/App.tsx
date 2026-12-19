@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/webui/src/App.tsx
 // Amac: Nova10'in ilk gercek React Workspace arayuz kabugu
 // Modul - View TypeScript React
-// Version: 0.2.7-preview
-// Aciklama: PostgreSQL sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
+// Version: 0.2.8-preview
+// Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -80,7 +80,7 @@ function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selecte
               <h3>BAĞLANTI DURUMU</h3>
               <StatusRow text="OWNER WebSession yetkisi henüz bağlı değil" />
               <StatusRow text={modelReady ? "Yerel Ollama modelleri bağlı" : "Yerel model bekleniyor"} />
-              <StatusRow text="Workspace API etkin değil" />
+              <StatusRow text="Proje ve sohbet kayıtları bağlı; model işlemleri kapalı" />
             </div>
             <div className="panel-card"><h3>GÖREVLER</h3><p>Henüz etkin bir Run veya Goal yok. Görevler yalnızca doğrulanmış oturum ve operatör yetkisiyle yönetilecek.</p></div>
             <div className="safe-note"><span aria-hidden="true">◇</span> <span>Kontrollü önizleme<br /><small>Bu ekran komut çalıştırmaz.</small></span></div>
@@ -204,7 +204,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
           mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
           mode === "Auto" ? "Otomatik: Soruya göre Sohbet veya Reason; kullanılan mod yanıt üzerinde gösterilir." :
           mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
-          "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel PostgreSQL'de saklanır."
+          "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel yerel veritabanı'de saklanır."
         ) : "Model bağlantısı bekleniyor. Yetkili görev ve dosya işlemleri kapalı."}
       </p>
     </div>
@@ -305,7 +305,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const readConversationList = async (): Promise<StoredConversation[]> => {
     const response = await fetch("/api/conversations", {
       credentials: "same-origin", cache: "no-store",
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", "X-Nova10-CSRF": csrf },
     });
     if (!response.ok) throw new Error("MEMORY_UNAVAILABLE");
     const raw: unknown = await response.json();
@@ -346,7 +346,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setConversations(await readConversationList());
       return true;
     } catch {
-      setChatError("Sohbet değişikliği PostgreSQL'e kaydedilemedi.");
+      setChatError("Sohbet değişikliği yerel veritabanına kaydedilemedi.");
       return false;
     }
   };
@@ -355,9 +355,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     if (!CHAT_ID.test(chat.id)) return;
     try {
       const response = await fetch("/api/conversations/" + chat.id + "/export", {
-        credentials: "same-origin", cache: "no-store",
+        credentials: "same-origin", cache: "no-store", headers: { "X-Nova10-CSRF": csrf },
       });
-      if (response.status === 413) throw new Error("Dışa aktarım 4 MB sınırını aşıyor. Docker BackupMemory yedeğini kullan.");
+      if (response.status === 413) throw new Error("Dışa aktarım 4 MB sınırını aşıyor. ");
       if (!response.ok) throw new Error("Sohbet dışa aktarılamadı.");
       const raw: unknown = await response.json();
       if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
@@ -384,7 +384,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const readConversationMessages = async (conversationId: string, conversationMode: ConversationMode): Promise<ChatMessage[]> => {
     const response = await fetch("/api/conversations/" + conversationId, {
-      credentials: "same-origin", cache: "no-store",
+      credentials: "same-origin", cache: "no-store", headers: { "X-Nova10-CSRF": csrf },
     });
     if (!response.ok) throw new Error("MEMORY_NOT_FOUND");
     const raw: unknown = await response.json();
@@ -423,7 +423,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         ? [...parsed].reverse().find((x) => x.role === "assistant")?.content ?? "" : "");
       setSection("Sohbet");
     } catch {
-      setChatError("Kayıtlı sohbet PostgreSQL'den okunamadı.");
+      setChatError("Kayıtlı sohbet yerel veritabanından okunamadı.");
     }
   };
 
@@ -446,7 +446,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   useEffect(() => {
     const controller = new AbortController();
-    void readProjects(controller.signal).then((items) => {
+    void readProjects(csrf, controller.signal).then((items) => {
       if (!controller.signal.aborted) {
         setProjects(items); setProjectsError("");
         const match = window.location.hash.match(/^#project\/([A-Za-z0-9_-]{32})$/);
@@ -468,17 +468,37 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setSection("Projeler");
   };
 
-  const newProjectConversation = (projectId: string, requestedMode: ConversationMode = "Auto") => {
+  const createEmptyConversation = async (projectId: string, requestedMode: ConversationMode) => {
     if (sending) return;
-    setActiveProjectId(projectId);
-    setSelectedProjectId(projectId);
-    setMode(requestedMode);
-    setActiveConversationId("");
-    setMessages([]);
-    setDraft("");
-    setChatError("");
-    setLatestWorkPlan("");
-    setSection("Sohbet");
+    setSending(true);
+    try {
+      const response = await fetch("/api/conversations", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify(projectId ? { mode: requestedMode, project_id: projectId } : { mode: requestedMode }),
+      });
+      const raw: unknown = await response.json();
+      if (!response.ok || typeof raw !== "object" || raw === null ||
+          !("conversation" in raw) || typeof raw.conversation !== "object" || raw.conversation === null ||
+          !("id" in raw.conversation) || typeof raw.conversation.id !== "string" ||
+          !CHAT_ID.test(raw.conversation.id)) throw new Error("CONVERSATION_CREATE_FAILED");
+      setActiveProjectId(projectId);
+      setSelectedProjectId(projectId);
+      setMode(requestedMode);
+      setActiveConversationId(raw.conversation.id);
+      setMessages([]);
+      setDraft("");
+      setChatError("");
+      setLatestWorkPlan("");
+      setSection("Sohbet");
+      try { setConversations(await readConversationList()); } catch { setMemoryStatus("failed"); }
+    } catch {
+      setChatError("Sohbet kaydı oluşturulamadı veya doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
+    } finally { setSending(false); }
+  };
+
+  const newProjectConversation = (projectId: string, requestedMode: ConversationMode = "Auto") => {
+    void createEmptyConversation(projectId, requestedMode);
   };
 
   const submitProject = async (name: string) => {
@@ -488,7 +508,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setSelectedProjectId(id);
     setProjectCreateOpen(false);
     setSection("Projeler");
-    try { setProjects(await readProjects()); } catch { /* Created project is still visible. */ }
+    try { setProjects(await readProjects(csrf)); } catch { /* Created project is still visible. */ }
   };
 
   const toggleProjectPin = async (project: Project) => {
@@ -554,7 +574,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     try {
       const success = await updateConversation(moveTarget, { project_id: targetId });
       if (!success) {
-        setMoveError("Sohbet taşınamadı. PostgreSQL bağlantısını kontrol et.");
+        setMoveError("Sohbet taşınamadı. yerel veritabanı bağlantısını kontrol et.");
         return;
       }
       if (activeConversationId === moveTarget.id) {
@@ -593,17 +613,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   };
 
   const newConversation = () => {
-    if (sending) return;
-    setMode("Auto");
-    setActiveProjectId("");
-    setSelectedProjectId("");
-    setActiveConversationId("");
-    setMessages([]);
-    setDraft("");
-    setChatError("");
-    setLatestWorkPlan("");
-    setCopiedIndex(null);
-    setSection("Sohbet");
+    void createEmptyConversation("", "Auto");
   };
 
 
@@ -707,7 +717,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           body: JSON.stringify(projectId ? { mode: sendMode, project_id: projectId } : { mode: sendMode }),
           signal: controller.signal,
         });
-        if (!create.ok) throw new Error("PostgreSQL üzerinde yeni sohbet oluşturulamadı.");
+        if (!create.ok) throw new Error("yerel veritabanı üzerinde yeni sohbet oluşturulamadı.");
         const body: unknown = await create.json();
         if (typeof body !== "object" || body === null || !("conversation" in body) ||
             typeof body.conversation !== "object" || body.conversation === null ||
@@ -839,7 +849,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             throw new Error("Model servisi yeniden başlatıldı; soru kaydedildi ancak yanıt tamamlanmadı. Sohbet geçmişini kontrol et.");
           }
           if ("error" in state && state.error === "PERSISTENCE_UNAVAILABLE") {
-            throw new Error("Model yanıtı üretildi ancak PostgreSQL'e kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
+            throw new Error("Model yanıtı üretildi ancak yerel veritabanına kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
           }
           if ("error" in state && state.error === "MODEL_NOT_INSTALLED") {
             throw new Error("Seçili model Ollama üzerinde kurulu değil.");
@@ -856,7 +866,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setChatError(controller.signal.aborted || reason === "ASK_TIMEOUT"
         ? "Yanıt izleme zaman aşımına uğradı. Sohbet geçmişini kontrol etmeden soruyu yeniden gönderme."
         : reason);
-      // Reconcile the optimistic user bubble against durable PostgreSQL history.
+      // Reconcile the optimistic user bubble against durable yerel veritabanı history.
       // The server might have committed the question (or even the answer) before
       // a network failure. Never show an uncommitted message as saved.
       if (conversationId) {
@@ -945,8 +955,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onNewProjectChat={newProjectConversation}
         onProjectAction={(project, action) => setProjectDialog({ project, action })}
         onProjectPin={(project) => { void toggleProjectPin(project); }}
-        onNavigate={(next) => { if (next !== "Admin Paneli" || canAdmin) setSection(next); }}
-        onProfile={() => { setSettingsTab("Hesap"); setSection("Ayarlar"); }}
+        onNavigate={(next) => {
+          const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view",
+            "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview",
+            "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
+          if (permissions.includes(required[next]) && (next !== "Admin Paneli" || canAdmin)) setSection(next);
+        }}
+        onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
         onLogout={onLogout} theme={theme} onThemeChange={onThemeChange} />
       <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
         {section === "Sohbet" && messages.length === 0 && (
@@ -979,7 +994,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 <span>Proje: {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"}</span>
               </>}
               <span aria-hidden="true">·</span>
-              <span>{memoryStatus === "ready" ? "PostgreSQL'e kaydedilir" :
+              <span>{memoryStatus === "ready" ? "yerel veritabanına kaydedilir" :
                 memoryStatus === "loading" ? "Sohbet geçmişi yükleniyor" : "Geçmiş bağlantısı yok"}</span>
             </div>
             {messages.length === 0 ? (
@@ -990,6 +1005,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     <span aria-hidden="true">▣</span> {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"} içinde yeni sohbet
                   </p>}
                   {renderComposer(true)}
+                  {!activeConversationId && !chatReady && <button type="button" disabled={sending} onClick={() => { void createEmptyConversation(activeProjectId, mode); }}>Boş sohbet kaydı oluştur</button>}
+                  {activeConversationId && !chatReady && <p role="status">Sohbet kaydı hazır. Model bağlantısı henüz etkin değil.</p>}
                   {chatError && <div className="chat-error" role="alert">{chatError}</div>}
                   <div className="nova-home-shortcuts" aria-label={conversations.some((item) => !item.archived) ? "Son konuşmalar" : projects.length ? "Projeler" : "Başlangıç önerileri"}>
                     {conversations.filter((item) => !item.archived)
@@ -1171,6 +1188,7 @@ export function App() {
     if (consumeRecoveryLink()) redactRecoveryFragment();
   }, []);
   const [version, setVersion] = useState(0);
+  const [proof, setProof] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -1179,7 +1197,7 @@ export function App() {
       try {
         const response = await fetch("/api/auth/me", {
           credentials: "same-origin", cache: "no-store", signal: controller.signal,
-          headers: { Accept: "application/json" },
+          headers: { Accept: "application/json", "X-Nova10-CSRF": proof },
         });
         if (!response.ok) throw new Error("AUTH_UNAVAILABLE");
         const raw: unknown = await response.json();
@@ -1188,7 +1206,7 @@ export function App() {
           throw new Error("INVALID_AUTH");
         if ("authenticated" in raw && raw.authenticated === true &&
             "username" in raw && typeof raw.username === "string" &&
-            "csrf" in raw && typeof raw.csrf === "string" &&
+            "csrf" in raw && typeof raw.csrf === "string" && raw.csrf === proof &&
             "role" in raw && (raw.role === "user" || raw.role === "admin") &&
             "permissions" in raw && Array.isArray(raw.permissions) &&
             raw.permissions.length <= 20 &&
@@ -1208,7 +1226,13 @@ export function App() {
     };
     void load();
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [version]);
+  }, [version, proof]);
+
+  useEffect(() => {
+    if (!proof) return;
+    const timer = window.setInterval(() => setVersion((v) => v + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, [proof]);
 
   const logout = async () => {
     if (auth.state !== "signed-in") return;
@@ -1218,6 +1242,7 @@ export function App() {
         headers: { "X-Nova10-CSRF": auth.csrf },
       });
       if (!response.ok) throw new Error("LOGOUT_FAILED");
+      setProof("");
       setVersion((v) => v + 1);
     } catch {
       // An unsuccessful server-side revocation must never appear as a logout.
@@ -1238,7 +1263,7 @@ export function App() {
   if (auth.state === "signed-out") {
     return <LocalLogin theme={theme} onThemeChange={setTheme} setupRequired={auth.setupRequired}
       onRefresh={() => setVersion((v) => v + 1)}
-      onAuthenticated={() => setVersion((v) => v + 1)} />;
+      onAuthenticated={(value) => { setProof(value); setVersion((v) => v + 1); }} />;
   }
   if (!auth.workspaceReady) {
     return <main className="login-shell"><div className="login-card">
@@ -1253,5 +1278,5 @@ export function App() {
     permissions={auth.permissions}
     theme={theme} onThemeChange={setTheme}
     onLogout={() => { void logout(); }}
-    onReauthRequired={() => setAuth({ state: "signed-out", setupRequired: false })} />;
+    onReauthRequired={() => { setProof(""); setVersion((v) => v + 1); }} />;
 }

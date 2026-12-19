@@ -316,7 +316,7 @@ export function ChatSidebar({
                     <span>{result.excerpt}</span>
                     <small>{result.role === "user" ? "Kullanıcı mesajı" : "Nova10 yanıtı"}</small>
                   </button>
-                  <button type="button" className="nova-history-memory-add" disabled={memoryBusy}
+                  <button type="button" className="nova-history-memory-add" disabled={memoryBusy || !permissions.includes("memory.write")}
                     onClick={() => {
                       setMemoryCandidate({
                         conversation_id: result.conversation_id, message_id: result.message_id,
@@ -457,7 +457,7 @@ export function ChatSidebar({
               {showArchived ? "← Aktif sohbetler" : "▤ Arşivlenmiş sohbetler"}
             </button>
             {loading && <p className="ow-sidebar-empty">Geçmiş yükleniyor…</p>}
-            {unavailable && <p role="status" className="ow-sidebar-empty">PostgreSQL geçmişine erişilemiyor.</p>}
+            {unavailable && <p role="status" className="ow-sidebar-empty">Sohbet geçmişine erişilemiyor.</p>}
             {!loading && !unavailable && filtered.length === 0 && !search.trim() &&
               <p className="ow-sidebar-empty">{showArchived ? "Arşiv boş." : "Henüz sohbet yok. Yeni sohbet başlat."}</p>}
             {!loading && !unavailable && !!search.trim() && filtered.length === 0 &&
@@ -531,10 +531,10 @@ export function ChatSidebar({
         <div className="ow-account-area" ref={accountMenuRef}>
           {accountOpen && <div className="ow-account-popover" role="menu" aria-label="Hesap menüsü">
             <div className="ow-account-popover-heading"><strong>{username}</strong><small>Yerel Nova10 hesabı</small></div>
-            <button type="button" role="menuitem" onClick={() => {
+            <button type="button" role="menuitem" disabled={!permissions.includes("settings.personal")} onClick={() => {
               setAccountOpen(false); onProfile(); onCloseMobile();
             }}>Profil</button>
-            <button type="button" role="menuitem" onClick={() => {
+            <button type="button" role="menuitem" disabled={!permissions.includes("settings.personal")} onClick={() => {
               setAccountOpen(false); onNavigate("Ayarlar"); onCloseMobile();
             }}>Ayarlar</button>
             <button type="button" role="menuitem" onClick={() => {

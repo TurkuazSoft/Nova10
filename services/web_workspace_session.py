@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_session.py
 # Amac: Yerel WebUI icin tek kullanimlik esleme ve gecici oturum
 # Modul - Python Service
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Bellek ici, sureli, yetkisiz workspace oturumu; native grant degil
 # Bagimli Oldugu Katman: Service
 
@@ -93,28 +93,37 @@ class WorkspaceSession:
                 return None
             token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
             self._pair = None
-            self._session, self._csrf = _digest(token), csrf
+            self._session, self._csrf = _digest(token), _digest(csrf)
             self._session_until = now + SESSION_SECONDS
-            return token
+            return token, csrf
 
     def _active(self, token, now):
         return now is not None and now < self._session_until and _matches(token, self._session)
 
-    def status(self, token):
+    def status(self, token, proof=None):
         with self._lock:
             now = self._now()
-            if self._active(token, now):
+            if self._active(token, now) and _matches(proof, self._csrf):
                 return {'ok': True, 'product': 'nova10', 'authenticated': True,
                         'username': 'Yerel operatör', 'role': 'user', 'permissions': [],
-                        'csrf': self._csrf, 'workspace_ready': False}
+                        'csrf': proof, 'workspace_ready': False}
             return {'ok': True, 'product': 'nova10', 'authenticated': False,
                     'setup_required': not self._pair_ready(now)}
+
+    # @dev-id NOVA10-WEB-003
+    # @contract Cookie alone cannot retrieve the memory-only proof. Serialize data
+    # calls with logout/reissue so a revoked session cannot start a new operation.
+    def run(self, token, proof, operation):
+        with self._lock:
+            now = self._now()
+            if not self._active(token, now) or not _matches(proof, self._csrf):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            return operation()
 
     def logout(self, token, csrf):
         with self._lock:
             now = self._now()
-            if (not self._active(token, now) or _digest(csrf) is None
-                    or not hmac.compare_digest(csrf, self._csrf)):
+            if (not self._active(token, now) or not _matches(csrf, self._csrf)):
                 return False
             self._session = self._csrf = None
             return True

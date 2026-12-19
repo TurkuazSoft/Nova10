@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/LocalLogin.tsx
 // Amac: Yerel operatorden tek kullanimlik WebUI esleme kodu
 // Modul - View TypeScript React
-// Version: 0.3.0-preview
+// Version: 0.4.0-preview
 // Aciklama: Parola veya native bearer istenmez, oturum HttpOnly
 // Bagimli Oldugu Katman: WebWorkspaceController
 
@@ -12,7 +12,7 @@ export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, o
   setupRequired: boolean;
   theme: NovaTheme;
   onThemeChange: (theme: NovaTheme) => void;
-  onAuthenticated: () => void;
+  onAuthenticated: (proof: string) => void;
   onRefresh: () => void;
 }) {
   const [code, setCode] = useState("");
@@ -30,8 +30,9 @@ export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, o
       const raw: unknown = await response.json();
       if (!response.ok || typeof raw !== "object" || raw === null ||
           !("ok" in raw) || raw.ok !== true ||
-          !("product" in raw) || raw.product !== "nova10") throw new Error();
-      onAuthenticated();
+          !("product" in raw) || raw.product !== "nova10" ||
+          !("csrf" in raw) || typeof raw.csrf !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(raw.csrf)) throw new Error();
+      onAuthenticated(raw.csrf);
     } catch {
       setError("Eşleme başarısız veya kodun süresi doldu.");
     } finally {
@@ -49,7 +50,7 @@ export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, o
       <h1>Tarayıcıyı eşleştir</h1>
       <p>Yalnızca NOVA10 terminalinde gösterilen tek kullanımlık eşleme kodunu gir. Bu oturum komut çalıştırma izni vermez.</p>
       {setupRequired ? <>
-        <p>Etkin eşleme kodu yok. Yerel operatörün yeni bir NOVA10 oturumu başlatması gerekiyor.</p>
+        <p>Etkin eşleme kodu yok. Sayfa yenilendiğinde güvenlik nedeniyle yeniden eşleme gerekir. Yerel operatörün yeni bir NOVA10 oturumu başlatması gerekiyor.</p>
         <button type="button" onClick={onRefresh}>Tekrar kontrol et</button>
       </> : <form onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
         <label htmlFor="local-pairing-code">Eşleme kodu</label>

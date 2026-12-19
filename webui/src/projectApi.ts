@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/projectApi.ts
-// Amac: Dogrulanmis PostgreSQL proje listesi ve olusturma istekleri
+// Amac: Dogrulanmis workspace proje listesi ve olusturma istekleri
 // Modul - Service TypeScript
-// Version: 0.1.0-preview
+// Version: 0.2.0-preview
 export type Project = { id: string; name: string; pinned: boolean; description: string; summary: string; updated_at: string };
 export const PROJECT_ID = /^[A-Za-z0-9_-]{32}$/;
 
@@ -22,9 +22,10 @@ export function parseProjects(raw: unknown): Project[] {
   });
 }
 
-export async function readProjects(signal?: AbortSignal): Promise<Project[]> {
+export async function readProjects(csrf: string, signal?: AbortSignal): Promise<Project[]> {
   const response = await fetch("/api/projects", {
     credentials: "same-origin", cache: "no-store", signal,
+    headers: { "X-Nova10-CSRF": csrf },
   });
   if (!response.ok) throw new Error("PROJECTS_UNAVAILABLE");
   return parseProjects(await response.json() as unknown);

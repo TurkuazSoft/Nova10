@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/webui/README.md
 Amac: Nova9 WebUI kaynak aktarimini ve Nova10 entegrasyon sinirini izlemek
 Modul - Markdown
-Version: 0.2.0-preview
+Version: 0.3.0-preview
 Aciklama: Taslak kaynak aktarimi; production veya runtime kabul kaniti degildir
 Bagimli Oldugu Katman: View | Controller | Service
 -->
@@ -120,3 +120,46 @@ Security owner: proje operatoru. Data: sentetik test, terminal kodu/oturum
 credential; private runtime ve production veri testte kullanilmaz.
 Siradaki: oturum kapsaminda sohbet/proje API adapter ve veri yetkilendirme;
 memory ve model/native authority ayrimi korunacak.
+
+## Workspace proje/sohbet kayitlari - 2026-12-19
+
+GOAL: Aktarilan sohbet ve proje ekranlarini gercek yerel kayitlarla baglamak;
+model gateway, native action, memory disclosure ve ayri hesap yetkisi yok.
+Eski WebSession checkpoint tarihsel kayittir. Yeni kontrat:
+- Pairing login JSON cevabi bir defa proof (csrf) verir. HttpOnly cookie
+  ve React bellegindeki proof tum veri okuma/yazma ve /api/auth/me icin
+  zorunlu. Cookie tek basina /me proof veya veri alamaz. Proof storage,
+  URL, log veya kalici dosyada tutulmaz. Reload/yeni sekme yeniden esleme
+  gerektirir; su an yeni kod icin interaktif runtime yeniden baslatilir.
+- Logout, expiry, restart ve yeniden issue deny; veri cagrilari session
+  kilidi ile serialize. Yerel portlar arasi cookie paylasimi icin
+  cookie-only replay testi var. Local process/browser compromise veya
+  TLS/network/multi-user isolation cozumu degildir; loopback opt-in kalir.
+- WorkspaceRepository port + SQLiteWorkspace adapter, ayri
+  OS Nova10 data/workspace/workspace.sqlite3. PostgreSQL adapter
+  **bekliyor**; bu DB memory DB'si veya Nova9 verisi degildir. Windows
+  ACL ve symlink/TOCTOU ile tam platform kabul testleri bekliyor.
+- Proje create/list/rename/description/summary/pin, onayli silme.
+  Proje silme bagli sohbetleri silmez; transaction ile bagini kaldirir.
+- Sohbet create/list/title/pin/archive/summary/project move, onayli
+  delete, detail/export. Yeni sohbet bos kayit olarak gercek DB'ye
+  kaydedilir. Model bagli degil; mesaj yazimi, model yaniti ve devam
+  sohbeti aktarimi yok. Search mevcut messages tablosunu gercek SQL
+  ile arar; Turkce Unicode case-fold gelistirmesi daha sonra.
+- Limitleme: 100 proje, 200 sohbet, 16 KiB bounded request, 256 byte
+  login, read/export 200 mesaj ve 256 KiB text; unknown schema reddi.
+  Yeni UI session yalniz chat.use/projects.view; settings/admin,
+  /api/chat, /api/models, /api/memories ve native /v1 yetkisi yok.
+- UI eski tasarim ve contract'lari korur; bos sohbet kaydi acma eylemi
+  ve model baglantisi bekleniyor durumu gorunur. Model/permission
+  olmadan fake yanit veya automatic memory yok.
+
+Yerel test: 11 WebSession, 6 workspace persistence/HTTP, 10 eski
+memory review testleri (27/27); Vite build 54 modul, static contracts ve
+2 tarih unit testi. Gercek HTTP/SQLite gecici fixture; native controller
+test double. Tam runtime, browser E2E, PostgreSQL, Windows ve production
+guvenlik NOT RUN. Mevcut CI'ya workspace test modulu eklendi.
+Siradaki: gercek memory servislerine explicit principal/project
+membership ve consent eslemesi, PostgreSQL adapter; sonra model
+inference ve AURA. Yerel WebUI proje ID'si memory project membership
+veya model aktarim izni degildir.

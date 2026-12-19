@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.8
+# Version: 1.35.9
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -25,6 +25,8 @@ from controllers.memory_web_controller import MemoryWebController
 from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from tools.webui_assets import load_webui_assets
+from tools.workspace_storage import initialize_workspace
+from services.web_workspace_data import WorkspaceData
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -307,7 +309,8 @@ class RuntimeCompositionRoot:
                     or Path(config_directory).resolve() != Path(default_config_directory())):
                 raise PermissionError("NOVA10_WEBUI_RUNTIME_DENIED")
             assets = load_webui_assets(Path(__file__).resolve().parents[1] / "webui" / "dist")
-            web_workspace = WebWorkspaceController(WorkspaceSession(), assets)
+            web_workspace = WebWorkspaceController(WorkspaceSession(), assets,
+                                                   WorkspaceData(initialize_workspace(config_directory)))
         config_loader = YamlConfigLoader()
         config_service = BootstrapConfigService(
             config_loader
