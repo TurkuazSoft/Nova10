@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -17,6 +17,10 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession, PAIR_SECONDS, SESSION_SECONDS
 from tools.control_plane_http_server import ControlPlaneHttpServer
 from tools.webui_assets import load_webui_assets
+from repositories.sqlite_project_memory import SQLiteProjectMemory
+from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
+from services.project_memory_management import ManagementScope, MemoryManagement, Operation
+from services.web_workspace_memory import WorkspaceMemoryReader
 
 
 class SessionTests(unittest.TestCase):
@@ -24,6 +28,16 @@ class SessionTests(unittest.TestCase):
         self.now = 100
         self.session = WorkspaceSession(clock=lambda: self.now)
         self.session.start()
+
+    def test_bound_read_expiry_suppresses_result(self):
+        token, proof = self.session.login(self.session.issue())
+        def read(binding):
+            self.assertIsNotNone(binding)
+            self.now += SESSION_SECONDS
+            return "not disclosed"
+        with self.assertRaises(PermissionError):
+            self.session.run_bound(token, proof, read)
+        self.assertIsNone(self.session.current_binding())
 
     def test_single_use_and_revocation(self):
         code = self.session.issue()
@@ -191,6 +205,91 @@ class AssetsTests(unittest.TestCase):
             (root / 'assets/index-b.css').unlink()
             with self.assertRaises(ValueError):
                 load_webui_assets(root)
+
+
+class WorkspaceMemoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = SQLiteProjectMemory(Path(tmp.name) / "memory.db")
+        repo.initialize()
+        memory = ProjectMemory(repo, "project-a")
+        draft = MemoryDraft(Kind.RULE, "test-only content", "fixture", Evidence.USER_APPROVED)
+        self.row = memory.remember(draft)
+        self.other = ProjectMemory(repo, "project-b").remember(draft)
+        self.scope = ManagementScope("project-a", "host-session",
+            frozenset({self.row.record_id}), principal_id="local-principal")
+        self.auth = Mock(return_value=True)
+        self.approve = Mock(return_value=True)
+        service = MemoryManagement(repo, authorize=self.auth,
+            approve_mutation=self.approve, authorize_storage=self.approve, enabled=True)
+        self.session = WorkspaceSession()
+        self.session.start()
+        self.token, self.proof = self.session.login(self.session.issue())
+        self.binding = self.session.current_binding()
+        self.reader = WorkspaceMemoryReader(service, resolve_scope=lambda binding:
+            self.scope if binding is self.binding else None)
+        self.controller = WebWorkspaceController(self.session, {}, memory=self.reader)
+
+    def call(self, action, fields, *, method="POST", proof=True, origin="http://127.0.0.1:6789"):
+        response = self.controller.handle(method, "/api/memories/" + action,
+            {"Host": "127.0.0.1:6789", "Origin": origin, "Content-Type": "application/json",
+             "Cookie": "nova10_workspace_session=" + self.token,
+             **({"X-Nova10-CSRF": self.proof} if proof else {})},
+            json.dumps(fields).encode(), origin="http://127.0.0.1:6789")
+        return response.status, json.loads(response.body)
+
+    def test_metadata_and_independently_authorized_detail(self):
+        status, result = self.call("list", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["project_id"], "project-a")
+        self.assertEqual(result["rows"][0]["revision"], "1")
+        self.assertNotIn("text", result["rows"][0])
+        self.assertNotIn("source", result["rows"][0])
+        self.auth.side_effect = lambda scope, operation, rid: operation == Operation.LIST
+        self.assertEqual(self.call("detail", {"record_id": self.row.record_id})[0], 403)
+        self.auth.side_effect = None
+        self.assertEqual(self.call("detail", {"record_id": self.row.record_id})[1]["record"]["text"],
+                         "test-only content")
+        self.assertEqual(self.call("list", {"after": self.row.record_id})[1]["rows"], [])
+
+    def test_scope_forgery_and_other_project(self):
+        self.assertEqual(self.call("list", {"project_id": "project-b"})[0], 400)
+        self.assertEqual(self.call("detail", {"record_id": self.row.record_id,
+                                               "principal_id": "local-principal"})[0], 400)
+        self.assertEqual(self.call("detail", {"record_id": self.other.record_id})[0], 403)
+        self.assertEqual(self.call("list", {"after": None})[0], 400)
+        self.assertEqual(self.call("list", {}, proof=False)[0], 403)
+        self.assertEqual(self.call("list", {}, origin="http://other.test")[0], 403)
+        self.assertEqual(self.call("list", {}, method="GET")[0], 403)
+        self.assertEqual(self.call("forget", {"record_id": self.row.record_id})[0], 404)
+        self.approve.assert_not_called()
+
+    def test_new_login_does_not_inherit_memory_access(self):
+        self.assertTrue(self.session.logout(self.token, self.proof))
+        self.assertIsNone(self.session.current_binding())
+        self.assertEqual(self.call("list", {})[0], 403)
+        self.token, self.proof = self.session.login(self.session.issue())
+        self.assertIsNot(self.session.current_binding(), self.binding)
+        self.assertEqual(self.call("list", {})[0], 403)
+
+    def test_default_and_revoked_scope_fail_closed(self):
+        self.auth.return_value = False
+        self.assertEqual(self.call("list", {})[0], 403)
+        self.auth.return_value = True
+        self.scope = None
+        self.assertEqual(self.call("list", {})[0], 403)
+        self.controller = WebWorkspaceController(self.session, {})
+        self.assertEqual(self.call("list", {})[0], 403)
+
+    def test_revocation_during_read_suppresses_result(self):
+        def revoke(scope, operation, rid):
+            self.scope = None
+            return True
+        self.auth.side_effect = revoke
+        status, result = self.call("list", {})
+        self.assertEqual(status, 403)
+        self.assertNotIn("rows", result)
 
 
 if __name__ == '__main__':

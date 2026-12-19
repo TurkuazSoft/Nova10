@@ -666,3 +666,37 @@ and persistent memory end-to-end acceptance without bypassing gates.
 - Remaining: native transfer custody, actual operator handoff and
   end-to-end web + Windows/model acceptance. No BILGE change, main
   merge, release, remote exposure or live model request.
+
+## MEM-09a-WEB - Workspace memory read contract (2026-12-20)
+
+- Goal: reuse the imported Nova9 React personalization panel in the
+  canonical Nova10 WebUI, backed by MemoryManagement and its repository
+  rather than the obsolete global PostgreSQL note contract.
+- The read adapter accepts an in-process scope resolver only. Each
+  successful workspace login creates an opaque identity, invalidated by
+  logout, reissue, stop or expiry. A trusted host must explicitly bind that
+  identity to the existing authenticated memory principal, session,
+  project and record allowlist. A workspace cookie/proof alone, browser
+  project ID or model output cannot create such a binding. The resolver
+  must not call back into WorkspaceSession while its lock is held.
+- POST /api/memories/list (empty object or after cursor) returns
+  metadata only, at most 20 records; POST /api/memories/detail accepts
+  only a record ID and requires independent detail authority.
+  Both require same-origin cookie and proof. Scope is rechecked after
+  reading and expiry is checked again before response. Revision travels
+  as a decimal string to avoid JavaScript precision loss. Responses
+  are no-store via the existing HTTP server. No writes, auto-disclosure,
+  new model/worker grant, alternate server or dependency.
+- Baseline CI 50554403420 SUCCESS (213f3e9); focused local test count
+  34 PASS, including SQLite, scope spoofing, independent detail access,
+  login replacement, denial, expiry during read and revocation.
+  WebUI TypeScript/Vite build, 2 JS unit tests and static shell contract
+  PASS. Browser interaction, real Windows identity handoff and new
+  candidate platform CI remain unverified at this checkpoint.
+- Security owner: Nova10 host integration; sensitive project content.
+  The canonical composition leaves this optional adapter disconnected
+  until the trusted host binding/authorization workflow exists. No
+  implicit project mapping or storage initialization is introduced.
+  Next: implement the explicit host grant and revocation flow, then
+  separately authorize correct/forget and verify user-facing browser
+  behavior. No main merge or release.

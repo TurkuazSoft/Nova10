@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/scripts/check-shell.mjs
 // Amac: React UI kabugunun offline/onaysiz davranis guvenlik sinirlarini denetler
 // Modul - Tool JavaScript
-// Version: 0.1.4-preview
+// Version: 0.6.0-preview
 // Aciklama: Paketsiz Node statik kontrat testi; React build testi degildir
 // Bagimli Oldugu Katman: Tool | View
 
@@ -147,9 +147,9 @@ assert.match(sidebar, /Yalnızca seçili projede ara/);
 assert.match(stylesheet, /\.nova-history-search-scope/);
 assert.match(sidebar, /response\.status !== 201/);
 assert.match(sidebar, /value\.memory\.enabled !== false/);
-assert.match(memories, /source_conversation_id: string \| null/);
-assert.match(memories, /source_message_id: number \| null/);
-assert.match(memories, /Kaynak sohbet:/);
+assert.match(memories, /project_id: string/);
+assert.match(memories, /revision: string/);
+assert.match(memories, /Kaynak:/);
 assert.match(stylesheet, /\.nova-sourced-memory-form/);
 assert.match(sidebar, /"X-Nova10-CSRF": csrf/);
 assert.match(sidebar, /"conversation_id" in item/);
@@ -215,12 +215,12 @@ assert.match(sidebar, /onExport\(chat\)/);
 assert.match(app, /\/export"/);
 assert.match(app, /archived: boolean/);
 assert.match(settings, /<MemoryManager csrf=\{csrf\}/);
-assert.match(memories, /fetch\("\/api\/memories"/);
-assert.match(memories, /\/forget"/);
-assert.match(memories, /confirm: true/);
-assert.match(memories, /error && notes\.length === 0/);
-assert.match(memories, /Yeniden dene/);
-assert.match(memories, /enabled: event.target.checked/);
+assert.match(memories, /fetch\("\/api\/memories\/" \+ action/);
+assert.match(memories, /"list" \| "detail"/);
+assert.match(memories, /"X-Nova10-CSRF": csrf/);
+assert.match(memories, /record_id: selected/);
+assert.match(memories, /Başa dön \/ yenile/);
+assert.doesNotMatch(memories, /enabled:|\/forget|method: "PATCH"/);
 assert.match(sidebar, /Sabitlenenler/);
 // Arsivlenmis sabit sohbetler tarih gruplarinda kalmali, listeden kaybolmamali.
 assert.match(sidebar, /\(showArchived \|\| !chat\.pinned\) && timeBucket\(chat\.updated_at\) === title/);
@@ -310,7 +310,7 @@ assert.match(downloads, /setConfirmId\(model.id\)/);
 assert.equal((downloads.match(/fetch\s*\(/g) ?? []).length, 5);
 assert.match(app, /fetch\(`\/api\/chat\/\$\{jobId\}`/);
 assert.equal((app.match(/fetch\s*\(/g) ?? []).length, 15);
-assert.equal((memories.match(/fetch\s*\(/g) ?? []).length, 2);
+assert.equal((memories.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.equal((settings.match(/fetch\s*\(/g) ?? []).length, 1);
 // Explicit allowlist: one-time pairing only, no password or recovery API.
 assert.match(login, /fetch\("\/api\/auth\/login"/);

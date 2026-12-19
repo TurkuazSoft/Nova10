@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_session.py
 # Amac: Yerel WebUI icin tek kullanimlik esleme ve gecici oturum
 # Modul - Python Service
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Bellek ici, sureli, yetkisiz workspace oturumu; native grant degil
 # Bagimli Oldugu Katman: Service
 
@@ -39,7 +39,7 @@ class WorkspaceSession:
     def _reset(self):
         self._running = False
         self._last = 0
-        self._pair = self._session = self._csrf = None
+        self._pair = self._session = self._csrf = self._binding = None
         self._pair_until = self._session_until = 0
         self._attempts = 0
 
@@ -74,7 +74,7 @@ class WorkspaceSession:
             self._pair = _digest(code)
             self._pair_until = now + PAIR_SECONDS
             self._attempts = 0
-            self._session = self._csrf = None
+            self._session = self._csrf = self._binding = None
             return code
 
     def _pair_ready(self, now):
@@ -94,6 +94,7 @@ class WorkspaceSession:
             token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
             self._pair = None
             self._session, self._csrf = _digest(token), _digest(csrf)
+            self._binding = object()
             self._session_until = now + SESSION_SECONDS
             return token, csrf
 
@@ -113,6 +114,14 @@ class WorkspaceSession:
     # @dev-id NOVA10-WEB-003
     # @contract Cookie alone cannot retrieve the memory-only proof. Serialize data
     # calls with logout/reissue so a revoked session cannot start a new operation.
+    def current_binding(self):
+        """In-process host only; never serialize or expose this identity to a client."""
+        with self._lock:
+            now = self._now()
+            if now is None or now >= self._session_until:
+                return None
+            return self._binding
+
     def run(self, token, proof, operation):
         with self._lock:
             now = self._now()
@@ -120,10 +129,21 @@ class WorkspaceSession:
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return operation()
 
+    def run_bound(self, token, proof, operation):
+        """Read-only operation, with expiry checked again before disclosure."""
+        with self._lock:
+            now = self._now()
+            if not self._active(token, now) or not _matches(proof, self._csrf):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            result = operation(self._binding)
+            if not self._active(token, self._now()) or not _matches(proof, self._csrf):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            return result
+
     def logout(self, token, csrf):
         with self._lock:
             now = self._now()
             if (not self._active(token, now) or not _matches(csrf, self._csrf)):
                 return False
-            self._session = self._csrf = None
+            self._session = self._csrf = self._binding = None
             return True

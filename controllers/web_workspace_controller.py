@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/controllers/web_workspace_controller.py
 # Amac: Same-origin WebUI oturum ve statik asset route'lari
 # Modul - Python Controller
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Session cookie native bearer degildir; diger API'ler default deny
 # Bagimli Oldugu Katman: Service | View
 
@@ -11,6 +11,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.web_workspace_data import WorkspaceData, identifier
+from services.web_workspace_memory import WorkspaceMemoryReader
+from services.project_memory import MemoryConflict
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
 
 COOKIE = 'nova10_workspace_session'
@@ -50,10 +52,12 @@ def _read_cookie(header):
 
 
 class WebWorkspaceController:
-    def __init__(self, session: WorkspaceSession, assets, data: WorkspaceData | None = None):
+    def __init__(self, session: WorkspaceSession, assets, data: WorkspaceData | None = None,
+                 *, memory: WorkspaceMemoryReader | None = None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
+        self._memory = memory
 
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
@@ -94,6 +98,20 @@ class WebWorkspaceController:
             if self.session.logout(token, headers.get(CSRF_HEADER)):
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
+        if path in ("/api/memories/list", "/api/memories/detail"):
+            if method != "POST" or self._memory is None:
+                return denied()
+            try:
+                return self.session.run_bound(token, headers.get(CSRF_HEADER),
+                    lambda binding: self._route_memory(binding, path, headers, body))
+            except PermissionError:
+                return denied()
+            except MemoryConflict:
+                return denied(409)
+            except (ValueError, UnicodeError):
+                return denied(400)
+            except Exception:
+                return denied(503)
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
@@ -123,6 +141,13 @@ class WebWorkspaceController:
         if type(value) is not dict:
             raise ValueError("WORKSPACE_BODY_INVALID")
         return value
+
+    def _route_memory(self, binding, path, headers, body):
+        fields = self._body(headers, body)
+        if path == "/api/memories/list":
+            return _json(200, {"ok": True, **self._memory.list(binding, fields)})
+        result = self._memory.detail(binding, fields)
+        return denied(404) if result is None else _json(200, {"ok": True, **result})
 
     def _route_data(self, method, path, headers, body):
         data = self._data
