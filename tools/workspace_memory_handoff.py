@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/workspace_memory_handoff.py
 # Amac: Kanonik yerel web esleme oncesi acik hafiza onayi
 # Modul - Python Tool
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Sureli scope istegi; terminal onayi olmadan hafiza yetkisi yok
 # Bagimli Oldugu Katman: Service | Host
 
@@ -24,13 +24,13 @@ def parse_memory_grant(raw: str) -> WorkspaceMemoryGrant:
         return fields
 
     fields = json.loads(raw, object_pairs_hook=unique)
-    if type(fields) is not dict or set(fields) != {
-        "principal_id", "project_id", "membership_revision", "list_ids", "detail_ids"
-    }:
+    required = {"principal_id", "project_id", "membership_revision", "list_ids", "detail_ids"}
+    optional = {"create_slots", "correct_ids", "forget_ids"}
+    if type(fields) is not dict or not required <= set(fields) <= required | optional:
         raise ValueError("WEB_MEMORY_GRANT_INVALID")
 
     def ids(key):
-        values = fields[key]
+        values = fields.get(key, [])
         if (type(values) is not list or len(values) > 512
                 or any(type(value) is not str for value in values)
                 or len(set(values)) != len(values)):
@@ -38,7 +38,8 @@ def parse_memory_grant(raw: str) -> WorkspaceMemoryGrant:
         return frozenset(values)
 
     return WorkspaceMemoryGrant(fields["principal_id"], fields["project_id"],
-        fields["membership_revision"], ids("list_ids"), ids("detail_ids"))
+        fields["membership_revision"], ids("list_ids"), ids("detail_ids"),
+        ids("create_slots"), ids("correct_ids"), ids("forget_ids"))
 
 
 # @dev-id NOVA10-WEB-006
@@ -48,11 +49,14 @@ def confirm_memory_grant(request: WorkspaceMemoryGrant, *,
                          source: TextIO, output: TextIO) -> bool:
     if not source.isatty() or not output.isatty():
         return False
-    print("NOVA10 — Yerel hafıza okuma izni", file=output)
+    print("NOVA10 — Yerel hafıza erişim izni", file=output)
     print(f"Kullanıcı: {request.principal_id}\nProje: {request.project_id}\n"
           f"Üyelik revizyonu: {request.membership_revision}", file=output)
     print("Liste izni: " + (", ".join(sorted(request.list_ids)) or "(boş)"), file=output)
     print("Detay izni: " + (", ".join(sorted(request.detail_ids)) or "(boş)"), file=output)
-    print("Yalnızca yeni eşleştirme için salt okunur izin. Onaylamak için EVET yaz: ",
+    print("Ekleme yuvaları: " + (", ".join(sorted(request.create_slots)) or "(boş)"), file=output)
+    print("Düzenleme izni: " + (", ".join(sorted(request.correct_ids)) or "(boş)"), file=output)
+    print("Unutturma izni: " + (", ".join(sorted(request.forget_ids)) or "(boş)"), file=output)
+    print("Yalnızca yeni eşleştirme için yukarıdaki izinler. Onaylamak için EVET yaz: ",
           end="", file=output, flush=True)
     return source.readline(16).rstrip("\r\n") == "EVET"

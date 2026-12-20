@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_memory.py
-# Amac: Web workspace icin kapsamli salt okunur kalici hafiza portu
+# Amac: Web workspace icin kapsamli kontrollu kalici hafiza portu
 # Modul - Python Service | Adapter
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: Host tarafindan secilen oturum ve proje; liste detay yetkileri ayri
 # Bagimli Oldugu Katman: Service | Domain
 
@@ -19,9 +19,12 @@ class WorkspaceMemoryReader:
     MemoryManagement independently enforces current operation authorization.
     """
     def __init__(self, management: MemoryManagement,
-                 *, resolve_scope: Callable[[object], ManagementScope | None]):
+                 *, resolve_scope: Callable[[object], ManagementScope | None],
+                 capabilities=None, mutate=None):
         self._management = management
         self._resolve_scope = resolve_scope
+        self._capabilities = capabilities
+        self._mutate = mutate
 
     # @dev-id NOVA10-WEB-004
     # @contract A workspace login is not a memory principal. Only the trusted
@@ -49,7 +52,8 @@ class WorkspaceMemoryReader:
             {"record_id": r.record_id, "revision": str(r.revision),
              "kind": r.kind.value, "evidence": r.evidence.value,
              "updated_at": r.updated_at} for r in page.rows],
-            "next_cursor": page.next_cursor}
+            "next_cursor": page.next_cursor,
+            **(self._capabilities(binding) if self._capabilities else {"create_slots": []})}
 
     def detail(self, binding, fields):
         if type(fields) is not dict or set(fields) != {"record_id"}:
@@ -65,4 +69,11 @@ class WorkspaceMemoryReader:
             "record_id": row.record_id, "revision": str(row.revision),
             "kind": row.draft.kind.value, "evidence": row.draft.evidence.value,
             "updated_at": row.updated_at, "text": row.draft.text,
-            "source": row.draft.source}}
+            "source": row.draft.source,
+            **(self._capabilities(binding, rid) if self._capabilities else {"can_correct": False, "can_forget": False})}}
+
+
+    def mutate(self, binding, action, fields):
+        if self._mutate is None:
+            raise PermissionError("WEB_MEMORY_DENIED")
+        return self._mutate(binding, action, fields)

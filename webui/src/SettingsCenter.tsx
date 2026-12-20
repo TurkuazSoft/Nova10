@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/SettingsCenter.tsx
 // Amac: Nova10 profil/kisisel ayarlar paneli, Open WebUI bilgi mimarisini ornek alir
 // Modul - View TypeScript React
-// Version: 0.6.0-preview
+// Version: 0.7.0-preview
 // Aciklama: Calisan tercihler PostgreSQL'dedir; OWNER ayarlari ve sahte kontroller yok
 // Bagimli Oldugu Katman: App | AppearanceSettings | local-auth
 
@@ -200,7 +200,7 @@ export function SettingsCenter({
           </div>}
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <h3>Kişiselleştirme ve hafıza</h3>
-            <p>Kalıcı hafıza kayıtları, proje kapsamına ve açık yerel yetkilendirmeye göre görüntülenir.</p>
+            <p>Kalıcı hafızayı proje kapsamına ve açık yerel yetkilendirmeye göre görüntüleyebilir veya yönetebilirsin.</p>
             <MemoryManager csrf={csrf} />
           </div>}
           {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}

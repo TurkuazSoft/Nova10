@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/controllers/web_workspace_controller.py
 # Amac: Same-origin WebUI oturum ve statik asset route'lari
 # Modul - Python Controller
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Session cookie native bearer degildir; diger API'ler default deny
 # Bagimli Oldugu Katman: Service | View
 
@@ -19,6 +19,8 @@ COOKIE = 'nova10_workspace_session'
 CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
 MAX_LOGIN_BODY = 256
+MEMORY_READ_PATHS = ("/api/memories/list", "/api/memories/detail")
+MEMORY_WRITE_PATHS = ("/api/memories/create", "/api/memories/correct", "/api/memories/forget")
 ME = '/api/auth/me'
 LOGIN = '/api/auth/login'
 LOGOUT = '/api/auth/logout'
@@ -98,11 +100,12 @@ class WebWorkspaceController:
             if self.session.logout(token, headers.get(CSRF_HEADER)):
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
-        if path in ("/api/memories/list", "/api/memories/detail"):
+        if path in MEMORY_READ_PATHS + MEMORY_WRITE_PATHS:
             if method != "POST" or self._memory is None:
                 return denied()
             try:
-                return self.session.run_bound(token, headers.get(CSRF_HEADER),
+                run = self.session.run_bound_write if path in MEMORY_WRITE_PATHS else self.session.run_bound
+                return run(token, headers.get(CSRF_HEADER),
                     lambda binding: self._route_memory(binding, path, headers, body))
             except PermissionError:
                 return denied()
@@ -146,6 +149,8 @@ class WebWorkspaceController:
         fields = self._body(headers, body)
         if path == "/api/memories/list":
             return _json(200, {"ok": True, **self._memory.list(binding, fields)})
+        if path in MEMORY_WRITE_PATHS:
+            return _json(200, {"ok": True, **self._memory.mutate(binding, path.rsplit("/", 1)[1], fields)})
         result = self._memory.detail(binding, fields)
         return denied(404) if result is None else _json(200, {"ok": True, **result})
 

@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/scripts/check-shell.mjs
 // Amac: React UI kabugunun offline/onaysiz davranis guvenlik sinirlarini denetler
 // Modul - Tool JavaScript
-// Version: 0.6.0-preview
+// Version: 0.7.0-preview
 // Aciklama: Paketsiz Node statik kontrat testi; React build testi degildir
 // Bagimli Oldugu Katman: Tool | View
 
@@ -220,7 +220,10 @@ assert.match(memories, /"list" \| "detail"/);
 assert.match(memories, /"X-Nova10-CSRF": csrf/);
 assert.match(memories, /record_id: selected/);
 assert.match(memories, /Başa dön \/ yenile/);
-assert.doesNotMatch(memories, /enabled:|\/forget|method: "PATCH"/);
+assert.match(memories, /"create" \| "correct" \| "forget"/);
+assert.match(memories, /confirm: true/);
+assert.match(memories, /window.confirm/);
+assert.doesNotMatch(memories, /enabled:|method: "PATCH"/);
 assert.match(sidebar, /Sabitlenenler/);
 // Arsivlenmis sabit sohbetler tarih gruplarinda kalmali, listeden kaybolmamali.
 assert.match(sidebar, /\(showArchived \|\| !chat\.pinned\) && timeBucket\(chat\.updated_at\) === title/);

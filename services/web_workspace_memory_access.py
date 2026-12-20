@@ -1,16 +1,17 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_memory_access.py
 # Amac: Host onayli web hafiza eslemesi ve iptal siniri
 # Modul - Python Service
-# Version: 0.1.0
-# Aciklama: Windows enrollment, uyelik revizyonu ve ayrik liste/detay izinleri
+# Version: 0.2.0
+# Aciklama: Windows enrollment, uyelik revizyonu ve ayrik liste/detay ve mutasyon izinleri
 # Bagimli Oldugu Katman: Service | Repository | Host
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import RLock
 
-from services.project_memory import validate_id, validate_revision
-from services.project_memory_management import ManagementScope, MemoryManagement, Operation
+from services.project_memory import Kind, MemoryConflict, validate_id, validate_revision
+from services.project_memory_management import ManagementScope, MemoryManagement, Operation, MutationIntent, NamedMemoryIntent
+from services.project_memory_named import slot_identity, is_named_record
 from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_retrieval import validate_scope
 from services.project_memory_session import WindowsMemorySession
@@ -26,12 +27,28 @@ class WorkspaceMemoryGrant:
     list_ids: frozenset[str] = field(repr=False)
     detail_ids: frozenset[str] = field(repr=False)
 
+    create_slots: frozenset[str] = field(default_factory=frozenset, repr=False)
+    correct_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
+    forget_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
+
+    created_ids: frozenset[str] = field(init=False, repr=False)
+
     def __post_init__(self):
         validate_id(self.principal_id)
         validate_revision(self.membership_revision)
         validate_scope(self.project_id, self.list_ids)
         validate_scope(self.project_id, self.detail_ids)
-        if not self.detail_ids <= self.list_ids:
+        if (type(self.create_slots) is not frozenset or len(self.create_slots) > 512
+                or any(type(slot) is not str or slot.count("/") != 1 for slot in self.create_slots)):
+            raise ValueError("WEB_MEMORY_GRANT_INVALID")
+        created = frozenset(slot_identity(self.project_id, self.principal_id, Kind(kind), key)[0]
+                            for kind, key in (slot.split("/") for slot in self.create_slots))
+        object.__setattr__(self, "created_ids", created)
+        validate_scope(self.project_id, self.list_ids | created)
+        validate_scope(self.project_id, self.correct_ids)
+        validate_scope(self.project_id, self.forget_ids)
+        if (not self.detail_ids <= self.list_ids
+                or not (self.correct_ids | self.forget_ids) <= (self.detail_ids | created)):
             raise ValueError("WEB_MEMORY_GRANT_INVALID")
 
 
@@ -49,12 +66,16 @@ class WorkspaceMemoryAccess:
     def __init__(self, repository, membership: MemoryMembershipGuard, *,
                  open_windows: Callable[[str], WindowsMemorySession]):
         self._membership, self._open_windows = membership, open_windows
-        self._lock = Lock()
+        self._lock = RLock()
         self._active = None
         self._generation = 0
-        management = MemoryManagement(repository, authorize=self.authorize,
-            approve_mutation=lambda *_: False, authorize_storage=lambda *_: False, enabled=True)
-        self.reader = WorkspaceMemoryReader(management, resolve_scope=self.resolve_scope)
+        self._intent = None
+        self._management = MemoryManagement(repository, authorize=self.authorize,
+            approve_mutation=self._approve_intent, authorize_storage=self._approve_intent,
+            approve_named=self._approve_intent, authorize_named_storage=self._approve_intent,
+            enabled=True)
+        self.reader = WorkspaceMemoryReader(self._management, resolve_scope=self.resolve_scope,
+            capabilities=self.capabilities, mutate=self.mutate)
 
     def _clear(self):
         if self._active is not None:
@@ -91,7 +112,7 @@ class WorkspaceMemoryAccess:
         try:
             if not self._live(windows, request) or approve(request) is not True:
                 raise PermissionError("WEB_MEMORY_DENIED")
-            scope = ManagementScope(request.project_id, windows.session_id, request.list_ids,
+            scope = ManagementScope(request.project_id, windows.session_id, request.list_ids | request.created_ids,
                                     principal_id=request.principal_id)
 
             def bind(binding):
@@ -125,7 +146,83 @@ class WorkspaceMemoryAccess:
             if active is None or scope != active.scope:
                 return False
             if operation is Operation.LIST:
-                return record_id is None or record_id in active.request.list_ids
+                return record_id is None or record_id in active.scope.allowed_ids
             if operation is Operation.DETAIL:
-                return record_id in active.request.detail_ids
+                return record_id in (active.request.detail_ids | active.request.created_ids)
+            if self._intent is not None:
+                intent = self._intent
+                expected = Operation.SET_NAMED if isinstance(intent, NamedMemoryIntent) else intent.operation
+                return (intent.scope == scope and intent.record_id == record_id and operation is expected)
             return False
+
+    def capabilities(self, binding, rid=None):
+        with self._lock:
+            active = self._current()
+            if active is None or binding is not active.binding:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            if rid is None:
+                return {"create_slots": sorted(active.request.create_slots)}
+            return {"can_correct": rid in active.request.correct_ids,
+                    "can_forget": rid in active.request.forget_ids}
+
+    def _approve_intent(self, intent, _):
+        # The exact validated browser intent is installed only inside the
+        # serialized, host-approved mutation; never a general storage grant.
+        return (intent is self._intent and self.authorize(intent.scope,
+                Operation.SET_NAMED if isinstance(intent, NamedMemoryIntent) else intent.operation,
+                intent.record_id))
+
+    # @dev-id NOVA10-WEB-007
+    # @contract No implicit write grant. Serialize local revocation with CAS mutation.
+    def mutate(self, binding, action, fields):
+        with self._lock:
+            active = self._current()
+            if active is None or binding is not active.binding:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            scope, grant = active.scope, active.request
+            if type(fields) is not dict or fields.get("confirm") is not True:
+                raise ValueError("WEB_MEMORY_CONFIRM_REQUIRED")
+            if action == "create":
+                if set(fields) != {"slot", "text", "confirm"} or type(fields["slot"]) is not str:
+                    raise ValueError("WEB_MEMORY_FIELDS_INVALID")
+                if fields["slot"] not in grant.create_slots:
+                    raise PermissionError("WEB_MEMORY_DENIED")
+                kind, key = fields["slot"].split("/")
+                intent = NamedMemoryIntent(scope, Kind(kind), key, fields["text"])
+            elif action in ("correct", "forget"):
+                expected = {"record_id", "revision", "confirm"}
+                if action == "correct":
+                    expected |= {"text"}
+                if set(fields) != expected:
+                    raise ValueError("WEB_MEMORY_FIELDS_INVALID")
+                rid, revision = fields["record_id"], fields["revision"]
+                validate_id(rid)
+                if type(revision) is not str or not revision.isascii() or not revision.isdecimal() or len(revision) > 19:
+                    raise ValueError("WEB_MEMORY_REVISION_INVALID")
+                revision = int(revision)
+                validate_revision(revision)
+                if rid not in (grant.correct_ids if action == "correct" else grant.forget_ids):
+                    raise PermissionError("WEB_MEMORY_DENIED")
+                current = self._management.detail(scope, rid)
+                if current is None or current.revision != revision:
+                    raise MemoryConflict("WEB_MEMORY_STALE")
+                if action == "correct" and is_named_record(current):
+                    _, _, _, key = current.draft.source.split("/")
+                    intent = NamedMemoryIntent(scope, current.draft.kind, key, fields["text"], revision)
+                    if intent.record_id != rid:
+                        raise PermissionError("WEB_MEMORY_DENIED")
+                elif action == "correct":
+                    intent = MutationIntent(scope, Operation.CORRECT, rid, revision, fields["text"], current.draft.kind)
+                else:
+                    intent = MutationIntent(scope, Operation.FORGET, rid, revision)
+            else:
+                raise ValueError("WEB_MEMORY_FIELDS_INVALID")
+            self._intent = intent
+            try:
+                if isinstance(intent, NamedMemoryIntent):
+                    row = self._management.apply_named(scope, intent)
+                else:
+                    row = self._management.apply(scope, intent)
+                return {"record_id": intent.record_id, "revision": str(row.revision) if row is not None else None}
+            finally:
+                self._intent = None

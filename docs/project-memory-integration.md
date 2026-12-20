@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.14.0
+Version: 0.15.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -743,3 +743,36 @@ and persistent memory end-to-end acceptance without bypassing gates.
   then separately authorized create/correct/forget, search and model
   acceptance. Source code remains repository-neutral at service boundary;
   production release/main merge not requested.
+
+## MEM-09c-WEB - Explicit memory write operations (2026-12-20)
+
+- Baseline d6309d3 / Foundation CI 50557004075 SUCCESS. Existing
+  web settings memory panel gains create, correct and forget controls.
+  Host pairing request optionally includes create_slots (kind/key
+  strings), correct_ids and forget_ids. Every permission is separately
+  displayed in the existing terminal confirmation; omitted values
+  remain empty, preserving read-only grants.
+- Named creation only for an explicitly reserved slot. Its deterministic
+  ID is included in the approved list/detail scope, including an existing
+  slot of that identity; creation never overwrites it. User preference
+  slots retain principal ownership. Correction retains kind/provenance,
+  uses named correction for named slots, and requires exact revision.
+  Forget retains existing repository tombstone/index cleanup semantics;
+  it is not a physical disk secure-erase guarantee.
+- POST /api/memories/{create,correct,forget} takes only exact operation
+  fields and boolean confirm=true. The authenticated local user confirms
+  each operation in the view. Host scope, Windows session and membership
+  are checked per mutation; an exact immutable intent alone activates
+  the existing management approval and storage callbacks. Local
+  revocation/logout are serialized with commit; separate durable
+  membership and memory DBs are not a distributed transaction. Write
+  responses contain only ID/revision. No model sharing, model-originated
+  approval, general write access, new DB dependency or schema migration.
+- Request bound remains 16384 bytes; editing larger records requires
+  shortening. No secret scanning claim; the UI warns against saving
+  credentials. HTTP failure after commit may require refresh before
+  retry; stale revision and create-only CAS prevent blind overwrite.
+- Local regression 211/211 PASS; React build, JS tests (2/2) and static contracts PASS.
+  Physical Windows account enrollment plus real browser/UAT and final
+  candidate CI remain separate gates. Actual project/record selection
+  UX and broader creation flow remain for the next package.

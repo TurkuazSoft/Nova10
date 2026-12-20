@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_session.py
 # Amac: Yerel WebUI icin tek kullanimlik esleme ve gecici oturum
 # Modul - Python Service
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Bellek ici, sureli, yetkisiz workspace oturumu; native grant degil
 # Bagimli Oldugu Katman: Service
 
@@ -146,6 +146,13 @@ class WorkspaceSession:
             if not self._active(token, self._now()) or not _matches(proof, self._csrf):
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return result
+
+    def run_bound_write(self, token, proof, operation):
+        """Serialize admission with logout; a committed write must not be reported as denied."""
+        with self._lock:
+            if not self._active(token, self._now()) or not _matches(proof, self._csrf):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            return operation(self._binding)
 
     def logout(self, token, csrf):
         with self._lock:

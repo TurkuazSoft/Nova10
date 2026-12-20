@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -271,7 +271,7 @@ class WorkspaceMemoryTests(unittest.TestCase):
         self.assertEqual(self.call("list", {}, proof=False)[0], 403)
         self.assertEqual(self.call("list", {}, origin="http://other.test")[0], 403)
         self.assertEqual(self.call("list", {}, method="GET")[0], 403)
-        self.assertEqual(self.call("forget", {"record_id": self.row.record_id})[0], 404)
+        self.assertEqual(self.call("forget", {"record_id": self.row.record_id})[0], 403)
         self.approve.assert_not_called()
 
     def test_new_login_does_not_inherit_memory_access(self):
@@ -322,6 +322,7 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.observe = Mock(return_value=self.observation)
         repo = SQLiteProjectMemory(path / "memory.db")
         repo.initialize()
+        self.repo = repo
         memory = ProjectMemory(repo, self.member.project_id)
         draft = MemoryDraft(Kind.DECISION, "fixture detail", "fixture source", Evidence.USER_APPROVED)
         self.a = memory.remember(draft)
@@ -364,7 +365,58 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.assertEqual(self.query("detail", {"record_id": self.a.record_id})[0], 200)
         self.assertEqual(self.query("detail", {"record_id": self.b.record_id})[0], 403)
         self.assertEqual(self.query("list", {"principal_id": self.grant.principal_id})[0], 400)
-        self.assertEqual(self.query("forget", {"record_id": self.a.record_id})[0], 404)
+        self.assertEqual(self.query("forget", {"record_id": self.a.record_id, "revision": "1", "confirm": True})[0], 403)
+
+    def test_mutations_require_independent_grant_confirm_and_current_revision(self):
+        self.grant = replace(self.grant, create_slots=frozenset({"user/theme"}),
+            correct_ids=frozenset({self.a.record_id}), forget_ids=frozenset({self.a.record_id}))
+        self.pair()
+        list_result = json.loads(self.query("list", {})[2])
+        self.assertEqual(list_result["create_slots"], ["user/theme"])
+        detail = json.loads(self.query("detail", {"record_id": self.a.record_id})[2])["record"]
+        self.assertTrue(detail["can_correct"] and detail["can_forget"])
+        create = {"slot": "user/theme", "text": "fixture preference", "confirm": True}
+        self.assertEqual(self.query("create", dict(create, confirm=False))[0], 400)
+        self.assertEqual(self.query("create", dict(create, project_id="foreign"))[0], 400)
+        self.assertEqual(self.request("POST", "/api/memories/create", create,
+            {"Origin": self.origin, "Cookie": self.cookie})[0], 403)
+        self.assertEqual(self.request("POST", "/api/memories/create", create,
+            {"Origin": "http://foreign.test", "Cookie": self.cookie, "X-Nova10-CSRF": self.proof})[0], 403)
+        self.assertEqual(self.query("create", dict(create, slot="user/other"))[0], 403)
+        status, _, result = self.query("create", create)
+        self.assertEqual(status, 200)
+        created_id = json.loads(result)["record_id"]
+        self.assertEqual(self.repo.get(self.member.project_id, created_id).draft.text, "fixture preference")
+        self.assertEqual(self.query("create", create)[0], 409)
+        self.assertEqual(self.query("detail", {"record_id": created_id})[0], 200)
+        correct = {"record_id": self.a.record_id, "revision": "1", "text": "fixture corrected", "confirm": True}
+        self.assertEqual(self.query("correct", dict(correct, record_id=self.b.record_id))[0], 403)
+        self.assertEqual(self.query("correct", dict(correct, confirm=1))[0], 400)
+        self.assertEqual(self.query("correct", correct)[0], 200)
+        self.assertEqual(self.query("correct", correct)[0], 409)
+        row = self.repo.get(self.member.project_id, self.a.record_id)
+        self.assertEqual((row.revision, row.draft.text, row.draft.source), (2, "fixture corrected", "fixture source"))
+        forget = {"record_id": self.a.record_id, "revision": "2", "confirm": True}
+        self.assertEqual(self.query("forget", dict(forget, revision="1"))[0], 409)
+        self.assertEqual(self.query("forget", forget)[0], 200)
+        self.assertIsNone(self.repo.get(self.member.project_id, self.a.record_id))
+        self.assertTrue(self.repo.read_revision(self.member.project_id, self.a.record_id).deleted)
+        self.assertEqual(self.query("forget", forget)[0], 409)
+        self.server.revoke_workspace_memory()
+        self.assertEqual(self.query("create", create)[0], 403)
+
+    def test_named_correction_and_forget_preserve_owner(self):
+        from services.project_memory_named import slot_identity
+        rid, _ = slot_identity(self.member.project_id, self.principal.principal_id, Kind.USER, "theme")
+        self.grant = replace(self.grant, create_slots=frozenset({"user/theme"}),
+            correct_ids=frozenset({rid}), forget_ids=frozenset({rid}))
+        self.pair()
+        create = {"slot": "user/theme", "text": "fixture", "confirm": True}
+        self.assertEqual(self.query("create", create)[0], 200)
+        self.assertEqual(self.query("correct", {"record_id": rid, "revision": "1", "text": "new", "confirm": True})[0], 200)
+        self.assertEqual(self.repo.get(self.member.project_id, rid).draft.text, "new")
+        self.assertEqual(self.query("forget", {"record_id": rid, "revision": "2", "confirm": True})[0], 200)
+        self.assertEqual(self.query("create", create)[0], 409)
 
     def test_plain_repairing_and_explicit_revoke_do_not_inherit_grant(self):
         self.pair()
@@ -416,6 +468,10 @@ class MemoryHandoffTests(unittest.TestCase):
         raw = '{"principal_id":"fixture-user","project_id":"fixture-project","membership_revision":1,"list_ids":["a","b"],"detail_ids":["a"]}'
         grant = parse_memory_grant(raw)
         self.assertEqual(grant.detail_ids, frozenset({"a"}))
+        writable = parse_memory_grant(raw[:-1] + ',"create_slots":["user/theme"],"correct_ids":["a"],"forget_ids":["a"]}')
+        self.assertEqual(writable.create_slots, frozenset({"user/theme"}))
+        self.assertEqual(writable.correct_ids, frozenset({"a"}))
+        self.assertEqual(writable.forget_ids, frozenset({"a"}))
         for invalid in (raw.replace('"a","b"', '"a","a"'),
                         raw.replace('"detail_ids":["a"]', '"detail_ids":["other"]'),
                         raw.replace('"membership_revision":1', '"membership_revision":true'),
