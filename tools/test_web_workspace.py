@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -21,6 +21,15 @@ from repositories.sqlite_project_memory import SQLiteProjectMemory
 from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
 from services.project_memory_management import ManagementScope, MemoryManagement, Operation
 from services.web_workspace_memory import WorkspaceMemoryReader
+from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
+from services.project_memory_membership import MemoryMembershipGuard, MemoryProjectMembership
+from services.project_memory_session import WindowsAccountObservation, WindowsMemoryAccount, WindowsMemorySession
+from repositories.sqlite_principal_repository import SqlitePrincipalRepository
+from services.contracts import Principal, PrincipalStatus
+from datetime import datetime, timezone
+from dataclasses import replace
+from io import StringIO
+from tools.workspace_memory_handoff import parse_memory_grant, confirm_memory_grant
 
 
 class SessionTests(unittest.TestCase):
@@ -290,6 +299,138 @@ class WorkspaceMemoryTests(unittest.TestCase):
         status, result = self.call("list", {})
         self.assertEqual(status, 403)
         self.assertNotIn("rows", result)
+
+
+class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
+    request = HttpTests.request
+    login = HttpTests.login
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name)
+        self.principals = SqlitePrincipalRepository(str(path / "principal.db"), 5000)
+        self.principals.initialize()
+        self.principal = Principal("fixture-principal", PrincipalStatus.ACTIVE, "fixture-profile",
+                                   datetime.now(timezone.utc))
+        self.principals.upsert_principal(self.principal)
+        self.member = MemoryProjectMembership("fixture-project", self.principal.principal_id, 1, True)
+        self.principals.set_memory_membership(self.member, None)
+        self.account = WindowsMemoryAccount(self.principal.principal_id, "b" * 64, 1, True)
+        self.principals.set_memory_windows_account(self.account, None)
+        self.observation = WindowsAccountObservation(self.account.sid_sha256, (42, 0), 1)
+        self.observe = Mock(return_value=self.observation)
+        repo = SQLiteProjectMemory(path / "memory.db")
+        repo.initialize()
+        memory = ProjectMemory(repo, self.member.project_id)
+        draft = MemoryDraft(Kind.DECISION, "fixture detail", "fixture source", Evidence.USER_APPROVED)
+        self.a = memory.remember(draft)
+        self.b = memory.remember(replace(draft, text="fixture second record"))
+        self.grant = WorkspaceMemoryGrant(self.principal.principal_id, self.member.project_id, 1,
+            frozenset({self.a.record_id, self.b.record_id}), frozenset({self.a.record_id}))
+        self.approve = Mock(return_value=True)
+        self.access = WorkspaceMemoryAccess(repo, MemoryMembershipGuard(self.principals),
+            open_windows=lambda principal: WindowsMemorySession(self.principals, principal,
+                                                               observe=self.observe))
+        self.session = WorkspaceSession()
+        native = Mock()
+        self.server = ControlPlaneHttpServer(native, "127.0.0.1", 0, 2, 1024,
+            web_workspace=WebWorkspaceController(self.session, {}, memory=self.access.reader),
+            workspace_memory_access=self.access)
+        self.host, self.port = self.server.start()
+        self.addCleanup(self.server.stop)
+
+    def pair(self, *, memory=True):
+        self.origin, self.code = self.server.issue_workspace_pairing(
+            **({"memory_grant": self.grant, "approve_memory": self.approve} if memory else {}))
+        self.origin = self.origin.rstrip("/")
+        self.cookie = self.login()
+
+    def query(self, action, fields):
+        return self.request("POST", "/api/memories/" + action, fields,
+            {"Origin": self.origin, "Cookie": self.cookie, "X-Nova10-CSRF": self.proof})
+
+    def test_explicit_grant_reads_metadata_and_independently_allowed_detail(self):
+        self.pair(memory=False)
+        self.assertEqual(self.query("list", {})[0], 403)
+        self.pair()
+        self.approve.assert_called_once_with(self.grant)
+        status, headers, payload = self.query("list", {})
+        self.assertEqual(status, 200)
+        self.assertIn("no-store", headers["Cache-Control"])
+        result = json.loads(payload)
+        self.assertEqual({row["record_id"] for row in result["rows"]}, self.grant.list_ids)
+        self.assertNotIn(b"fixture detail", payload)
+        self.assertEqual(self.query("detail", {"record_id": self.a.record_id})[0], 200)
+        self.assertEqual(self.query("detail", {"record_id": self.b.record_id})[0], 403)
+        self.assertEqual(self.query("list", {"principal_id": self.grant.principal_id})[0], 400)
+        self.assertEqual(self.query("forget", {"record_id": self.a.record_id})[0], 404)
+
+    def test_plain_repairing_and_explicit_revoke_do_not_inherit_grant(self):
+        self.pair()
+        self.server.revoke_workspace_memory()
+        self.assertEqual(self.query("list", {})[0], 403)
+        self.pair()
+        self.pair(memory=False)
+        self.assertEqual(self.query("list", {})[0], 403)
+        self.approve.assert_called_with(self.grant)
+
+    def test_membership_revision_change_or_os_session_change_denies(self):
+        self.pair()
+        self.principals.set_memory_membership(replace(self.member, revision=2, active=False), 1)
+        self.principals.set_memory_membership(replace(self.member, revision=3, active=True), 2)
+        self.assertEqual(self.query("list", {})[0], 403)
+        self.grant = replace(self.grant, membership_revision=3)
+        self.pair()
+        self.observe.return_value = replace(self.observation, authentication_id=(43, 0))
+        self.assertEqual(self.query("detail", {"record_id": self.a.record_id})[0], 403)
+        self.observe.return_value = self.observation
+        self.assertEqual(self.query("list", {})[0], 403)
+
+    def test_rejected_or_stale_approval_cannot_issue_code(self):
+        self.approve.return_value = False
+        with self.assertRaises(PermissionError):
+            self.pair()
+        self.approve.return_value = True
+        self.approve.side_effect = lambda request: (self.server.revoke_workspace_memory() or True)
+        with self.assertRaises(PermissionError):
+            self.pair()
+        self.approve.side_effect = None
+        self.grant = replace(self.grant, membership_revision=2)
+        with self.assertRaises(PermissionError):
+            self.pair()
+        self.pair(memory=False)
+        self.assertEqual(self.query("list", {})[0], 403)
+
+    def test_inactive_enrollment_and_invalid_detail_scope(self):
+        with self.assertRaises(ValueError):
+            replace(self.grant, detail_ids=frozenset({"unlisted"}))
+        self.principals.set_memory_windows_account(replace(self.account, revision=2, active=False), 1)
+        with self.assertRaises(PermissionError):
+            self.pair()
+        self.approve.assert_not_called()
+
+
+class MemoryHandoffTests(unittest.TestCase):
+    def test_strict_grant_parse_and_explicit_terminal_confirmation(self):
+        raw = '{"principal_id":"fixture-user","project_id":"fixture-project","membership_revision":1,"list_ids":["a","b"],"detail_ids":["a"]}'
+        grant = parse_memory_grant(raw)
+        self.assertEqual(grant.detail_ids, frozenset({"a"}))
+        for invalid in (raw.replace('"a","b"', '"a","a"'),
+                        raw.replace('"detail_ids":["a"]', '"detail_ids":["other"]'),
+                        raw.replace('"membership_revision":1', '"membership_revision":true'),
+                        raw.replace('"principal_id":', '"project_id":"other","principal_id":')):
+            with self.assertRaises(ValueError):
+                parse_memory_grant(invalid)
+        class Terminal(StringIO):
+            def isatty(self):
+                return True
+        output = Terminal()
+        self.assertFalse(confirm_memory_grant(grant, source=StringIO("EVET\n"), output=output))
+        self.assertFalse(confirm_memory_grant(grant, source=Terminal("hayir\n"), output=output))
+        self.assertTrue(confirm_memory_grant(grant, source=Terminal("EVET\n"), output=output))
+        self.assertIn("fixture-project", output.getvalue())
+        self.assertIn("Detay izni: a", output.getvalue())
 
 
 if __name__ == '__main__':

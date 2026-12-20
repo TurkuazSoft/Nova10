@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_session.py
 # Amac: Yerel WebUI icin tek kullanimlik esleme ve gecici oturum
 # Modul - Python Service
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Bellek ici, sureli, yetkisiz workspace oturumu; native grant degil
 # Bagimli Oldugu Katman: Service
 
@@ -39,7 +39,7 @@ class WorkspaceSession:
     def _reset(self):
         self._running = False
         self._last = 0
-        self._pair = self._session = self._csrf = self._binding = None
+        self._pair = self._session = self._csrf = self._binding = self._pending_binding = None
         self._pair_until = self._session_until = 0
         self._attempts = 0
 
@@ -65,7 +65,7 @@ class WorkspaceSession:
 
     # @dev-id NOVA10-WEB-001
     # @contract Only the trusted in-process interactive operator may issue a code.
-    def issue(self):
+    def issue(self, *, bind=None):
         with self._lock:
             now = self._now()
             if now is None:
@@ -75,6 +75,13 @@ class WorkspaceSession:
             self._pair_until = now + PAIR_SECONDS
             self._attempts = 0
             self._session = self._csrf = self._binding = None
+            self._pending_binding = object()
+            try:
+                if bind is not None:
+                    bind(self._pending_binding)
+            except Exception:
+                self._pair = self._pending_binding = None
+                raise
             return code
 
     def _pair_ready(self, now):
@@ -89,12 +96,12 @@ class WorkspaceSession:
             self._attempts += 1
             if not _matches(code, self._pair):
                 if self._attempts >= MAX_ATTEMPTS:
-                    self._pair = None
+                    self._pair = self._pending_binding = None
                 return None
             token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
             self._pair = None
             self._session, self._csrf = _digest(token), _digest(csrf)
-            self._binding = object()
+            self._binding, self._pending_binding = self._pending_binding, None
             self._session_until = now + SESSION_SECONDS
             return token, csrf
 

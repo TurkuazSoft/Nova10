@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.12
+# Version: 1.10.13
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -25,6 +25,7 @@ ARG_ONCE = "--once"
 ARG_CHECK_CONFIG = "--check-config"
 ARG_NATIVE_HOST_OBSERVATION = "--native-host-observation"
 WEBUI_ENABLE_ENV = "NOVA10_WEBUI_ENABLED"
+WEBUI_MEMORY_GRANT_ENV = "NOVA10_WEBUI_MEMORY_GRANT"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -114,6 +115,10 @@ def main() -> int:
         return EXIT_OK
 
     enable_webui = os.environ.get(WEBUI_ENABLE_ENV) == "1"
+    webui_memory_grant = os.environ.get(WEBUI_MEMORY_GRANT_ENV)
+    if webui_memory_grant is not None and not enable_webui:
+        failure("webui", "NOVA10_WEBUI_MEMORY_REQUIRES_WEBUI")
+        return EXIT_STARTUP_FAILED
     if enable_webui and (args.once or native_worker_host is not None
                          or not sys.stdin.isatty() or not sys.stderr.isatty()):
         failure("webui", "NOVA10_WEBUI_INTERACTIVE_REQUIRED")
@@ -133,13 +138,15 @@ def main() -> int:
             verify_observation_ready, args.config_dir, args.once,
             stop_event=stop_event,
             native_worker_host=native_worker_host, enable_webui=enable_webui,
+            webui_memory_grant=webui_memory_grant,
         )
 
 
 def run_observation(composition_root, operator_root, readiness_check,
                     config_directory: str, once: bool,
                     *, stop_event: threading.Event | None = None,
-                    native_worker_host: str | None = None, enable_webui: bool = False) -> int:
+                    native_worker_host: str | None = None, enable_webui: bool = False,
+                    webui_memory_grant: str | None = None) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -197,7 +204,24 @@ def run_observation(composition_root, operator_root, readiness_check,
                 # No code in JSON stdout, command-line, URL, log or persistent store.
                 if not sys.stdin.isatty() or not sys.stderr.isatty():
                     raise PermissionError("NOVA10_WEBUI_INTERACTIVE_REQUIRED")
-                url, code = composition.control_plane_server.issue_workspace_pairing()
+                if webui_memory_grant is None:
+                    url, code = composition.control_plane_server.issue_workspace_pairing()
+                else:
+                    from tools.workspace_memory_handoff import parse_memory_grant, confirm_memory_grant
+
+                    stage = "webui_memory_grant"
+                    request = parse_memory_grant(webui_memory_grant)
+                    try:
+                        url, code = composition.control_plane_server.issue_workspace_pairing(
+                            memory_grant=request, approve_memory=lambda scope:
+                            confirm_memory_grant(scope, source=sys.stdin, output=sys.stderr)
+                            and not stop_event.is_set())
+                    except PermissionError:
+                        print("Hafıza izni verilmedi. Normal web eşleştirmesi kullanılacak.",
+                              file=sys.stderr, flush=True)
+                        url, code = composition.control_plane_server.issue_workspace_pairing()
+                    del request
+                stage = "webui_pairing"
                 print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
                       file=sys.stderr, flush=True)
                 del code

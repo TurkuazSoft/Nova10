@@ -700,3 +700,46 @@ and persistent memory end-to-end acceptance without bypassing gates.
   Next: implement the explicit host grant and revocation flow, then
   separately authorize correct/forget and verify user-facing browser
   behavior. No main merge or release.
+
+## MEM-09b-WEB - Explicit local host grant and durable identity (2026-12-20)
+
+- Baseline 645ce32, Foundation CI 50556248842 SUCCESS. Goal: connect the
+  read inspection adapter to existing durable Windows account enrollment
+  and project membership without trusting the browser's project selection.
+- RuntimeCompositionRoot now composes WorkspaceMemoryAccess only with
+  opted-in WebUI and existing project memory storage. No execution mode
+  or model consent condition changes. The Windows session is opened only
+  for an explicit host grant, not at default application startup.
+- WorkspaceMemoryGrant binds immutable principal, project, membership
+  revision, list allowlist and independently granted detail subset. Only
+  the in-process host can request it. Exact Windows process account/logon
+  and active durable enrollment plus exact membership/principal revision
+  are checked before approval, on pairing and on each read; no automatic
+  enrollment, membership assignment, model/native authority or mutation.
+- The host approves the exact request. A successful one-use pairing
+  promotes a fresh opaque identity to the browser login. A normal pairing,
+  explicit revocation or new grant invalidates previous memory permission;
+  logout/expiry invalidate browser access. Stop closes the host grant.
+  A concurrent revoke or newer grant invalidates pending approval.
+- Canonical local development handoff: with NOVA10_WEBUI_ENABLED=1 and
+  project_memory_storage_enabled configured true, optionally supply
+  NOVA10_WEBUI_MEMORY_GRANT containing a JSON object with principal_id,
+  project_id, membership_revision (integer), list_ids and detail_ids
+  (unique ID arrays, detail subset of list, max 512). The environment
+  is only a request, not a grant. The existing interactive terminal
+  confirms exact scope with EVET before handing out the pairing code;
+  rejected/unavailable scope falls back explicitly to ordinary WebUI.
+  The default environment/config still does not grant memory access.
+  No new CLI, remote endpoint, credential or live data in source.
+- Regression: local Python CI module suite (209/209 PASS), real temporary principal and
+  memory SQLite repositories, real loopback HTTP, synthetic Windows account
+  observation; negative controls cover scope forgery, old membership
+  revision, OS logon change, inactive enrollment, revoke, ordinary pairing,
+  noninteractive/mismatched approval and duplicate grant fields.
+  Python compilation of touched sources; complete runtime import/start,
+  real Windows local enrollment, terminal/browser UAT and new candidate
+  platform CI are NOT RUN locally (partial source checkout).
+- Remaining: enrollment and project/record selection UX for actual users,
+  then separately authorized create/correct/forget, search and model
+  acceptance. Source code remains repository-neutral at service boundary;
+  production release/main merge not requested.

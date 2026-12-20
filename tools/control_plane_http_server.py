@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/control_plane_http_server.py
 # Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
 # Tool - Python
-# Version: 1.10.17
+# Version: 1.10.18
 # Aciklama: HTTP parse, request-id, bounded body read, JSON response ve server lifecycle islemlerini uygular; business routing Controller/Service katmaninda kalir.
 
 # Bagimli Oldugu Katman: Tool
@@ -27,6 +27,7 @@ from views.memory_consent_view import denied_page
 from controllers.web_workspace_controller import (
     WebWorkspaceController, MAX_BODY as WORKSPACE_MAX_BODY, denied as workspace_denied,
 )
+from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
 from services.control_plane_contracts import (
     CONTROL_PLANE_LOOPBACK_HOSTS,
     ControlPlaneError,
@@ -66,6 +67,7 @@ class ControlPlaneHttpServer:
         max_body_bytes: int,
         memory_web: MemoryWebController | None = None,
         web_workspace: WebWorkspaceController | None = None,
+        workspace_memory_access: WorkspaceMemoryAccess | None = None,
     ) -> None:
         if bind_host not in CONTROL_PLANE_LOOPBACK_HOSTS:
             raise ValueError(self.ERROR_BIND_HOST)
@@ -73,7 +75,10 @@ class ControlPlaneHttpServer:
         if (memory_web is not None or web_workspace is not None) and bind_host not in ('127.0.0.1', '::1'):
             raise ValueError(self.ERROR_BIND_HOST)
         self._memory_web = memory_web
+        if workspace_memory_access is not None and web_workspace is None:
+            raise ValueError("WEB_MEMORY_WORKSPACE_REQUIRED")
         self._web_workspace = web_workspace
+        self._workspace_memory_access = workspace_memory_access
         self._web_origin = None
         self._controller = controller
         self._bind_host = bind_host
@@ -181,6 +186,7 @@ class ControlPlaneHttpServer:
             self._memory_web.review.stop()
         if self._web_workspace is not None:
             self._web_workspace.session.stop()
+        self.revoke_workspace_memory()
         self._web_origin = None
         server.shutdown()
         server.server_close()
@@ -234,10 +240,28 @@ class ControlPlaneHttpServer:
             response.request_id,
         )
 
-    def issue_workspace_pairing(self):
+    def issue_workspace_pairing(self, *, memory_grant: WorkspaceMemoryGrant | None = None,
+                                approve_memory=None):
+        """Trusted host handoff; no route accepts grant parameters from a browser."""
         if self._server is None or self._web_workspace is None or self._web_origin is None:
             raise RuntimeError("WEB_WORKSPACE_NOT_RUNNING")
-        return self._web_origin + "/", self._web_workspace.session.issue()
+        session = self._web_workspace.session
+        access = self._workspace_memory_access
+        if memory_grant is not None:
+            if access is None:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            code = access.issue_pairing(session, memory_grant, approve=approve_memory)
+        else:
+            if approve_memory is not None:
+                raise ValueError("WEB_MEMORY_GRANT_INVALID")
+            if access is not None:
+                access.revoke()
+            code = session.issue()
+        return self._web_origin + "/", code
+
+    def revoke_workspace_memory(self):
+        if self._workspace_memory_access is not None:
+            self._workspace_memory_access.revoke()
 
     # @dev-id NOVA10-WEB-002
     # @contract No browser cookie or CSRF header is forwarded to the native /v1 API.
