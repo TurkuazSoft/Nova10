@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_consent.py
 # Amac: Acik hafiza paylasim onayini kesin aktarim kapsaminda kaydetmek
 # Modul - Python Service | Repository Port
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Onay kaniti, replay mezar tasi; native gonderim yetkisi degil
 # Bagimli Oldugu Katman: Domain | Host | Repository
 
@@ -205,6 +205,10 @@ class MemoryConsentService:
     def begin(self, candidate: NativeDisclosureCandidate) -> bool:
         receipt = self._current(candidate, 'approved')
         return receipt is not None and self._repository.transition_memory_consent(receipt, 'spent')
+
+    def spent_current(self, candidate: NativeDisclosureCandidate) -> bool:
+        # Read-only check for the native custody port; no send or grant.
+        return self._current(candidate, 'spent') is not None
 
     def finish(self, candidate: NativeDisclosureCandidate) -> bool:
         receipt = self._current(candidate, 'spent')

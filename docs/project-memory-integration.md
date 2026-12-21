@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.17.0
+Version: 0.18.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -893,3 +893,39 @@ and persistent memory end-to-end acceptance without bypassing gates.
   remains denied by default. Physical Windows/browser UAT, actual tokenizer
   and model/backend quality, real provider activation and raw conversational
   planning are not verified. No release or merge.
+
+## MEM-11b - Native disclosure custody contract (2026-12-21)
+
+- Base f8b9746 / PR #4, Foundation CI 50844200858 SUCCESS.
+- New nova10-runtime memory_authority::custody module under the existing
+  experimental-auth feature (also compiled for unit tests). Reuses
+  MemoryDisclosureSession and existing locked sha2; default build has
+  no new dependency, route, launcher or model activation.
+- Computes Python-compatible canonical receipt digest from validated
+  ASCII IDs, ordered record revision/digests, membership revision,
+  exact target and fragment digest. Verifies the actual immutable
+  fragment bytes (8192 max) and the trusted adapter's canonical target
+  before consuming consent. Native transport port receives exact
+  fragment and bounded timeout (30 seconds)/response (65536 bytes).
+- Requires independently issued native grant and trusted current-policy
+  callback plus exact durable consent preflight/consume/spent/finish
+  transitions. No send on failed CAS; a failed competing consume burns
+  only this native opportunity, not another owner's durable receipt.
+  After successful consume, failure revokes native request and attempts
+  durable revoke; response is withheld on changed policy, expiry,
+  rollback, malformed response, failure or late denial. No automatic retry.
+  Terminal receipt remains non-reusable if late response is suppressed.
+- Python consent adds a read-only spent_current check for a future trusted
+  custody adapter. Python fixture verifies the shared Rust receipt digest.
+  229/229 focused Python tests PASS. Nine native unit tests authored;
+  native fmt/build/Clippy/test NOT RUN locally (toolchain unavailable).
+  Candidate CI is required before any native acceptance claim.
+- BLOCKERS: The ports are not themselves a trusted authentication source,
+  cross-process IPC, persistent ledger implementation or actual TLS
+  client. The observation-only CLI continues to deny live model memory.
+  A trusted native issuer, actual durable ledger adapter and native-owned
+  transport with fixed target, no redirects, timeout and byte limits must
+  still be registered in the canonical host. Rust verifies supplied bytes
+  and policy; it cannot attest a dishonest transport implementation.
+  External revocation cannot recall already sent bytes. No real user
+  data/model call, Windows UAT, production release or BILGE branch change.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.8.0
+# Version: 0.9.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -246,6 +246,29 @@ class MemoryHandoffTests(unittest.TestCase):
         preview = self.provider.memory_consent_preview(
             candidate, self.intent.prepared.draft.payload_json)
         return repo, service, preview
+
+    def test_native_custody_digest_vector_and_spent_receipt_check(self):
+        from hashlib import sha256
+        from services.project_memory_consent import candidate_digest, nemotron_target_digest
+        from services.project_memory_host import NativeDisclosureCandidate
+        target = nemotron_target_digest('http://127.0.0.1:8080/v1/chat/completions', 'fixture-model')
+        payload = '{"kind":"untrusted_retrieved_text","records":[{"ref":1,"kind":"decision","evidence":"user_approved","text":"Fixture","source":"fixture"}]}'
+        candidate = NativeDisclosureCandidate('principal-a', 'project-a', 'session-a', 'request-a',
+            'goal-a', target, sha256(payload.encode()).hexdigest(),
+            (('record-a', 1, sha256(b'Fixture').hexdigest()),), 1)
+        self.assertEqual(candidate_digest(candidate),
+                         'bb6b85942a2a1bbad453aa0c4ec0442732bf4326601213d36a47f3ae034764f8')
+        _, consent, preview = self.real_consent()
+        self.assertFalse(consent.spent_current(preview.candidate))
+        consent.confirm(preview)
+        self.assertFalse(consent.spent_current(preview.candidate))
+        self.assertTrue(consent.begin(preview.candidate))
+        self.assertTrue(consent.spent_current(preview.candidate))
+        self.session_verified.return_value = False
+        self.assertFalse(consent.spent_current(preview.candidate))
+        self.session_verified.return_value = True
+        self.assertTrue(consent.finish(preview.candidate))
+        self.assertFalse(consent.spent_current(preview.candidate))
 
     def test_exact_consent_preview_and_restart_receipt_one_use(self):
         repo, consent, preview = self.real_consent()

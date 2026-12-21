@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/memory_authority.rs
 // Amac: Native hafiza disclosure kapsam uygunlugu
 // Modul - Rust
-// Version: 0.4.0
+// Version: 0.5.0
 // Aciklama: Tam kimlik, hedef, payload ve kayit revizyonu eslestirmesi
 // Bagimli Oldugu Katman: Runtime | Authority
 
@@ -14,6 +14,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::SystemTime,
 };
+
+#[cfg(any(test, feature = "experimental-auth"))]
+pub mod custody;
 
 pub const MAX_DISCLOSURE_RECORDS: usize = 20;
 
