@@ -837,3 +837,23 @@ and persistent memory end-to-end acceptance without bypassing gates.
 - Local regression 215/215 PASS with temporary SQLite and loopback HTTP.
   Semantic provider tests use synthetic candidates; no actual weights,
   hardware, model quality or physical Windows account/browser UAT verified.
+
+## MEM-10b - Optional BILGE cross-branch qualification (2026-12-21)
+
+- Optional PR #2 commit 578b9d401fe27ad8f2241dcc3e6a743053eeb123 implements
+  scripts/bilge_product_bridge.py against the actual product ports at
+  ee051760bd4fd257dbaa6018c0b28ba7e68e00fd. No model-specific code copied
+  to PR #4 and no branch merge. Existing trusted composition injection
+  remains unchanged; default canonical launcher uses lexical search.
+- The optional bridge maps record and revision types, source digest and
+  identity, stale cleanup receipts, candidate types and typed errors.
+  Current authorization stays with the product host. Maintenance is
+  separately authorized, not implicitly triggered by WebUI queries.
+- 6/6 cross-branch tests PASS, including real temporary SQLite index,
+  WebUI loopback and local embedding HTTP with synthetic vectors;
+  205/205 available optional-branch regression tests PASS. No production
+  model or real account was used. Activation requires qualified model
+  artifacts/backend, explicitly admitted trusted provider and real UAT.
+- Next product milestone: Nemotron memory context composition within
+  the existing host consent and goal authority path. No auto-enable,
+  new entrypoint or release.
