@@ -1,12 +1,13 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_principal_repository.py
 # Amac: Principal, presence ve proje uyeligi kalici storage adaptoru
 # Modul - Python Repository
-# Version: 1.20.0
+# Version: 1.21.0
 # Aciklama: WAL/FULL SQLite, uyelik CAS ve iptal revizyonu
 # Bagimli Oldugu Katman: Repository | Domain
 
 from contextlib import closing
 import sqlite3
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -243,6 +244,29 @@ class SqlitePrincipalRepository(PrincipalRepository):
             raise ValueError('PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID')
         return WindowsMemoryAccount(principal_id, row['sid_sha256'], row['revision'],
             row['active'] == 1 and PrincipalStatus(row['status']) is PrincipalStatus.ACTIVE)
+
+    def find_active_memory_account(self, sid_sha256: str) -> WindowsMemoryAccount | None:
+        """Host-only lookup of the exact observed SID, never an account directory."""
+        if type(sid_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", sid_sha256) is None:
+            raise ValueError("PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID")
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute("""SELECT a.principal_id, a.revision
+                FROM memory_windows_accounts a JOIN principals p ON p.principal_id=a.principal_id
+                WHERE a.sid_sha256=? AND a.active=1 AND p.status=?""",
+                (sid_sha256, PrincipalStatus.ACTIVE.value)).fetchone()
+        return WindowsMemoryAccount(row[0], sid_sha256, row[1], True) if row else None
+
+    def list_active_memory_memberships(self, principal_id: str, limit: int):
+        validate_id(principal_id)
+        if type(limit) is not int or not 1 <= limit <= 513:
+            raise ValueError("PROJECT_MEMORY_CATALOG_LIMIT")
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute("""SELECT m.project_id, m.revision
+                FROM memory_project_memberships m JOIN principals p ON p.principal_id=m.principal_id
+                WHERE m.principal_id=? AND m.active=1 AND p.status=?
+                ORDER BY m.project_id LIMIT ?""",
+                (principal_id, PrincipalStatus.ACTIVE.value, limit)).fetchall()
+        return tuple(MemoryProjectMembership(row[0], principal_id, row[1], True) for row in rows)
 
     def set_memory_windows_account(self, account: WindowsMemoryAccount,
                                    expected_revision: int | None) -> None:

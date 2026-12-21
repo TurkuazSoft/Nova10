@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.13
+# Version: 1.10.14
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -207,11 +207,14 @@ def run_observation(composition_root, operator_root, readiness_check,
                 if webui_memory_grant is None:
                     url, code = composition.control_plane_server.issue_workspace_pairing()
                 else:
-                    from tools.workspace_memory_handoff import parse_memory_grant, confirm_memory_grant
+                    from tools.workspace_memory_handoff import parse_memory_grant, confirm_memory_grant, select_memory_grant
 
                     stage = "webui_memory_grant"
-                    request = parse_memory_grant(webui_memory_grant)
                     try:
+                        request = (select_memory_grant(composition.workspace_memory_catalog,
+                                    source=sys.stdin, output=sys.stderr)
+                                   if webui_memory_grant == "interactive"
+                                   else parse_memory_grant(webui_memory_grant))
                         url, code = composition.control_plane_server.issue_workspace_pairing(
                             memory_grant=request, approve_memory=lambda scope:
                             confirm_memory_grant(scope, source=sys.stdin, output=sys.stderr)
@@ -220,7 +223,6 @@ def run_observation(composition_root, operator_root, readiness_check,
                         print("Hafıza izni verilmedi. Normal web eşleştirmesi kullanılacak.",
                               file=sys.stderr, flush=True)
                         url, code = composition.control_plane_server.issue_workspace_pairing()
-                    del request
                 stage = "webui_pairing"
                 print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
                       file=sys.stderr, flush=True)

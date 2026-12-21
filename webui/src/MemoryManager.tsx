@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/MemoryManager.tsx
 // Amac: Host tarafindan yetkilendirilen proje hafizasini inceleme
 // Modul - View TypeScript React
-// Version: 0.7.0-preview
+// Version: 0.8.0-preview
 // Aciklama: Metadata sayfalama, bagimsiz detay sorgusu; ayrik yazma izinleri ve revizyon; model paylasimi yok
 // Bagimli Oldugu Katman: Workspace memory management API
 
@@ -16,7 +16,7 @@ const EVIDENCE: Record<string, string> = {
   user_approved: "Kullanıcı onaylı", verified_event: "Doğrulanmış olay", unverified: "Doğrulanmamış",
 };
 type Row = { record_id: string; revision: string; kind: string; evidence: string; updated_at: string };
-type Page = { project_id: string; rows: Row[]; next_cursor: string | null; create_slots: string[] };
+type Page = { principal_id: string; project_id: string; rows: Row[]; next_cursor: string | null; create_slots: string[] };
 type Detail = Row & { text: string; source: string; can_correct: boolean; can_forget: boolean };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -33,14 +33,14 @@ function isRow(value: unknown): value is Row {
     value.updated_at.length <= 128;
 }
 function parsePage(value: unknown): Page {
-  if (!isObject(value) || value.ok !== true || !isId(value.project_id) ||
+  if (!isObject(value) || value.ok !== true || !isId(value.principal_id) || !isId(value.project_id) ||
     !Array.isArray(value.rows) || value.rows.length > 20 || !value.rows.every(isRow) ||
     (value.next_cursor !== null && !isId(value.next_cursor))) throw new Error("Geçersiz hafıza listesi.");
   const slots = value.create_slots;
   if (!Array.isArray(slots) || slots.length > 512 || !slots.every(slot =>
     typeof slot === "string" && /^(user|project|rule|decision|experience)\/[A-Za-z0-9_.-]{1,128}$/.test(slot)))
     throw new Error("Geçersiz hafıza izinleri.");
-  return { project_id: value.project_id, rows: value.rows, next_cursor: value.next_cursor, create_slots: slots };
+  return { principal_id: value.principal_id, project_id: value.project_id, rows: value.rows, next_cursor: value.next_cursor, create_slots: slots };
 }
 function parseDetail(value: unknown, project: string, rid: string): Detail {
   if (!isObject(value) || value.ok !== true || value.project_id !== project ||
@@ -81,16 +81,21 @@ function MemoryReader({ csrf }: { csrf: string }) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [kind, setKind] = useState("");
+  const [evidence, setEvidence] = useState("");
+  const [recordFilter, setRecordFilter] = useState("");
+  const [filters, setFilters] = useState<{kind?: string; evidence?: string; record_id?: string}>({});
+  const [scope, setScope] = useState<{principal_id: string; project_id: string} | null>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
     setPage(null); setSelected(null); setDetail(null); setError(""); setLoading(true);
-    void query(csrf, "list", cursor === null ? {} : { after: cursor }, ctl.signal)
-      .then(parsePage).then(value => { if (!ctl.signal.aborted) setPage(value); })
-      .catch(err => { if (!ctl.signal.aborted) setError(err instanceof Error ? err.message : "Hafıza alınamadı."); })
+    void query(csrf, "list", { ...filters, ...(cursor === null ? {} : { after: cursor }) }, ctl.signal)
+      .then(parsePage).then(value => { if (!ctl.signal.aborted) { setPage(value); setScope(value); } })
+      .catch(err => { if (!ctl.signal.aborted) { setScope(null); setError(err instanceof Error ? err.message : "Hafıza alınamadı."); } })
       .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
     return () => ctl.abort();
-  }, [csrf, cursor, reload]);
+  }, [csrf, cursor, reload, filters]);
 
   useEffect(() => {
     setDetail(null); setDetailLoading(false); setEditing(false); setEditText("");
@@ -131,10 +136,30 @@ function MemoryReader({ csrf }: { csrf: string }) {
   };
   return <div className="nova-memory-manager">
     <p>Yalnızca bu oturum için yerel operatörün yetkilendirdiği proje hafızasını inceleyebilirsin. Liste ve içerik erişimi birbirinden ayrıdır.</p>
+    {scope && <div className="nova-memory-add">
+      <small>Kullanıcı: {scope.principal_id} · Proje: {scope.project_id}</small>
+      <form className="nova-memory-add" onSubmit={event => {
+        event.preventDefault();
+        if (recordFilter && !ID.test(recordFilter)) { setError("Geçersiz kayıt kimliği."); return; }
+        setFilters({ ...(kind ? { kind } : {}), ...(evidence ? { evidence } : {}),
+          ...(recordFilter ? { record_id: recordFilter } : {}) });
+        navigate(null);
+      }}>
+        <label>Tür <select value={kind} onChange={event => setKind(event.target.value)} disabled={saving || loading}>
+          <option value="">Tümü</option>{Object.entries(KINDS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select></label>
+        <label>Doğrulama <select value={evidence} onChange={event => setEvidence(event.target.value)} disabled={saving || loading}>
+          <option value="">Tümü</option>{Object.entries(EVIDENCE).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select></label>
+        <label>Kayıt kimliği <input value={recordFilter} maxLength={128} onChange={event => setRecordFilter(event.target.value)} disabled={saving || loading}/></label>
+        <div className="nova-memory-actions"><button type="submit" disabled={saving || loading}>Filtrele</button>
+          <button type="button" disabled={saving || loading} onClick={() => {setKind(""); setEvidence(""); setRecordFilter(""); setFilters({}); navigate(null);}}>Temizle</button>
+        </div>
+      </form>
+    </div>}
     {loading && <p role="status">Hafıza yükleniyor…</p>}
     {page && <>
-      <p>Proje: <strong>{page.project_id}</strong></p>
-      {page.create_slots.length > 0 && <form onSubmit={event => {
+      {page.create_slots.length > 0 && <form className="nova-memory-add" onSubmit={event => {
         event.preventDefault();
         void mutate("create", { slot, text: newText }, "Bu metni seçilen hafıza yuvasına kaydetmek istiyor musunuz?");
       }}>
@@ -151,7 +176,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
       <div className="nova-memory-list">
         {page.rows.map(row => <article className="nova-memory-item" key={row.record_id}>
           <p>{KINDS[row.kind]} · {EVIDENCE[row.evidence]}</p>
-          <small>Sürüm {row.revision} · {row.updated_at}</small>
+          <small style={{overflowWrap:"anywhere"}}>{row.record_id} · Sürüm {row.revision} · {row.updated_at}</small>
           <div className="nova-memory-actions">
             <button type="button" disabled={saving} onClick={() => { setDetail(null); setSelected(selected === row.record_id ? null : row.record_id); }}>
               {selected === row.record_id ? "Detayı kapat" : "Detayı göster"}
@@ -161,7 +186,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
           {selected === row.record_id && detail?.record_id === row.record_id &&
             <div><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{detail.text}</p>
               <small style={{ overflowWrap: "anywhere" }}>Kaynak: {detail.source} · Sürüm {detail.revision}</small>
-              {detail.can_correct && (editing ? <form onSubmit={event => {
+              {detail.can_correct && (editing ? <form className="nova-memory-edit" onSubmit={event => {
                 event.preventDefault();
                 void mutate("correct", { record_id: detail.record_id, revision: detail.revision, text: editText },
                   "Bu hafıza metnini yeni revizyon olarak kaydetmek istiyor musunuz?");

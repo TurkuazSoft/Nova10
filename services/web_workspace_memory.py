@@ -1,13 +1,13 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_memory.py
 # Amac: Web workspace icin kapsamli kontrollu kalici hafiza portu
 # Modul - Python Service | Adapter
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Host tarafindan secilen oturum ve proje; liste detay yetkileri ayri
 # Bagimli Oldugu Katman: Service | Domain
 
 from collections.abc import Callable
 
-from services.project_memory import validate_id
+from services.project_memory import Kind, Evidence, validate_id
 from services.project_memory_management import ManagementScope, MemoryManagement
 
 
@@ -40,15 +40,21 @@ class WorkspaceMemoryReader:
             raise PermissionError("WEB_MEMORY_DENIED")
 
     def list(self, binding, fields):
-        if type(fields) is not dict or set(fields) not in (set(), {"after"}):
+        if type(fields) is not dict or not set(fields) <= {"after", "kind", "evidence", "record_id"}:
             raise ValueError("WEB_MEMORY_FIELDS_INVALID")
         after = fields.get("after")
         if "after" in fields:
             validate_id(after)
+        if "record_id" in fields:
+            validate_id(fields["record_id"])
         scope = self._scope(binding)
-        page = self._management.list_records(scope, after=after)
+        # Exact ID and metadata filters only; semantic retrieval is a separate path.
+        page = self._management.list_records(scope, after=after,
+            kind=Kind(fields["kind"]) if "kind" in fields else None,
+            evidence=Evidence(fields["evidence"]) if "evidence" in fields else None,
+            record_id=fields["record_id"] if "record_id" in fields else None)
         self._recheck(binding, scope)
-        return {"project_id": scope.project_id, "rows": [
+        return {"principal_id": scope.principal_id, "project_id": scope.project_id, "rows": [
             {"record_id": r.record_id, "revision": str(r.revision),
              "kind": r.kind.value, "evidence": r.evidence.value,
              "updated_at": r.updated_at} for r in page.rows],

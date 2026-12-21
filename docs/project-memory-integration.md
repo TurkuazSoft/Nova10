@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.15.0
+Version: 0.16.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -776,3 +776,35 @@ and persistent memory end-to-end acceptance without bypassing gates.
   Physical Windows account enrollment plus real browser/UAT and final
   candidate CI remain separate gates. Actual project/record selection
   UX and broader creation flow remain for the next package.
+
+## MEM-09d-WEB - Guided local scope and web selection (2026-12-21)
+
+- Baseline 02a9285 / Foundation CI 50645950501 SUCCESS. On the
+  existing canonical WebUI startup, configured memory storage plus
+  NOVA10_WEBUI_MEMORY_GRANT=interactive selects the exact enrolled
+  Windows account, lists its active project memberships and presents
+  owner-visible record metadata for selection. No enrollment, account
+  directory, membership creation, or automatic browser approval.
+- Operator chooses project by number, record subsets for list/detail/
+  correct/forget and optional explicit named slots. '*' means the
+  displayed eligible subset, blank means none. Final EVET confirmation
+  and fresh Windows/membership verification are still required by the
+  existing pairing service. Cancel/denial falls back to ordinary WebUI;
+  legacy explicit JSON scope remains supported. Catalog is bounded to
+  512 memberships/records; larger scopes require explicit JSON for now.
+- SQLite catalog methods are behind typed repository ports; no schema
+  migration or new dependency. Catalog only returns record metadata,
+  filters named private preferences by owner and excludes tombstones.
+  Actual browser permission remains per record and operation, not
+  inferred from membership. No browser access to catalog enumeration.
+- Web memory view displays authorized principal/project and record
+  IDs, with exact-ID, kind and evidence filters applied server-side
+  across pages. Content detail permission remains independent. This is
+  metadata search; semantic search is not yet connected. Project
+  switching requires a new pairing/host approval. User/account/project
+  onboarding remains separate; no arbitrary browser grant or creation.
+- Local Python regression 213/213 PASS, WebUI build/static contract and
+  2/2 JavaScript tests PASS. Tests cover real temporary SQLite, loopback
+  and synthetic Windows enrollment, private record filtering, revoked membership, exact
+  metadata filter and guide input. Actual Windows enrollment and browser
+  acceptance remain unverified, as does new candidate CI.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.10
+# Version: 1.35.11
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -25,6 +25,7 @@ from controllers.memory_web_controller import MemoryWebController
 from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
+from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from tools.webui_assets import load_webui_assets
 from tools.workspace_storage import initialize_workspace
 from services.web_workspace_data import WorkspaceData
@@ -284,6 +285,7 @@ class RuntimeComposition:
     memory_consent_review: MemoryConsentService | None = None
     memory_context: MemoryContextBridge | None = None
     memory_windows_session: WindowsMemorySession | None = None
+    workspace_memory_catalog: WorkspaceMemoryCatalog | None = None
 
 
 class RuntimeCompositionRoot:
@@ -306,6 +308,7 @@ class RuntimeCompositionRoot:
             raise ValueError("NOVA10_NATIVE_WORKER_OBSERVATION_REQUIRED")
         web_workspace = None
         workspace_memory_access = None
+        workspace_memory_catalog = None
         if enable_webui:
             if (native_worker_host is not None or not observation_only
                     or Path(config_directory).resolve() != Path(default_config_directory())):
@@ -589,6 +592,8 @@ class RuntimeCompositionRoot:
         memory_membership_guard = MemoryMembershipGuard(principal_repository)
         if enable_webui:
             if project_memory_repository is not None:
+                workspace_memory_catalog = WorkspaceMemoryCatalog(
+                    principal_repository, project_memory_repository, observe=read_windows_account)
                 workspace_memory_access = WorkspaceMemoryAccess(
                     project_memory_repository, memory_membership_guard,
                     open_windows=lambda principal: WindowsMemorySession(
@@ -1302,6 +1307,7 @@ class RuntimeCompositionRoot:
             idle_sleep_seconds=config.host.idle_sleep_seconds,
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
             project_memory_repository=project_memory_repository,
+            workspace_memory_catalog=workspace_memory_catalog,
             memory_consent_review=memory_consent_review,
             memory_context=memory_context,
             memory_windows_session=memory_windows_session,

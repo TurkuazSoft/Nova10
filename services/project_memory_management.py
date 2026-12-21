@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_management.py
 # Amac: Guvenilir operator icin hafiza yonetim gorunum ve mutasyon portu
 # Modul - Python Service | Adapter
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Kapsamli liste/detay, acik duzeltme/silme onayi ve inceleme
 # Bagimli Oldugu Katman: Domain | Repository | Host
 
@@ -172,16 +172,19 @@ class MemoryManagement:
 
     def list_records(self, scope: ManagementScope, *, after: str | None = None,
                      limit: int = MAX_PAGE_SIZE, kind: Kind | None = None,
-                     evidence: Evidence | None = None) -> MemoryPage:
+                     evidence: Evidence | None = None, record_id: str | None = None) -> MemoryPage:
         self._check(scope, Operation.LIST)
         if after is not None:
             validate_id(after)
+        if record_id is not None:
+            validate_id(record_id)
         if (type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE
                 or (kind is not None and not isinstance(kind, Kind))
                 or (evidence is not None and not isinstance(evidence, Evidence))):
             raise ValueError('PROJECT_MEMORY_MANAGEMENT_PAGE_INVALID')
         eligible = frozenset(rid for rid in scope.allowed_ids
-                             if (after is None or rid > after) and self._allowed(scope, Operation.LIST, rid))
+                             if (after is None or rid > after) and (record_id is None or rid == record_id)
+                             and self._allowed(scope, Operation.LIST, rid))
         rows = self._repo.read_candidates(scope.project_id, eligible)
         if type(rows) is not tuple or len(rows) > len(eligible):
             raise ValueError('PROJECT_MEMORY_MANAGEMENT_PAGE_INVALID')

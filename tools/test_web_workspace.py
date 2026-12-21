@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -366,6 +366,52 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.assertEqual(self.query("detail", {"record_id": self.b.record_id})[0], 403)
         self.assertEqual(self.query("list", {"principal_id": self.grant.principal_id})[0], 400)
         self.assertEqual(self.query("forget", {"record_id": self.a.record_id, "revision": "1", "confirm": True})[0], 403)
+
+    def test_catalog_and_guided_selection_are_local_and_owner_scoped(self):
+        from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
+        from services.project_memory_named import slot_identity
+        from services.project_memory import MemoryRecord
+        from tools.workspace_memory_handoff import select_memory_grant
+        other_id, other_source = slot_identity(self.member.project_id, "foreign-principal", Kind.USER, "private")
+        self.repo.create(MemoryRecord(self.member.project_id, other_id, 1,
+            MemoryDraft(Kind.USER, "fixture private", other_source, Evidence.USER_APPROVED),
+            datetime.now(timezone.utc).isoformat()))
+        catalog = WorkspaceMemoryCatalog(self.principals, self.repo, observe=self.observe)
+        self.assertEqual(catalog.projects().principal_id, self.principal.principal_id)
+        rows = catalog.records(self.member)
+        self.assertEqual({row.record_id for row in rows}, {self.a.record_id, self.b.record_id})
+        class Terminal(StringIO):
+            def isatty(self):
+                return True
+        output = Terminal()
+        self.grant = select_memory_grant(catalog, source=Terminal("1\n1,2\n1\n1\n\nuser/tema\n"), output=output)
+        self.assertEqual(self.grant.correct_ids, frozenset({rows[0].record_id}))
+        self.assertEqual(self.grant.create_slots, frozenset({"user/tema"}))
+        self.assertNotIn(other_id, output.getvalue())
+        self.assertNotIn("fixture private", output.getvalue())
+        self.pair(memory=False)
+        self.assertEqual(self.query("list", {})[0], 403)
+        self.pair()
+        self.assertEqual(self.query("list", {"record_id": other_id})[0], 200)
+        self.assertEqual(json.loads(self.query("list", {"record_id": other_id})[2])["rows"], [])
+        self.principals.set_memory_membership(replace(self.member, revision=2, active=False), 1)
+        with self.assertRaises(PermissionError):
+            catalog.records(self.member)
+        self.assertEqual(catalog.projects().projects, ())
+        self.observe.return_value = None
+        with self.assertRaises(PermissionError):
+            catalog.projects()
+
+    def test_scoped_web_metadata_filters(self):
+        self.pair()
+        result = json.loads(self.query("list", {"kind": "decision", "evidence": "user_approved",
+                                                 "record_id": self.b.record_id})[2])
+        self.assertEqual(result["principal_id"], self.principal.principal_id)
+        self.assertEqual([row["record_id"] for row in result["rows"]], [self.b.record_id])
+        self.assertEqual(json.loads(self.query("list", {"kind": "user"})[2])["rows"], [])
+        self.assertEqual(self.query("list", {"kind": "unknown"})[0], 400)
+        self.assertEqual(self.query("list", {"record_id": None})[0], 400)
+        self.assertEqual(self.query("detail", {"record_id": self.b.record_id})[0], 403)
 
     def test_mutations_require_independent_grant_confirm_and_current_revision(self):
         self.grant = replace(self.grant, create_slots=frozenset({"user/theme"}),

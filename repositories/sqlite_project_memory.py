@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.7.0
+# Version: 0.8.0
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -254,6 +254,19 @@ class SQLiteProjectMemory:
             except sqlite3.IntegrityError as exc:
                 raise MemoryConflict('PROJECT_MEMORY_RESTORE_CONFLICT') from exc
 
+
+    def list_active_record_ids(self, project_id: str, limit: int):
+        """Bounded trusted host catalog; no text or tombstones returned."""
+        validate_id(project_id)
+        if type(limit) is not int or not 1 <= limit <= 513:
+            raise ValueError("PROJECT_MEMORY_CATALOG_LIMIT")
+        with self._transaction() as db:
+            rows = db.execute("""SELECT record_id FROM records WHERE project_id=?
+                AND deleted=0 ORDER BY record_id LIMIT ?""", (project_id, limit)).fetchall()
+        result = tuple(row[0] for row in rows)
+        for rid in result:
+            validate_id(rid)
+        return result
 
     def read_candidates(self, project_id: str, allowed_ids: frozenset[str]) -> tuple[MemoryRecord, ...]:
         validate_scope(project_id, allowed_ids)

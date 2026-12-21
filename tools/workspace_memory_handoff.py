@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/workspace_memory_handoff.py
 # Amac: Kanonik yerel web esleme oncesi acik hafiza onayi
 # Modul - Python Tool
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Sureli scope istegi; terminal onayi olmadan hafiza yetkisi yok
 # Bagimli Oldugu Katman: Service | Host
 
@@ -60,3 +60,61 @@ def confirm_memory_grant(request: WorkspaceMemoryGrant, *,
     print("Yalnızca yeni eşleştirme için yukarıdaki izinler. Onaylamak için EVET yaz: ",
           end="", file=output, flush=True)
     return source.readline(16).rstrip("\r\n") == "EVET"
+
+def select_memory_grant(catalog, *, source: TextIO, output: TextIO) -> WorkspaceMemoryGrant:
+    """Opt-in local selector; final explicit confirmation is still mandatory."""
+    if catalog is None or not source.isatty() or not output.isatty():
+        raise PermissionError("WEB_MEMORY_CATALOG_DENIED")
+    projects = catalog.projects()
+    if not projects.projects:
+        raise PermissionError("WEB_MEMORY_CATALOG_DENIED")
+    print(f"Kayıtlı kullanıcı: {projects.principal_id}", file=output)
+
+    def ask(prompt, bound=4096):
+        print(prompt, end="", file=output, flush=True)
+        value = source.readline(bound + 1)
+        if not value or len(value) > bound or not value.endswith("\n"):
+            raise PermissionError("WEB_MEMORY_SELECTION_CANCELLED")
+        return value.strip()
+
+    for i, project in enumerate(projects.projects, 1):
+        print(f"{i}. {project.project_id}", file=output)
+    try:
+        choice = int(ask("Proje numarası (0: iptal): ", 16))
+        if not 1 <= choice <= len(projects.projects):
+            raise ValueError()
+    except ValueError:
+        raise PermissionError("WEB_MEMORY_SELECTION_CANCELLED") from None
+    member = projects.projects[choice - 1]
+    records = catalog.records(member)
+    for i, record in enumerate(records, 1):
+        print(f"{i}. {record.kind.value} / {record.record_id} / r{record.revision}", file=output)
+
+    def select(prompt, permitted):
+        raw = ask(prompt)
+        if not raw:
+            return frozenset()
+        if raw == "*":
+            return permitted
+        try:
+            numbers = [int(item) for item in raw.split(",")]
+            if len(numbers) != len(set(numbers)) or any(not 1 <= n <= len(records) for n in numbers):
+                raise ValueError()
+            ids = frozenset(records[n - 1].record_id for n in numbers)
+            if not ids <= permitted:
+                raise ValueError()
+            return ids
+        except ValueError:
+            raise PermissionError("WEB_MEMORY_SELECTION_INVALID") from None
+
+    listed = select("Listeleme kayıt numaraları (virgülle, *: tümü, boş: yok): ", frozenset(r.record_id for r in records))
+    detail = select("Detay kayıt numaraları (liste kapsamından, *: tümü, boş: yok): ", listed)
+    correct = select("Düzenleme kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
+    forget = select("Unutturma kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
+    raw_slots = ask("Yeni yuvalar (ör. user/tema,project/hedef; boş: yok): ")
+    slots = frozenset(part.strip() for part in raw_slots.split(",")) if raw_slots else frozenset()
+    try:
+        return WorkspaceMemoryGrant(projects.principal_id, member.project_id, member.revision,
+                                    listed, detail, slots, correct, forget)
+    except ValueError:
+        raise PermissionError("WEB_MEMORY_SELECTION_INVALID") from None
