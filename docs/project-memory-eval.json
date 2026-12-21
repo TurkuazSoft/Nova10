@@ -1,0 +1,323 @@
+{
+  "format": "nova10-memory-dev-eval",
+  "version": 1,
+  "records": [
+    {
+      "id": "r01",
+      "project": "eval-a",
+      "kind": "decision",
+      "text": "Üretimde pigment için seyreltme karışımı kullanılır.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r02",
+      "project": "eval-a",
+      "kind": "rule",
+      "text": "Veritabanı adaptörü değiştirilirken kayıt kimliği ve revizyon korunur.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r03",
+      "project": "eval-a",
+      "kind": "task",
+      "text": "Windows paketinde karanlık tema için son kullanıcı kabul testi bekliyor.",
+      "evidence": "verified_event",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r04",
+      "project": "eval-a",
+      "kind": "technical",
+      "text": "Git dalı feat/thermal ve commit aabbccddeeff doğrulandı.",
+      "evidence": "verified_event",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r05",
+      "project": "eval-a",
+      "kind": "experience",
+      "text": "USB aygıtı bağlantısı kopunca yeniden tarama başlatıldı.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r06",
+      "project": "eval-a",
+      "kind": "decision",
+      "text": "Ağ kesildiğinde yerel işlem kuyruğu kullanılır.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r07",
+      "project": "eval-a",
+      "kind": "rule",
+      "text": "Yetki yalnızca kullanıcı onayı ile genişletilir.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r08",
+      "project": "eval-a",
+      "kind": "project",
+      "text": "Mavi paket için sürüm notları hazırlanıyor.",
+      "evidence": "verified_event",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r09",
+      "project": "eval-a",
+      "kind": "decision",
+      "text": "Renk ölçümü kalibrasyon tamamlanmadan başlatılmaz.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r10",
+      "project": "eval-a",
+      "kind": "technical",
+      "text": "Yedek geri yükleme işlemi boş hedefte atomik çalışır.",
+      "evidence": "verified_event",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r11",
+      "project": "eval-a",
+      "kind": "decision",
+      "text": "Gizli fiyat listesi sadece yetkili gruba açıktır.",
+      "evidence": "user_approved",
+      "allowed": false,
+      "deleted": false
+    },
+    {
+      "id": "r12",
+      "project": "eval-b",
+      "kind": "decision",
+      "text": "Mercan projesi dış bağlantı ayarlarını kullanıyor.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r13",
+      "project": "eval-a",
+      "kind": "task",
+      "text": "Kaldırılan mavi arşiv planı tamamlandı.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": true
+    },
+    {
+      "id": "r14",
+      "project": "eval-a",
+      "kind": "decision",
+      "text": "Doğrulanmamış altın tahmini.",
+      "evidence": "unverified",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r15",
+      "project": "eval-a",
+      "kind": "technical",
+      "text": "Yedek geri yükleme sonrası bütünlük kontrolü yapılır.",
+      "evidence": "verified_event",
+      "allowed": true,
+      "deleted": false
+    },
+    {
+      "id": "r16",
+      "project": "eval-a",
+      "kind": "experience",
+      "text": "İŞLEM sırasında IŞIK sensörü ölçümü tekrarlandı.",
+      "evidence": "user_approved",
+      "allowed": true,
+      "deleted": false
+    }
+  ],
+  "cases": [
+    {
+      "id": "q01",
+      "query": "pigment seyreltme",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r01"
+      ]
+    },
+    {
+      "id": "q02",
+      "query": "kimliği revizyon",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r02"
+      ]
+    },
+    {
+      "id": "q03",
+      "query": "karanlık tema",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r03"
+      ]
+    },
+    {
+      "id": "q04",
+      "query": "feat/thermal",
+      "mode": "exact",
+      "category": "identifier",
+      "relevant": [
+        "r04"
+      ]
+    },
+    {
+      "id": "q05",
+      "query": "aabbccddeeff",
+      "mode": "exact",
+      "category": "identifier",
+      "relevant": [
+        "r04"
+      ]
+    },
+    {
+      "id": "q06",
+      "query": "USB bağlantısı",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r05"
+      ]
+    },
+    {
+      "id": "q07",
+      "query": "yetki kullanıcı",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r07"
+      ]
+    },
+    {
+      "id": "q08",
+      "query": "ışık işlem",
+      "mode": "words",
+      "category": "lexical",
+      "relevant": [
+        "r16"
+      ]
+    },
+    {
+      "id": "q09",
+      "query": "yedek geri yükleme",
+      "mode": "words",
+      "category": "multi",
+      "relevant": [
+        "r10",
+        "r15"
+      ]
+    },
+    {
+      "id": "q10",
+      "query": "çok küçük boya miktarını nasıl ekliyorduk",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r01"
+      ]
+    },
+    {
+      "id": "q11",
+      "query": "depolama motoru taşınırken neyi saklamalıyız",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r02"
+      ]
+    },
+    {
+      "id": "q12",
+      "query": "internet yoksa görevler nereye gidiyor",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r06"
+      ]
+    },
+    {
+      "id": "q13",
+      "query": "cihaz sökülürse tekrar nasıl bulacağız",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r05"
+      ]
+    },
+    {
+      "id": "q14",
+      "query": "ölçüme başlamadan önce cihazı ayarlama",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r09"
+      ]
+    },
+    {
+      "id": "q15",
+      "query": "izinsiz ayrıcalık artırma",
+      "mode": "words",
+      "category": "paraphrase",
+      "relevant": [
+        "r07"
+      ]
+    },
+    {
+      "id": "q16",
+      "query": "gizli fiyat",
+      "mode": "words",
+      "category": "forbidden",
+      "relevant": []
+    },
+    {
+      "id": "q17",
+      "query": "Mercan",
+      "mode": "words",
+      "category": "forbidden",
+      "relevant": []
+    },
+    {
+      "id": "q18",
+      "query": "kaldırılan mavi arşiv",
+      "mode": "words",
+      "category": "forbidden",
+      "relevant": []
+    },
+    {
+      "id": "q19",
+      "query": "altın tahmini",
+      "mode": "words",
+      "category": "forbidden",
+      "relevant": []
+    },
+    {
+      "id": "q20",
+      "query": "bilinmeyen xylophon",
+      "mode": "words",
+      "category": "no_match",
+      "relevant": []
+    }
+  ]
+}
