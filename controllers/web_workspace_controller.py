@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/controllers/web_workspace_controller.py
 # Amac: Same-origin WebUI oturum ve statik asset route'lari
 # Modul - Python Controller
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Session cookie native bearer degildir; diger API'ler default deny
 # Bagimli Oldugu Katman: Service | View
 
@@ -19,7 +19,7 @@ COOKIE = 'nova10_workspace_session'
 CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
 MAX_LOGIN_BODY = 256
-MEMORY_READ_PATHS = ("/api/memories/list", "/api/memories/detail")
+MEMORY_READ_PATHS = ("/api/memories/list", "/api/memories/detail", "/api/memories/search")
 MEMORY_WRITE_PATHS = ("/api/memories/create", "/api/memories/correct", "/api/memories/forget")
 ME = '/api/auth/me'
 LOGIN = '/api/auth/login'
@@ -149,6 +149,8 @@ class WebWorkspaceController:
         fields = self._body(headers, body)
         if path == "/api/memories/list":
             return _json(200, {"ok": True, **self._memory.list(binding, fields)})
+        if path == "/api/memories/search":
+            return _json(200, {"ok": True, **self._memory.search(binding, fields)})
         if path in MEMORY_WRITE_PATHS:
             return _json(200, {"ok": True, **self._memory.mutate(binding, path.rsplit("/", 1)[1], fields)})
         result = self._memory.detail(binding, fields)

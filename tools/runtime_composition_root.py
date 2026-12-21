@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.11
+# Version: 1.35.12
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -18,6 +18,7 @@ from services.project_memory_goal_guard import MemoryGoalGuard
 from services.project_memory_consent import MemoryConsentPolicy, MemoryConsentService
 from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
+from services.project_memory_hybrid import SemanticSearch
 from services.project_memory_session import WindowsMemoryOperator, WindowsMemorySession
 from tools.windows_memory_account import read_windows_account
 from services.project_memory_web_review import WebMemoryReview
@@ -300,6 +301,7 @@ class RuntimeCompositionRoot:
         memory_context_policy: MemoryContextPolicy | None = None,
         windows_memory_operator: WindowsMemoryOperator | None = None,
         enable_webui: bool = False,
+        workspace_memory_semantic: SemanticSearch | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -597,7 +599,8 @@ class RuntimeCompositionRoot:
                 workspace_memory_access = WorkspaceMemoryAccess(
                     project_memory_repository, memory_membership_guard,
                     open_windows=lambda principal: WindowsMemorySession(
-                        principal_repository, principal, observe=read_windows_account))
+                        principal_repository, principal, observe=read_windows_account),
+                    semantic=workspace_memory_semantic)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None)
         memory_windows_session = (

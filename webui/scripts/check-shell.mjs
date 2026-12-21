@@ -217,6 +217,8 @@ assert.match(app, /archived: boolean/);
 assert.match(settings, /<MemoryManager csrf=\{csrf\}/);
 assert.match(memories, /fetch\("\/api\/memories\/" \+ action/);
 assert.match(memories, /"list" \| "detail"/);
+assert.match(memories, /searching \? "search" : "list"/);
+assert.match(memories, /semantic_unavailable/);
 assert.match(memories, /"X-Nova10-CSRF": csrf/);
 assert.match(memories, /record_id: selected/);
 assert.match(memories, /Başa dön \/ yenile/);

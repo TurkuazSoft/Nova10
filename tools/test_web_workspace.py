@@ -330,7 +330,9 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.grant = WorkspaceMemoryGrant(self.principal.principal_id, self.member.project_id, 1,
             frozenset({self.a.record_id, self.b.record_id}), frozenset({self.a.record_id}))
         self.approve = Mock(return_value=True)
+        self.semantic = Mock()
         self.access = WorkspaceMemoryAccess(repo, MemoryMembershipGuard(self.principals),
+            semantic=self.semantic,
             open_windows=lambda principal: WindowsMemorySession(self.principals, principal,
                                                                observe=self.observe))
         self.session = WorkspaceSession()
@@ -384,9 +386,10 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
             def isatty(self):
                 return True
         output = Terminal()
-        self.grant = select_memory_grant(catalog, source=Terminal("1\n1,2\n1\n1\n\nuser/tema\n"), output=output)
+        self.grant = select_memory_grant(catalog, source=Terminal("1\n1,2\n1\n1\n\nuser/tema\nEVET\n"), output=output)
         self.assertEqual(self.grant.correct_ids, frozenset({rows[0].record_id}))
         self.assertEqual(self.grant.create_slots, frozenset({"user/tema"}))
+        self.assertTrue(self.grant.semantic_search)
         self.assertNotIn(other_id, output.getvalue())
         self.assertNotIn("fixture private", output.getvalue())
         self.pair(memory=False)
@@ -412,6 +415,51 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.assertEqual(self.query("list", {"kind": "unknown"})[0], 400)
         self.assertEqual(self.query("list", {"record_id": None})[0], 400)
         self.assertEqual(self.query("detail", {"record_id": self.b.record_id})[0], 403)
+
+    def test_content_search_is_detail_scoped_and_model_opt_in(self):
+        self.pair(memory=False)
+        self.assertEqual(self.query("search", {"query": "fixture"})[0], 403)
+        self.pair()
+        status, _, payload = self.query("search", {"query": "fixture"})
+        self.assertEqual(status, 200)
+        result = json.loads(payload)
+        self.assertEqual(result["search_mode"], "lexical_only")
+        self.assertEqual([row["record_id"] for row in result["rows"]], [self.a.record_id])
+        self.assertNotIn(b"fixture detail", payload)
+        self.assertEqual(json.loads(self.query("search", {"query": "second"})[2])["rows"], [])
+        self.assertEqual(self.query("search", {"query": "fixture", "semantic_search": True})[0], 400)
+        self.assertEqual(self.query("search", {"query": ""})[0], 400)
+        self.semantic.search.assert_not_called()
+
+    def test_semantic_search_scope_fallback_and_stale_candidates(self):
+        from services.project_memory_hybrid import SemanticCandidate, SemanticUnavailable
+        from services.project_memory_named import slot_identity
+        from services.project_memory import MemoryRecord
+        rid, source = slot_identity(self.member.project_id, "foreign-principal", Kind.USER, "private")
+        self.repo.create(MemoryRecord(self.member.project_id, rid, 1,
+            MemoryDraft(Kind.USER, "private fixture", source, Evidence.USER_APPROVED),
+            datetime.now(timezone.utc).isoformat()))
+        self.grant = replace(self.grant, semantic_search=True,
+            list_ids=self.grant.list_ids | {rid}, detail_ids=self.grant.detail_ids | {rid})
+        self.pair()
+        self.semantic.search.return_value = (SemanticCandidate(self.a.record_id, self.a.revision, self.a.draft.digest, 0.9),)
+        status, _, payload = self.query("search", {"query": "unrelated"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(payload)["search_mode"], "hybrid")
+        self.assertEqual([row["record_id"] for row in json.loads(payload)["rows"]], [self.a.record_id])
+        self.semantic.search.assert_called_once_with("unrelated", (self.a,))
+        self.semantic.search.return_value = (SemanticCandidate(self.a.record_id, 99, self.a.draft.digest, 0.9),)
+        self.assertEqual(json.loads(self.query("search", {"query": "unrelated"})[2])["rows"], [])
+        self.semantic.search.return_value = (SemanticCandidate(self.b.record_id, 1, self.b.draft.digest, 0.9),)
+        self.assertEqual(self.query("search", {"query": "fixture"})[0], 400)
+        self.semantic.search.side_effect = SemanticUnavailable("offline")
+        status, _, payload = self.query("search", {"query": "fixture"})
+        self.assertEqual(status, 200)
+        result = json.loads(payload)
+        self.assertEqual(result["search_mode"], "semantic_unavailable")
+        self.assertEqual([row["record_id"] for row in result["rows"]], [self.a.record_id])
+        self.principals.set_memory_membership(replace(self.member, revision=2, active=False), 1)
+        self.assertEqual(self.query("search", {"query": "fixture"})[0], 403)
 
     def test_mutations_require_independent_grant_confirm_and_current_revision(self):
         self.grant = replace(self.grant, create_slots=frozenset({"user/theme"}),
@@ -514,6 +562,10 @@ class MemoryHandoffTests(unittest.TestCase):
         raw = '{"principal_id":"fixture-user","project_id":"fixture-project","membership_revision":1,"list_ids":["a","b"],"detail_ids":["a"]}'
         grant = parse_memory_grant(raw)
         self.assertEqual(grant.detail_ids, frozenset({"a"}))
+        self.assertFalse(grant.semantic_search)
+        self.assertTrue(parse_memory_grant(raw[:-1] + ', "semantic_search":true}').semantic_search)
+        with self.assertRaises(ValueError):
+            parse_memory_grant(raw[:-1] + ', "semantic_search":"true"}')
         writable = parse_memory_grant(raw[:-1] + ',"create_slots":["user/theme"],"correct_ids":["a"],"forget_ids":["a"]}')
         self.assertEqual(writable.create_slots, frozenset({"user/theme"}))
         self.assertEqual(writable.correct_ids, frozenset({"a"}))

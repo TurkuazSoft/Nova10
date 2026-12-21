@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_memory_access.py
 # Amac: Host onayli web hafiza eslemesi ve iptal siniri
 # Modul - Python Service
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Windows enrollment, uyelik revizyonu ve ayrik liste/detay ve mutasyon izinleri
 # Bagimli Oldugu Katman: Service | Repository | Host
 
@@ -13,7 +13,8 @@ from services.project_memory import Kind, MemoryConflict, validate_id, validate_
 from services.project_memory_management import ManagementScope, MemoryManagement, Operation, MutationIntent, NamedMemoryIntent
 from services.project_memory_named import slot_identity, is_named_record
 from services.project_memory_membership import MemoryMembershipGuard
-from services.project_memory_retrieval import validate_scope
+from services.project_memory_retrieval import SearchRequest, MAX_HITS, validate_scope
+from services.project_memory_hybrid import ProjectMemoryHybrid, SemanticSearch
 from services.project_memory_session import WindowsMemorySession
 from services.web_workspace_memory import WorkspaceMemoryReader
 from services.web_workspace_session import WorkspaceSession
@@ -31,9 +32,13 @@ class WorkspaceMemoryGrant:
     correct_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
     forget_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
 
+    semantic_search: bool = False
+
     created_ids: frozenset[str] = field(init=False, repr=False)
 
     def __post_init__(self):
+        if type(self.semantic_search) is not bool:
+            raise ValueError("WEB_MEMORY_GRANT_INVALID")
         validate_id(self.principal_id)
         validate_revision(self.membership_revision)
         validate_scope(self.project_id, self.list_ids)
@@ -64,7 +69,10 @@ class WorkspaceMemoryAccess:
     """Only an in-process host may request a grant; no HTTP or model grant API."""
 
     def __init__(self, repository, membership: MemoryMembershipGuard, *,
-                 open_windows: Callable[[str], WindowsMemorySession]):
+                 open_windows: Callable[[str], WindowsMemorySession],
+                 semantic: SemanticSearch | None = None):
+        # Trusted in-process local provider only. No browser-selected provider.
+        self._repository, self._semantic = repository, semantic
         self._membership, self._open_windows = membership, open_windows
         self._lock = RLock()
         self._active = None
@@ -75,7 +83,7 @@ class WorkspaceMemoryAccess:
             approve_named=self._approve_intent, authorize_named_storage=self._approve_intent,
             enabled=True)
         self.reader = WorkspaceMemoryReader(self._management, resolve_scope=self.resolve_scope,
-            capabilities=self.capabilities, mutate=self.mutate)
+            capabilities=self.capabilities, mutate=self.mutate, search=self.search)
 
     def _clear(self):
         if self._active is not None:
@@ -164,6 +172,45 @@ class WorkspaceMemoryAccess:
                 return {"create_slots": sorted(active.request.create_slots)}
             return {"can_correct": rid in active.request.correct_ids,
                     "can_forget": rid in active.request.forget_ids}
+
+    # @dev-id NOVA10-WEB-008
+    # @contract Search cannot expand detail scope or expose private named records.
+    # Model calls require a separate immutable local grant and a trusted local provider.
+    def search(self, binding, fields):
+        if type(fields) is not dict or not {"query"} <= set(fields) <= {"query", "kind"}:
+            raise ValueError("WEB_MEMORY_FIELDS_INVALID")
+        request = SearchRequest(fields["query"], kind=Kind(fields["kind"]) if "kind" in fields else None,
+                                limit=MAX_HITS)
+        with self._lock:
+            active = self._current()
+            if active is None or binding is not active.binding:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            grant, scope = active.request, active.scope
+            def authorized(rid):
+                if self._current() is not active or not self.authorize(scope, Operation.DETAIL, rid):
+                    return False
+                try:
+                    return self._management.detail(scope, rid) is not None
+                except PermissionError:
+                    return False
+            provider = self._semantic if grant.semantic_search else None
+            result = ProjectMemoryHybrid(self._repository, scope.project_id, provider).search(
+                request, allowed_ids=grant.detail_ids | grant.created_ids, authorize=authorized)
+            if self._current() is not active:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            rows = []
+            for hit in result.hits:
+                row = self._management.detail(scope, hit.record.record_id)
+                if row != hit.record:
+                    raise MemoryConflict("WEB_MEMORY_STALE")
+                rows.append({"record_id": row.record_id, "revision": str(row.revision),
+                             "kind": row.draft.kind.value, "evidence": row.draft.evidence.value,
+                             "updated_at": row.updated_at})
+            if self._current() is not active:
+                raise PermissionError("WEB_MEMORY_DENIED")
+            return {"principal_id": scope.principal_id, "project_id": scope.project_id,
+                    "rows": rows, "next_cursor": None, "create_slots": sorted(grant.create_slots),
+                    "search_mode": result.mode.value}
 
     def _approve_intent(self, intent, _):
         # The exact validated browser intent is installed only inside the

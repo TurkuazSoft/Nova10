@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/webui/src/MemoryManager.tsx
 // Amac: Host tarafindan yetkilendirilen proje hafizasini inceleme
 // Modul - View TypeScript React
-// Version: 0.8.0-preview
-// Aciklama: Metadata sayfalama, bagimsiz detay sorgusu; ayrik yazma izinleri ve revizyon; model paylasimi yok
+// Version: 0.9.0-preview
+// Aciklama: Metadata sayfalama, bagimsiz detay sorgusu; ayrik yazma izinleri ve revizyon; istege bagli yerel anlamsal arama
 // Bagimli Oldugu Katman: Workspace memory management API
 
 import { useEffect, useState } from "react";
@@ -16,7 +16,7 @@ const EVIDENCE: Record<string, string> = {
   user_approved: "Kullanıcı onaylı", verified_event: "Doğrulanmış olay", unverified: "Doğrulanmamış",
 };
 type Row = { record_id: string; revision: string; kind: string; evidence: string; updated_at: string };
-type Page = { principal_id: string; project_id: string; rows: Row[]; next_cursor: string | null; create_slots: string[] };
+type Page = { principal_id: string; project_id: string; rows: Row[]; next_cursor: string | null; create_slots: string[]; search_mode?: "lexical_only" | "hybrid" | "semantic_unavailable" };
 type Detail = Row & { text: string; source: string; can_correct: boolean; can_forget: boolean };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -32,7 +32,7 @@ function isRow(value: unknown): value is Row {
     Object.hasOwn(EVIDENCE, value.evidence) && typeof value.updated_at === "string" &&
     value.updated_at.length <= 128;
 }
-function parsePage(value: unknown): Page {
+function parsePage(value: unknown, searching = false): Page {
   if (!isObject(value) || value.ok !== true || !isId(value.principal_id) || !isId(value.project_id) ||
     !Array.isArray(value.rows) || value.rows.length > 20 || !value.rows.every(isRow) ||
     (value.next_cursor !== null && !isId(value.next_cursor))) throw new Error("Geçersiz hafıza listesi.");
@@ -40,7 +40,12 @@ function parsePage(value: unknown): Page {
   if (!Array.isArray(slots) || slots.length > 512 || !slots.every(slot =>
     typeof slot === "string" && /^(user|project|rule|decision|experience)\/[A-Za-z0-9_.-]{1,128}$/.test(slot)))
     throw new Error("Geçersiz hafıza izinleri.");
-  return { principal_id: value.principal_id, project_id: value.project_id, rows: value.rows, next_cursor: value.next_cursor, create_slots: slots };
+  const mode = value.search_mode;
+  if (searching && mode !== "lexical_only" && mode !== "hybrid" && mode !== "semantic_unavailable")
+    throw new Error("Geçersiz arama sonucu.");
+  if (searching && value.next_cursor !== null) throw new Error("Geçersiz arama sayfası.");
+  return { principal_id: value.principal_id, project_id: value.project_id, rows: value.rows, next_cursor: value.next_cursor, create_slots: slots,
+    ...(searching ? { search_mode: mode as Page["search_mode"] } : {}) };
 }
 function parseDetail(value: unknown, project: string, rid: string): Detail {
   if (!isObject(value) || value.ok !== true || value.project_id !== project ||
@@ -54,7 +59,7 @@ function parseDetail(value: unknown, project: string, rid: string): Detail {
   return { ...record, text, source, can_correct, can_forget };
 }
 
-async function query(csrf: string, action: "list" | "detail" | "create" | "correct" | "forget", body: object, signal: AbortSignal) {
+async function query(csrf: string, action: "list" | "detail" | "create" | "correct" | "forget" | "search", body: object, signal: AbortSignal) {
   const response = await fetch("/api/memories/" + action, {
     method: "POST", credentials: "same-origin", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
@@ -85,17 +90,21 @@ function MemoryReader({ csrf }: { csrf: string }) {
   const [evidence, setEvidence] = useState("");
   const [recordFilter, setRecordFilter] = useState("");
   const [filters, setFilters] = useState<{kind?: string; evidence?: string; record_id?: string}>({});
+  const [searchText, setSearchText] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [scope, setScope] = useState<{principal_id: string; project_id: string} | null>(null);
 
   useEffect(() => {
     const ctl = new AbortController();
     setPage(null); setSelected(null); setDetail(null); setError(""); setLoading(true);
-    void query(csrf, "list", { ...filters, ...(cursor === null ? {} : { after: cursor }) }, ctl.signal)
-      .then(parsePage).then(value => { if (!ctl.signal.aborted) { setPage(value); setScope(value); } })
+    const searching = searchQuery !== "";
+    void query(csrf, searching ? "search" : "list", searching ? { query: searchQuery } :
+      { ...filters, ...(cursor === null ? {} : { after: cursor }) }, ctl.signal)
+      .then(value => parsePage(value, searching)).then(value => { if (!ctl.signal.aborted) { setPage(value); setScope(value); } })
       .catch(err => { if (!ctl.signal.aborted) { setScope(null); setError(err instanceof Error ? err.message : "Hafıza alınamadı."); } })
       .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
     return () => ctl.abort();
-  }, [csrf, cursor, reload, filters]);
+  }, [csrf, cursor, reload, filters, searchQuery]);
 
   useEffect(() => {
     setDetail(null); setDetailLoading(false); setEditing(false); setEditText("");
@@ -141,6 +150,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
       <form className="nova-memory-add" onSubmit={event => {
         event.preventDefault();
         if (recordFilter && !ID.test(recordFilter)) { setError("Geçersiz kayıt kimliği."); return; }
+        setSearchText(""); setSearchQuery("");
         setFilters({ ...(kind ? { kind } : {}), ...(evidence ? { evidence } : {}),
           ...(recordFilter ? { record_id: recordFilter } : {}) });
         navigate(null);
@@ -153,8 +163,18 @@ function MemoryReader({ csrf }: { csrf: string }) {
         </select></label>
         <label>Kayıt kimliği <input value={recordFilter} maxLength={128} onChange={event => setRecordFilter(event.target.value)} disabled={saving || loading}/></label>
         <div className="nova-memory-actions"><button type="submit" disabled={saving || loading}>Filtrele</button>
-          <button type="button" disabled={saving || loading} onClick={() => {setKind(""); setEvidence(""); setRecordFilter(""); setFilters({}); navigate(null);}}>Temizle</button>
+          <button type="button" disabled={saving || loading} onClick={() => {setKind(""); setEvidence(""); setRecordFilter(""); setSearchText(""); setSearchQuery(""); setFilters({}); navigate(null);}}>Temizle</button>
         </div>
+      </form>
+      <form className="nova-memory-add" onSubmit={event => {
+        event.preventDefault();
+        const value = searchText.trim();
+        if (!value || new TextEncoder().encode(value).length > 1024) { setError("Arama metni geçersiz."); return; }
+        setKind(""); setEvidence(""); setRecordFilter(""); setFilters({}); setSearchQuery(value); navigate(null);
+      }}>
+        <label>İçerikte ara <input value={searchText} maxLength={1024} onChange={event => setSearchText(event.target.value)} disabled={saving || loading}/></label>
+        <button type="submit" disabled={saving || loading || !searchText.trim()}>Hafızada ara</button>
+        {searchQuery && <button type="button" disabled={saving || loading} onClick={() => {setSearchQuery(""); setSearchText(""); navigate(null);}}>Aramayı kapat</button>}
       </form>
     </div>}
     {loading && <p role="status">Hafıza yükleniyor…</p>}
@@ -172,6 +192,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
         <p className="nova-settings-muted">Parola, API anahtarı veya başka gizli bilgiler eklemeyin.</p>
         <button type="submit" disabled={saving || !slot || !newText.trim()}>Hafıza ekle</button>
       </form>}
+      {page.search_mode && <p role="status">{page.search_mode === "hybrid" ? "Kelime + anlamsal arama" : page.search_mode === "semantic_unavailable" ? "Anlamsal arama kullanılamıyor; kelime araması" : "Kelime araması"} · En fazla 20 sonuç</p>}
       {page.rows.length === 0 && <p>Bu kapsamda görüntülenebilir kayıt yok.</p>}
       <div className="nova-memory-list">
         {page.rows.map(row => <article className="nova-memory-item" key={row.record_id}>
@@ -208,7 +229,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
       <button type="button" disabled={loading || saving} onClick={() => navigate(null)}>Başa dön / yenile</button>
       {page?.next_cursor && <button type="button" disabled={saving} onClick={() => navigate(page.next_cursor)}>Sonraki sayfa</button>}
     </div>
-    <p className="nova-settings-muted">Yazma işlemleri ayrı izin ve onay gerektirir. Bu ekran hafızayı model ile paylaşmaz.</p>
+    <p className="nova-settings-muted">Yazma işlemleri ayrı izin ve onay gerektirir. İçerik araması yalnızca detay izni verilen kayıtları kapsar. Yerel anlamsal arama ayrıca operatör onayı gerektirir.</p>
   </div>;
 }
 

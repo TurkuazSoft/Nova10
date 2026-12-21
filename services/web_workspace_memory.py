@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_memory.py
 # Amac: Web workspace icin kapsamli kontrollu kalici hafiza portu
 # Modul - Python Service | Adapter
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Host tarafindan secilen oturum ve proje; liste detay yetkileri ayri
 # Bagimli Oldugu Katman: Service | Domain
 
@@ -20,11 +20,12 @@ class WorkspaceMemoryReader:
     """
     def __init__(self, management: MemoryManagement,
                  *, resolve_scope: Callable[[object], ManagementScope | None],
-                 capabilities=None, mutate=None):
+                 capabilities=None, mutate=None, search=None):
         self._management = management
         self._resolve_scope = resolve_scope
         self._capabilities = capabilities
         self._mutate = mutate
+        self._search = search
 
     # @dev-id NOVA10-WEB-004
     # @contract A workspace login is not a memory principal. Only the trusted
@@ -78,6 +79,11 @@ class WorkspaceMemoryReader:
             "source": row.draft.source,
             **(self._capabilities(binding, rid) if self._capabilities else {"can_correct": False, "can_forget": False})}}
 
+
+    def search(self, binding, fields):
+        if self._search is None:
+            raise PermissionError("WEB_MEMORY_DENIED")
+        return self._search(binding, fields)
 
     def mutate(self, binding, action, fields):
         if self._mutate is None:

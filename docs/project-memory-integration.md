@@ -808,3 +808,32 @@ and persistent memory end-to-end acceptance without bypassing gates.
   and synthetic Windows enrollment, private record filtering, revoked membership, exact
   metadata filter and guide input. Actual Windows enrollment and browser
   acceptance remain unverified, as does new candidate CI.
+
+## MEM-10a-WEB - Scoped hybrid memory search (2026-12-21)
+
+- Base 7cc7dfc / Foundation CI 50731313176 SUCCESS. New authenticated
+  POST /api/memories/search accepts query (1024 UTF-8 bytes) and optional
+  kind only. It returns at most 20 metadata rows, not text, excerpts,
+  scores, embeddings or source. Content remains on the independent
+  detail endpoint. Only currently detail-authorized and owner-visible
+  confirmed records participate; list-only records are not searched.
+- Existing ProjectMemoryHybrid ranks lexical and semantic candidates,
+  checks current revision/digest, rejects invalid provider candidates and
+  falls back to lexical search only for explicit provider unavailability.
+  Local binding and membership are checked again before returning results.
+- Default grant semantic_search=false; explicit JSON or guided EVET grants
+  local semantic retrieval for this pairing only, with the separate final
+  terminal confirmation. There is no browser-selected provider, cloud
+  fallback, new schema, vector persistence or model download in this branch.
+- Trusted host composition may inject a local SemanticSearch at
+  RuntimeCompositionRoot.build(workspace_memory_semantic=...). The
+  optional feat/bilge-integration branch owns the BILGE model-specific
+  adapter and derived index. Its scripts/bilge_project_memory.py currently
+  uses the earlier script-domain types; it requires an explicit type/port
+  migration and model qualification before canonical startup can enable it.
+  No model is loaded by the default launcher; lexical search is functional.
+- WebUI shows the actual retrieval mode and allows clearing content search
+  back to metadata listing. Search is limited to 20 results (no pagination).
+- Local regression 215/215 PASS with temporary SQLite and loopback HTTP.
+  Semantic provider tests use synthetic candidates; no actual weights,
+  hardware, model quality or physical Windows account/browser UAT verified.

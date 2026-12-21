@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/workspace_memory_handoff.py
 # Amac: Kanonik yerel web esleme oncesi acik hafiza onayi
 # Modul - Python Tool
-# Version: 0.3.0
+# Version: 0.4.0
 # Aciklama: Sureli scope istegi; terminal onayi olmadan hafiza yetkisi yok
 # Bagimli Oldugu Katman: Service | Host
 
@@ -25,7 +25,7 @@ def parse_memory_grant(raw: str) -> WorkspaceMemoryGrant:
 
     fields = json.loads(raw, object_pairs_hook=unique)
     required = {"principal_id", "project_id", "membership_revision", "list_ids", "detail_ids"}
-    optional = {"create_slots", "correct_ids", "forget_ids"}
+    optional = {"create_slots", "correct_ids", "forget_ids", "semantic_search"}
     if type(fields) is not dict or not required <= set(fields) <= required | optional:
         raise ValueError("WEB_MEMORY_GRANT_INVALID")
 
@@ -39,7 +39,7 @@ def parse_memory_grant(raw: str) -> WorkspaceMemoryGrant:
 
     return WorkspaceMemoryGrant(fields["principal_id"], fields["project_id"],
         fields["membership_revision"], ids("list_ids"), ids("detail_ids"),
-        ids("create_slots"), ids("correct_ids"), ids("forget_ids"))
+        ids("create_slots"), ids("correct_ids"), ids("forget_ids"), fields.get("semantic_search", False))
 
 
 # @dev-id NOVA10-WEB-006
@@ -57,6 +57,7 @@ def confirm_memory_grant(request: WorkspaceMemoryGrant, *,
     print("Ekleme yuvaları: " + (", ".join(sorted(request.create_slots)) or "(boş)"), file=output)
     print("Düzenleme izni: " + (", ".join(sorted(request.correct_ids)) or "(boş)"), file=output)
     print("Unutturma izni: " + (", ".join(sorted(request.forget_ids)) or "(boş)"), file=output)
+    print("Yerel anlamsal arama izni: " + ("var" if request.semantic_search else "yok"), file=output)
     print("Yalnızca yeni eşleştirme için yukarıdaki izinler. Onaylamak için EVET yaz: ",
           end="", file=output, flush=True)
     return source.readline(16).rstrip("\r\n") == "EVET"
@@ -113,8 +114,11 @@ def select_memory_grant(catalog, *, source: TextIO, output: TextIO) -> Workspace
     forget = select("Unutturma kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
     raw_slots = ask("Yeni yuvalar (ör. user/tema,project/hedef; boş: yok): ")
     slots = frozenset(part.strip() for part in raw_slots.split(",")) if raw_slots else frozenset()
+    semantic = ask("Yerel anlamsal arama izni (EVET veya boş: hayır): ", 16)
+    if semantic not in ("", "EVET"):
+        raise PermissionError("WEB_MEMORY_SELECTION_INVALID")
     try:
         return WorkspaceMemoryGrant(projects.principal_id, member.project_id, member.revision,
-                                    listed, detail, slots, correct, forget)
+                                    listed, detail, slots, correct, forget, semantic == "EVET")
     except ValueError:
         raise PermissionError("WEB_MEMORY_SELECTION_INVALID") from None
