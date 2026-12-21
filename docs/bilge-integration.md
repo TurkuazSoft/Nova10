@@ -1880,3 +1880,35 @@ Next: explicit branch coordination decision for native-authorized
 canonical product integration; avoid parallel CLI/dashboard or
 additional development-only wrappers. Real BILGE inference still
 requires authorized artifacts and qualification.
+
+### MEM-10b checkpoint - product memory bridge (2026-12-21)
+
+- Baseline BILGE 9fd1dff / Foundation CI 50374280157 SUCCESS; product
+  PR #4 at ee051760bd4fd257dbaa6018c0b28ba7e68e00fd. BILGE remains
+  in PR #2; neither branch is merged into the other.
+- scripts/bilge_product_bridge.py explicitly converts product domain
+  records, revision refs, candidates, prune results and typed availability/
+  unsupported errors at the existing SemanticSearch and maintenance ports.
+  Source digest and revision-key identity are verified. Authorization and
+  current repository callbacks remain live; no permission is inferred from
+  a record, and integrity errors never trigger lexical fallback.
+- Trusted optional composition can wrap an externally qualified
+  BilgeProjectMemory instance with BilgeProductBridge and pass it as
+  workspace_memory_semantic to RuntimeCompositionRoot.build. Index creation,
+  maintenance and provider admission remain separately host-authorized.
+  Existing product default startup does not import or enable BILGE. No new
+  CLI, environment-controlled module path, auto-download or network fallback.
+- Cross-branch qualification: place the two verified source roots in
+  separate directories and explicitly provide the trusted BILGE scripts
+  directory and product root on PYTHONPATH; run from the product root:
+  `python -B -m unittest -v qualify_bilge_product_bridge`.
+  This is an opt-in qualification, not a second product entrypoint.
+- 205/205 available BILGE regression tests and 6/6 cross-branch tests PASS.
+  Actual temporary SQLite canonical/derived stores, live loopback WebUI
+  and embedding HTTP transport, synthetic 2048-dimensional vectors and
+  synthetic Windows account fixture. Tests cover explicit grant, metadata
+  only, foreign/list-only exclusion, model unavailability, integrity,
+  correction/deletion, cleanup, stale receipt and revoked membership.
+- Real artifacts, license/identity/backend qualification, actual inference,
+  real Windows/browser UAT and production provider activation remain OPEN.
+  No additional dependencies, schema migration, release or merge.
