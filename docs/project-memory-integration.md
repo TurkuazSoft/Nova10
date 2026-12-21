@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/project-memory-integration.md
 Amac: Kanonik Nova10 runtime kalici hafiza entegrasyon kaydi
 Modul - Markdown
-Version: 0.16.0
+Version: 0.17.0
 Aciklama: Modelden bagimsiz hafiza portu, kabul ve yetki sinirlari
 Bagimli Oldugu Katman: Documentation | Service | Repository
 -->
@@ -837,7 +837,6 @@ and persistent memory end-to-end acceptance without bypassing gates.
 - Local regression 215/215 PASS with temporary SQLite and loopback HTTP.
   Semantic provider tests use synthetic candidates; no actual weights,
   hardware, model quality or physical Windows account/browser UAT verified.
-
 ## MEM-10b - Optional BILGE cross-branch qualification (2026-12-21)
 
 - Optional PR #2 commit 578b9d401fe27ad8f2241dcc3e6a743053eeb123 implements
@@ -857,3 +856,40 @@ and persistent memory end-to-end acceptance without bypassing gates.
 - Next product milestone: Nemotron memory context composition within
   the existing host consent and goal authority path. No auto-enable,
   new entrypoint or release.
+
+## MEM-11a - Nemotron host memory context preparation (2026-12-21)
+
+- Base 40fcb26 / PR #4. Existing NemotronGoalPlanBridge now exposes
+  prepare_memory_context to the trusted host. Accept only an unbound
+  Nemotron HostMemoryScope and bounded SearchRequest; check the live
+  authenticated session, membership revision and goal owner before
+  resolving the approved config target or reading records. Bind exact
+  model/endpoint digest, prepare scoped context, recheck the destination
+  and current draft. Empty or changed context fails closed, not silent
+  retry or implicit no-memory proposal.
+- Context may include approved conversation-derived memory, decisions,
+  preferences and verified goal completion records already admitted to
+  the canonical repository. No raw workspace transcript import, automatic
+  summarization, inference-derived authority or direct project history
+  sharing. The workspace DB and authenticated memory domain remain separate.
+- MemoryContextPolicy supports explicit optional local SemanticSearch with
+  separate query authorization; existing RuntimeCompositionRoot binding
+  preserves session, membership, read and disclosure checks. BILGE code
+  remains in PR #2. Default lexical behavior unchanged.
+- Preparation resolves target configuration without secrets or Nemotron
+  transport. The exact existing review_memory consent and prepare send
+  lifecycle remain distinct; both durable consent and independent native
+  gate must authorize the exact binding. The target digest helper is shared
+  by context preparation, provider and review. No new routes, storage schema
+  or dependencies.
+- Local 228/228 focused Python tests PASS, including model target change,
+  empty/foreign/unverified records, denied session/membership/goal,
+  optional semantic policy, approved conversation plus verified task memory,
+  durable single-use consent and actual loopback transport with synthetic
+  responses. Native gate in tests is a fixture, not production custody.
+- BLOCKERS: The existing observation-only canonical host still has no
+  independently authenticated native disclosure issuer/transport custody.
+  Runtime composition does not supply a native gate; actual memory send
+  remains denied by default. Physical Windows/browser UAT, actual tokenizer
+  and model/backend quality, real provider activation and raw conversational
+  planning are not verified. No release or merge.

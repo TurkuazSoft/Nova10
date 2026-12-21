@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_host.py
 # Amac: Hafiza baglamini mevcut host model akisina hazirlar
 # Modul - Python Service | Adapter
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Istek/hedef bagli veri taslagi ve teslim oncesi yeniden dogrulama
 # Bagimli Oldugu Katman: Domain | Retrieval | Host
 
@@ -77,10 +77,18 @@ class MemoryContextPolicy:
     authorize_disclosure: Callable[[HostMemoryScope, MemoryRecord], bool] = field(repr=False)
     count_fragment_tokens: Callable[[HostMemoryScope, str], int] = field(repr=False)
 
+    semantic: SemanticSearch | None = field(default=None, repr=False)
+    authorize_semantic_query: Callable[[HostMemoryScope, str], bool] | None = field(default=None, repr=False)
+
     def __post_init__(self):
         if not all(callable(value) for value in (
                 self.authorize_request, self.authorize_read,
                 self.authorize_disclosure, self.count_fragment_tokens)):
+            raise ValueError('PROJECT_MEMORY_HOST_CONFIG_INVALID')
+        if ((self.semantic is None) != (self.authorize_semantic_query is None)
+                or self.semantic is not None and (
+                    not callable(getattr(self.semantic, 'search', None))
+                    or not callable(self.authorize_semantic_query))):
             raise ValueError('PROJECT_MEMORY_HOST_CONFIG_INVALID')
 
     def bind(self, repository: SearchRepository, *,
@@ -97,7 +105,8 @@ class MemoryContextPolicy:
         return MemoryContextBridge(repository, authorize_request=authorize,
             authorize_read=self.authorize_read, authorize_disclosure=self.authorize_disclosure,
             count_fragment_tokens=self.count_fragment_tokens,
-            authorize_membership=authorize_membership, enabled=True)
+            authorize_membership=authorize_membership, semantic=self.semantic,
+            authorize_semantic_query=self.authorize_semantic_query, enabled=True)
 
 
 class _ScopedSemantic:

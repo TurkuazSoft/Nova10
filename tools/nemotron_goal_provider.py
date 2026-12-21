@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_provider.py
 # Amac: Nemotron chat completion yanitini AURA goal proposal kontratina baglar
 # Modul - Python Tool
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Host kontrollu transport; varsayilan ag baglantisi veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
@@ -12,7 +12,7 @@ from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest
 from services.project_memory_host import NativeDisclosureCandidate
-from services.project_memory_consent import MemoryConsentPreview
+from services.project_memory_consent import MemoryConsentPreview, nemotron_target_digest
 from services.project_memory import validate_revision
 from services.project_memory_retrieval import MAX_CONTEXT_BYTES, MAX_HITS
 from tools.nemotron_http_transport import MAX_REQUEST_BYTES
@@ -48,9 +48,7 @@ class NemotronGoalProvider:
         self._complete = complete
         if endpoint is not None and (not isinstance(endpoint, str) or not endpoint):
             raise ValueError(ERROR_CONFIG)
-        self._target_sha256 = (None if endpoint is None else hashlib.sha256(json.dumps(
-            ["nemotron", endpoint, model], ensure_ascii=True, separators=(",", ":")
-        ).encode("ascii")).hexdigest())
+        self._target_sha256 = None if endpoint is None else nemotron_target_digest(endpoint, model)
 
     @property
     def memory_target_sha256(self) -> str | None:

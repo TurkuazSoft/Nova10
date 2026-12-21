@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/project_memory_consent.py
 # Amac: Acik hafiza paylasim onayini kesin aktarim kapsaminda kaydetmek
 # Modul - Python Service | Repository Port
-# Version: 0.2.0
+# Version: 0.3.0
 # Aciklama: Onay kaniti, replay mezar tasi; native gonderim yetkisi degil
 # Bagimli Oldugu Katman: Domain | Host | Repository
 
@@ -63,6 +63,17 @@ def candidate_digest(candidate: NativeDisclosureCandidate) -> str:
                                     separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def nemotron_target_digest(endpoint: str, model: str) -> str:
+    """Single target identity used by host preparation, consent and transport."""
+    if (type(endpoint) is not str or type(model) is not str or not endpoint or not model
+            or len(endpoint) > 2048 or len(model) > 256
+            or any(ord(c) < 32 for c in endpoint + model)):
+        raise ValueError(CONSENT_ERROR)
+    return hashlib.sha256(json.dumps(
+        ['nemotron', endpoint, model], ensure_ascii=True,
+        separators=(',', ':')).encode('ascii')).hexdigest()
+
+
 @dataclass(frozen=True)
 class MemoryConsentPreview:
     """Exact user-visible payload and destination; never log or persist text."""
@@ -90,9 +101,7 @@ class MemoryConsentPreview:
                 or any(c.isspace() for c in self.endpoint)
                 or (destination.scheme == 'http' and destination.hostname not in ('127.0.0.1', '::1'))):
             raise ValueError(CONSENT_ERROR)
-        target = hashlib.sha256(json.dumps(
-            ['nemotron', self.endpoint, self.model], ensure_ascii=True,
-            separators=(',', ':')).encode('ascii')).hexdigest()
+        target = nemotron_target_digest(self.endpoint, self.model)
         if target != self.candidate.target_sha256:
             raise ValueError(CONSENT_ERROR)
 

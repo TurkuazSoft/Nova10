@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_nemotron_memory_handoff.py
 # Amac: Mevcut Nemotron proposal akisinda yetkili hafiza aktarim testi
 # Test - Python
-# Version: 0.9.0
+# Version: 0.8.0
 # Aciklama: Gecici SQLite ve sentetik native policy; loopback fixture, gercek model yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
@@ -598,6 +598,78 @@ class MemoryHandoffTests(unittest.TestCase):
             authorize_memory_membership=self.membership, memory_consent=consent,
             read_memory_target=target)
 
+    def test_prepare_context_binds_target_and_approved_project_history(self):
+        repo, consent, _ = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        conversation = self.memory.remember(MemoryDraft(Kind.DECISION,
+            'Fixture approved conversation decision.', 'event/conversation/fixture-chat', Evidence.USER_APPROVED))
+        completed = self.memory.remember(MemoryDraft(Kind.TASK,
+            'Fixture verified completed task.', 'event/task_result/fixture-goal', Evidence.VERIFIED_EVENT))
+        unverified = self.memory.remember(replace(conversation.draft, text="Fixture unverified conversation.", evidence=Evidence.UNVERIFIED))
+        other = ProjectMemory(self.repo, 'project-b').remember(conversation.draft)
+        scope = replace(self.intent.scope, target_sha256=None,
+            allowed_ids=frozenset(r.record_id for r in (self.row, conversation, completed, unverified, other)))
+        intent = bridge.prepare_memory_context(scope, SearchRequest('Fixture'),
+            approved_endpoint=ENDPOINT, token_budget=2048)
+        self.assertEqual(intent.scope.target_sha256, self.provider.memory_target_sha256)
+        self.assertEqual(set(intent.prepared.records), {self.row, conversation, completed})
+        self.assertEqual(target.call_count, 2)
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+        self.user_approval.assert_not_called()
+        self.assertIsNone(repo.get_memory_consent('session-a', 'request-a'))
+        bridge.review_memory('goal-a', approved_endpoint=ENDPOINT, memory=intent)
+        bridge.prepare('goal-a', approved_endpoint=ENDPOINT, memory=intent)
+        self.transport.assert_called_once()
+        self.assertEqual(self.transport.call_args.args[0]['messages'][-1]['content'],
+                         intent.prepared.draft.payload_json)
+        self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'finished')
+        with self.assertRaises(PermissionError):
+            bridge.prepare('goal-a', approved_endpoint=ENDPOINT, memory=intent)
+        self.transport.assert_called_once()
+
+    def test_prepare_context_denies_bad_scope_before_target(self):
+        _, consent, _ = self.real_consent()
+        target = Mock(return_value=(ENDPOINT, MODEL))
+        bridge = self.review_bridge(consent, target)
+        scope = replace(self.intent.scope, target_sha256=None)
+        for invalid in (self.intent.scope, replace(scope, target_id='other'),
+                        replace(scope, goal_id=None), replace(scope, membership_revision=None)):
+            with self.assertRaises(PermissionError):
+                bridge.prepare_memory_context(invalid, SearchRequest('Fixture'),
+                    approved_endpoint=ENDPOINT, token_budget=2048)
+        for guard in (self.session_verified, self.membership, self.goal_owner):
+            guard.return_value = False
+            with self.assertRaises(PermissionError):
+                bridge.prepare_memory_context(scope, SearchRequest('Fixture'),
+                    approved_endpoint=ENDPOINT, token_budget=2048)
+            guard.return_value = True
+        target.assert_not_called()
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+
+    def test_prepare_context_rejects_changed_target_or_empty_result(self):
+        _, consent, _ = self.real_consent()
+        target = Mock(side_effect=[(ENDPOINT, MODEL), (ENDPOINT, 'changed-model')])
+        bridge = self.review_bridge(consent, target)
+        scope = replace(self.intent.scope, target_sha256=None)
+        with self.assertRaises(PermissionError):
+            bridge.prepare_memory_context(scope, SearchRequest('Fixture'),
+                approved_endpoint=ENDPOINT, token_budget=2048)
+        target.side_effect = None
+        target.return_value = (ENDPOINT, MODEL)
+        with self.assertRaisesRegex(ValueError, 'EMPTY_DISCLOSURE'):
+            bridge.prepare_memory_context(scope, SearchRequest('nonexistent'),
+                approved_endpoint=ENDPOINT, token_budget=2048)
+        target.return_value = None
+        with self.assertRaises(RuntimeError):
+            bridge.prepare_memory_context(scope, SearchRequest('Fixture'),
+                approved_endpoint=ENDPOINT, token_budget=2048)
+        self.builder.assert_not_called()
+        self.transport.assert_not_called()
+        self.user_approval.assert_not_called()
+
     def test_review_then_existing_prepare_without_early_transport(self):
         repo, consent, preview = self.real_consent()
         target = Mock(return_value=(ENDPOINT, MODEL))
@@ -767,15 +839,22 @@ class MemoryHandoffTests(unittest.TestCase):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             endpoint = f'http://127.0.0.1:{server.server_port}/v1/chat/completions'
             provider = NemotronGoalProvider(MODEL, NemotronHttpTransport(endpoint), endpoint=endpoint)
+            repo, consent, _ = self.real_consent()
             bridge = NemotronGoalPlanBridge(self.validate, lambda _: provider,
                 memory_context=self.context, disclosure_gate=self.gate,
                 authorize_memory_goal=self.goal_owner,
-                authorize_memory_membership=self.membership, memory_consent=self.consent)
+                authorize_memory_membership=self.membership, memory_consent=consent,
+                read_memory_target=lambda _: (endpoint, MODEL))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                intent = self.make_intent(provider)
+                intent = bridge.prepare_memory_context(replace(self.intent.scope, target_sha256=None),
+                    SearchRequest('Fixture'), approved_endpoint=endpoint, token_budget=2048)
+                self.assertEqual(received, [])
+                bridge.review_memory('goal-a', approved_endpoint=endpoint, memory=intent)
+                self.assertEqual(received, [])
                 result = self.prepare(intent=intent, bridge=bridge, endpoint=endpoint)
+                self.assertEqual(repo.get_memory_consent('session-a', 'request-a').state, 'finished')
                 self.assertEqual(result.steps[0].resource, AURA_RESOURCE)
                 self.assertEqual(len(received), 1)
                 self.assertEqual(received[0]['messages'][-1]['content'],

@@ -1,19 +1,20 @@
 # Dosya Yolu: REPO_ROOT/tools/nemotron_goal_plan_bridge.py
 # Amac: Nemotron onerilerini mevcut GoalPlanService dogrulamasina baglar
 # Modul - Python Tool
-# Version: 0.7.0
+# Version: 0.8.0
 # Aciklama: Salt proposal; plan kaydi, authority grant veya dispatch yok
 # Bagimli Oldugu Katman: Tool | Service
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from services.goal_plan_contracts import GoalPlanRequest, GoalPlanStepRequest
 from services.project_memory_consent import (MemoryConsentPreview, MemoryConsentReceipt,
-                                             MemoryConsentService)
+                                             MemoryConsentService, nemotron_target_digest)
 from services.project_memory_host import (HostMemoryScope, MemoryContextBridge,
                                           NativeDisclosureCandidate, PreparedMemoryContext)
+from services.project_memory_retrieval import SearchRequest
 from tools.nemotron_goal_provider import NemotronGoalProvider
 from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE
 
@@ -58,6 +59,52 @@ class NemotronGoalPlanBridge:
         self._authorize_memory_membership = authorize_memory_membership
         self._memory_consent = memory_consent
         self._read_memory_target = read_memory_target
+
+    # @dev-id NOVA10-PROJECTMEM-360
+    # @contract Trusted host prepares a target-bound draft; not a grant, no
+    # provider construction, consent, credential lookup or native dispatch.
+    def prepare_memory_context(self, scope: HostMemoryScope, request: SearchRequest, *,
+                               approved_endpoint: str, token_budget: int) -> MemoryPlanContext:
+        if (not isinstance(scope, HostMemoryScope) or scope.target_id != "nemotron"
+                or scope.target_sha256 is not None or scope.principal_id is None
+                or scope.session_id is None or scope.goal_id is None
+                or scope.membership_revision is None or self._memory_context is None
+                or not isinstance(self._memory_consent, MemoryConsentService)
+                or not callable(self._read_memory_target)
+                or not callable(self._authorize_memory_membership)
+                or not callable(self._authorize_memory_goal)):
+            raise PermissionError(ERROR_MEMORY)
+        if type(approved_endpoint) is not str or not approved_endpoint.strip():
+            raise PermissionError(ERROR_APPROVAL)
+        if not isinstance(request, SearchRequest) or request.include_unverified:
+            raise ValueError(ERROR_MEMORY)
+
+        expected = GoalPlanRequest(scope.goal_id, (GoalPlanStepRequest(
+            AURA_CAPABILITY, AURA_RESOURCE, "{}"),))
+
+        def current_target():
+            if (not self._memory_consent.authenticate_session(scope.principal_id, scope.session_id)
+                    or self._authorize_memory_membership(scope.project_id, scope.principal_id,
+                                                         scope.membership_revision) is not True
+                    or self._authorize_memory_goal(scope.principal_id, scope.goal_id) is not True):
+                raise PermissionError(ERROR_MEMORY)
+            self._validate(expected)
+            target = self._read_memory_target(approved_endpoint)
+            if target is None:
+                raise RuntimeError(ERROR_DISABLED)
+            if type(target) is not tuple or len(target) != 2 or target[0] != approved_endpoint:
+                raise PermissionError(ERROR_APPROVAL)
+            return nemotron_target_digest(*target)
+
+        digest = current_target()
+        bound_scope = replace(scope, target_sha256=digest)
+        prepared = self._memory_context.prepare(bound_scope, request, token_budget=token_budget)
+        # Reject empty context explicitly; the host may separately choose the
+        # existing no-memory path. A changed destination requires a new draft.
+        if current_target() != digest:
+            raise PermissionError(ERROR_MEMORY)
+        self._memory_context.disclosure_candidate(bound_scope, prepared, token_budget=token_budget)
+        return MemoryPlanContext(bound_scope, prepared, token_budget)
 
     # @dev-id NOVA10-PROJECTMEM-350
     # @purpose Host-only review of the same goal/context before native send admission.

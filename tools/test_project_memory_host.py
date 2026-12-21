@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_project_memory_host.py
 # Amac: Hafiza host baglam sinirini dogrular
 # Modul - Python Test
-# Version: 0.5.0
+# Version: 0.6.0
 # Aciklama: Gercek gecici SQLite, sentetik model ve ACL; aktarim yok
 # Bagimli Oldugu Katman: Test | Service
 
@@ -106,6 +106,30 @@ class HostContextTests(unittest.TestCase):
         auth.return_value = False
         with self.assertRaises(PermissionError):
             bridge.disclosure_candidate(scope, draft, token_budget=2048)
+
+    def test_bound_semantic_policy_is_explicit_and_scoped(self):
+        auth, goal, membership = (Mock(return_value=True) for _ in range(3))
+        for kwargs in ({"semantic": self.semantic}, {"authorize_semantic_query": self.query},
+                       {"semantic": object(), "authorize_semantic_query": self.query}):
+            with self.assertRaises(ValueError):
+                MemoryContextPolicy(self.request, self.read, self.disclose, self.counter, **kwargs)
+        policy = MemoryContextPolicy(self.request, self.read, self.disclose, self.counter,
+            semantic=self.semantic, authorize_semantic_query=self.query)
+        bridge = policy.bind(self.repo, authenticate=auth, authorize_goal=goal,
+                             authorize_membership=membership)
+        scope = replace(self.scope, principal_id='principal-a', session_id='session-a',
+                        goal_id='goal-a', membership_revision=1, target_sha256='a' * 64)
+        self.query.return_value = False
+        self.assertEqual(bridge.prepare(scope, self.search, token_budget=2048).mode, RetrievalMode.LEXICAL_ONLY)
+        self.semantic.search.assert_not_called()
+        self.query.return_value = True
+        draft = bridge.prepare(scope, self.search, token_budget=2048)
+        self.assertEqual(draft.mode, RetrievalMode.HYBRID)
+        self.semantic.search.assert_called_once_with('renk', (self.a,))
+        membership.return_value = False
+        with self.assertRaises(PermissionError):
+            bridge.prepare(scope, self.search, token_budget=2048)
+        self.assertEqual(self.semantic.search.call_count, 1)
 
     def test_disabled_or_denied_no_model_or_reads(self):
         with self.assertRaises(PermissionError):
