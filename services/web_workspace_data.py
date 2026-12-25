@@ -1,0 +1,89 @@
+# Dosya Yolu: REPO_ROOT/services/web_workspace_data.py
+# Amac: Workspace proje ve sohbet metadata is kurallari
+# Modul - Python Service
+# Version: 0.1.0
+# Aciklama: Repository bagimsiz, allowlisted alan ve limitler; model cagrisi yok
+# Bagimli Oldugu Katman: Repository
+
+from datetime import datetime, timezone
+import re
+from uuid import uuid4
+from repositories.workspace_repository import WorkspaceRepository
+
+ID = re.compile(r"[A-Za-z0-9_-]{32}")
+MODES = ("Auto", "Ask", "Reason", "Work")
+
+def identifier(value):
+    if type(value) is not str or ID.fullmatch(value) is None:
+        raise ValueError("WORKSPACE_ID_INVALID")
+    return value
+
+def _text(value, limit, *, empty=False):
+    if type(value) is not str:
+        raise ValueError("WORKSPACE_TEXT_INVALID")
+    value = value.strip()
+    if (not value and not empty) or len(value) > limit or any(ord(c)<32 and c not in '\n\t' for c in value):
+        raise ValueError("WORKSPACE_TEXT_INVALID")
+    value.encode("utf-8", errors="strict")
+    return value
+
+def _boolean(value):
+    if type(value) is not bool:
+        raise ValueError("WORKSPACE_BOOL_INVALID")
+    return value
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+class WorkspaceData:
+    def __init__(self, repository: WorkspaceRepository):
+        self.repo = repository
+
+    def create_project(self, data):
+        if set(data) != {"name"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        return self.repo.create_project({"id":uuid4().hex,"name":_text(data["name"],120),"updated_at":_now()})
+
+    def patch_project(self, key, data):
+        if not data or not set(data) <= {"name","description","summary","pinned"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        patch = {}
+        for k,v in data.items():
+            patch[k] = _boolean(v) if k=="pinned" else _text(v,{"name":120,"description":500,"summary":1600}[k],empty=k!="name")
+        return self.repo.patch_project(identifier(key),{**patch,"updated_at":_now()})
+
+    def create_conversation(self, data):
+        if set(data) not in ({"mode"},{"mode","project_id"}) or data["mode"] not in MODES:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        project = data.get("project_id")
+        if project is not None:
+            identifier(project)
+        return self.repo.create_conversation({"id":uuid4().hex,"mode":data["mode"],"title":"Yeni sohbet",
+                                              "project_id":project,"updated_at":_now()})
+
+    def patch_conversation(self, key, data):
+        if len(data)!=1 or not set(data) <= {"title","summary","pinned","archived","project_id"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        k,v=next(iter(data.items()))
+        if k in ("pinned","archived"):
+            v=_boolean(v)
+        elif k=="project_id":
+            v=identifier(v) if v is not None else None
+        else:
+            v=_text(v,1600 if k=="summary" else 120,empty=k=="summary")
+        return self.repo.patch_conversation(identifier(key),{k:v,"updated_at":_now()})
+
+    def delete(self, data, *, project):
+        if set(data)!={"id","confirm"} or data["confirm"] is not True:
+            raise ValueError("WORKSPACE_CONFIRM_REQUIRED")
+        key=identifier(data["id"])
+        return self.repo.delete_project(key) if project else self.repo.delete_conversation(key)
+
+    def search(self,data):
+        if set(data) not in ({"query"},{"query","project_id"}):
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        q=_text(data["query"],100)
+        if len(q)<2:
+            raise ValueError("WORKSPACE_QUERY_INVALID")
+        key=identifier(data["project_id"]) if "project_id" in data else None
+        return self.repo.search_messages(q,key)

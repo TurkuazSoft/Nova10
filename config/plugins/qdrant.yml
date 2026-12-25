@@ -1,0 +1,31 @@
+# 📄 Dosya Yolu: /nova9/config/plugins/qdrant.yml
+# 📌 Amac: Qdrant referans plugin manifestini tanimlamak
+# 📌 Service - YAML
+# Version: 1.15.0
+# Aciklama: Vector query ve explicit point-id upsert capability kontratini tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+plugin:
+  id: nova9.reference.qdrant
+  name: Qdrant Reference Adapter
+  version: 1.0.0
+  api_version: "1"
+  runtime_mode: REMOTE
+  adapter_type: qdrant
+  sandbox_profile_id: vector_service
+  permissions:
+    - network.outbound
+  capabilities:
+    - capability_id: qdrant.query
+      operation: qdrant.query
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "qdrant:collection:*"
+    - capability_id: qdrant.upsert
+      operation: qdrant.upsert
+      effect: MUTATING
+      delivery_mode: IDEMPOTENCY_KEY
+      risk_level: 3
+      resource_pattern: "qdrant:collection:*"
+  dependencies: []

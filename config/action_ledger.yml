@@ -1,0 +1,38 @@
+# Dosya Yolu: REPO_ROOT/config/action_ledger.yml
+# Amac: Action Ledger execution, lease, retry ve recovery policy ayarlarini tanimlamak
+# Service - YAML
+# Version: 1.4.0
+# Aciklama: Intent-before-effect journal, idempotency ve crash recovery davranisini merkezi olarak tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+action_ledger:
+  backend: SQLITE
+  sqlite:
+    database_path: data/nova10_goal_registry.db
+    journal_mode: WAL
+    synchronous: FULL
+    busy_timeout_ms: 5000
+  execution:
+    intent_before_effect: true
+    revalidate_authority_before_dispatch: true
+    lease_seconds: 60
+    default_max_attempts: 5
+  retry:
+    base_seconds: 5
+    max_seconds: 300
+    exponential_backoff: true
+  recovery:
+    scan_limit: 100
+    idempotency_key_mode: SAFE_RETRY
+    probe_required_mode: RECONCILE_FIRST
+    non_idempotent_mode: EFFECT_UNKNOWN
+  compensation:
+    enabled: true
+    default_max_attempts: 3
+    revalidate_authority_before_dispatch: true
+  invariants:
+    unique_goal_sequence: true
+    unique_idempotency_key: true
+    automatic_retry_effect_unknown: false
+    ledger_never_grants_authority: true

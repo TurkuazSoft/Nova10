@@ -1,0 +1,36 @@
+# 📄 Dosya Yolu: /nova9/language/plugin_tr.yml
+# 📌 Amac: Universal Plugin Runtime reason code ve hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.6.1
+# Aciklama: Plugin lifecycle, validation, dependency, health ve transaction mesajlarini magic string kullanmadan etiketler.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  PLUGIN_NOT_FOUND: "Plugin bulunamadi"
+  PLUGIN_EXISTS: "Plugin zaten kayitli"
+  PLUGIN_STATE_INVALID: "Plugin lifecycle durumu bu islem icin uygun degil"
+  PLUGIN_ID_MISMATCH: "Package manifest plugin kimligi hedef plugin ile eslesmiyor"
+  PLUGIN_VERSION_NOT_NEWER: "Update version mevcut versiondan daha yeni degil"
+  PLUGIN_VERSION_MISSING: "Plugin version kaydi bulunamadi"
+  PLUGIN_PREVIOUS_VERSION_MISSING: "Rollback icin onceki plugin version bulunamadi"
+  PLUGIN_MANIFEST_TOO_LARGE: "Plugin manifest izin verilen boyutu asti"
+  PLUGIN_PACKAGE_DIGEST_INVALID: "Plugin package SHA256 digest gecersiz"
+  PLUGIN_VALIDATION_FAILED: "Plugin manifest policy dogrulamasi basarisiz"
+  PLUGIN_DEPENDENCY_FAILED: "Plugin dependency dogrulamasi basarisiz"
+  PLUGIN_DEPENDENTS_EXIST: "Bu plugine bagimli pluginler varken uninstall yapilamaz"
+  PLUGIN_SANDBOX_MISSING: "Plugin sandbox hazir degil"
+  PLUGIN_HEALTH_FAILED: "Plugin health kontrolu basarisiz"
+  PLUGIN_CONCURRENT_UPDATE: "Plugin baska bir islem tarafindan guncellendi"
+  PLUGIN_UNINSTALL_CLEANUP_FAILED: "Plugin kaydi kapatildi fakat dis package cleanup tamamlanamadi"
+  PLUGIN_API_VERSION_UNSUPPORTED: "Plugin API version desteklenmiyor"
+  PLUGIN_SANDBOX_PROFILE_UNKNOWN: "Plugin sandbox profili tanimsiz"
+  PLUGIN_PERMISSION_DENIED: "Plugin izin talebi sandbox policy disinda"
+  PLUGIN_CAPABILITY_DUPLICATE: "Plugin manifest ayni capability kimligini birden fazla kez tanimliyor"
+  PLUGIN_MUTATING_DELIVERY_REQUIRED: "Mutating capability delivery mode tanimlamak zorunda"
+  PLUGIN_RISK_OUT_OF_RANGE: "Plugin capability risk seviyesi policy siniri disinda"
+  PLUGIN_WORKER_LAUNCHER_REQUIRED: "Worker plugin launcher profile tanimlamak zorunda"
+  PLUGIN_VERSION_INVALID: "Plugin semantic version gecersiz"
+  PLUGIN_DEPENDENCY_MISSING: "Zorunlu plugin dependency bulunamadi"
+  PLUGIN_DEPENDENCY_VERSION_MISMATCH: "Plugin dependency version constraint saglanmiyor"
+  PLUGIN_DEPENDENCY_DISABLED: "Zorunlu plugin dependency enabled degil"

@@ -1,0 +1,15 @@
+# 📄 Dosya Yolu: /nova9/config/semantic_milestone.yml
+# 📌 Amac: Semantic milestone graph, contract ve verification limitlerini merkezi tanimlamak
+# 📌 Service - YAML
+# Version: 1.21.0
+# Aciklama: Milestone sayisi, dependency, semantic contract ve evidence receipt limitlerini fail-closed policy olarak tutar.
+
+# Bagimli Oldugu Katman: Service
+
+semantic_milestone:
+  max_milestones_per_goal: 128
+  max_dependencies_per_milestone: 32
+  success_contract_max_bytes: 32768
+  evidence_requirement_max_bytes: 16384
+  max_evidence_refs: 64
+  evidence_refs_max_bytes: 32768

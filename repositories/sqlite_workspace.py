@@ -1,0 +1,155 @@
+# Dosya Yolu: REPO_ROOT/repositories/sqlite_workspace.py
+# Amac: Yerel proje ve sohbet metadata kaliciligi
+# Modul - Python Repository
+# Version: 0.1.0
+# Aciklama: Ayri DB, versioned schema, transactional CRUD, mesaj yazimi yok
+# Bagimli Oldugu Katman: Repository
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
+
+PROJECT_LIMIT = 100
+CONVERSATION_LIMIT = 200
+APP_ID = 0x4E313057
+SCHEMA_VERSION = 1
+
+class SQLiteWorkspace:
+    def __init__(self, database: Path):
+        self._path = database
+
+    @contextmanager
+    def _connection(self, *, write=False):
+        con = sqlite3.connect(self._path, timeout=3)
+        con.row_factory = sqlite3.Row
+        try:
+            con.execute("PRAGMA foreign_keys=ON")
+            con.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield con
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def initialize(self):
+        with self._connection(write=True) as c:
+            version = c.execute("PRAGMA user_version").fetchone()[0]
+            app = c.execute("PRAGMA application_id").fetchone()[0]
+            if (app, version) == (APP_ID, SCHEMA_VERSION):
+                # Confirm the expected schema can be read before exposing it.
+                c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
+                c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
+                c.execute("SELECT id,conversation_id,role,content,created_at FROM messages LIMIT 0")
+                return
+            if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
+                raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
+            c.execute("""CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+                description TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL)""")
+            c.execute("""CREATE TABLE conversations (id TEXT PRIMARY KEY, mode TEXT NOT NULL
+                CHECK(mode IN ('Auto','Ask','Reason','Work')), title TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+                archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+                summary TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)""")
+            c.execute("""CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL
+                REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL
+                CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            c.execute(f"PRAGMA application_id={APP_ID}")
+            c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @staticmethod
+    def _record(row):
+        if row is None:
+            raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+        record = dict(row)
+        for name in ("pinned", "archived"):
+            if name in record:
+                record[name] = bool(record[name])
+        return record
+
+    def _one(self, c, table, identifier):
+        # table is selected only by the fixed methods below, never from input.
+        return self._record(c.execute(f"SELECT * FROM {table} WHERE id=?", (identifier,)).fetchone())
+
+    def _list(self, table, maximum):
+        with self._connection() as c:
+            rows = c.execute(f"SELECT * FROM {table} ORDER BY pinned DESC,updated_at DESC,id LIMIT ?", (maximum+1,)).fetchall()
+            if len(rows) > maximum:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            return [self._record(row) for row in rows]
+
+    def list_projects(self):
+        return self._list("projects", PROJECT_LIMIT)
+
+    def list_conversations(self):
+        return self._list("conversations", CONVERSATION_LIMIT)
+
+    def create_project(self, record):
+        with self._connection(write=True) as c:
+            if c.execute("SELECT count(*) FROM projects").fetchone()[0] >= PROJECT_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            c.execute("INSERT INTO projects(id,name,updated_at) VALUES (:id,:name,:updated_at)", record)
+            return self._one(c, "projects", record["id"])
+
+    def create_conversation(self, record):
+        with self._connection(write=True) as c:
+            if c.execute("SELECT count(*) FROM conversations").fetchone()[0] >= CONVERSATION_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            if record["project_id"] is not None:
+                self._one(c, "projects", record["project_id"])
+            c.execute("""INSERT INTO conversations(id,mode,title,project_id,updated_at)
+                VALUES (:id,:mode,:title,:project_id,:updated_at)""", record)
+            return self._one(c, "conversations", record["id"])
+
+    def _patch(self, table, identifier, patch, allowed):
+        if not patch or not set(patch) <= allowed:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        with self._connection(write=True) as c:
+            self._one(c, table, identifier)
+            if "project_id" in patch and patch["project_id"] is not None:
+                self._one(c, "projects", patch["project_id"])
+            columns = ",".join(f"{key}=?" for key in patch)
+            c.execute(f"UPDATE {table} SET {columns} WHERE id=?", (*patch.values(), identifier))
+            return self._one(c, table, identifier)
+
+    def patch_project(self, identifier, patch):
+        return self._patch("projects", identifier, patch, {"name","description","summary","pinned","updated_at"})
+
+    def patch_conversation(self, identifier, patch):
+        return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at"})
+
+    def delete_project(self, identifier):
+        with self._connection(write=True) as c:
+            self._one(c, "projects", identifier)
+            count = c.execute("SELECT count(*) FROM conversations WHERE project_id=?", (identifier,)).fetchone()[0]
+            c.execute("DELETE FROM projects WHERE id=?", (identifier,))
+            return count
+
+    def delete_conversation(self, identifier):
+        with self._connection(write=True) as c:
+            self._one(c, "conversations", identifier)
+            c.execute("DELETE FROM conversations WHERE id=?", (identifier,))
+
+    def read_conversation(self, identifier):
+        with self._connection() as c:
+            record = self._one(c, "conversations", identifier)
+            rows = c.execute("SELECT role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201", (identifier,)).fetchall()
+            if len(rows) > 200 or sum(len(r["content"].encode("utf-8")) for r in rows) > 256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            return record, [dict(r) for r in rows]
+
+    def search_messages(self, query, project_id):
+        with self._connection() as c:
+            if project_id is not None:
+                self._one(c, "projects", project_id)
+            rows = c.execute("""SELECT m.conversation_id,m.id AS message_id,
+                substr(m.content,1,360) AS excerpt,c.title,c.mode,m.role,m.created_at
+                FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                WHERE instr(lower(m.content),lower(?))>0 AND (? IS NULL OR c.project_id=?)
+                ORDER BY m.id DESC LIMIT 12""", (query,project_id,project_id)).fetchall()
+            return [dict(r) for r in rows]

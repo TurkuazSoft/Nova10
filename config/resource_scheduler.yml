@@ -1,0 +1,31 @@
+# Dosya Yolu: REPO_ROOT/config/resource_scheduler.yml
+# Amac: Resource Scheduler admission, queue, VRAM placement ve CPU fallback policy ayarlarini tanimlamak
+# Service - YAML
+# Version: 1.7.1
+# Aciklama: Deterministic heterogeneous GPU scoring, headroom, priority ve retry davranisini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+resource_scheduler:
+  sqlite:
+    database_path: data/nova10_goal_registry.db
+    busy_timeout_ms: 5000
+  queue:
+    scan_limit: 64
+    retry_wait_seconds: 10
+    priority_min: 0
+    priority_max: 100
+  admission:
+    host_memory_reserve_mb: 2048
+    cpu_fallback_enabled: true
+  placement:
+    gpu_vram_headroom_mb: 1024
+    max_gpu_count: 4
+    prefer_single_gpu: true
+    preferred_backend_bonus: 100000
+    preferred_architecture_bonus: 50000
+    fewer_gpu_bonus: 25000
+    exact_fit_bonus: 10000
+    vram_waste_penalty_divisor: 16
+    max_candidate_combinations: 256
+    require_same_backend_for_multi_gpu: true

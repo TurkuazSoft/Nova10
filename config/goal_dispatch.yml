@@ -1,0 +1,21 @@
+# Dosya Yolu: REPO_ROOT/config/goal_dispatch.yml
+# Amac: Goal Dispatch assignment lease, acknowledgement, heartbeat ve payload policy ayarlarini tanimlamak
+# Service - YAML
+# Version: 1.11.1
+# Aciklama: READY/RECOVERING goal tarama, goal worker profili, tek-owner assignment lease ve worker execution timeout limitlerini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+goal_dispatch:
+  sqlite:
+    database_path: data/nova10_goal_registry.db
+    busy_timeout_ms: 5000
+  scan:
+    limit: 32
+  worker:
+    launcher_profile_id: goal_worker
+  assignment:
+    lease_seconds: 60
+    acknowledgement_timeout_seconds: 10
+    heartbeat_timeout_seconds: 30
+    max_payload_bytes: 65536

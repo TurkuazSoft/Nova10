@@ -1,0 +1,19 @@
+# 📄 Dosya Yolu: /nova9/config/biometric_provenance.yml
+# 📌 Amac: FACE_IDENTITY model ve runtime package provenance qualification politikasini tanimlamak
+# 📌 Service - YAML
+# Version: 1.33.0
+# Aciklama: Production biometric provider icin local file provenance ve required artifact rollerini secret/model path saklamadan merkezi tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+biometric_provenance:
+  required: true
+  require_local_file_source: true
+  require_origin_ref: true
+  require_license_evidence: true
+  require_training_data_provenance: true
+  require_commercial_use_allowed: true
+  required_roles:
+    - LIVENESS_MODEL
+    - MATCH_MODEL
+    - RUNTIME_PACKAGE

@@ -1,0 +1,26 @@
+# Dosya Yolu: REPO_ROOT/config/goal_registry.yml
+# Amac: Durable Goal Registry storage ve recovery ayarlarini tanimlamak
+# Service - YAML
+# Version: 1.3.0
+# Aciklama: SQLite WAL, heartbeat, stale recovery ve checkpoint policy ayarlarini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+goal_registry:
+  backend: SQLITE
+  sqlite:
+    database_path: data/nova10_goal_registry.db
+    journal_mode: WAL
+    synchronous: FULL
+    busy_timeout_ms: 5000
+  heartbeat_interval_seconds: 15
+  stale_after_seconds: 60
+  checkpoint:
+    enabled: true
+    checksum: SHA256
+    max_payload_bytes: 1048576
+  recovery:
+    automatic_scan: true
+    require_presence: false
+    require_valid_authority_envelope: true
+    max_recovery_attempts: 5

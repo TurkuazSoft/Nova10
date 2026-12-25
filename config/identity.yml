@@ -1,0 +1,18 @@
+# 📄 Dosya Yolu: /nova9/config/identity.yml
+# 📌 Amac: Principal ve Face Identity policy ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.2.0
+# Aciklama: Biometric credential ve principal ayrimini merkezi config ile yonetir.
+
+# Bagimli Oldugu Katman: Service
+
+identity:
+  principal:
+    default_status: ACTIVE
+  face_credential:
+    enabled: true
+    raw_frame_persistence: false
+    embedding_logging: false
+    template_storage: LOCAL_BIOMETRIC_VAULT
+    liveness_required: true
+    allow_as_principal_id: false

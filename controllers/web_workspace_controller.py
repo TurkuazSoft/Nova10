@@ -1,0 +1,192 @@
+# Dosya Yolu: REPO_ROOT/controllers/web_workspace_controller.py
+# Amac: Same-origin WebUI oturum ve statik asset route'lari
+# Modul - Python Controller
+# Version: 0.5.0
+# Aciklama: Session cookie native bearer degildir; diger API'ler default deny
+# Bagimli Oldugu Katman: Service | View
+
+import json
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
+from services.web_workspace_data import WorkspaceData, identifier
+from services.web_workspace_memory import WorkspaceMemoryReader
+from services.project_memory import MemoryConflict
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
+
+COOKIE = 'nova10_workspace_session'
+CSRF_HEADER = 'X-Nova10-CSRF'
+MAX_BODY = 16384
+MAX_LOGIN_BODY = 256
+MEMORY_READ_PATHS = ("/api/memories/list", "/api/memories/detail", "/api/memories/search")
+MEMORY_WRITE_PATHS = ("/api/memories/create", "/api/memories/correct", "/api/memories/forget")
+ME = '/api/auth/me'
+LOGIN = '/api/auth/login'
+LOGOUT = '/api/auth/logout'
+
+
+@dataclass(frozen=True)
+class WorkspaceResponse:
+    status: int
+    content_type: str
+    body: bytes = field(repr=False)
+    cookie: str | None = field(default=None, repr=False)
+
+
+def _json(status, body, cookie=None):
+    return WorkspaceResponse(status, 'application/json; charset=utf-8',
+                             json.dumps(body, ensure_ascii=True, separators=(',', ':')).encode(), cookie)
+
+
+def denied(status=403):
+    return _json(status, {'ok': False, 'product': 'nova10', 'error': 'WEB_WORKSPACE_DENIED'})
+
+
+def _cookie(token, age):
+    return f'{COOKIE}={token}; Path=/api/; Max-Age={age}; HttpOnly; SameSite=Strict'
+
+
+def _read_cookie(header):
+    matches = [part.strip().split('=', 1)[1] for part in (header or '').split(';')
+               if part.strip().startswith(COOKIE + '=')]
+    return matches[0] if len(matches) == 1 and re.fullmatch(r'[A-Za-z0-9_-]{43}', matches[0]) else None
+
+
+class WebWorkspaceController:
+    def __init__(self, session: WorkspaceSession, assets, data: WorkspaceData | None = None,
+                 *, memory: WorkspaceMemoryReader | None = None):
+        self.session = session
+        self._assets = dict(assets)
+        self._data = data
+        self._memory = memory
+
+    def handle(self, method, path, headers, body, *, origin):
+        if (headers.get('Host') != origin.removeprefix('http://')
+                or headers.get('Origin', origin) != origin
+                or headers.get('Sec-Fetch-Site', 'none') not in ('none', 'same-origin')
+                or 'Authorization' in headers):
+            return denied()
+        if method == 'GET' and not body and path in self._assets:
+            content_type, data = self._assets[path]
+            return WorkspaceResponse(200, content_type, data)
+        token = _read_cookie(headers.get('Cookie'))
+        if method == 'GET' and path == ME and not body:
+            status = self.session.status(token, headers.get(CSRF_HEADER))
+            if status["authenticated"] and self._data is not None:
+                status.update(workspace_ready=True, permissions=["chat.use","projects.view"])
+            return _json(200, status)
+        if method not in ("GET","POST","PATCH") or (
+                method != "GET" and headers.get("Origin") != origin):
+            return denied()
+        if method == "POST" and path == LOGIN and headers.get('Content-Type') == 'application/json':
+            if len(body)>MAX_LOGIN_BODY:
+                return denied()
+            try:
+                fields = json.loads(body.decode('utf-8'), object_pairs_hook=lambda pairs: pairs)
+                if (type(fields) is not list or len(fields) != 1
+                        or type(fields[0]) is not tuple or fields[0][0] != 'code'
+                        or type(fields[0][1]) is not str):
+                    return denied(400)
+                new_token = self.session.login(fields[0][1])
+            except (ValueError, UnicodeError):
+                return denied(400)
+            if new_token is None:
+                return denied()
+            cookie, proof = new_token
+            return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
+                         _cookie(cookie, SESSION_SECONDS))
+        if method == 'POST' and path == LOGOUT and not body:
+            if self.session.logout(token, headers.get(CSRF_HEADER)):
+                return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
+            return denied()
+        if path in MEMORY_READ_PATHS + MEMORY_WRITE_PATHS:
+            if method != "POST" or self._memory is None:
+                return denied()
+            try:
+                run = self.session.run_bound_write if path in MEMORY_WRITE_PATHS else self.session.run_bound
+                return run(token, headers.get(CSRF_HEADER),
+                    lambda binding: self._route_memory(binding, path, headers, body))
+            except PermissionError:
+                return denied()
+            except MemoryConflict:
+                return denied(409)
+            except (ValueError, UnicodeError):
+                return denied(400)
+            except Exception:
+                return denied(503)
+        if self._data is None:
+            return denied(403 if method == 'GET' else 404)
+        try:
+            return self.session.run(token, headers.get(CSRF_HEADER),
+                                    lambda: self._route_data(method,path,headers,body))
+        except PermissionError:
+            return denied()
+        except WorkspaceMissing:
+            return denied(404)
+        except WorkspaceLimit:
+            return denied(409)
+        except (ValueError, UnicodeError):
+            return denied(400)
+        except sqlite3.Error:
+            return denied(503)
+
+    @staticmethod
+    def _body(headers, body):
+        if headers.get("Content-Type") != "application/json" or not body:
+            raise ValueError("WORKSPACE_BODY_INVALID")
+        def unique(pairs):
+            result = dict(pairs)
+            if len(result) != len(pairs):
+                raise ValueError("WORKSPACE_DUPLICATE_FIELD")
+            return result
+        value = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+        if type(value) is not dict:
+            raise ValueError("WORKSPACE_BODY_INVALID")
+        return value
+
+    def _route_memory(self, binding, path, headers, body):
+        fields = self._body(headers, body)
+        if path == "/api/memories/list":
+            return _json(200, {"ok": True, **self._memory.list(binding, fields)})
+        if path == "/api/memories/search":
+            return _json(200, {"ok": True, **self._memory.search(binding, fields)})
+        if path in MEMORY_WRITE_PATHS:
+            return _json(200, {"ok": True, **self._memory.mutate(binding, path.rsplit("/", 1)[1], fields)})
+        result = self._memory.detail(binding, fields)
+        return denied(404) if result is None else _json(200, {"ok": True, **result})
+
+    def _route_data(self, method, path, headers, body):
+        data = self._data
+        if method == "GET" and not body:
+            if path == "/api/projects":
+                return _json(200, {"ok":True,"projects":data.repo.list_projects()})
+            if path == "/api/conversations":
+                return _json(200, {"ok":True,"conversations":data.repo.list_conversations()})
+            match = re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})(/export)?",path)
+            if match:
+                record,messages = data.repo.read_conversation(identifier(match[1]))
+                result = {"conversation":record,"messages":messages}
+                return _json(200, {"ok":True,"export":result} if match[2] else {"ok":True,**result})
+            return denied(404)
+        if method == "POST":
+            if path == "/api/projects":
+                return _json(201,{"ok":True,"project":data.create_project(self._body(headers,body))})
+            if path == "/api/conversations":
+                return _json(201,{"ok":True,"conversation":data.create_conversation(self._body(headers,body))})
+            if path == "/api/projects/delete":
+                count=data.delete(self._body(headers,body),project=True)
+                return _json(200,{"ok":True,"unlinked_conversations":count})
+            if path == "/api/conversations/delete":
+                data.delete(self._body(headers,body),project=False)
+                return _json(200,{"ok":True})
+            if path == "/api/conversations/search":
+                return _json(200,{"ok":True,"results":data.search(self._body(headers,body))})
+        if method == "PATCH":
+            match = re.fullmatch(r"/api/(projects|conversations)/([A-Za-z0-9_-]{32})",path)
+            if match:
+                values=self._body(headers,body)
+                if match[1]=="projects":
+                    return _json(200,{"ok":True,"project":data.patch_project(match[2],values)})
+                return _json(200,{"ok":True,"conversation":data.patch_conversation(match[2],values)})
+        return denied(404)

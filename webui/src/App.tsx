@@ -1,0 +1,1282 @@
+// Dosya Yolu: REPO_ROOT/webui/src/App.tsx
+// Amac: Nova10'in ilk gercek React Workspace arayuz kabugu
+// Modul - View TypeScript React
+// Version: 0.2.8-preview
+// Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
+// Bagimli Oldugu Katman: View
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ProjectsPanel } from "./ProjectsPanel";
+import { ProjectCreateDialog } from "./ProjectCreateDialog";
+import { ProjectActionDialog } from "./ProjectActionDialog";
+import { ChatSummaryDialog } from "./ChatSummaryDialog";
+import type { ProjectAction } from "./ProjectActionDialog";
+import { createProject, readProjects, patchProject, deleteProject } from "./projectApi";
+import type { Project } from "./projectApi";
+import { LocalLogin } from "./LocalLogin";
+import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
+import { ChatSidebar } from "./ChatSidebar";
+import { AdminPanel } from "./AdminPanel";
+import { RichMessage } from "./RichMessage";
+import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
+import type { SettingsTab, UserPreferences } from "./SettingsCenter";
+import { applyTheme, readTheme } from "./theme";
+import type { NovaTheme } from "./theme";
+
+type Section = "Sohbet" | "Projeler" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
+type WorkTab = "Durum" | "Plan" | "Aktivite";
+type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
+type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; thinking?: string; autoSelected?: boolean };
+type LocalModelsState = "loading" | "ready" | "unavailable";
+type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null };
+const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
+
+const emptyStates: Record<Exclude<Section, "Sohbet" | "Projeler" | "Ayarlar" | "Admin Paneli">, { heading: string; detail: string; symbol: string }> = {
+  Görevler: {
+    heading: "Görev çalışma alanı",
+    detail: "Gerçek Run ve Goal durumları burada görünecek. Backend WebSession bağlanmadan görev başlatılamaz.",
+    symbol: "▦",
+  },
+  Dosyalar: {
+    heading: "Dosyalar ve çıktılar",
+    detail: "Workspace dosyaları ve sürümlü artifact kayıtları için güvenli API bağlantısı henüz etkin değil.",
+    symbol: "▤",
+  },
+  Skills: {
+    heading: "Onaylı beceriler",
+    detail: "Skill listesi yalnızca yetkili oturumdan okunacak. Bu önizlemede hiçbir beceriye yetki verilmez.",
+    symbol: "◇",
+  },
+};
+
+const suggestions = [
+  { title: "Bir konuyu açıkla", symbol: "◇", prompt: "Yapay zekâ modellerinin nasıl çalıştığını basitçe açıklar mısın?" },
+  { title: "Kod yardımcısı", symbol: "⌘", prompt: "Python'da basit bir dosya okuma örneği verir misin?" },
+  { title: "Fikir üret", symbol: "◉", prompt: "Yaratıcı bir kişisel proje fikri önerir misin?" },
+] as const;
+
+function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selected: WorkTab; onSelect: (tab: WorkTab) => void; modelReady: boolean; latestWorkPlan: string }) {
+  return (
+    <aside className="work-panel" aria-label="İş paneli">
+      <div className="work-heading"><div><h2>İş Paneli</h2><p>Workspace görünümü</p></div><span className="panel-icon" aria-hidden="true">◫</span></div>
+      <div className="tablist" role="tablist" aria-label="İş paneli sekmeleri">
+        {(["Durum", "Plan", "Aktivite"] as const).map((tab) => (
+          <button
+            id={`tab-${tab}`}
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={selected === tab}
+            aria-controls="work-tab-panel"
+            className={selected === tab ? "work-tab is-active" : "work-tab"}
+            onClick={() => onSelect(tab)}
+          >{tab}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id="work-tab-panel" aria-labelledby={`tab-${selected}`} className="work-tab-content">
+        {selected === "Durum" ? (
+          <>
+            <div className="panel-card">
+              <h3>BAĞLANTI DURUMU</h3>
+              <StatusRow text="OWNER WebSession yetkisi henüz bağlı değil" />
+              <StatusRow text={modelReady ? "Yerel Ollama modelleri bağlı" : "Yerel model bekleniyor"} />
+              <StatusRow text="Proje ve sohbet kayıtları bağlı; model işlemleri kapalı" />
+            </div>
+            <div className="panel-card"><h3>GÖREVLER</h3><p>Henüz etkin bir Run veya Goal yok. Görevler yalnızca doğrulanmış oturum ve operatör yetkisiyle yönetilecek.</p></div>
+            <div className="safe-note"><span aria-hidden="true">◇</span> <span>Kontrollü önizleme<br /><small>Bu ekran komut çalıştırmaz.</small></span></div>
+          </>
+        ) : selected === "Plan" ? (
+          <div className="panel-card"><h3>WORK · PLAN TASLAĞI</h3>{latestWorkPlan ?
+            <><p className="work-plan-preview">{latestWorkPlan}</p>
+              <small className="work-plan-warning">Sadece öneri · hiçbir görev çalıştırılmadı veya dosya değiştirilmedi.</small></> :
+            <p>Henüz bir plan oluşturulmadı. Work moduna hedefini yaz; burada modelin plan taslağı görüntülenecek.</p>}</div>
+        ) : (
+          <div className="panel-card"><h3>AKTİVİTE</h3><p>Güvenilir sunucu bağlantısı olmadığı için gerçek etkinlik akışı gösterilmiyor.</p></div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function StatusRow({ text }: { text: string }) {
+  return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
+}
+
+function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, landing = false }: {
+  draft: string;
+  onDraft: (text: string) => void;
+  mode: ConversationMode;
+  onMode: (mode: ConversationMode) => void;
+  model: string;
+  models: string[];
+  modelState: LocalModelsState;
+  busy: boolean;
+  onSend: () => void;
+  onSelectModel: (name: string) => void;
+  onRetryModels: () => void;
+  landing?: boolean;
+}) {
+  const canSend = !busy && modelState === "ready" && model !== "" && draft.trim() !== "";
+  return (
+    <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
+      <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend(); }}>
+        <label className="sr-only" htmlFor="nova10-draft">Nova10'a soru sor</label>
+        {landing && <span className="nova-home-composer-plus" aria-hidden="true">＋</span>}
+        <textarea
+          id="nova10-draft"
+          value={draft}
+          onChange={(event) => onDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (canSend) onSend();
+            }
+          }}
+          placeholder={modelState === "ready" ? (
+            mode === "Work" ? "Yapılmasını istediğin işi anlat (yalnızca plan hazırlanır)…" :
+            mode === "Reason" ? "Üzerinde düşünmemi istediğin konuyu yaz…" :
+            "Nova10'a mesaj gönder…"
+          ) : "Ollama modelleri yükleniyor…"}
+          rows={landing ? 1 : 2}
+          maxLength={2000}
+          disabled={busy}
+          aria-describedby="composer-message"
+        />
+        {landing ? <div className="nova-home-composer-actions">
+          <label className="sr-only" htmlFor="nova-home-mode">Konuşma modu</label>
+          <select className="nova-composer-mode" id="nova-home-mode" value={mode} disabled={busy}
+            title="Yerel sohbet modunu seç"
+            onChange={(event) => onMode(event.target.value as ConversationMode)}>
+            <option value="Auto">Otomatik</option>
+            <option value="Ask">Sohbet</option>
+            <option value="Reason">Reason</option>
+            <option value="Work">Çalışma</option>
+          </select>
+          {modelState === "ready" && models.length ? <>
+            <label className="sr-only" htmlFor="nova-home-model">Yerel model</label>
+            <select className="nova-composer-model" id="nova-home-model" value={model}
+              title="Yerel Ollama modelini seç" disabled={busy} onChange={(event) => onSelectModel(event.target.value)}>
+              {models.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
+            disabled={busy || modelState === "loading"}>
+            {modelState === "loading" ? "Yükleniyor…" : "Modelleri yenile"}
+          </button>}
+          <button type="submit" className="nova-home-submit" disabled={!canSend}
+            aria-label="Mesajı gönder" title="Mesajı gönder">↑</button>
+        </div> : <div className="composer-bottom">
+          <div className="mode-list" aria-label="Konuşma modu">
+            {(["Auto", "Ask", "Reason", "Work"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onMode(value)}
+                disabled={busy}
+                title={value === "Work" ? "Salt okunur, çalıştırılmayan iş planı üretir" :
+                  value === "Auto" ? "Soruya göre Sohbet veya Reason; Work otomatik açılmaz" :
+                  value === "Reason" ? "Model destekliyorsa akıl yürütme modunu kullanır" : "Yerel soru-cevap"}
+                aria-pressed={mode === value}
+                className={mode === value ? "mode is-selected" : "mode"}
+              >
+                {value === "Auto" ? "Otomatik" : value === "Ask" ? "Sohbet" : value}
+              </button>
+            ))}
+          </div>
+          <div className="nova-chat-composer-tools">
+            {modelState === "ready" && models.length ? <>
+              <label className="sr-only" htmlFor="nova-chat-model">Yerel model</label>
+              <select className="nova-composer-model" id="nova-chat-model" value={model}
+                title="Yerel Ollama modelini seç" disabled={busy} onChange={(event) => onSelectModel(event.target.value)}>
+                {models.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
+              disabled={busy || modelState === "loading"}>
+              {modelState === "loading" ? "Yükleniyor…" : "Modelleri yenile"}
+            </button>}
+            <button type="submit" className="send-button" disabled={!canSend}>
+              {busy ? "Yanıt hazırlanıyor…" : "Gönder"} <span aria-hidden="true">↑</span>
+            </button>
+          </div>
+        </div>}
+      </form>
+      <p id="composer-message" className="composer-caption" role="status">
+        {modelState === "ready" && model ? (
+          mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
+          mode === "Auto" ? "Otomatik: Soruya göre Sohbet veya Reason; kullanılan mod yanıt üzerinde gösterilir." :
+          mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
+          "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel yerel veritabanı'de saklanır."
+        ) : "Model bağlantısı bekleniyor. Yetkili görev ve dosya işlemleri kapalı."}
+      </p>
+    </div>
+  );
+}
+
+function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, theme, onThemeChange }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; theme: NovaTheme; onThemeChange: (theme: NovaTheme) => void }) {
+  const [section, setSection] = useState<Section>("Sohbet");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const preferredModelApplied = useRef(false);
+  const [tab, setTab] = useState<WorkTab>("Durum");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [mode, setMode] = useState<ConversationMode>("Auto");
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversations, setConversations] = useState<StoredConversation[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [activeProjectId, setActiveProjectId] = useState("");
+  const [projectCreateOpen, setProjectCreateOpen] = useState(false);
+  const [projectDialog, setProjectDialog] = useState<{ project: Project; action: ProjectAction } | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<StoredConversation | null>(null);
+  const [moveTarget, setMoveTarget] = useState<StoredConversation | null>(null);
+  const [summaryTarget, setSummaryTarget] = useState<StoredConversation | null>(null);
+  const [moveProjectId, setMoveProjectId] = useState("");
+  const [moveError, setMoveError] = useState("");
+  const [movingConversation, setMovingConversation] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [memoryStatus, setMemoryStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [models, setModels] = useState<string[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [modelState, setModelState] = useState<LocalModelsState>("loading");
+  const [reloadModels, setReloadModels] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState(0);
+  const [chatError, setChatError] = useState("");
+  const [latestWorkPlan, setLatestWorkPlan] = useState("");
+  const lastMessageRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/settings", {
+          method: "GET", credentials: "same-origin", cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) throw new Error("PREFERENCES_UNAVAILABLE");
+        const raw: unknown = await res.json();
+        if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
+            !("settings" in raw) || !isPreferences(raw.settings))
+          throw new Error("INVALID_PREFERENCES");
+        if (active) { setPreferences(raw.settings); setPreferencesReady(true); }
+      } catch { if (active) setPreferencesReady(false); }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const pct = preferencesReady ? preferences.ui_scale : 100;
+    document.documentElement.style.setProperty("--nova-ui-scale", String(pct / 100));
+    return () => { document.documentElement.style.removeProperty("--nova-ui-scale"); };
+  }, [preferences.ui_scale, preferencesReady]);
+
+  useEffect(() => {
+    if (!preferencesReady || modelState !== "ready" || preferredModelApplied.current) return;
+    preferredModelApplied.current = true;
+    if (models.includes(preferences.default_model)) setSelectedModel(preferences.default_model);
+  }, [preferencesReady, preferences.default_model, models, modelState]);
+
+  const savePreferences = async (patch: Partial<UserPreferences>): Promise<boolean> => {
+    if (!preferencesReady || Object.keys(patch).length !== 1) return false;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) return false;
+      const raw: unknown = await res.json();
+      if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
+          !("settings" in raw) || !isPreferences(raw.settings)) return false;
+      setPreferences(raw.settings);
+      if ("default_model" in patch && models.includes(raw.settings.default_model))
+        setSelectedModel(raw.settings.default_model);
+      return true;
+    } catch { return false; }
+  };
+
+  const readConversationList = async (): Promise<StoredConversation[]> => {
+    const response = await fetch("/api/conversations", {
+      credentials: "same-origin", cache: "no-store",
+      headers: { Accept: "application/json", "X-Nova10-CSRF": csrf },
+    });
+    if (!response.ok) throw new Error("MEMORY_UNAVAILABLE");
+    const raw: unknown = await response.json();
+    if (typeof raw !== "object" || raw === null || !("ok" in raw) ||
+        raw.ok !== true || !("conversations" in raw) ||
+        !Array.isArray(raw.conversations) || raw.conversations.length > 200) {
+      throw new Error("INVALID_CONVERSATION_LIST");
+    }
+    const validated: StoredConversation[] = [];
+    for (const item of raw.conversations) {
+      if (typeof item !== "object" || item === null ||
+          !("id" in item) || typeof item.id !== "string" || !CHAT_ID.test(item.id) ||
+          !("mode" in item) || !["Auto", "Ask", "Reason", "Work"].includes(String(item.mode)) ||
+          !("title" in item) || typeof item.title !== "string" ||
+          !("pinned" in item) || typeof item.pinned !== "boolean" ||
+          !("archived" in item) || typeof item.archived !== "boolean" ||
+          !("updated_at" in item) || typeof item.updated_at !== "string" ||
+          !("project_id" in item) || (item.project_id !== null &&
+            (typeof item.project_id !== "string" || !CHAT_ID.test(item.project_id)))) {
+        throw new Error("INVALID_CONVERSATION_LIST");
+      }
+      validated.push(item as StoredConversation);
+    }
+    return validated;
+  };
+
+  const updateConversation = async (
+    conversation: StoredConversation, patch: { title: string } | { pinned: boolean } | { archived: boolean } | { project_id: string | null },
+  ): Promise<boolean> => {
+    if (!CHAT_ID.test(conversation.id) || sending) return false;
+    try {
+      const response = await fetch("/api/conversations/" + conversation.id, {
+        method: "PATCH", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) throw new Error("PATCH_UNAVAILABLE");
+      setConversations(await readConversationList());
+      return true;
+    } catch {
+      setChatError("Sohbet değişikliği yerel veritabanına kaydedilemedi.");
+      return false;
+    }
+  };
+
+  const exportConversation = async (chat: StoredConversation): Promise<void> => {
+    if (!CHAT_ID.test(chat.id)) return;
+    try {
+      const response = await fetch("/api/conversations/" + chat.id + "/export", {
+        credentials: "same-origin", cache: "no-store", headers: { "X-Nova10-CSRF": csrf },
+      });
+      if (response.status === 413) throw new Error("Dışa aktarım 4 MB sınırını aşıyor. ");
+      if (!response.ok) throw new Error("Sohbet dışa aktarılamadı.");
+      const raw: unknown = await response.json();
+      if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
+          !("export" in raw) || typeof raw.export !== "object" || raw.export === null) {
+        throw new Error("Geçersiz sohbet dışa aktarımı.");
+      }
+      const content = JSON.stringify(raw.export, null, 2);
+      const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = "nova10-sohbet-" + chat.id + ".json";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : "Dışa aktarım başarısız.");
+    }
+  };
+
+  const readConversationMessages = async (conversationId: string, conversationMode: ConversationMode): Promise<ChatMessage[]> => {
+    const response = await fetch("/api/conversations/" + conversationId, {
+      credentials: "same-origin", cache: "no-store", headers: { "X-Nova10-CSRF": csrf },
+    });
+    if (!response.ok) throw new Error("MEMORY_NOT_FOUND");
+    const raw: unknown = await response.json();
+    if (typeof raw !== "object" || raw === null || !("ok" in raw) ||
+        raw.ok !== true || !("messages" in raw) || !Array.isArray(raw.messages) ||
+        raw.messages.length > 200) throw new Error("INVALID_HISTORY");
+    const parsed: ChatMessage[] = [];
+    for (const item of raw.messages) {
+      if (typeof item !== "object" || item === null || !("role" in item) ||
+          !["user", "assistant"].includes(String(item.role)) ||
+          !("content" in item) || typeof item.content !== "string")
+        throw new Error("INVALID_HISTORY");
+      const actualMode = conversationMode === "Auto" && "inference_mode" in item &&
+        (item.inference_mode === "Ask" || item.inference_mode === "Reason") ?
+        item.inference_mode : conversationMode;
+      const thinking = actualMode === "Reason" && item.role === "assistant" &&
+        "thinking" in item && typeof item.thinking === "string" ? item.thinking.slice(0, 12000) : "";
+      parsed.push({ role: item.role as "user" | "assistant", content: item.content,
+        mode: actualMode, thinking, autoSelected: conversationMode === "Auto" });
+    }
+    return parsed;
+  };
+
+  const openConversation = async (conversation: StoredConversation) => {
+    if (sending) return;
+    try {
+      const parsed = await readConversationMessages(conversation.id, conversation.mode);
+      setActiveConversationId(conversation.id);
+      setActiveProjectId(conversation.project_id ?? "");
+      setSelectedProjectId(conversation.project_id ?? "");
+      setMode(conversation.mode);
+      setMessages(parsed);
+      setDraft("");
+      setChatError("");
+      setLatestWorkPlan(conversation.mode === "Work"
+        ? [...parsed].reverse().find((x) => x.role === "assistant")?.content ?? "" : "");
+      setSection("Sohbet");
+    } catch {
+      setChatError("Kayıtlı sohbet yerel veritabanından okunamadı.");
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const items = await readConversationList();
+        if (active) {
+          setConversations(items);
+          setMemoryStatus("ready");
+        }
+      } catch {
+        if (active) setMemoryStatus("failed");
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readProjects(csrf, controller.signal).then((items) => {
+      if (!controller.signal.aborted) {
+        setProjects(items); setProjectsError("");
+        const match = window.location.hash.match(/^#project\/([A-Za-z0-9_-]{32})$/);
+        if (match && items.some((project) => project.id === match[1])) {
+          setSelectedProjectId(match[1]);
+          setSection("Projeler");
+        }
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setProjectsError("Projeler yüklenemedi.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setProjectsLoading(false);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const selectProject = (id: string) => {
+    setSelectedProjectId(id);
+    setSection("Projeler");
+  };
+
+  const createEmptyConversation = async (projectId: string, requestedMode: ConversationMode) => {
+    if (sending) return;
+    setSending(true);
+    try {
+      const response = await fetch("/api/conversations", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify(projectId ? { mode: requestedMode, project_id: projectId } : { mode: requestedMode }),
+      });
+      const raw: unknown = await response.json();
+      if (!response.ok || typeof raw !== "object" || raw === null ||
+          !("conversation" in raw) || typeof raw.conversation !== "object" || raw.conversation === null ||
+          !("id" in raw.conversation) || typeof raw.conversation.id !== "string" ||
+          !CHAT_ID.test(raw.conversation.id)) throw new Error("CONVERSATION_CREATE_FAILED");
+      setActiveProjectId(projectId);
+      setSelectedProjectId(projectId);
+      setMode(requestedMode);
+      setActiveConversationId(raw.conversation.id);
+      setMessages([]);
+      setDraft("");
+      setChatError("");
+      setLatestWorkPlan("");
+      setSection("Sohbet");
+      try { setConversations(await readConversationList()); } catch { setMemoryStatus("failed"); }
+    } catch {
+      setChatError("Sohbet kaydı oluşturulamadı veya doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
+    } finally { setSending(false); }
+  };
+
+  const newProjectConversation = (projectId: string, requestedMode: ConversationMode = "Auto") => {
+    void createEmptyConversation(projectId, requestedMode);
+  };
+
+  const submitProject = async (name: string) => {
+    const id = await createProject(csrf, name);
+    setProjects((existing) => [{ id, name, pinned: false, description: "", summary: "", updated_at: new Date().toISOString() }, ...existing]);
+    setProjectsError("");
+    setSelectedProjectId(id);
+    setProjectCreateOpen(false);
+    setSection("Projeler");
+    try { setProjects(await readProjects(csrf)); } catch { /* Created project is still visible. */ }
+  };
+
+  const toggleProjectPin = async (project: Project) => {
+    try {
+      const updated = await patchProject(csrf, project.id, { pinned: !project.pinned });
+      setProjects((items) => items.map((item) => item.id === updated.id ? updated : item));
+      setProjectsError("");
+    } catch {
+      setProjectsError("Proje sabitleme işlemi kaydedilemedi.");
+    }
+  };
+
+  const saveProjectDetails = async (project: Project, name: string, description: string, summary: string) => {
+    if (name !== project.name || description !== project.description || summary !== project.summary) {
+      const updated = await patchProject(csrf, project.id, { name, description, summary });
+      setProjects((items) => items.map((item) => item.id === updated.id ? updated : item));
+    }
+    setProjectDialog(null);
+  };
+
+  const deleteProjectFolder = async (project: Project) => {
+    await deleteProject(csrf, project.id);
+    setProjects((items) => items.filter((item) => item.id !== project.id));
+    setConversations((items) => items.map((item) =>
+      item.project_id === project.id ? { ...item, project_id: null } : item));
+    if (selectedProjectId === project.id) { setSelectedProjectId(""); setSection("Projeler"); }
+    if (activeProjectId === project.id) setActiveProjectId("");
+    setProjectDialog(null);
+  };
+
+  const continueInNewConversation = async () => {
+    if (sending || !CHAT_ID.test(activeConversationId)) return;
+    try {
+      const response = await fetch("/api/conversations/continue", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify({ source_id: activeConversationId }),
+      });
+      if (!response.ok) throw new Error("Devam sohbeti oluşturulamadı.");
+      const raw: unknown = await response.json();
+      if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
+          !("conversation" in raw) || typeof raw.conversation !== "object" ||
+          raw.conversation === null || !("id" in raw.conversation) ||
+          typeof raw.conversation.id !== "string" || !CHAT_ID.test(raw.conversation.id))
+        throw new Error("Geçersiz devam sohbeti.");
+      setActiveConversationId(raw.conversation.id);
+      setMessages([]);
+      setDraft("");
+      setChatError("");
+      setLatestWorkPlan("");
+      setCopiedIndex(null);
+      setConversations(await readConversationList());
+    } catch {
+      setChatError("Yeni sohbet oluşturulamadı. Eski sohbetin korunuyor.");
+    }
+  };
+
+  const moveConversationToProject = async () => {
+    if (!moveTarget || sending || movingConversation) return;
+    const targetId = moveProjectId || null;
+    setMovingConversation(true);
+    setMoveError("");
+    try {
+      const success = await updateConversation(moveTarget, { project_id: targetId });
+      if (!success) {
+        setMoveError("Sohbet taşınamadı. yerel veritabanı bağlantısını kontrol et.");
+        return;
+      }
+      if (activeConversationId === moveTarget.id) {
+        setActiveProjectId(targetId ?? "");
+        setSelectedProjectId(targetId ?? "");
+      }
+      setMoveTarget(null);
+    } finally {
+      setMovingConversation(false);
+    }
+  };
+
+  const deleteConversation = async () => {
+    if (!deleteTarget || sending || deleting) return;
+    setDeleting(true);
+    try {
+      const response = await fetch("/api/conversations/delete", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify({ id: deleteTarget.id, confirm: true }),
+      });
+      if (!response.ok) throw new Error("DELETE_FAILED");
+      if (activeConversationId === deleteTarget.id) {
+        setActiveConversationId("");
+        setMessages([]);
+        setDraft("");
+        setLatestWorkPlan("");
+      }
+      setConversations(await readConversationList());
+      setDeleteTarget(null);
+    } catch {
+      setChatError("Sohbet silinemedi. Veritabanı bağlantısını kontrol et.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const newConversation = () => {
+    void createEmptyConversation("", "Auto");
+  };
+
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    const loadModels = async () => {
+      setModelState("loading");
+      try {
+        const response = await fetch("/api/models", {
+          method: "GET",
+          credentials: "omit",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("MODEL_INVENTORY_FAILED");
+        const data: unknown = await response.json();
+        if (typeof data !== "object" || data === null || !("ok" in data) || data.ok !== true ||
+          !("models" in data) || !Array.isArray(data.models) || data.models.length > 64) {
+          throw new Error("INVALID_MODEL_INVENTORY");
+        }
+        const names: string[] = [];
+        for (const item of data.models) {
+          if (typeof item !== "object" || item === null || !("name" in item) ||
+              typeof item.name !== "string" || item.name.length > 128) {
+            throw new Error("INVALID_MODEL_NAME");
+          }
+          names.push(item.name);
+        }
+        if (active) {
+          setModels(names);
+          setSelectedModel((old) => names.includes(old) ? old : (names[0] ?? ""));
+          setModelState("ready");
+        }
+      } catch {
+        if (active) {
+          setModelState("unavailable");
+          setSelectedModel("");
+          setModels([]);
+        }
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    };
+    void loadModels();
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
+  }, [reloadModels]);
+
+  useEffect(() => {
+    if (messages.length > 0) lastMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, sending]);
+
+  useEffect(() => {
+    if (!sending) {
+      setWaitSeconds(0);
+      return;
+    }
+    const since = Date.now();
+    const ticker = window.setInterval(() => setWaitSeconds(Math.floor((Date.now() - since) / 1000)), 1000);
+    return () => window.clearInterval(ticker);
+  }, [sending]);
+
+  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }) => {
+    const question = (projectStart?.question ?? draft).trim();
+    if (sending || modelState !== "ready" || !selectedModel || !question) return;
+    const sendMode = projectStart?.messageMode ?? mode;
+    const projectId = projectStart?.projectId ?? activeProjectId;
+    const initialMessages = projectStart ? [] : messages;
+    const previous = initialMessages.filter((message) =>
+      sendMode === "Auto" || message.mode === sendMode).slice(-8).map((message) => ({
+      role: message.role,
+      content: message.content.slice(0, 2000),
+    }));
+    const model = selectedModel;
+    let conversationId = projectStart ? "" : activeConversationId;
+    let acceptedJobId = "";
+    if (projectStart) {
+      setActiveProjectId(projectId);
+      setSelectedProjectId(projectId);
+      setMode(sendMode);
+      setActiveConversationId("");
+      setMessages([]);
+      setSection("Sohbet");
+    }
+    setSending(true);
+    setChatError("");
+    setDraft("");
+    setMessages((old) => [...(projectStart ? [] : old), { role: "user", content: question, mode: sendMode }]);
+
+    const controller = new AbortController();
+    // A model cold-start took ~80 seconds on the operator's RTX laptop.
+    // Poll a short-lived job instead of holding one long POST connection.
+    const timeout = window.setTimeout(() => controller.abort(), 240000);
+    try {
+      if (!conversationId) {
+        const create = await fetch("/api/conversations", {
+          method: "POST", credentials: "same-origin", cache: "no-store",
+          headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+          body: JSON.stringify(projectId ? { mode: sendMode, project_id: projectId } : { mode: sendMode }),
+          signal: controller.signal,
+        });
+        if (!create.ok) throw new Error("yerel veritabanı üzerinde yeni sohbet oluşturulamadı.");
+        const body: unknown = await create.json();
+        if (typeof body !== "object" || body === null || !("conversation" in body) ||
+            typeof body.conversation !== "object" || body.conversation === null ||
+            !("id" in body.conversation) || typeof body.conversation.id !== "string" ||
+            !CHAT_ID.test(body.conversation.id)) throw new Error("Geçersiz konuşma kaydı.");
+        conversationId = body.conversation.id;
+        setActiveConversationId(conversationId);
+      }
+      // Generate the job ID BEFORE POST: losing its HTTP reply must not
+      // make an already persisted question impossible to find.
+      const requestId = crypto.randomUUID().replace(/-/g, "");
+      acceptedJobId = requestId;
+      let postUncertain = false;
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
+          body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
+            request_id: requestId,
+            messages: [...previous, { role: "user", content: question }] }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
+          if (response.status === 400) throw new Error("Seçili model bulunamadı veya soru biçimi geçersiz.");
+          throw new Error("Yerel Ollama soru isteğini kabul edemedi.");
+        }
+        const accepted: unknown = await response.json();
+        if (response.status !== 202 || typeof accepted !== "object" || accepted === null ||
+            !("ok" in accepted) || accepted.ok !== true ||
+            !("job_id" in accepted) || accepted.job_id !== requestId) {
+          throw new Error("Model işlem kimliği geçersiz.");
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error("ASK_TIMEOUT");
+        // Only transport-level failures are ambiguous; never retry a POST.
+        // The same request ID is safe to POLL even if the 202 was lost.
+        if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+        postUncertain = true;
+        setChatError("Gönderim yanıtı kesildi; aynı işlem kimliğiyle yanıt aranıyor. Soru tekrar gönderilmiyor.");
+      }
+      const jobId = requestId;
+      let transientFailures = 0;
+      let missingJobPolls = 0;
+
+      // Once accepted, do not submit another inference for the same question.
+      // A job keeps running server-side even if a status HTTP request drops.
+      for (;;) {
+        if (controller.signal.aborted) throw new Error("ASK_TIMEOUT");
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 1800));
+        if (controller.signal.aborted) throw new Error("ASK_TIMEOUT");
+
+        let state: unknown;
+        try {
+          const poll = await fetch(`/api/chat/${jobId}`, {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Accept": "application/json" },
+            signal: controller.signal,
+          });
+          if (!poll.ok) {
+            if (poll.status === 404) {
+              missingJobPolls += 1;
+              // The POST may still be reaching the gateway. Never submit it
+              // a second time, even if Varnish/Nginx restarted.
+              if (postUncertain && missingJobPolls <= 12) continue;
+              throw new Error("İşlem kimliği bulunamadı. Soru yeniden gönderilmedi; sohbet geçmişini kontrol et.");
+            }
+            throw new Error("POLL_RETRYABLE");
+          }
+          state = await poll.json();
+          transientFailures = 0;
+          if (postUncertain) setChatError("");
+        } catch (error) {
+          if (controller.signal.aborted) throw new Error("ASK_TIMEOUT");
+          if (error instanceof Error && error.message !== "POLL_RETRYABLE") {
+            if (error.message.startsWith("İşlem kaydı")) throw error;
+          }
+          transientFailures += 1;
+          if (transientFailures === 2) {
+            setChatError("Bağlantı geçici olarak kesildi. Nova10 aynı işlem kimliğiyle yanıtı aramaya devam ediyor.");
+          }
+          // Bounded by the existing 240-second AbortController timeout.
+          // Do not abandon a committed inference after just four failed polls.
+          continue;
+        }
+        if (typeof state !== "object" || state === null || !("status" in state)) {
+          throw new Error("Geçersiz model işlem durumu.");
+        }
+        if (state.status === "running") continue;
+        if (state.status === "completed" && "ok" in state && state.ok === true &&
+            "answer" in state && typeof state.answer === "string" && state.answer.trim()) {
+          const answer = state.answer as string;
+          if (sendMode === "Auto" &&
+              (!("inference_mode" in state) ||
+                (state.inference_mode !== "Ask" && state.inference_mode !== "Reason"))) {
+            throw new Error("Otomatik mod yanıtında seçilen mod doğrulanamadı.");
+          }
+          const actualMode = sendMode === "Auto" && "inference_mode" in state ?
+            state.inference_mode as "Ask" | "Reason" : sendMode;
+          const thinking = actualMode === "Reason" && "thinking" in state &&
+            typeof state.thinking === "string" ? state.thinking.slice(0, 12000) : "";
+          setMessages((old) => [
+            ...old.map((entry, index) => index === old.length - 1 &&
+              entry.role === "user" && entry.mode === "Auto" ?
+              { ...entry, mode: actualMode, autoSelected: true } : entry),
+            { role: "assistant", content: answer, mode: actualMode, thinking,
+              autoSelected: sendMode === "Auto" },
+          ]);
+          if (sendMode === "Work") {
+            setLatestWorkPlan(answer);
+            setTab("Plan");
+          }
+          try {
+            const saved = await readConversationList();
+            setConversations(saved);
+          } catch {
+            // Inference is already durable, do not turn a successful answer
+            // into an error because sidebar history refresh failed.
+            setMemoryStatus("failed");
+          }
+          break;
+        }
+        if (state.status === "failed") {
+          if ("error" in state && state.error === "JOB_INTERRUPTED") {
+            throw new Error("Model servisi yeniden başlatıldı; soru kaydedildi ancak yanıt tamamlanmadı. Sohbet geçmişini kontrol et.");
+          }
+          if ("error" in state && state.error === "PERSISTENCE_UNAVAILABLE") {
+            throw new Error("Model yanıtı üretildi ancak yerel veritabanına kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
+          }
+          if ("error" in state && state.error === "MODEL_NOT_INSTALLED") {
+            throw new Error("Seçili model Ollama üzerinde kurulu değil.");
+          }
+          if ("error" in state && state.error === "MESSAGE_CONTEXT_TOO_LONG") {
+            throw new Error("Mesaj bu modelin güvenli bağlam sınırını aşıyor. Soruyu kısalt veya ayrı mesajlara böl; soru kaydı korunuyor.");
+          }
+          throw new Error("Yerel model yanıt oluşturamadı. Modelin durumunu kontrol et.");
+        }
+        throw new Error("Model beklenmeyen bir işlem durumu döndürdü.");
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Bilinmeyen bağlantı hatası.";
+      setChatError(controller.signal.aborted || reason === "ASK_TIMEOUT"
+        ? "Yanıt izleme zaman aşımına uğradı. Sohbet geçmişini kontrol etmeden soruyu yeniden gönderme."
+        : reason);
+      // Reconcile the optimistic user bubble against durable yerel veritabanı history.
+      // The server might have committed the question (or even the answer) before
+      // a network failure. Never show an uncommitted message as saved.
+      if (conversationId) {
+        try {
+          const durable = await readConversationMessages(conversationId, sendMode);
+          setMessages(durable);
+          const last = durable[durable.length - 1];
+          const lastUser = [...durable].reverse().find((item) => item.role === "user");
+          const historyChanged = durable.length !== initialMessages.length ||
+            durable.some((entry, index) => entry.role !== initialMessages[index]?.role ||
+              entry.content !== initialMessages[index]?.content);
+          // Identical text may have been asked before. Never mistake an old
+          // occurrence for the question whose latest POST failed.
+          const questionSaved = lastUser?.content === question &&
+            (acceptedJobId !== "" || (historyChanged && durable.length >= initialMessages.length));
+          setDraft(questionSaved ? "" : question);
+          if (questionSaved && last?.role === "assistant") setChatError("");
+        } catch {
+          setMessages(initialMessages);
+          setDraft(question);
+          setChatError("Sohbet kaydı doğrulanamadı. Tekrar göndermeden önce bağlantıyı ve geçmişi kontrol et.");
+          setMemoryStatus("failed");
+        }
+        try {
+          const saved = await readConversationList();
+          setConversations(saved);
+        } catch { setMemoryStatus("failed"); }
+      } else {
+        setMessages(initialMessages);
+        setDraft(question);
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      setSending(false);
+    }
+  };
+
+  const chatReady = modelState === "ready" && models.length > 0;
+  const changeConversationMode = (next: ConversationMode) => {
+    if (sending || next === mode) return;
+    setMode(next);
+    if (!activeConversationId && messages.length === 0) return;
+    setActiveConversationId("");
+    setMessages([]);
+    setDraft("");
+    setLatestWorkPlan("");
+  };
+  const renderComposer = (landing = false) => <Composer
+    landing={landing}
+    draft={draft}
+    onDraft={setDraft}
+    mode={mode}
+    onMode={changeConversationMode}
+    model={selectedModel}
+    models={models}
+    modelState={modelState}
+    busy={sending}
+    onSelectModel={setSelectedModel}
+    onRetryModels={() => setReloadModels((old) => old + 1)}
+    onSend={() => { void sendMessage(); }}
+  />;
+
+  return (
+    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}`}>
+      <ChatSidebar section={section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
+        entries={conversations} loading={memoryStatus === "loading"}
+        unavailable={memoryStatus === "failed"} busy={sending}
+        collapsed={sidebarCollapsed} mobileOpen={mobileSidebarOpen}
+        onToggle={() => setSidebarCollapsed((old) => !old)}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onNew={newConversation} onOpen={(chat) => { void openConversation(chat); }}
+        onRename={(chat, title) => updateConversation(chat, { title })}
+        onTogglePin={async (chat) => { await updateConversation(chat, { pinned: !chat.pinned }); }}
+        onArchive={async (chat) => { await updateConversation(chat, { archived: !chat.archived }); }}
+        onExport={async (chat) => { await exportConversation(chat); }}
+        onDelete={setDeleteTarget}
+        onEditSummary={setSummaryTarget}
+        onMoveToProject={(chat) => {
+          setMoveTarget(chat);
+          setMoveProjectId(chat.project_id ?? "");
+          setMoveError("");
+        }}
+        projects={projects} projectsLoading={projectsLoading} projectsError={projectsError}
+        selectedProjectId={selectedProjectId} onSelectProject={selectProject}
+        onNewProject={() => setProjectCreateOpen(true)}
+        onNewProjectChat={newProjectConversation}
+        onProjectAction={(project, action) => setProjectDialog({ project, action })}
+        onProjectPin={(project) => { void toggleProjectPin(project); }}
+        onNavigate={(next) => {
+          const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view",
+            "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview",
+            "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
+          if (permissions.includes(required[next]) && (next !== "Admin Paneli" || canAdmin)) setSection(next);
+        }}
+        onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
+        onLogout={onLogout} theme={theme} onThemeChange={onThemeChange} />
+      <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
+        {section === "Sohbet" && messages.length === 0 && (
+          <div className="nova-home-modes" role="group" aria-label="Sohbet veya çalışma">
+            <button type="button" className={mode === "Work" ? "" : "active"}
+              aria-pressed={mode !== "Work"} disabled={sending}
+              onClick={() => changeConversationMode("Auto")}>Sohbet</button>
+            <button type="button" className={mode === "Work" ? "active" : ""}
+              aria-pressed={mode === "Work"} disabled={sending}
+              onClick={() => changeConversationMode("Work")}>Çalışma</button>
+          </div>
+        )}
+        <header className={`top-bar ow-top-bar${section === "Sohbet" ? " ow-chat-top-bar" : ""}`}>
+          <div className="ow-top-left">
+            <button type="button" className="ow-mobile-menu"
+              aria-label="Sohbet menüsünü aç"
+              aria-expanded={mobileSidebarOpen}
+              onClick={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setMobileSidebarOpen((old) => !old); }}>☰</button>
+            {section !== "Sohbet" && <h1 className="ow-section-title">{section}</h1>}
+          </div>
+        </header>
+        {section === "Sohbet" ? (
+          <>
+            <div className="ow-chat-context">
+              <span>{activeConversationId ? "Kayıtlı konuşma" : "Yeni konuşma"}</span>
+              <span aria-hidden="true">·</span>
+              <span>{mode}</span>
+              {activeProjectId && <>
+                <span aria-hidden="true">·</span>
+                <span>Proje: {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"}</span>
+              </>}
+              <span aria-hidden="true">·</span>
+              <span>{memoryStatus === "ready" ? "yerel veritabanına kaydedilir" :
+                memoryStatus === "loading" ? "Sohbet geçmişi yükleniyor" : "Geçmiş bağlantısı yok"}</span>
+            </div>
+            {messages.length === 0 ? (
+              <div className="nova-home">
+                <div className="nova-home-inner">
+                  <h2>Selam, {preferences.display_name?.trim() || username}. Başlamaya hazır mısın?</h2>
+                  {activeProjectId && <p className="nova-home-project-context">
+                    <span aria-hidden="true">▣</span> {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"} içinde yeni sohbet
+                  </p>}
+                  {renderComposer(true)}
+                  {!activeConversationId && !chatReady && <button type="button" disabled={sending} onClick={() => { void createEmptyConversation(activeProjectId, mode); }}>Boş sohbet kaydı oluştur</button>}
+                  {activeConversationId && !chatReady && <p role="status">Sohbet kaydı hazır. Model bağlantısı henüz etkin değil.</p>}
+                  {chatError && <div className="chat-error" role="alert">{chatError}</div>}
+                  <div className="nova-home-shortcuts" aria-label={conversations.some((item) => !item.archived) ? "Son konuşmalar" : projects.length ? "Projeler" : "Başlangıç önerileri"}>
+                    {conversations.filter((item) => !item.archived)
+                      .slice(0, 3).length ? conversations.filter((item) => !item.archived).slice(0, 3).map((chat) => (
+                      <button type="button" key={chat.id} className="nova-home-shortcut"
+                        disabled={sending} onClick={() => { void openConversation(chat); }}>
+                        <span className="nova-home-shortcut-icon" aria-hidden="true">◇</span>
+                        <span className="nova-home-shortcut-title">{chat.title}</span>
+                        <span className="nova-home-shortcut-meta">{chat.mode === "Work" ? "Çalışma" : chat.mode === "Auto" ? "Otomatik" : chat.mode === "Reason" ? "Reason" : "Sohbet"} · Aç</span>
+                      </button>
+                    )) : <>
+                      {projects.slice(0, 3).map((project) => (
+                        <button type="button" key={project.id} className="nova-home-shortcut"
+                          onClick={() => selectProject(project.id)}>
+                          <span className="nova-home-shortcut-icon" aria-hidden="true">▣</span>
+                          <span className="nova-home-shortcut-title">{project.name}</span>
+                          <span className="nova-home-shortcut-meta">Proje · Aç</span>
+                        </button>
+                      ))}
+                      {suggestions.slice(0, Math.max(0, 3 - projects.length)).map((item) => (
+                        <button type="button" key={item.title} className="nova-home-shortcut"
+                          onClick={() => setDraft(item.prompt)}>
+                          <span className="nova-home-shortcut-icon" aria-hidden="true">{item.symbol}</span>
+                          <span className="nova-home-shortcut-title">{item.title}</span>
+                          <span className="nova-home-shortcut-meta">Başla</span>
+                        </button>
+                      ))}
+                    </>}
+                  </div>
+                </div>
+              </div>            ) : (
+              <div className="chat-transcript" aria-live="polite" aria-label="Yerel sohbet mesajları">
+                {messages.map((message, index) => (
+                  <article key={index} className={message.role === "user" ? "chat-item chat-user" : "chat-item chat-assistant"}>
+                    <div className="ow-message-meta">
+                      <span className="ow-message-avatar" aria-hidden="true">{message.role === "user" ? username.slice(0, 1).toUpperCase() : "✦"}</span>
+                      <div className="chat-item-label">{message.role === "user" ? "Sen" : "Nova10"} <small>· {message.autoSelected ?
+                        "Otomatik → " + (message.mode === "Ask" ? "Sohbet" : message.mode === "Reason" ? "Reason" : "Seçiliyor") :
+                        message.mode === "Ask" ? "Sohbet" : message.mode === "Auto" ? "Otomatik" : message.mode}</small></div>
+                    </div>
+                    {message.role === "assistant" && message.mode === "Reason" &&
+                      <div className="nova-reasoning-area">
+                        {message.thinking?.trim() ? <details open className="nova-reasoning-panel">
+                          <summary>Modelin düşünme metni <span>Göster / gizle</span></summary>
+                          <pre>{message.thinking}</pre>
+                        </details> : <p className="nova-reasoning-unavailable">
+                          Bu yanıt için model ayrı bir düşünme metni sağlamadı.
+                        </p>}
+                      </div>}
+                    <RichMessage content={message.content} />
+                    <button type="button" className="ow-copy" title="Mesajı kopyala"
+                      aria-label={message.role === "user" ? "Soruyu kopyala" : "Yanıtı kopyala"}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(message.content)
+                          .then(() => setCopiedIndex(index))
+                          .catch(() => setChatError("Mesaj kopyalanamadı. Tarayıcının pano iznini kontrol edin."));
+                      }}>{copiedIndex === index ? "✓ Kopyalandı" : "⧉ Kopyala"}</button>
+                  </article>
+                ))}
+                {sending && <div className="chat-thinking" role="status">Model yükleniyor veya yanıt üretiyor · {waitSeconds} sn. İşlem devam ediyor…</div>}
+                <div ref={lastMessageRef} />
+              </div>
+            )}
+            {activeConversationId && messages.length >= 24 && (
+              <div className="chat-error" role="status">
+                <strong>Uzun sohbet</strong> · Sohbeti yeni bir konuşmada sürdürebilirsin.
+                Önceki sohbetin son mesajlarından sınırlı alıntılar yeni sohbete aktarılır. Tam konuşma özeti değildir; proje bağlantısı korunur.
+                <button type="button" disabled={sending} onClick={() => { void continueInNewConversation(); }}>
+                  Yeni sohbette devam et
+                </button>
+              </div>
+            )}
+            {messages.length > 0 && chatError && <div className="chat-error" role="alert">{chatError}</div>}
+            {messages.length > 0 && renderComposer()}
+          </>
+        ) : section === "Projeler" ? (
+          <ProjectsPanel projects={projects} selectedId={selectedProjectId}
+            conversations={conversations} loading={projectsLoading} error={projectsError}
+            modelReady={chatReady} sending={sending}
+            onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
+            onNewChat={newProjectConversation}
+            onSubmitPrompt={(id, question, messageMode) => {
+              void sendMessage({ projectId: id, question, messageMode });
+            }}
+            onOpenChat={(chat) => { void openConversation(chat); }}
+            onProjectAction={(project, action) => setProjectDialog({ project, action })}
+            onProjectPin={(project) => { void toggleProjectPin(project); }} />
+        ) : section === "Ayarlar" ? (
+          <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
+            theme={theme} onThemeChange={onThemeChange}
+            username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
+            available={preferencesReady} models={models}
+            conversations={conversations.length}
+            onSave={savePreferences}
+            onPasswordChanged={onReauthRequired} />
+        ) : section === "Admin Paneli" ? (
+          canAdmin
+            ? <AdminPanel csrf={csrf}
+                onModelsInstalled={() => setReloadModels((old) => old + 1)} />
+            : <div className="empty-page" role="alert">
+                <h2>Yönetici erişimi reddedildi</h2>
+                <p>Bu oturum için sunucu tarafından admin yetkisi verilmemiş.</p>
+              </div>
+        ) : (
+          <div className="empty-page">
+            <div className="hero-symbol" aria-hidden="true">{emptyStates[section].symbol}</div>
+            <h2>{emptyStates[section].heading}</h2>
+            <p>{emptyStates[section].detail}</p>
+            <span className="coming-soon">Gerçek OWNER/Goal WebSession yetkisi bekleniyor</span>
+          </div>
+        )}
+      </main>
+      {projectCreateOpen && <ProjectCreateDialog onClose={() => setProjectCreateOpen(false)}
+        onCreate={submitProject} />}
+      {projectDialog && <ProjectActionDialog key={projectDialog.project.id + projectDialog.action}
+        project={projectDialog.project} action={projectDialog.action}
+        conversationCount={conversations.filter((chat) => chat.project_id === projectDialog.project.id).length}
+        onClose={() => setProjectDialog(null)}
+        onSave={(name, description, summary) => saveProjectDetails(projectDialog.project, name, description, summary)}
+        onDelete={() => deleteProjectFolder(projectDialog.project)} />}
+      {summaryTarget && <ChatSummaryDialog key={summaryTarget.id}
+        chat={{ id: summaryTarget.id, title: summaryTarget.title }} csrf={csrf}
+        onClose={() => setSummaryTarget(null)}
+        onSaved={() => { void readConversationList().then(setConversations)
+          .catch(() => setMemoryStatus("failed")); }} />}
+      {moveTarget && <div className="nova-modal-backdrop" role="presentation">
+        <div className="nova-confirm-dialog" role="dialog" aria-modal="true"
+          aria-labelledby="nova-move-title" aria-describedby="nova-move-desc">
+          <h2 id="nova-move-title">Sohbeti projeye taşı</h2>
+          <p id="nova-move-desc"><strong>{moveTarget.title}</strong> sohbetinin mesajları korunur.
+            Yalnızca bağlı olduğu proje değişir.</p>
+          <label htmlFor="nova-move-project" className="nova-move-project-label">Hedef proje</label>
+          <select id="nova-move-project" className="nova-move-project-select"
+            value={moveProjectId} onChange={(event) => setMoveProjectId(event.target.value)}>
+            <option value="">Projesiz sohbetler</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>{project.name}</option>
+            ))}
+          </select>
+          {moveError && <p role="alert" className="nova-project-dialog-error">{moveError}</p>}
+          <div className="nova-confirm-actions">
+            <button type="button" disabled={movingConversation} onClick={() => setMoveTarget(null)}>Vazgeç</button>
+            <button type="button" disabled={movingConversation || sending || (moveProjectId || null) === moveTarget.project_id}
+              onClick={() => { void moveConversationToProject(); }}>Taşı</button>
+          </div>
+        </div>
+      </div>}
+      {deleteTarget && <div className="nova-modal-backdrop" role="presentation">
+        <div className="nova-confirm-dialog" role="alertdialog" aria-modal="true"
+          aria-labelledby="nova-delete-title" aria-describedby="nova-delete-description">
+          <div className="nova-confirm-symbol" aria-hidden="true">!</div>
+          <h2 id="nova-delete-title">Sohbet silinsin mi?</h2>
+          <p id="nova-delete-description"><strong>{deleteTarget.title}</strong> adlı sohbet ve mesajları kalıcı olarak silinecek. Bu işlem geri alınamaz.</p>
+          <div className="nova-confirm-actions">
+            <button type="button" disabled={deleting} onClick={() => setDeleteTarget(null)}>Vazgeç</button>
+            <button type="button" className="nova-confirm-danger" disabled={deleting}
+              onClick={() => { void deleteConversation(); }}>{deleting ? "Siliniyor…" : "Sohbeti sil"}</button>
+          </div>
+        </div>
+      </div>}
+      {section === "Sohbet" && mode === "Work" && messages.length > 0 &&
+        <WorkPanel selected={tab} onSelect={setTab} modelReady={chatReady} latestWorkPlan={latestWorkPlan} />}
+    </div>
+  );
+}
+
+type Auth =
+  | { state: "loading" }
+  | { state: "signed-out"; setupRequired: boolean }
+  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean }
+  | { state: "unavailable" };
+
+export function App() {
+  const [theme, setTheme] = useState<NovaTheme>(() => readTheme());
+  useEffect(() => { applyTheme(theme, true); }, [theme]);
+  const [auth, setAuth] = useState<Auth>({ state: "loading" });
+  useLayoutEffect(() => {
+    // Runs before useEffect/network requests and is repeat-safe in StrictMode.
+    if (consumeRecoveryLink()) redactRecoveryFragment();
+  }, []);
+  const [version, setVersion] = useState(0);
+  const [proof, setProof] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const load = async () => {
+      try {
+        const response = await fetch("/api/auth/me", {
+          credentials: "same-origin", cache: "no-store", signal: controller.signal,
+          headers: { Accept: "application/json", "X-Nova10-CSRF": proof },
+        });
+        if (!response.ok) throw new Error("AUTH_UNAVAILABLE");
+        const raw: unknown = await response.json();
+        if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
+            !("product" in raw) || raw.product !== "nova10")
+          throw new Error("INVALID_AUTH");
+        if ("authenticated" in raw && raw.authenticated === true &&
+            "username" in raw && typeof raw.username === "string" &&
+            "csrf" in raw && typeof raw.csrf === "string" && raw.csrf === proof &&
+            "role" in raw && (raw.role === "user" || raw.role === "admin") &&
+            "permissions" in raw && Array.isArray(raw.permissions) &&
+            raw.permissions.length <= 20 &&
+            raw.permissions.every((item) => typeof item === "string" && item.length <= 64)) {
+          if (active) setAuth({ state: "signed-in", username: raw.username,
+            csrf: raw.csrf, role: raw.role, permissions: raw.permissions,
+            workspaceReady: "workspace_ready" in raw && raw.workspace_ready === true });
+        } else if ("authenticated" in raw && raw.authenticated === false) {
+          if (active) setAuth({ state: "signed-out", setupRequired:
+            "setup_required" in raw && raw.setup_required === true });
+        } else throw new Error("INVALID_AUTH_STATE");
+      } catch {
+        if (active) setAuth({ state: "unavailable" });
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
+    void load();
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [version, proof]);
+
+  useEffect(() => {
+    if (!proof) return;
+    const timer = window.setInterval(() => setVersion((v) => v + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, [proof]);
+
+  const logout = async () => {
+    if (auth.state !== "signed-in") return;
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-Nova10-CSRF": auth.csrf },
+      });
+      if (!response.ok) throw new Error("LOGOUT_FAILED");
+      setProof("");
+      setVersion((v) => v + 1);
+    } catch {
+      // An unsuccessful server-side revocation must never appear as a logout.
+      setVersion((v) => v + 1);
+    }
+  };
+
+  if (auth.state === "loading") {
+    return <main className="login-shell"><p role="status">Yerel oturum doğrulanıyor…</p></main>;
+  }
+  if (auth.state === "unavailable") {
+    return <main className="login-shell"><div className="login-card">
+      <h1>Giriş servisine erişilemiyor</h1>
+      <p>NOVA10 oturum servisi henüz bağlanmadı veya doğrulanamadı. Yetkili işlem açılmadı.</p>
+      <button type="button" onClick={() => setVersion((v) => v + 1)}>Tekrar bağlan</button>
+    </div></main>;
+  }
+  if (auth.state === "signed-out") {
+    return <LocalLogin theme={theme} onThemeChange={setTheme} setupRequired={auth.setupRequired}
+      onRefresh={() => setVersion((v) => v + 1)}
+      onAuthenticated={(value) => { setProof(value); setVersion((v) => v + 1); }} />;
+  }
+  if (!auth.workspaceReady) {
+    return <main className="login-shell"><div className="login-card">
+      <h1>NOVA10 oturumu eşleştirildi</h1>
+      <p>Sohbet, proje ve hafıza API'leri henüz bağlı değil. Bu oturum çalışma veya yönetim yetkisi vermez.</p>
+      <button type="button" onClick={() => setVersion((v) => v + 1)}>Oturumu kontrol et</button>
+      <button type="button" onClick={() => { void logout(); }}>Çıkış yap</button>
+    </div></main>;
+  }
+  return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
+    canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}
+    permissions={auth.permissions}
+    theme={theme} onThemeChange={setTheme}
+    onLogout={() => { void logout(); }}
+    onReauthRequired={() => { setProof(""); setVersion((v) => v + 1); }} />;
+}

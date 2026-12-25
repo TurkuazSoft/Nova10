@@ -1,0 +1,12 @@
+# 📄 Dosya Yolu: /nova9/config/biometric.yml
+# 📌 Amac: Biometric face verification icin liveness ve local-processing policy kurallarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.28.0
+# Aciklama: FACE_IDENTITY providerlarinin MATCH uretebilmesi icin zorunlu runtime qualification kurallarini merkezi tutar.
+
+# Bagimli Oldugu Katman: Service
+
+biometric:
+  require_liveness: true
+  require_local_processing: true
+  allow_raw_capture_persistence: false

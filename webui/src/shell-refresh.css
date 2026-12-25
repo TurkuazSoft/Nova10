@@ -1,0 +1,433 @@
+/*
+Dosya Yolu: REPO_ROOT/webui/src/shell-refresh.css
+Amac: Onaylanan sade Nova9 sohbet ekraninin duzen ve menu gorunumu
+Modul - View CSS
+Version: 0.1.4-preview
+Aciklama: Yerel sohbet kabugu; mevcut izin, oturum ve model davranisini korur
+Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
+*/
+
+/* Scoped design layer. Color tokens are supplied by styles.css for both themes. */
+.app-shell.ow-shell {
+  --ow-sidebar-width: 292px;
+  background: var(--nova-main);
+}
+.app-shell.ow-shell.ow-collapsed { --ow-sidebar-width: 69px; }
+.ow-shell .ow-sidebar {
+  position: relative;
+  background: var(--nova-sidebar);
+  border-right: 1px solid var(--nova-border);
+}
+.ow-shell .ow-sidebar-top {
+  padding: 18px 18px 12px;
+  min-height: 66px;
+  gap: 12px;
+}
+.ow-sidebar .ow-brand {
+  gap: 10px;
+  min-width: 0;
+  font-size: 16px;
+  letter-spacing: -.025em;
+}
+.ow-sidebar .ow-brand-symbol {
+  width: 34px;
+  height: 34px;
+  font-size: 23px;
+  border-radius: 10px;
+}
+.ow-sidebar .ow-brand strong { letter-spacing: -.025em; }
+.ow-sidebar-top-controls {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+.ow-sidebar-top-controls .ow-icon-button {
+  width: 30px;
+  height: 32px;
+  font-size: 18px;
+  cursor: pointer;
+}
+.ow-sidebar.is-collapsed .ow-sidebar-top {
+  padding: 15px 8px;
+  flex-direction: column;
+}
+.ow-sidebar.is-collapsed .ow-sidebar-top-controls {
+  flex-direction: column;
+  margin-left: 0;
+}
+.ow-sidebar.is-collapsed .ow-brand { justify-content: center; }
+.ow-sidebar.is-collapsed .ow-sidebar-actions { padding: 4px 8px 10px; }
+.ow-shell .ow-sidebar-actions {
+  padding: 3px 10px 12px;
+  gap: 3px;
+}
+.ow-sidebar .ow-new-chat {
+  min-height: 41px;
+  padding: 9px 13px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--nova-hover);
+  color: var(--nova-text);
+  font-size: 13px;
+  font-weight: 640;
+}
+.ow-sidebar .ow-new-chat:hover { background: var(--nova-accent-soft); }
+.ow-sidebar .ow-new-chat span { font-size: 23px; font-weight: 450; }
+.ow-sidebar .ow-sidebar-scroll {
+  padding: 0 10px 12px;
+  gap: 0;
+}
+.ow-sidebar .ow-sidebar-nav {
+  padding: 0;
+  margin: 0 2px 26px;
+  gap: 2px;
+}
+.ow-sidebar .ow-nav-link {
+  min-height: 39px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 470;
+  gap: 12px;
+}
+.ow-sidebar .ow-nav-link.active {
+  background: var(--nova-accent-soft);
+  color: var(--nova-text);
+  font-weight: 650;
+}
+.ow-sidebar .ow-nav-glyph { width: 22px; }
+.ow-sidebar .ow-nav-glyph svg { width: 19px; height: 19px; }
+.ow-sidebar .nova-sidebar-projects {
+  margin: 0 2px 22px;
+  border: 0;
+}
+.ow-sidebar .nova-sidebar-project-heading { padding: 0 4px 6px; }
+.ow-sidebar .nova-project-section-toggle {
+  font-size: 12px;
+  color: var(--nova-muted);
+  font-weight: 650;
+}
+.ow-sidebar .ow-section-heading {
+  padding: 10px 13px;
+  color: var(--nova-muted);
+  font-size: 11px;
+  font-weight: 680;
+  letter-spacing: .035em;
+}
+.ow-sidebar .ow-conversations {
+  margin-top: 4px;
+  min-height: 0;
+}
+.ow-sidebar .ow-archive-filter {
+  font-size: 11px;
+}
+.ow-sidebar .ow-conversation-date {
+  color: var(--nova-muted);
+  font-size: 11px;
+}
+.ow-sidebar .ow-history-item { font-size: 12px; }
+.ow-sidebar .ow-sidebar-empty { font-size: 12px; }
+
+/* All profile controls, including logout and theme, live in this real menu. */
+.ow-account-area {
+  position: relative;
+  margin-top: auto;
+  padding: 6px 9px 10px;
+  border-top: 1px solid var(--nova-border);
+  background: var(--nova-sidebar);
+  flex: none;
+  z-index: 9;
+}
+.ow-account-area .ow-sidebar-account {
+  margin: 0;
+  padding: 9px 11px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  gap: 11px;
+  width: 100%;
+}
+.ow-account-area .ow-sidebar-account strong {
+  font-size: 13px;
+  color: var(--nova-text);
+}
+.ow-account-area .ow-sidebar-account small {
+  font-size: 11px;
+  margin-top: 2px;
+}
+.ow-account-area .ow-avatar {
+  width: 35px;
+  height: 35px;
+}
+.ow-account-area .ow-sidebar-profile-arrow { font-size: 19px; }
+.ow-sidebar.is-collapsed .ow-account-area .ow-sidebar-account {
+  justify-content: center;
+  padding: 9px 0;
+}
+.ow-account-popover {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: calc(100% + 7px);
+  z-index: 11;
+  background: var(--nova-card);
+  color: var(--nova-text);
+  border: 1px solid var(--nova-border);
+  border-radius: 15px;
+  padding: 9px;
+  box-shadow: 0 12px 40px var(--nova-shadow);
+}
+.ow-account-popover-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 11px 13px;
+  border-bottom: 1px solid var(--nova-border);
+  margin-bottom: 5px;
+}
+.ow-account-popover-heading strong { font-size: 13px; }
+.ow-account-popover-heading small { color: var(--nova-muted); font-size: 11px; }
+.ow-account-popover button {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--nova-text-2);
+  text-align: left;
+  font-size: 13px;
+}
+.ow-account-popover button:hover,
+.ow-account-popover button:focus-visible {
+  background: var(--nova-hover);
+  color: var(--nova-text);
+}
+.ow-account-popover-divider {
+  height: 1px;
+  margin: 5px 0;
+  background: var(--nova-border);
+}
+.ow-account-popover .ow-account-signout { color: var(--nova-text); }
+
+/* No redundant model, status, avatar, theme or logout toolbar at upper right. */
+.ow-main .ow-chat-top-bar { display: none; }
+.ow-main .ow-top-bar:not(.ow-chat-top-bar) {
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--nova-border);
+  min-height: 62px;
+  height: 62px;
+  padding: 14px 28px;
+}
+
+/* Restore a centered, spacious landing page while respecting narrow windows. */
+.ow-main.ow-home-active > .nova-home-modes {
+  top: 19px;
+  padding: 4px;
+  gap: 4px;
+  background: var(--nova-recessed);
+}
+.ow-main.ow-home-active > .nova-home-modes button {
+  font-size: 13px;
+  min-width: 109px;
+  padding: 9px 18px;
+}
+.ow-main .nova-home {
+  padding: 115px 28px 80px;
+}
+.ow-main .nova-home-inner {
+  width: min(100%, 790px);
+  transform: translateY(-35px);
+}
+.ow-main .nova-home h2 {
+  font-size: clamp(23px, 2.65vw, 30px);
+  font-weight: 580;
+  letter-spacing: -.035em;
+  margin-bottom: 31px;
+}
+.ow-main .nova-home .composer-card {
+  border-radius: 999px;
+  padding: 10px 12px 10px 16px;
+  min-height: 64px;
+  gap: 9px;
+  box-shadow: 0 8px 30px var(--nova-shadow);
+}
+.ow-main .nova-home .composer-card textarea {
+  font-size: 14px;
+  min-height: 39px;
+  padding: 9px 3px;
+}
+.ow-main .nova-home .nova-home-composer-plus { width: 27px; }
+.ow-main .nova-home-composer-actions,
+.ow-main .nova-chat-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ow-main .nova-home-composer-actions select,
+.ow-main .nova-composer-model,
+.ow-main .nova-composer-retry {
+  border: 0;
+  background: transparent;
+  color: var(--nova-text-2);
+  font-size: 12px;
+  padding: 6px 4px;
+  border-radius: 7px;
+}
+.ow-main .nova-composer-mode { max-width: 94px; }
+.ow-main .nova-home-composer-actions select.nova-composer-model {
+  max-width: 162px;
+}
+.ow-main .nova-composer-model {
+  appearance: auto;
+  max-width: 162px;
+  min-width: 0;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ow-main .nova-composer-model:hover,
+.ow-main .nova-composer-mode:hover,
+.ow-main .nova-composer-retry:hover { background: var(--nova-hover); }
+.ow-main .nova-composer-model option { background: var(--nova-card); color: var(--nova-text); }
+.ow-main .nova-composer-retry { cursor: pointer; max-width: 145px; }
+.ow-main .nova-home-submit {
+  width: 39px;
+  height: 39px;
+  font-size: 23px;
+}
+.ow-main .nova-home-shortcuts {
+  margin: 30px 10px 0;
+  gap: 3px;
+}
+.ow-main .nova-home-shortcut {
+  min-height: 47px;
+  font-size: 13px;
+  padding: 9px 13px;
+}
+.ow-main .nova-home-shortcut-meta { font-size: 11px; }
+.ow-main .nova-home .composer-caption { font-size: 11px; margin-top: 10px; }
+
+/* Project quick composer now exposes Auto, Ask, Reason and deliberate Work. */
+.nova-project-mode {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.nova-project-mode button {
+  min-width: 80px;
+  padding-inline: 12px;
+}
+@media (max-width: 540px) {
+  .nova-project-mode button {
+    min-width: 70px;
+    padding-inline: 9px;
+  }
+}
+
+/* Model selector remains usable after messages have started. */
+.ow-main .composer-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ow-main .nova-chat-composer-tools {
+  margin-left: auto;
+  max-width: 100%;
+}
+.ow-main .nova-chat-composer-tools .nova-composer-model { max-width: 190px; }
+.ow-main .nova-chat-composer-tools .send-button { white-space: nowrap; }
+
+/* Preserve mobile sidebar, compact composer controls and keyboard focus. */
+@media (max-width: 800px) {
+  .ow-main .nova-home { padding: 105px 16px 38px; }
+  .ow-main .nova-home-inner { transform: translateY(-20px); width: 100%; }
+  .ow-main .nova-home .composer-card { border-radius: 22px; flex-wrap: wrap; }
+  .ow-main .nova-home .composer-card textarea { flex-basis: calc(100% - 43px); }
+  .ow-main .nova-home-composer-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+  .ow-main .nova-home-composer-actions .nova-composer-model { max-width: min(40vw, 190px); }
+  .ow-sidebar .ow-sidebar-top { padding: 15px 16px; }
+  .ow-account-area { padding-bottom: 16px; }
+}
+@media (max-width: 700px) {
+  .ow-main .ow-chat-top-bar {
+    display: flex;
+    min-height: 52px;
+    height: 52px;
+    padding: 8px 13px;
+  }
+}
+@media (max-width: 540px) {
+  .ow-main .nova-home h2 { font-size: 21px; }
+  .ow-main.ow-home-active > .nova-home-modes button { min-width: 91px; }
+  .ow-main .nova-home-shortcuts { margin: 19px 0 0; }
+  .ow-main .composer-bottom { align-items: stretch; }
+  .ow-main .nova-chat-composer-tools { flex-wrap: wrap; justify-content: flex-end; }
+  .ow-main .nova-chat-composer-tools .nova-composer-model { max-width: 146px; }
+}
+
+/* Reason mode: show only the model's explicitly returned thinking text.
+   Plain-text rendering avoids HTML/script injection and excessive layout jumps. */
+.ow-main .nova-reasoning-area {
+  width: 100%;
+  margin: 8px 0 14px;
+}
+.ow-main .nova-reasoning-panel {
+  border: 1px solid var(--nova-accent-border);
+  border-radius: 13px;
+  background: var(--nova-accent-soft);
+  color: var(--nova-text-2);
+  overflow: hidden;
+}
+.ow-main .nova-reasoning-panel summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  padding: 12px 15px;
+  color: var(--nova-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+.ow-main .nova-reasoning-panel summary::marker { color: var(--nova-accent-text); }
+.ow-main .nova-reasoning-panel summary span {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--nova-muted);
+  font-weight: 450;
+}
+.ow-main .nova-reasoning-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 12px 15px 16px;
+  max-height: 350px;
+  overflow-y: auto;
+  border-top: 1px solid var(--nova-accent-border);
+  font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--nova-text-2);
+  background: var(--nova-card);
+}
+.ow-main .nova-reasoning-unavailable {
+  font-size: 12px;
+  color: var(--nova-muted);
+  background: var(--nova-surface);
+  border: 1px solid var(--nova-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 0;
+}
+.ow-main .nova-reasoning-panel summary:focus-visible {
+  outline: 2px solid var(--nova-accent);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ow-account-popover, .ow-sidebar .ow-nav-link { transition: none; }
+}
