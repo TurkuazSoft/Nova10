@@ -387,3 +387,16 @@ one existing SKIP; 22 focused tests and 87 registry groups/schema PASS.
 Locked Rust 1.85.1 CLI 3 tests, rustfmt and Clippy PASS; Windows MSVC x64
 target cross-check and Clippy PASS (no native execution on Linux).
 Native packaged no-argument acceptance is required in the new CI run.
+
+First native test a5356e5 -> e6526d2, CI run 52353274362: the
+Windows package, extracted CPython, check-config and run-once smoke
+passed; new ConPTY pairing gate failed QA_DESKTOP_PAIRING_NOT_READY
+with no observed console diagnostic codes. Failed receipt artifact
+18074352742 SHA-256
+3fa7f152128e045d5189e7d4388d6a18a0d5b9b380490d0839077a604e858f48.
+No failed ZIP delivered. The ConPTY harness closed client pipe ends
+before CreateProcess, contrary to Microsoft's documented sequence:
+https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session
+Retain those handles until CreateProcess, add inexpensive native cmd
+console-output preflight before package work and record bounded
+output/exit/listener facts on a failure. No product or pairing guard weakened.

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/verify_windows_portable_desktop.py
 # Amac: Gercek Windows pseudoconsole uzerinden parametresiz EXE kabul testi
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Paketlenmis uygulamanin yerel HTTP esleme ve kapanis kaniti
 # Bagimli Oldugu Katman: Test | CLI
 """Native Windows QA; ConPTY is a console, not a physical desktop/browser."""
@@ -68,7 +68,7 @@ class PROCESS_INFORMATION(C.Structure):
                 ("dwProcessId", W.DWORD), ("dwThreadId", W.DWORD)]
 
 
-def open_pty_process(exe, cwd, env):
+def open_pty_process(exe, cwd, env, *, args=()):
     kernel = C.WinDLL("kernel32", use_last_error=True)
     handle = W.HANDLE
     size = C.c_size_t
@@ -119,8 +119,8 @@ def open_pty_process(exe, cwd, env):
         require(pipe(C.byref(output_read), C.byref(output_write), None, 0), "QA_DESKTOP_OUTPUT_PIPE")
         require(pseudo(COORD(180, 40), input_read, output_write, 0, C.byref(hpc)) == 0,
                 "QA_DESKTOP_CONPTY_CREATE")
-        close(input_read); input_read = handle()
-        close(output_write); output_write = handle()
+        # Microsoft ConPTY contract: retain client-side pipe handles until
+        # CreateProcess has connected, then release the host's duplicate ends.
         attr_size = size()
         init(None, 1, 0, C.byref(attr_size))
         require(attr_size.value > 0, "QA_DESKTOP_ATTRIBUTE_SIZE")
@@ -133,7 +133,7 @@ def open_pty_process(exe, cwd, env):
         startup = STARTUPINFOEX()
         startup.StartupInfo.cb = C.sizeof(startup)
         startup.lpAttributeList = attr
-        command_line = C.create_unicode_buffer(subprocess.list2cmdline([str(exe)]))
+        command_line = C.create_unicode_buffer(subprocess.list2cmdline([str(exe), *args]))
         # Explicit isolated environment block, not GUIs or inherited user data.
         env_block = C.create_unicode_buffer("\0".join(
             f"{k}={v}" for k, v in sorted(env.items(), key=lambda t:t[0].upper())) + "\0\0")
@@ -141,6 +141,8 @@ def open_pty_process(exe, cwd, env):
                        C.cast(env_block, ptr), str(cwd), C.byref(startup), C.byref(proc)),
                 "QA_DESKTOP_PROCESS_CREATE")
         close(proc.hThread); proc.hThread = None
+        close(input_read); input_read = handle()
+        close(output_write); output_write = handle()
 
         def drain():
             data = C.create_string_buffer(4096)
@@ -172,11 +174,38 @@ def open_pty_process(exe, cwd, env):
             # remove them for the in-memory pairing-code match.
             return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(transcript))
 
-        return (proc, output, stop, lambda: cleanup())
+        def process_status():
+            status = W.DWORD()
+            require(exit_code(proc.hProcess, C.byref(status)), "QA_DESKTOP_EXIT_CODE")
+            return status.value
+
+        return (proc, output, stop, cleanup, process_status)
 
     except Exception:
         cleanup()
         raise
+
+
+def verify_console_transport(cwd: Path, env: dict):
+    """Independent cheap ConPTY probe before downloading/building anything."""
+    systemroot = env.get("SYSTEMROOT") or env.get("SystemRoot")
+    require(bool(systemroot), "QA_DESKTOP_SYSTEM_ROOT")
+    cmd = Path(systemroot) / "System32/cmd.exe"
+    require(cmd.is_file(), "QA_DESKTOP_SYSTEM_CMD_MISSING")
+    _, output, _, cleanup, status = open_pty_process(
+        cmd, cwd, env, args=("/d", "/k", "echo QA_DESKTOP_CONPTY_PROBE_OK"))
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            if b"QA_DESKTOP_CONPTY_PROBE_OK" in output():
+                return "PASS"
+            if status() != 259:
+                break
+            time.sleep(.1)
+        print("QA_DESKTOP_TRANSPORT_DIAGNOSTIC", "bytes", len(output()), "exit", status())
+        raise RuntimeError("QA_DESKTOP_CONPTY_PROBE_FAILED")
+    finally:
+        cleanup()
 
 
 def verify_desktop(exe: Path, cwd: Path, env: dict):
@@ -192,7 +221,7 @@ def verify_desktop(exe: Path, cwd: Path, env: dict):
     require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
             "QA_DESKTOP_NONINTERACTIVE_DENIAL")
     require(not expected_state.exists(), "QA_DESKTOP_DENIED_STATE_WRITE")
-    proc, output, stop, cleanup = open_pty_process(exe, cwd, env)
+    proc, output, stop, cleanup, process_status = open_pty_process(exe, cwd, env)
     try:
         deadline = time.monotonic() + 35
         code = None
@@ -202,10 +231,17 @@ def verify_desktop(exe: Path, cwd: Path, env: dict):
             if match and b"OBSERVATION_READY" in observed:
                 code = match[1].decode("ascii")
                 break
+            if process_status() != 259:
+                break
             time.sleep(.15)
         if code is None:
             codes = sorted(set(re.findall(rb"NOVA10_[A-Z0-9_]+", output())))
-            print("QA_DESKTOP_READINESS_CODES", ",".join(x.decode("ascii") for x in codes))
+            with socket.socket() as sock:
+                sock.settimeout(.2)
+                listening = sock.connect_ex(("127.0.0.1", 8766)) == 0
+            print("QA_DESKTOP_READINESS_CODES", ",".join(x.decode("ascii") for x in codes),
+                  "bytes", len(output()), "process_exit", process_status(),
+                  "qa_state_exists", expected_state.is_dir(), "listener", listening)
             raise RuntimeError("QA_DESKTOP_PAIRING_NOT_READY")
         html, _ = request("GET", "/", 200)
         require(b"/assets/" in html, "QA_DESKTOP_ASSETS_MISSING")

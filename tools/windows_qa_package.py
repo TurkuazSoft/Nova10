@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/windows_qa_package.py
 # Amac: Dogrulanmis Windows x64 test-only portable paketi uretmek
 # Modul - Python Test Tool
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Sabit girdiler, exact Git kaynak/ZIP, gercek Windows acilis kaniti
 # Bagimli Oldugu Katman: Tool | Packaging | Test
 
@@ -339,6 +339,15 @@ class Build:
 
     def build(self):
         self.preflight()
+        self.stage="native-windows-conpty-transport"
+        from tools.verify_windows_portable_desktop import verify_console_transport
+        try:
+            self.receipt["native_windows_conpty_transport"]=verify_console_transport(self.work, self.env)
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
+                               else "QA_DESKTOP_TRANSPORT_ERROR") from None
+        self.finish_stage()
         self.stage="pinned-inputs"
         rows=pinned_inputs(self.root/"scripts/windows-qa-inputs.json")
         inputs=obtain_inputs(rows,self.work/"inputs")
