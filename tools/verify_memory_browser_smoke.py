@@ -210,10 +210,20 @@ def verify_existing_memory(root, chromium, checkpoint=lambda _:None):
                     row(rid).get_by_role("button",name="Unuttur").click()
                     expect(row(rid)).to_have_count(0)
                     require(fixture.repo.get(fixture.member.project_id,rid) is None,"forget")
+                    # Removing the row is not proof the asynchronous post-forget
+                    # search finished: navigate() clears the page immediately.
+                    # Wait for the actual empty results and enabled refresh
+                    # before deliberately revoking the grant. Otherwise the
+                    # in-flight search may already revoke the UI before click.
+                    expect(panel.get_by_text("Bu kapsamda görüntülenebilir kayıt yok.",exact=True)).to_be_visible()
+                    refresh=panel.get_by_role("button",name="Başa dön / yenile")
+                    expect(refresh).to_be_enabled()
                     # Revoke without new pairing; failed read refreshes the existing auth proof.
                     checkpoint("legacy.revoke")
                     fixture.server.revoke_workspace_memory()
-                    panel.get_by_role("button",name="Başa dön / yenile").click()
+                    with page.expect_response(lambda response:
+                            response.status == 403 and response.url.endswith(("/api/memories/search","/api/memories/list"))):
+                        refresh.click()
                     expect(page.get_by_role("button",name="Hafıza",exact=True)).to_have_count(0)
                     expect(panel).to_have_count(0)
                     expect(page.locator(".app-shell")).to_be_visible()

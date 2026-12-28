@@ -282,3 +282,29 @@ Process-only storage opt-in does not edit bundled default false.
   subsequent memory-browser receipt. Native Windows API, actual local
   model, full security/CI and delivery package remain NOT RUN.
   See [test policy](test-policy.md) and [first-use](../webui/README.md).
+
+
+### P0.07 receipt-driven harness correction
+
+Clean candidate `ba26dc9c489d28ed498e32d71bbfee568d0e9e52`:
+all 21 changed remote blobs match, fresh locked default CLI/WebUI build,
+575 Python tests (574 PASS, 1 existing SKIP), canonical Linux enrollment
+denial/HTTP/fixture browser/synthetic Ollama checks PASS. Browser receipt
+`20261228T125241Z-bc997869742f4a9b867abe53adc12f32` is **FAIL** for
+`nova10.smoke.memory`, step `legacy.revoke`, line 216 (TimeoutError);
+enrollment gate NOT_RUN. Preflight PASS, clean source and browser pin
+verified. This is the second same gate failure, so expensive/full
+rerun stopped pending the new evidence.
+
+Focused diagnosis: the preceding forget sets page=null immediately and
+the former assertion that the deleted row disappeared may pass while
+the search is still in flight. Revoking then can correctly cause the
+pending search to close the memory panel before the harness clicks
+refresh. The new harness waits for the actual empty search result and
+enabled refresh before revocation, then requires an actual 403 memory
+read response and the prior panel/menu disappearance assertions. No
+production code, auth scope, timeout or acceptance assertion weakened.
+Focused corrected legacy browser gate PASS, with actual 403 observed.
+This is a harness race correction and targeted new evidence; a fresh
+clean candidate must still rerun both memory gates and other final
+required tests. Previous failed receipts are retained, not overwritten.
