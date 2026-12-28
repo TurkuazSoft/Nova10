@@ -58,25 +58,37 @@ share the pairing code or raw credentials in logs. Ctrl+C stops the
 application. The shell environment override does not change global
 Windows settings; close that isolated PowerShell when finished.
 
-For actual local inference, use a trusted existing local-only Ollama
-service (cloud disabled) on 127.0.0.1:11434. From the ordinary paired UI,
-open **Ayarlar → Genel → Model Merkezi**, list installed models, select
-the desired local tag and explicitly activate it for this session. No
-model is included or implicitly selected, and existing model files are
-not moved. If using the earlier Nova9 Docker deployment, its published
-loopback port must be available; an unstarted container or a separate
-Windows Ollama instance can expose an empty inventory. Diagnose without
-modifying the service, model store or Docker volumes:
+For the ordinary portable Windows profile no Docker or global Ollama
+installation is required. Open **Ayarlar → Genel → Model Merkezi** and
+click **Kurulu modelleri listele**. First use automatically prepares the
+official pinned v0.40.26 portable engine (1.69 GiB download, allow at least
+approximately 6 GB free during preparation), verifies the archive and
+expanded files, starts only the owned loopback service on 11434 and
+lists existing local models. Later uses reuse the verified engine. The
+UI reports progress and failure; an occupied port is not cleared or
+reused silently. No administrator rights, system setting or model
+download. Stop Nova10 to stop its owned engine process tree.
 
-```powershell
-(Invoke-RestMethod http://127.0.0.1:11434/api/tags).models | Select-Object name,digest
-```
+The application folder contains `ollama/runtime-v0.40.26` (engine),
+`ollama/models` (model files), and its own home/temp folders. Those
+are not part of the small QA ZIP. Existing Nova9/Docker models are not
+moved or overwritten. Restarting from a different extracted app folder
+uses that folder's own portable engine/model store. Preserve the
+`ollama` folder when replacing the rest of the app with a compatible
+verified update. If the engine directory fails verification, leave it
+alone and use the diagnostic; no automatic replacement. The first
+successful list is empty when no models have been placed in the local
+model store. For already-installed models from a separate earlier
+Ollama installation, keep the original files and copy the verified
+model store into the new portable model folder only when both services
+are stopped. Do not remove Docker volumes or delete original models.
 
-An empty result is distinct from failure to connect. Only installed
-verified tags are usable; local HF GGUF and namespaced tags are supported,
-but remote/cloud models, external endpoints and automatic downloads are
-not. For advanced explicit process configuration, the existing
-`NOVA10_WEBUI_OLLAMA_MODEL` option remains available.
+For advanced/manual tests using an independently trusted local-only
+Ollama service (cloud disabled), manual launch still accepts the explicit
+`NOVA10_WEBUI_OLLAMA_MODEL` option. Verify its endpoint by reading
+`http://127.0.0.1:11434/api/tags`. Portable mode never auto-attaches
+to an unrelated existing service. Model weights are not included or
+implicitly selected.
 A true generation is a separate acceptance gate from synthetic provider
 tests. Windows physical-console memory enrollment is likewise separate:
 set `NOVA10_WEBUI_MEMORY_STORAGE=1` and

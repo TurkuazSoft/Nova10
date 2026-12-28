@@ -194,6 +194,8 @@ def run_observation(composition_root, operator_root, readiness_check,
             native_options["enable_webui"] = True
         if workspace_memory_storage:
             native_options["workspace_memory_storage"] = True
+        if portable_qa:
+            native_options["portable_ollama"] = True
         composition = composition_root().build(
             config_directory, observation_only=True, **native_options
         )

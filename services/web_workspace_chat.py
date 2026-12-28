@@ -64,11 +64,12 @@ class WorkspaceFixtureChat:
 
 class WorkspaceLocalChat:
     """One durable in-flight text job, independent of HTTP/session/DB locks."""
-    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434):
+    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None):
         self._repo = repository
         self._provider = provider
         self.selectable = provider is None
         self._selection_port = selection_port
+        self._selection_guard = selection_guard
         self._binding = None
         self._inventory_binding = None
         self._inventory = {}
@@ -85,7 +86,7 @@ class WorkspaceLocalChat:
                 raise PermissionError("CHAT_STOPPED")
             self._inventory_binding = None
             self._inventory = {}
-            inventory = LocalOllamaProvider(port=self._selection_port).inventory()
+            inventory = LocalOllamaProvider(port=self._selection_port, guard=self._selection_guard).inventory()
             if len(inventory) > 64:
                 raise LocalModelError("MODEL_INVENTORY_LIMIT")
             self._inventory, self._inventory_binding = inventory, binding
@@ -105,7 +106,7 @@ class WorkspaceLocalChat:
             if binding is not self._inventory_binding or model not in self._inventory:
                 raise PermissionError("MODEL_SELECTION_DENIED")
             provider = LocalOllamaProvider(model, port=self._selection_port,
-                                           expected_digest=self._inventory[model])
+                                           expected_digest=self._inventory[model], guard=self._selection_guard)
             provider._installed()
             self._provider, self._binding = provider, binding
             return [{"name": model, "provider": "ollama-local", "configured": True}]
@@ -122,6 +123,8 @@ class WorkspaceLocalChat:
                 raise PermissionError("CHAT_STOPPED")
             if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
                 raise PermissionError("MODEL_SELECTION_DENIED")
+            if self._selection_guard is not None:
+                self._selection_guard()
             conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model)
             if self._worker is not None and self._worker.is_alive():
                 # An identical request still returns its receipt; a different

@@ -490,3 +490,37 @@ long (over 128 characters) installed GGUF tag through real synthetic
 loopback HTTP/Chromium. Canonical alias collision checks, contradictory
 model metadata denial, digest and local-only/cloud guards remain in force.
 Run the existing browser gate with --selection --qualified-models.
+
+## P0.12 — Portable local Ollama host
+
+The ordinary packaged Windows profile has an explicit portable engine
+preparation capability. Selecting "Kurulu modelleri listele" first prepares
+the engine if missing (no startup transfer, no model weight download).
+The source is the immutable official 0.40.26 Windows AMD64 ZIP,
+1812044673 bytes, SHA-256
+29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891
+(official release API and publisher checksum file). Independently downloaded
+and hash-verified vendor archive contains 75 files (plus directory entries),
+2451386241 expanded bytes. Canonical sorted filename-to-SHA256 JSON digest
+cbeded1d3f272f3052acc2342cac107631665ec7c4f0f06a5d6cd25ff79c22c2
+is pinned for every installation and subsequent reuse. Real official
+archive extraction and hash-verified reuse were run on Linux files;
+this is not a Windows process acceptance claim.
+
+The package installer uses bounded HTTPS download, no arbitrary URL/proxy,
+known redirect hosts, disk preflight, OS install lock, safe path/ZIP limits,
+staged atomic publish, per-file verified reuse, and no overwrite of unknown
+or altered installations. The app-root engine and model/home/temp directories
+are separate. A trusted fixed process is created suspended and assigned to
+a Windows kill-on-close Job Object before resume. Exact owned listener
+identity and version are checked before any model request; unrelated
+listeners are not stopped, used or replaced. Cloud is disabled, no
+model pulls, and no general/native worker execution permission.
+
+Actual native Windows acceptance extends the existing portable test
+package runner: isolated extra extracted copy, no arguments and paired
+explicit preparation, first-time official download plus startup, version,
+empty model store and owned stop, then a new isolated QA profile reuses
+the same verified engine without downloading. The published test ZIP is
+not inflated or mutated. Real installed models and GPU inference are
+separate.

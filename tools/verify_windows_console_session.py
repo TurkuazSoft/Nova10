@@ -129,11 +129,19 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
     require(not expected_state.exists(), "QA_DESKTOP_STATE_NOT_FRESH")
+    engine_root=Path(exe).parent/"ollama"
+    engine_exe=engine_root/"runtime-v0.40.26"/"ollama.exe"
+    before_mtime=engine_exe.stat().st_mtime_ns if engine_exe.is_file() else None
+    if prepare_engine:
+        require((before_mtime is not None)==reuse_engine, "QA_DESKTOP_OLLAMA_PRECONDITION")
+        with socket.socket() as sock:
+            sock.settimeout(.2)
+            require(sock.connect_ex(("127.0.0.1",11434)) != 0, "QA_DESKTOP_OLLAMA_PORT_IN_USE")
     denied = subprocess.run([str(exe)], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
@@ -176,7 +184,7 @@ def verify_native_desktop(exe, cwd, env):
         require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
         request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
         request("GET", "/api/models", 404, headers=headers)
-        require({"settings.personal","models.select"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
+        require({"settings.personal","models.select","models.portable"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
         request("POST", "/api/models/local/activate", 403, {"model":"fake:latest","confirm":True}, headers)
         request("POST", "/api/chat", 403, {"prompt":"disabled"}, headers)
@@ -189,6 +197,43 @@ def verify_native_desktop(exe, cwd, env):
         request("GET", "/api/admin/users", 404, headers=headers)
         prefs, _ = request("GET", "/api/settings", 200, headers=headers)
         require(prefs["settings"]["ui_scale"]==125, "QA_DESKTOP_SETTINGS_READBACK")
+
+        runtime, _ = request("GET", "/api/models/local/portable", 200, headers=headers)
+        require(runtime["runtime"]["phase"]=="idle", "QA_DESKTOP_OLLAMA_IMPLICIT_START")
+        request("POST", "/api/models/local/prepare", 403, {"confirm":True}, {"Cookie":headers["Cookie"],"Origin":URL})
+        request("POST", "/api/models/local/prepare", 400, {"confirm":False}, headers)
+        engine_result = {"implicit_start_denied":"PASS","actual_engine":"NOT_RUN"}
+        if prepare_engine:
+            request("POST", "/api/models/local/prepare", 202, {"confirm":True}, headers)
+            deadline=time.monotonic()+600
+            phases=set()
+            while time.monotonic()<deadline:
+                result,_=request("GET","/api/models/local/portable",200,headers=headers)
+                snapshot=result["runtime"]
+                phases.add(snapshot["phase"])
+                if snapshot["phase"]=="ready":
+                    break
+                if snapshot["phase"]=="failed":
+                    code=snapshot.get("error","")
+                    safe=code if re.fullmatch(r"OLLAMA_[A-Z0-9_]+",str(code)) else "UNKNOWN"
+                    raise RuntimeError("QA_DESKTOP_"+safe)
+                time.sleep(1)
+            else:
+                raise RuntimeError("QA_DESKTOP_OLLAMA_PREPARE_TIMEOUT")
+            require(engine_exe.is_file() and snapshot["version"]=="0.40.26","QA_DESKTOP_OLLAMA_RUNTIME")
+            listed,_=request("POST","/api/models/local/list",200,{},headers)
+            require(listed["models"]==[],"QA_DESKTOP_OLLAMA_EMPTY_MODELS")
+            require((engine_root/"models").is_dir(),"QA_DESKTOP_OLLAMA_MODEL_STORE")
+            if reuse_engine:
+                require("downloading" not in phases and engine_exe.stat().st_mtime_ns==before_mtime,
+                        "QA_DESKTOP_OLLAMA_REUSE")
+            same,_=request("POST","/api/models/local/prepare",202,{"confirm":True},headers)
+            require(same["runtime"]["phase"]=="ready","QA_DESKTOP_OLLAMA_IDEMPOTENCE")
+            engine_result={"implicit_start_denied":"PASS","actual_engine":"PASS","version":"0.40.26",
+                           "empty_model_store":"PASS","reuse":reuse_engine,"phases":sorted(phases),
+                           "model_download":"NOT_RUN"}
+        else:
+            require(not engine_root.exists(),"QA_DESKTOP_OLLAMA_IMPLICIT_WRITE")
 
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
@@ -204,10 +249,22 @@ def verify_native_desktop(exe, cwd, env):
             time.sleep(.1)
         else:
             raise RuntimeError("QA_DESKTOP_PORT_STILL_OPEN")
+        if prepare_engine:
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                with socket.socket() as sock:
+                    sock.settimeout(.2)
+                    if sock.connect_ex(("127.0.0.1",11434)) != 0:
+                        break
+                time.sleep(.1)
+            else:
+                raise RuntimeError("QA_DESKTOP_OLLAMA_PORT_STILL_OPEN")
+            engine_result["owned_engine_stopped"]="PASS"
         return {"console":"Windows CREATE_NEW_CONSOLE", "no_argument_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
-                "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN"}
+                "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
+                "portable_engine":engine_result}
     finally:
         terminate_exact_tree(proc)
 

@@ -59,7 +59,8 @@ class WebWorkspaceController:
     def __init__(self, session: WorkspaceSession, assets, data: WorkspaceData | None = None,
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
-                 local_chat: WorkspaceLocalChat | None = None):
+                 local_chat: WorkspaceLocalChat | None = None,
+                 portable_runtime=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -68,10 +69,15 @@ class WebWorkspaceController:
             raise ValueError("CHAT_PROVIDER_CONFLICT")
         self._chat = fixture_chat or local_chat
         self._local_chat = local_chat
+        if portable_runtime is not None and (local_chat is None or not local_chat.selectable):
+            raise ValueError("PORTABLE_OLLAMA_REQUIRES_SELECTION")
+        self._portable = portable_runtime
 
     def stop_chat(self):
         if self._local_chat is not None:
             self._local_chat.stop()
+        if self._portable is not None:
+            self._portable.stop()
 
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
@@ -89,6 +95,8 @@ class WebWorkspaceController:
                 permissions = ["chat.use", "projects.view", "settings.personal"]
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
+                if self._portable is not None:
+                    permissions.append("models.portable")
                 if self._memory is not None:
                     try:
                         if self.session.run_bound(token, headers.get(CSRF_HEADER), self._memory.available):
@@ -186,6 +194,8 @@ class WebWorkspaceController:
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
         if method == "GET" and not body:
+            if path == "/api/models/local/portable" and self._portable is not None:
+                return _json(200, {"ok":True,"runtime":self._portable.status()})
             if path == "/api/settings":
                 return _json(200, {"ok":True,"settings":data.read_settings()})
             if self._chat is not None:
@@ -206,6 +216,11 @@ class WebWorkspaceController:
                 return _json(200, {"ok":True,"export":result} if match[2] else {"ok":True,**result})
             return denied(404)
         if method == "POST":
+            if path == "/api/models/local/prepare" and self._portable is not None:
+                fields = self._body(headers,body)
+                if set(fields) != {"confirm"} or fields["confirm"] is not True:
+                    raise ValueError("OLLAMA_PREPARE_CONFIRM_REQUIRED")
+                return _json(202, {"ok":True,"runtime":self._portable.prepare()})
             if path == "/api/models/local/list" and self._local_chat is not None:
                 if self._body(headers,body) != {}:
                     raise ValueError("MODEL_FIELDS_INVALID")

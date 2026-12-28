@@ -5,7 +5,7 @@
 // Aciklama: Hesap tercihleri mevcut API'den; gorunum yalniz tarayiciya ozeldir
 // Bagimli Oldugu Katman: App | AppearanceSettings | local-auth
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
@@ -63,6 +63,8 @@ export function SettingsCenter({
   tab, onTab, appearance, username, csrf, canAdmin, preferences, available, models,
   conversations, onSave, onPasswordChanged, permissions, modelBusy, onModelActivated,
 }: Props) {
+  const modelAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => modelAbort.current?.abort(), []);
   const [installedModels, setInstalledModels] = useState<string[]>([]);
   const [chosenModel, setChosenModel] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
@@ -84,12 +86,57 @@ export function SettingsCenter({
     } finally { setSaving(false); }
   };
 
+  const preparePortable = async (signal: AbortSignal) => {
+    const read = async (start: boolean) => {
+      const response = await fetch(start ? "/api/models/local/prepare" : "/api/models/local/portable", {
+        method: start ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        ...(start ? { body: JSON.stringify({ confirm: true }) } : {}),
+      });
+      if (!response.ok) throw new Error("Portable Ollama oturumu doğrulanamadı. Yeniden eşleştirip dene.");
+      const result = await response.json();
+      if (result.ok !== true || typeof result.runtime !== "object" || result.runtime === null ||
+          typeof result.runtime.phase !== "string") throw new Error("Ollama hazırlık durumu geçersiz.");
+      return result.runtime;
+    };
+    let state = await read(true);
+    const until = Date.now() + 3700_000;
+    while (Date.now() < until) {
+      if (signal.aborted) throw new Error("Hazırlık izleme kapatıldı.");
+      if (state.phase === "ready") return;
+      if (state.phase === "failed" || state.phase === "stopped") {
+        const message: Record<string,string> = {
+          OLLAMA_PORT_IN_USE: "11434 portu başka bir uygulama tarafından kullanılıyor. Mevcut Ollama'yı kapatıp yeniden dene; Nova10 onu kendiliğinden kapatmaz.",
+          OLLAMA_DISK_SPACE: "Ollama motorunu indirmek ve açmak için Nova10'un diskinde yeterli boş alan yok.",
+          OLLAMA_ARCHIVE_HASH: "İndirilen motorun SHA-256 değeri eşleşmedi; kurulmadı.",
+          OLLAMA_PAYLOAD_HASH: "Motor dosyaları doğrulanamadı; kurulmadı.",
+          OLLAMA_EXISTING_INVALID: "Mevcut portable motor doğrulanamadı. Dosyalar korunuyor.",
+          OLLAMA_PATH_REDIRECTED: "Motor klasörü başka bir konuma yönlendirilmiş; güvenli kurulum durduruldu.",
+          OLLAMA_DOWNLOAD_UNAVAILABLE: "Resmî Ollama paketine ulaşılamadı. İnternet bağlantısını kontrol et.",
+          OLLAMA_DOWNLOAD_TIMEOUT: "Ollama indirme zaman sınırı aşıldı; yeniden dene.",
+          OLLAMA_READY_TIMEOUT: "Ollama işlemi zamanında hazır olamadı.",
+          OLLAMA_PROCESS_LOST: "Portable Ollama işlemi durdu.",
+        };
+        throw new Error(message[String(state.error)] || "Portable Ollama hazırlanamadı. Mevcut dosyalar korunuyor.");
+      }
+      const phases: Record<string,string> = { checking:"Portable motor kontrol ediliyor…", downloading:"Ollama indiriliyor", verifying:"SHA-256 doğrulanıyor…", extracting:"Motor dosyaları açılıyor…", starting:"Ollama başlatılıyor…" };
+      const ratio = Number(state.total) > 0 && Number.isFinite(Number(state.done)) ? Math.max(0, Math.min(100, Math.floor(Number(state.done) * 100 / Number(state.total)))) : null;
+      setModelNotice((phases[state.phase] || "Ollama hazırlanıyor…") + (ratio !== null ? " %"+ratio : ""));
+      await new Promise(resolve => window.setTimeout(resolve, 1000));
+      state = await read(false);
+    }
+    throw new Error("İndirme izleme süresi doldu; modeli yeniden listeleyerek güncel durumu kontrol et.");
+  };
+
   const modelAction = async (activate: boolean) => {
     if (loadingModels || modelBusy || (activate && !installedModels.includes(chosenModel))) return;
     setLoadingModels(true); setModelNotice("");
+    const controller = new AbortController();
+    modelAbort.current = controller;
     try {
+      if (!activate && permissions.includes("models.portable")) await preparePortable(controller.signal);
       const response = await fetch(activate ? "/api/models/local/activate" : "/api/models/local/list", {
-        method: "POST", credentials: "same-origin", cache: "no-store",
+        method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
         body: JSON.stringify(activate ? { model: chosenModel, confirm: true } : {}),
       });
@@ -100,6 +147,7 @@ export function SettingsCenter({
         if (raw.error === "MODEL_NOT_INSTALLED") throw new Error("Model değişmiş veya kaldırılmış. Kurulu modelleri yeniden listele.");
         if (raw.error === "MODEL_INVENTORY_LIMIT") throw new Error("Model envanteri desteklenen sınırı aşıyor.");
         if (raw.error === "PROVIDER_RESPONSE_INVALID") throw new Error("Ollama yanıtı geçersiz veya çok büyük.");
+        if (raw.error === "PORTABLE_OLLAMA_NOT_READY") throw new Error("Portable Ollama hazır değil. Kurulu modelleri yeniden listele.");
         throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Docker veya Windows Ollama'nın çalıştığını doğrula.");
       }
       if (raw.ok !== true || !Array.isArray(raw.models) || raw.models.length > 64 ||
@@ -112,12 +160,12 @@ export function SettingsCenter({
         onModelActivated();
       } else {
         setInstalledModels(names); setChosenModel("");
-        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : "Ollama yanıt verdi ancak kullanılabilir yerel model bulunamadı. Bulut veya geçersiz modeller gösterilmez.");
+        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : permissions.includes("models.portable") ? "Portable Ollama hazır, fakat ollama/models içinde kurulu model yok. Model dosyaları otomatik indirilmez." : "Ollama yanıt verdi ancak kullanılabilir yerel model bulunamadı. Bulut veya geçersiz modeller gösterilmez.");
       }
     } catch (error) {
       if (!activate) { setInstalledModels([]); setChosenModel(""); }
       setModelNotice(error instanceof Error ? error.message : "Yerel model işlemi tamamlanamadı.");
-    } finally { setLoadingModels(false); }
+    } finally { if (modelAbort.current === controller) modelAbort.current = null; setLoadingModels(false); }
   };
 
   const updatePassword = async () => {
@@ -165,7 +213,8 @@ export function SettingsCenter({
             <p>Günlük çalışma alanının başlangıç seçenekleri.</p>
             <div className="nova-settings-field">
               <h4>Model Merkezi</h4>
-              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. İndirme, bulut ve araç erişimi yoktur.</span>
+              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. Otomatik model indirme, bulut ve araç erişimi yoktur.</span>
+              {permissions.includes("models.portable") && <span>İlk listelemede eksikse resmî portable Ollama motoru (yaklaşık 1,69 GB) Nova10 klasörüne indirilir ve doğrulanır. Docker gerekmez.</span>}
               <strong>Etkin model: {models[0] || "Yok"}</strong>
               {permissions.includes("models.select") ? <>
                 <button type="button" className="model-refresh" disabled={loadingModels || modelBusy}

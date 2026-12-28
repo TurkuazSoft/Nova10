@@ -24,6 +24,7 @@ from tools.windows_memory_account import read_windows_account
 from services.project_memory_web_review import WebMemoryReview
 from controllers.memory_web_controller import MemoryWebController
 import os
+import sys
 from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
@@ -308,12 +309,15 @@ class RuntimeCompositionRoot:
         enable_webui: bool = False,
         workspace_memory_storage: bool = False,
         workspace_memory_semantic: SemanticSearch | None = None,
+        portable_ollama: bool = False,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
             or Path(config_directory).resolve() != Path(default_config_directory())
         ):
             raise ValueError("NOVA10_NATIVE_WORKER_OBSERVATION_REQUIRED")
+        if portable_ollama and (sys.platform != "win32" or not enable_webui or not observation_only or native_worker_host is not None):
+            raise PermissionError("NOVA10_PORTABLE_OLLAMA_DENIED")
         web_workspace = None
         workspace_memory_access = None
         workspace_memory_catalog = None
@@ -623,12 +627,19 @@ class RuntimeCompositionRoot:
             if fixture_enabled and local_model is not None:
                 raise ValueError("CHAT_PROVIDER_CONFLICT")
             workspace_data.repo.interrupt_chat_jobs()
+            portable_runtime = None
+            if portable_ollama:
+                if fixture_enabled or local_model is not None:
+                    raise PermissionError("NOVA10_PORTABLE_OLLAMA_DENIED")
+                from services.portable_ollama_runtime import PortableOllamaRuntime
+                portable_runtime = PortableOllamaRuntime(Path(__file__).resolve().parents[1])
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
-                workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None)
+                workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None,
+                selection_guard=portable_runtime.require_ready if portable_runtime is not None else None)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
-                if fixture_enabled else None, local_chat=local_chat)
+                if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

@@ -1,0 +1,105 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_portable_ollama_browser_smoke.py
+# Amac: Portable motor hazirligi React ve gercek HTTP kabul testi
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Sentetik installer ve Ollama; native Windows ayrica CI
+# Bagimli Oldugu Katman: Tool | Service | View | Test
+
+import argparse
+from pathlib import Path
+from threading import Event
+import tempfile
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from playwright.sync_api import sync_playwright, expect
+from controllers.web_workspace_controller import WebWorkspaceController
+from repositories.sqlite_workspace import SQLiteWorkspace
+from services.portable_ollama_runtime import PortableOllamaRuntime
+from services.web_workspace_chat import WorkspaceLocalChat
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.test_workspace_local_chat import synthetic_server, MODEL
+from tools.verify_browser_smoke import pair
+from tools.verify_product_smoke import require
+from tools.webui_assets import load_webui_assets
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chromium", type=Path, required=True)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    chromium = args.chromium.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="nova10-portable-ollama-") as state, synthetic_server() as (provider, port), sync_playwright() as driver:
+        app = Path(state)
+        base = app/"ollama"
+        base.mkdir()
+        exe = base/"ollama.exe"
+        exe.write_bytes(b"fixture does not execute")
+        installer = Mock(base=base, asset=SimpleNamespace(version="0.0.0-test", size=100))
+        release = Event()
+        def prepare(progress,cancel):
+            progress("downloading",25,100)
+            until = time.monotonic()+15
+            while not release.wait(.1):
+                if cancel.is_set() or time.monotonic()>until:
+                    raise RuntimeError("fixture cancelled")
+            progress("verifying",100,100)
+            return exe
+        installer.prepare.side_effect=prepare
+        process=Mock()
+        process.alive.return_value=process.owns_listener.return_value=True
+        runtime=PortableOllamaRuntime(app,installer=installer,process_factory=Mock(return_value=process),
+            port_free=lambda:True,version_probe=lambda:"0.0.0-test",env_factory=lambda *a:{})
+        repo=SQLiteWorkspace(app/"workspace.db")
+        repo.initialize()
+        chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
+        controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(root/"webui/dist"),
+            WorkspaceData(repo), local_chat=chat, portable_runtime=runtime)
+        native=Mock()
+        native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
+        server.start()
+        try:
+            _,code=server.issue_workspace_pairing()
+            browser=driver.chromium.launch(executable_path=str(chromium),headless=True)
+            try:
+                context,page=pair(browser,code)
+                try:
+                    require(installer.prepare.call_count==0 and provider.tag_reads==0,"startup must not prepare or query models")
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    button=page.get_by_role("button",name="Kurulu modelleri listele")
+                    button.click()
+                    expect(page.get_by_text("Ollama indiriliyor %25",exact=True)).to_be_visible()
+                    expect(button).to_be_disabled()
+                    require(provider.tag_reads==0,"model inventory before service readiness")
+                    release.set()
+                    option=page.get_by_label("Yerel model seç")
+                    expect(option.locator("option")).to_have_count(2)
+                    option.select_option(MODEL)
+                    page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.get_by_text("Etkin model: "+MODEL,exact=True)).to_be_visible()
+                    page.locator(".ow-new-chat").click()
+                    field=page.get_by_label("Nova10'a soru sor")
+                    field.fill("Portable QA")
+                    field.press("Enter")
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
+                    require(installer.prepare.call_count==1 and len(provider.requests)==1,"one preparation, one synthetic turn")
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+        finally:
+            release.set()
+            server.stop()
+        require(process.close.call_count==1,"owned fixture stop")
+    print("PASS: actual React, paired HTTP, explicit portable preparation/progress, synthetic model selection and owned stop; Windows and real model separate")
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

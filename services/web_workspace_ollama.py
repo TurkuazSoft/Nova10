@@ -54,20 +54,25 @@ def _unique(pairs):
 
 class LocalOllamaProvider:
     """Trusted operator-selected installed local model; never auto-selects or downloads."""
-    def __init__(self, model=None, *, port=11434, expected_digest=None):
+    def __init__(self, model=None, *, port=11434, expected_digest=None, guard=None):
         if model is not None and model_identity(model) is None:
             raise ValueError("OLLAMA_MODEL_INVALID")
         self.model = model
         self._expected_digest = expected_digest
+        self._guard = guard
         # Production composition uses the fixed default port. Override is only for isolated tests.
         self._port = port
 
     def _request(self, method, path, data=None, *, timeout=10):
+        if self._guard is not None:
+            self._guard()
         payload = None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8")
         connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=timeout)
         timer = None
         try:
             connection.connect()
+            if self._guard is not None:
+                self._guard()  # connected socket must still belong to the owned listener
             sock = connection.sock
             def abort():
                 try:
