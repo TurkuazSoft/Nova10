@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "target": "windows-x64",
+  "sources": [
+    {
+      "name": "cpython",
+      "version": "3.14.11",
+      "filename": "python-3.14.11-embed-amd64.zip",
+      "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+      "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+      "source": "https://www.python.org/downloads/release/python-31411/",
+      "size": 12663205
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.5",
+      "filename": "pyyaml-6.0.5-cp314-cp314-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/f5/a6/6228daf3b34fcc1a168870ccb88caa62eebf29b526970da7ec22ed2571c7/pyyaml-6.0.5-cp314-cp314-win_amd64.whl",
+      "sha256": "141dbb7ddd9207ca020721adc8e4ab8ace1e05303a9c92d0d22f1a40201d30e1",
+      "source": "https://pypi.org/pypi/PyYAML/6.0.5/json",
+      "size": 158137
+    },
+    {
+      "name": "psutil",
+      "version": "7.2.2",
+      "filename": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl",
+      "sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+      "source": "https://pypi.org/pypi/psutil/7.2.2/json",
+      "size": 137737
+    },
+    {
+      "name": "node-build",
+      "version": "24.24.0",
+      "filename": "node-v24.24.0-win-x64.zip",
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+      "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "source": "https://nodejs.org/dist/v24.24.0/SHASUMS256.txt",
+      "size": 37858374
+    },
+    {
+      "name": "rust-license-license-apache",
+      "version": "1.85.1",
+      "filename": "rust-LICENSE-APACHE.txt",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4eb161250e340c8f48f66e2b929ef4a5bed7c181/LICENSE-APACHE",
+      "source": "https://github.com/rust-lang/rust/blob/4eb161250e340c8f48f66e2b929ef4a5bed7c181/LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "size": 9723
+    },
+    {
+      "name": "rust-license-license-mit",
+      "version": "1.85.1",
+      "filename": "rust-LICENSE-MIT.txt",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4eb161250e340c8f48f66e2b929ef4a5bed7c181/LICENSE-MIT",
+      "source": "https://github.com/rust-lang/rust/blob/4eb161250e340c8f48f66e2b929ef4a5bed7c181/LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "size": 1023
+    },
+    {
+      "name": "rust-license-copyright",
+      "version": "1.85.1",
+      "filename": "rust-COPYRIGHT.txt",
+      "url": "https://raw.githubusercontent.com/rust-lang/rust/4eb161250e340c8f48f66e2b929ef4a5bed7c181/COPYRIGHT",
+      "source": "https://github.com/rust-lang/rust/blob/4eb161250e340c8f48f66e2b929ef4a5bed7c181/COPYRIGHT",
+      "sha256": "252b04f034f7383e09401dc700c8b933e3e38818eaa8b2f09dd247542be92292",
+      "size": 20759
+    }
+  ]
+}

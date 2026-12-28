@@ -350,3 +350,20 @@ Initial P0.08 dirty working-tree checks:
 Remaining durable delivery candidate: actual Windows build/package and
 installation/rollback, native security/platform matrix, real selected
 local model evaluation and final CI. No production or merge authorization.
+
+### P0.09 Windows portable QA candidate
+
+Preflight baseline: `29c2d6698314449a682a6a95a5c2be5e33146e94`.
+The test-only Windows x64 workflow checks out the exact same-repository
+development revision and uses pinned official runtime/build input
+hashes. Existing Foundation CI and security gates are unchanged.
+Focused packaging and registry tests (17/17) and the 85-suite pinned
+registry schema passed locally. Actual locked Windows vendor archives
+were verified and safely extracted on Linux; PE x64 dependency
+inspection covered 34 executables/libraries/extensions. These checks
+are not Windows execution evidence.
+The Windows runner must generate a fresh package, extract and verify
+its manifest, execute the embedded runtime and canonical CLI, and
+publish the candidate-specific receipt. Physical Windows interactive
+WebUI/memory and real local model acceptance remain separate gates.
+See [Windows portable QA](windows-portable-qa.md).

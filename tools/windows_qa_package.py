@@ -1,0 +1,523 @@
+# Dosya Yolu: REPO_ROOT/tools/windows_qa_package.py
+# Amac: Dogrulanmis Windows x64 test-only portable paketi uretmek
+# Modul - Python Test Tool
+# Version: 0.1.0
+# Aciklama: Sabit girdiler, exact Git kaynak/ZIP, gercek Windows acilis kaniti
+# Bagimli Oldugu Katman: Tool | Packaging | Test
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, build_opener
+import zipfile
+
+from tools.webui_assets import load_webui_assets
+
+REPOSITORY = "https://github.com/TurkuazSoft/Nova10"
+TARGET = "x86_64-pc-windows-msvc"
+RUST = "1.85.1"
+NODE = "24.24.0"
+PYTHON = "3.14.11"
+PY_YAML = "6.0.5"
+PSUTIL = "7.2.2"
+MAX_FILES = 50000
+MAX_BYTES = 512 * 1024 * 1024
+MAX_SINGLE = 128 * 1024 * 1024
+ALLOWED_HOSTS = {"www.python.org", "files.pythonhosted.org", "nodejs.org", "raw.githubusercontent.com"}
+APP_DIRS = {"controllers", "config", "language", "repositories", "services", "tools", "views"}
+ROOT_FILES = {"nova9.py", "nova9ctl.py", "goal_worker.py", "plugin_worker.py", "requirements.txt"}
+DEV_PREFIXES = ("test_", "verify_", "smoke_", "windows_qa_package")
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}
+RUNTIME_DLLS = {"vcruntime140.dll", "vcruntime140_1.dll"}
+REDIST_PREFIX = ("vcruntime", "msvcp", "msvcr", "concrt", "vcomp", "mfc", "atl")
+
+
+class PackageError(RuntimeError):
+    pass
+
+
+def need(condition, code):
+    if not condition:
+        raise PackageError(code)
+
+
+def digest(path: Path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def clean_relative(name: str):
+    # Treat ZIP paths as Windows paths even in the Linux harness.
+    need(isinstance(name, str) and 0 < len(name) <= 1024 and "\\" not in name
+         and not name.startswith("/") and not name.endswith("/")
+         and not any(ord(c)<32 or c in ':*?"<>|' for c in name), "QA_PATH_INVALID")
+    parts = name.split("/")
+    need(all(p not in ("", ".", "..") and not p.endswith((" ", "."))
+             and p.split(".")[0].upper() not in RESERVED for p in parts), "QA_PATH_INVALID")
+    return PurePosixPath(name)
+
+
+def plain(path: Path):
+    info = path.lstat()
+    return not path.is_symlink() and not (getattr(info, "st_file_attributes",0) & 0x400)
+
+
+# @dev-id NOVA10-QA-ZIP-001
+# @contract No archive-provided links, traversal, case collision, replacement or unbounded extraction.
+def extract_verified_zip(archive: Path, dest: Path, *, wheel=False):
+    need(dest.is_absolute() and dest.resolve() == dest, "QA_DEST_INVALID")
+    dest.mkdir(parents=True, exist_ok=True)
+    need(dest.is_dir() and plain(dest), "QA_DEST_INVALID")
+    with zipfile.ZipFile(archive) as z:
+        infos = z.infolist()
+        need(0 < len(infos) <= MAX_FILES and sum(i.file_size for i in infos) <= MAX_BYTES, "QA_ZIP_LIMIT")
+        paths = {}
+        seen = set()
+        for info in infos:
+            name = info.filename.rstrip("/") if info.is_dir() else info.filename
+            relative = clean_relative(name)
+            key = name.casefold()
+            need(key not in seen, "QA_ZIP_DUPLICATE")
+            seen.add(key)
+            mode = stat.S_IFMT(info.external_attr >> 16)
+            need(mode in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG) and not info.flag_bits & 1,
+                 "QA_ZIP_SPECIAL_FILE")
+            need(info.file_size <= MAX_SINGLE, "QA_ZIP_LIMIT")
+            if wheel:
+                need(not any(part.endswith((".data",".pth")) for part in relative.parts),
+                     "QA_WHEEL_UNSUPPORTED_LAYOUT")
+            for parent in (relative, *relative.parents):
+                if str(parent)==".":continue
+                k = parent.as_posix().casefold()
+                need(k not in paths or paths[k]==parent.as_posix(), "QA_ZIP_CASE_COLLISION")
+                paths[k]=parent.as_posix()
+            target = dest.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            need(target.parent.resolve()==target.parent and plain(target.parent), "QA_DEST_REDIRECTED")
+            if info.is_dir():
+                target.mkdir(exist_ok=True)
+                need(target.is_dir() and plain(target), "QA_DEST_REDIRECTED")
+                continue
+            with z.open(info) as src, target.open("xb") as dst:
+                shutil.copyfileobj(src,dst,1024*1024)
+            need(target.stat().st_size==info.file_size, "QA_ZIP_LENGTH_MISMATCH")
+
+
+def pinned_inputs(path: Path):
+    lock=json.loads(path.read_text(encoding="utf-8"))
+    need(lock.get("schema_version")==1 and lock.get("target")=="windows-x64", "QA_INPUT_SCHEMA")
+    rows=lock["sources"]
+    need(len(rows)==7 and len({x["name"] for x in rows})==len(rows), "QA_INPUT_SCHEMA")
+    for item in rows:
+        name=clean_relative(item["filename"])
+        url=urlparse(item["url"])
+        need(len(name.parts)==1 and url.scheme=="https" and url.hostname in ALLOWED_HOSTS
+            and not url.username and not url.password and not url.query and not url.fragment
+            and re.fullmatch(r"[0-9a-f]{64}",item["sha256"]) is not None
+            and type(item["size"]) is int and 0<item["size"]<=MAX_SINGLE, "QA_INPUT_SCHEMA")
+    expected={"cpython":PYTHON,"PyYAML":PY_YAML,"psutil":PSUTIL,"node-build":NODE,
+              "rust-license-license-apache":RUST,"rust-license-license-mit":RUST,"rust-license-copyright":RUST}
+    need({x["name"]:x["version"] for x in rows}==expected, "QA_INPUT_VERSION")
+    return {x["name"]:x for x in rows}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        raise PackageError("QA_INPUT_REDIRECT")
+
+
+def obtain_inputs(rows, folder):
+    folder.mkdir()
+    client=build_opener(NoRedirect())
+    result={}
+    for name,item in rows.items():
+        output=folder/item["filename"]
+        h=hashlib.sha256()
+        total=0
+        with client.open(item["url"],timeout=90) as src, output.open("xb") as dst:
+            while True:
+                b=src.read(1024*1024)
+                if not b:break
+                total+=len(b)
+                need(total<=item["size"],"QA_INPUT_SIZE")
+                h.update(b)
+                dst.write(b)
+        need(total==item["size"] and h.hexdigest()==item["sha256"],"QA_INPUT_HASH")
+        result[name]=output
+        print("Verified published input:",item["filename"],flush=True)
+    return result
+
+
+def wheel_metadata(path: Path, tag: str):
+    with zipfile.ZipFile(path) as z:
+        files=[n for n in z.namelist() if n.endswith(".dist-info/WHEEL")]
+        need(len(files)==1,"QA_WHEEL_METADATA")
+        row=z.read(files[0]).decode("utf-8")
+        need("Tag: "+tag in row.splitlines(),"QA_WHEEL_ABI")
+        need(any(n.endswith("/LICENSE") for n in z.namelist()),"QA_WHEEL_LICENSE")
+
+
+def pe_imports(path: Path):
+    """Read bounded PE32+ import/delay-load name tables, not execute a foreign image."""
+    need(path.stat().st_size<=MAX_SINGLE,"QA_PE_LIMIT")
+    b=path.read_bytes()
+    def number(offset,fmt):
+        try:return struct.unpack_from("<"+fmt,b,offset)[0]
+        except (struct.error,IndexError):raise PackageError("QA_PE_INVALID") from None
+    need(len(b)>=64 and b[:2]==b"MZ","QA_PE_INVALID")
+    pe=number(60,"I")
+    need(pe+24<=len(b) and b[pe:pe+4]==b"PE\0\0" and number(pe+4,"H")==0x8664,"QA_PE_NOT_X64")
+    sections=number(pe+6,"H");opt_size=number(pe+20,"H");opt=pe+24
+    need(0<sections<=96 and opt_size>=112 and opt+opt_size+40*sections<=len(b)
+         and number(opt,"H")==0x20b,"QA_PE_INVALID")
+    table=[]
+    for i in range(sections):
+        off=opt+opt_size+40*i
+        va=number(off+12,"I");size=number(off+16,"I");raw=number(off+20,"I")
+        need(raw+size<=len(b),"QA_PE_INVALID")
+        table.append((va,size,raw))
+    def rva(a,size):
+        matches=[raw+a-va for va,n,raw in table if va<=a and a-va+size<=n]
+        need(len(matches)==1,"QA_PE_RVA")
+        return matches[0]
+    def dll(a):
+        off=rva(a,1)
+        end=b.find(b"\0",off,min(len(b),off+256))
+        need(end>off,"QA_PE_IMPORT_NAME")
+        name=b[off:end].decode("ascii",errors="replace").lower()
+        need(re.fullmatch(r"[a-z0-9_.-]+\.dll",name) is not None,"QA_PE_IMPORT_NAME")
+        return name
+    n_dirs=number(opt+108,"I")
+    found=set()
+    for index,width,name_offset in ((1,20,12),(13,32,4)):
+        if n_dirs<=index:continue
+        need(112+(index+1)*8<=opt_size,"QA_PE_INVALID")
+        addr=number(opt+112+index*8,"I");size=number(opt+116+index*8,"I")
+        if not addr and not size:continue
+        need(addr>0 and width<=size<=1024*1024,"QA_PE_IMPORT_TABLE")
+        for i in range(size//width):
+            off=rva(addr+i*width,width)
+            if b[off:off+width]==bytes(width):break
+            if index==13:need(number(off,"I")==1,"QA_PE_DELAY_IMPORT_FORMAT")
+            found.add(dll(number(off+name_offset,"I")))
+        else:raise PackageError("QA_PE_IMPORT_TERMINATOR")
+    return found
+
+
+def sha_inventory(root: Path):
+    inventory={}
+    for path in sorted(root.rglob("*")):
+        need(plain(path),"QA_STAGE_LINK")
+        if not path.is_file():continue
+        relative=clean_relative(path.relative_to(root).as_posix()).as_posix()
+        need(relative not in inventory,"QA_STAGE_DUPLICATE")
+        inventory[relative]={"size":path.stat().st_size,"sha256":digest(path)}
+    return inventory
+
+
+def stage_source(source_entries, get_blob, stage: Path):
+    copied=[]
+    for mode,name in source_entries:
+        path=clean_relative(name)
+        top=path.parts[0]
+        selected=name in ROOT_FILES or (top in APP_DIRS and path.suffix in (".py",".yml",".yaml",".json")
+                 and not (top=="tools" and path.name.startswith(DEV_PREFIXES))
+                 and name!="tools/test-registry.json")
+        if not selected:continue
+        need(mode in ("100644","100755"),"QA_SOURCE_NONREGULAR")
+        target=stage.joinpath(*path.parts)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        with target.open("xb") as f:f.write(get_blob(name))
+        copied.append(name)
+    need(ROOT_FILES.issubset(copied) and "config/bootstrap.yml" in copied
+         and "tools/runtime_composition_root.py" in copied,"QA_SOURCE_INCOMPLETE")
+    return tuple(copied)
+
+
+def zip_package(stage, output):
+    need(not output.exists(),"QA_OUTPUT_EXISTS")
+    with zipfile.ZipFile(output,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        for name in sha_inventory(stage):
+            z.write(stage/name,name)
+
+
+def verify_extracted(root, expected_manifest_sha):
+    manifest=root/"package-manifest.json"
+    need(digest(manifest)==expected_manifest_sha,"QA_MANIFEST_HASH")
+    metadata=json.loads(manifest.read_text(encoding="utf-8"))
+    files=sha_inventory(root)
+    files.pop("package-manifest.json")
+    need(files==metadata["files"],"QA_PACKAGE_FILE_MISMATCH")
+    return metadata
+
+
+class Build:
+    def __init__(self, root: Path, work: Path, expected: str):
+        self.root=root
+        self.work=work
+        self.expected=expected
+        self.stage="preflight"
+        self.env=dict(os.environ)
+        self.receipt={"schema_version":1,"run_id":work.name,"started_utc":now(),"expected_source":expected,
+                      "target":TARGET,"qa_only":True,"release_authorized":False,
+                      "actual_windows_interactive_webui":"NOT_RUN","real_model":"NOT_RUN",
+                      "commands":[],"completed_stages":[]}
+        for key in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"):
+            value=os.environ.get(key,"")
+            if value.isdigit():self.receipt[key.lower()]=value
+        self.out=work/"out"
+
+    def command(self,label,args,*,cwd=None,env=None,timeout=240):
+        print("CHECK:",label,flush=True)
+        start=time.monotonic()
+        try:
+            p=subprocess.run([str(x) for x in args],cwd=cwd or self.root,env=env or self.env,
+                             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            self.receipt["commands"].append({"label":label,"status":"FAIL","exception":type(exc).__name__})
+            raise PackageError("QA_COMMAND_START_OR_TIMEOUT") from None
+        combined=p.stdout+p.stderr
+        data={"label":label,"exit":p.returncode,"duration_seconds":round(time.monotonic()-start,3),
+              "output_sha256":hashlib.sha256(combined).hexdigest(),"status":"PASS" if p.returncode==0 else "FAIL"}
+        if p.returncode:
+            # Keep known stable codes. Never dump raw runner output/credentials.
+            data["diagnostic_codes"]=sorted(set(re.findall(rb"(?:NOVA10|PROJECT_MEMORY|QA)_[A-Z0-9_]+",combined)))[:20]
+            data["diagnostic_codes"]=[s.decode("ascii") for s in data["diagnostic_codes"]]
+            data["rust_error_codes"]=[c.decode("ascii") for c in sorted(set(re.findall(rb"error\[E\d{4}\]",combined)))[:20]]
+        self.receipt["commands"].append(data)
+        need(p.returncode==0,"QA_COMMAND_FAILED")
+        return p.stdout
+
+    def git(self,*args):
+        p=subprocess.run(["git",*args],cwd=self.root,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=False)
+        need(p.returncode==0,"QA_GIT_FAILED")
+        return p.stdout
+
+    def finish_stage(self):
+        self.receipt["completed_stages"].append(self.stage)
+
+    def preflight(self):
+        need(os.name=="nt" and platform.machine().lower() in ("amd64","x86_64") and sys.maxsize>2**32,"QA_NATIVE_WINDOWS_X64_REQUIRED")
+        need(re.fullmatch(r"[0-9a-f]{40}",self.expected) is not None,"QA_EXPECTED_SHA")
+        remote=self.git("remote","get-url","origin").decode().strip()
+        need(remote in (REPOSITORY,REPOSITORY+".git"),"QA_REPOSITORY_MISMATCH")
+        head,tree=self.git("rev-parse","HEAD","HEAD^{tree}").decode().split()
+        need(head==self.expected and not self.git("status","--porcelain","-z"),"QA_SOURCE_MISMATCH")
+        need(shutil.which("git") and shutil.which("rustup") and shutil.disk_usage(self.work).free>=2*1024**3,"QA_BUILD_PREREQUISITE")
+        need(self.work.is_absolute() and self.work.resolve()==self.work and plain(self.work),"QA_WORK_INVALID")
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+            s.bind(("127.0.0.1",8766))
+        self.receipt.update(repository=REPOSITORY,source_commit=head,source_tree=tree,
+                            platform={"os":platform.system(),"architecture":platform.machine(),
+                                      "version":platform.release(),"builder_python":platform.python_version()},
+                            source_state="CLEAN",dependency_lock_sha256={
+                            name:digest(self.root/name) for name in ("Cargo.lock","webui/package-lock.json","requirements.txt","scripts/windows-qa-inputs.json")})
+        self.finish_stage()
+
+    def build(self):
+        self.preflight()
+        self.stage="pinned-inputs"
+        rows=pinned_inputs(self.root/"scripts/windows-qa-inputs.json")
+        inputs=obtain_inputs(rows,self.work/"inputs")
+        self.receipt["inputs"]={name:{"version":r["version"],"sha256":r["sha256"],"size":r["size"],"source":r["source"]} for name,r in rows.items()}
+        self.finish_stage()
+        self.stage="toolchain"
+        extract_verified_zip(inputs["node-build"],self.work/"node")
+        node=self.work/"node"/f"node-v{NODE}-win-x64"
+        npm=node/"node_modules/npm/bin/npm-cli.js"
+        build_env=dict(self.env,PATH=str(node)+os.pathsep+self.env.get("PATH",""),
+                       npm_config_cache=str(self.work/"npm-cache"),CI="true",CARGO_TARGET_DIR=str(self.work/"target"))
+        # Pin a default non-native observation build. No inherited feature flags.
+        for k in ("RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","CARGO_BUILD_TARGET"):
+            build_env.pop(k,None)
+        nver=self.command("node-version",[node/"node.exe","--version"],env=build_env).decode().strip()
+        need(nver=="v"+NODE,"QA_NODE_VERSION")
+        npmver=self.command("npm-version",[node/"node.exe",npm,"--version"],env=build_env).decode().strip()
+        self.command("rustup-pinned",["rustup","toolchain","install",RUST,"--profile","minimal",
+                     "--target",TARGET,"--component","rustfmt","--component","clippy"],env=build_env,timeout=480)
+        rver=self.command("rust-version",["rustup","run",RUST,"rustc","--version"],env=build_env).decode().strip()
+        need(rver.startswith("rustc "+RUST+" "),"QA_RUST_VERSION")
+        self.receipt["toolchain"]={"node":nver,"npm":npmver,"rust":rver}
+        self.finish_stage()
+        self.stage="build"
+        self.command("default-cli-release",["rustup","run",RUST,"cargo","build","--locked","--release","-p","nova10-cli","--target",TARGET],env=build_env,timeout=600)
+        # Default shipment links only project workspace crates, not opt-in experimental dependencies.
+        deps=self.command("default-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,"--edges","normal","--prefix","none"],env=build_env).decode()
+        need(all(line.startswith(("nova10-cli ","nova10-core ","nova10-runtime ","nova10-ipc ")) for line in deps.splitlines() if line.strip()),"QA_RUST_UNREVIEWED_DEPENDENCY")
+        exe=self.work/"target"/TARGET/"release/nova10.exe"
+        need(exe.is_file(),"QA_CLI_MISSING")
+        for label,args in (("npm-locked-ci",["ci","--ignore-scripts","--no-audit","--no-fund"]),
+                           ("web-contract",["run","check:contracts"]),("web-unit",["run","test:unit"]),
+                           ("web-build",["run","build"])):
+            self.command(label,[node/"node.exe",npm,*args],cwd=self.root/"webui",env=build_env,timeout=480)
+        need(not self.git("status","--porcelain","-z"),"QA_SOURCE_CHANGED")
+        self.finish_stage()
+        self.stage="stage-runtime"
+        stage=self.work/"stage"
+        stage.mkdir()
+        shutil.copyfile(exe,stage/"nova10.exe")
+        # Source is copied from exact committed Git objects rather than workstation bytes.
+        records=[]
+        for row in self.git("ls-tree","-rz","HEAD").split(b"\0"):
+            if not row:continue
+            meta,name=row.split(b"\t",1)
+            records.append((meta.decode().split()[0],name.decode("utf-8")))
+        copied=stage_source(records,lambda p:self.git("cat-file","blob","HEAD:"+p),stage)
+        self.receipt["source_file_count"]=len(copied)
+        py=stage/"python"
+        extract_verified_zip(inputs["cpython"],py)
+        site=py/"Lib/site-packages"
+        wheel_metadata(inputs["PyYAML"],"cp314-cp314-win_amd64")
+        wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
+        extract_verified_zip(inputs["PyYAML"],site,wheel=True)
+        extract_verified_zip(inputs["psutil"],site,wheel=True)
+        (py/"python314._pth").write_text("python314.zip\n.\n..\nLib/site-packages\n",encoding="ascii")
+        # Runtime DLLs distributed with CPython are copied only if the CLR-free
+        # Rust executable actually imports them; never harvest machine DLLs.
+        for name in pe_imports(stage/"nova10.exe") & RUNTIME_DLLS:
+            need((py/name).is_file(),"QA_RUNTIME_DLL_MISSING")
+            shutil.copyfile(py/name,stage/name)
+        web=stage/"webui/dist";web.mkdir(parents=True)
+        for route,(_,payload) in load_webui_assets(self.root/"webui/dist").items():
+            name="index.html" if route=="/" else clean_relative(route.removeprefix("/")).as_posix()
+            dest=web/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(payload)
+        license_dir=stage/"licenses";license_dir.mkdir()
+        for name in ("rust-license-license-apache","rust-license-license-mit","rust-license-copyright"):
+            shutil.copyfile(inputs[name],license_dir/inputs[name].name)
+        # Runtime JS dependencies and the build runtime's bundled preload shim.
+        for name in ("react","react-dom","scheduler","vite"):
+            package_root=self.root/"webui/node_modules"/name
+            licenses=[package_root/f for f in ("LICENSE","LICENSE.md","LICENSE.txt") if (package_root/f).is_file()]
+            need(len(licenses)==1,"QA_WEB_LICENSE_MISSING")
+            shutil.copyfile(licenses[0],license_dir/f"{name}-LICENSE.txt")
+        (stage/"README-WINDOWS-QA.md").write_bytes(self.git("cat-file","blob","HEAD:docs/windows-portable-qa.md"))
+        # Validate architecture and direct/delay imports of all bundled PE modules.
+        systemroot=self.env.get("SYSTEMROOT") or self.env.get("SystemRoot")
+        need(bool(systemroot),"QA_WINDOWS_SYSTEM_ROOT_MISSING")
+        system32=Path(systemroot)/"System32"
+        report={}
+        for binary in sorted(stage.rglob("*")):
+            if binary.suffix.lower() not in (".exe",".dll",".pyd"):continue
+            imports=pe_imports(binary)
+            missing=[]
+            for name in sorted(imports):
+                if name.startswith(("api-ms-win-","ext-ms-win-")):continue
+                if (binary.parent/name).is_file() or (py/name).is_file() or (stage/name).is_file():continue
+                if name.startswith(REDIST_PREFIX) or not (system32/name).is_file():missing.append(name)
+            report[binary.relative_to(stage).as_posix()]={"imports":sorted(imports),"unresolved":missing}
+        self.receipt["pe_imports"]=report
+        need(not any(x["unresolved"] for x in report.values()),"QA_PE_DEPENDENCY_UNRESOLVED")
+        self.finish_stage()
+        self.stage="package"
+        manifest={"schema_version":1,"kind":"windows-x64-portable-qa","qa_only":True,"signed_package":False,
+                  "repository":REPOSITORY,"source_commit":self.receipt["source_commit"],"source_tree":self.receipt["source_tree"],
+                  "runtime_inputs":self.receipt["inputs"],"toolchain":self.receipt["toolchain"],
+                  "files":sha_inventory(stage)}
+        manifest_path=stage/"package-manifest.json"
+        manifest_path.write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+        manifest_sha=digest(manifest_path)
+        package=self.out/f"Nova10-Windows-x64-QA-{self.expected[:12]}.zip"
+        zip_package(stage,package)
+        package_sha=digest(package)
+        extracted=self.work/"Nova10 QA Türkçe"
+        extract_verified_zip(package,extracted)
+        verify_extracted(extracted,manifest_sha)
+        self.receipt.update(package_filename=package.name,package_sha256=package_sha,package_bytes=package.stat().st_size,
+                            manifest_sha256=manifest_sha,package_file_count=len(manifest["files"]),integrity="PASS")
+        self.finish_stage()
+        self.stage="native-windows-smoke"
+        state=self.work/"isolated-state";state.mkdir()
+        for name in ("Local","Roaming","Home","Temp"): (state/name).mkdir()
+        # Do not use caller credentials, environment model settings or real app data.
+        smoke_env={k:v for k,v in self.env.items() if k.upper() in
+                   {"SYSTEMROOT","WINDIR","SYSTEMDRIVE","COMSPEC","PATH","PATHEXT","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"}}
+        smoke_env.update(LOCALAPPDATA=str(state/"Local"),APPDATA=str(state/"Roaming"),USERPROFILE=str(state/"Home"),
+                         TEMP=str(state/"Temp"),TMP=str(state/"Temp"),HOME=str(state/"Home"))
+        smoke_env["PATH"]=os.pathsep.join(map(str,(system32,Path(systemroot),extracted,extracted/"python")))
+        python=extracted/"python/python.exe";nova=extracted/"nova10.exe"
+        probe="""import json,sys,sqlite3,yaml,psutil
+from pathlib import Path
+from tools.webui_assets import load_webui_assets
+root=Path(sys.executable).resolve().parents[1]
+py=root/'python'
+expected={py/'python314.zip',py,root,py/'Lib/site-packages'}
+assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
+assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
+assert yaml.__with_libyaml__ and psutil.WINDOWS
+assert len(load_webui_assets(root/'webui/dist'))==3
+print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'assets':3}))"""
+        observed=json.loads(self.command("embedded-python-import-isolation",
+                       [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
+        need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL,"QA_RUNTIME_VERSION_MISMATCH")
+        self.receipt["embedded_runtime"]=observed
+        config=json.loads(self.command("canonical-check-config",
+                    [nova,"check-config","--app-root",extracted,"--python",python],cwd=extracted,env=smoke_env,timeout=60))
+        need(config.get("configuration")=="VALID" and config.get("runtime")=="NOT_STARTED","QA_CONFIG_INVALID")
+        raw=self.command("canonical-observation-run-once",
+                         [nova,"run","--app-root",extracted,"--python",python,"--once"],cwd=extracted,env=smoke_env,timeout=90)
+        events=[json.loads(line) for line in raw.decode().splitlines() if line.strip().startswith("{")]
+        need(any(e.get("readiness")=="OBSERVATION_READY" and e.get("execution_enabled") is False for e in events)
+             and any(e.get("state")=="STOPPED" for e in events),"QA_RUNTIME_NOT_READY_OR_STOPPED")
+        need((state/"Local/Nova10").is_dir() and not (extracted/"data").exists(),"QA_DATA_ISOLATION")
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.receipt["native_windows_observation_smoke"]="PASS"
+        (self.out/"SHA256SUMS.txt").write_text(f"{package_sha}  {package.name}\n",encoding="ascii")
+        self.finish_stage()
+        return package
+
+
+def main():
+    p=argparse.ArgumentParser(description="Windows x64 QA package build (developer tool; not a product launcher)")
+    p.add_argument("--expected-sha",required=True)
+    p.add_argument("--work-root",required=True,type=Path)
+    args=p.parse_args()
+    root=Path(__file__).resolve().parents[1]
+    work=args.work_root
+    need(work.is_absolute() and work.resolve()==work and not work.exists(),"QA_WORK_ROOT_INVALID")
+    work.mkdir()
+    b=Build(root,work,args.expected_sha)
+    b.out.mkdir()
+    code=1
+    try:
+        result=b.build()
+        b.receipt["status"]="PASS"
+        print("Windows x64 QA package and extracted observation smoke PASS:",result.name,flush=True)
+        code=0
+    except Exception as exc:
+        b.receipt.update(status="FAIL" if b.stage!="preflight" else "NOT_RUN",
+                         first_failed_stage=b.stage,error_code=str(exc) if isinstance(exc,PackageError) else "QA_UNCLASSIFIED",
+                         error_class=type(exc).__name__)
+        print("QA NOT COMPLETE:",b.stage,b.receipt["error_code"],type(exc).__name__,flush=True)
+    finally:
+        b.receipt.update(finished_utc=now(),exit_code=code)
+        with (b.out/"qa-receipt.json").open("x",encoding="utf-8") as f:
+            json.dump(b.receipt,f,indent=2,sort_keys=True);f.write("\n")
+    return code
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

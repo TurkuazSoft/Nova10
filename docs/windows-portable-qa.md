@@ -1,0 +1,109 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/windows-portable-qa.md
+Amac: Windows x64 test-only Nova10 portable paket ve kabul kosullari
+Modul - Markdown
+Version: 0.1.0
+Aciklama: Tek kanonik CLI; kaynak, paket ve gercek Windows smoke kaniti
+Bagimli Oldugu Katman: Tool | Documentation | Test
+-->
+# Nova10 Windows x64 — QA portable
+
+**TEST ONLY. Not a production release or signed installer.** This package
+is an isolated Windows x64 observation/WebUI candidate, not a native
+execution authority grant. No automatic update, model download, live
+data migration, credentials, secrets, or production deployment. The
+default application entry point is always `nova10.exe run`.
+
+## Before launching (Windows 10/11 x64, local console)
+
+Use the ZIP and `SHA256SUMS.txt` from the same verified Actions artifact
+and compare the SHA-256 with `qa-receipt.json`. Extract into a new empty
+directory. An existing installation is not overwritten. The receipt
+binds exact Git source, actual Windows runner, manifest digest, archive
+digest and extracted observation smoke; the package manifest lists the
+SHA-256 of every payload file. This is integrity, not signing or
+production authorization. The package uses the official embedded
+CPython 3.14.11, PyYAML 6.0.5 and psutil 7.2.2; no system Python, Node or
+Rust toolchain should be needed after successful packaging. Windows OS
+UCRT/system components remain required. No dependency download at launch.
+
+In PowerShell, enter the verified extracted application directory:
+
+```powershell
+$root = (Resolve-Path .).Path
+$qaState = Join-Path $env:TEMP ("Nova10-QA-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $qaState -ErrorAction Stop | Out-Null
+$env:LOCALAPPDATA = $qaState
+$env:NOVA10_WEBUI_ENABLED = "1"
+Remove-Item Env:NOVA10_WEBUI_CHAT_FIXTURE,Env:NOVA10_WEBUI_OLLAMA_MODEL,Env:NOVA10_WEBUI_MEMORY_STORAGE,Env:NOVA10_WEBUI_MEMORY_GRANT,Env:NOVA10_NATIVE_WORKER_HOST -ErrorAction SilentlyContinue
+& (Join-Path $root "nova10.exe") run --app-root $root --python (Join-Path $root "python\python.exe")
+```
+
+Expected: configuration succeeds, local observation becomes ready, a
+single-use pairing code and loopback WebUI address are printed. Open the
+displayed local address and enter the code. The QA state is in
+`$qaState\Nova10`, isolated from the usual installed account. Use the same
+recorded QA state only for a deliberate restart/persistence test. Do not
+share the pairing code or raw credentials in logs. Ctrl+C stops the
+application. The shell environment override does not change global
+Windows settings; close that isolated PowerShell when finished.
+
+If the user wants to qualify actual local inference, start only a
+trusted existing local-only Ollama service (cloud disabled), inspect
+its installed tag, and set `NOVA10_WEBUI_OLLAMA_MODEL` explicitly before
+the same canonical launch. No model is included or implicitly selected.
+A true generation is a separate acceptance gate from synthetic provider
+tests. Windows physical-console memory enrollment is likewise separate:
+set `NOVA10_WEBUI_MEMORY_STORAGE=1` and
+`NOVA10_WEBUI_MEMORY_GRANT=enroll`, confirm the dedicated memory identity
+then the exact browser scope. Normal pairing has no such permission.
+
+## Developer build/verification
+
+Existing Foundation CI runner, additional same-repository draft-only
+`windows-portable-qa` job. The job checks out the exact PR head, not a PR
+merge commit, validates source identity and clean status, pins Rust
+1.85.1 default x86_64-pc-windows-msvc (no experimental-auth), Node
+24.24.0 build-only, exact package-lock, and downloads only pinned
+official runtime/dependency bytes using the manifest
+`scripts/windows-qa-inputs.json`.
+
+- Official CPython 3.14.11 security/maintenance binary:
+  https://www.python.org/downloads/release/python-31411/
+- Exact official wheel records:
+  https://pypi.org/project/PyYAML/6.0.5/ and
+  https://pypi.org/project/psutil/7.2.2/.
+- Embeddable distribution and vendor isolation:
+  https://docs.python.org/3.14/using/windows.html
+- Build-only Node source: https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+- Rust standard library license notices pinned to rust-lang/rust
+  commit 4eb161250e340c8f48f66e2b929ef4a5bed7c181;
+  official CPython license, wheel LICENSE/metadata, React/ReactDOM/
+  Scheduler/Vite license notices retained. No Nova10 licensing
+  change. Original embedded files are preserved except the explicit
+  `python314._pth` relative package path configuration; we do not
+  claim the resulting package is signed.
+
+Developer command (actual Windows only, CI uses a new runner temp path):
+
+```powershell
+python -B -m tools.windows_qa_package --expected-sha <exact Git commit> --work-root <new absolute isolated directory>
+```
+
+The package tool verifies size/digest and safe ZIP members, source
+files from committed Git objects, locked Rust/Node builds and WebUI
+tests. It records x64 PE imports including delay imports and checks
+that redistributable dependencies are packaged from official inputs
+or OS components. It extracts the finished ZIP again into a separate
+path with spaces and Unicode, verifies every manifest hash, then
+uses the **packaged** Python to check isolated imports and compiled
+WebUI assets, runs the **packaged** canonical CLI `check-config` and
+`run --once` against an isolated local state and verifies readiness,
+execution disabled, STOPPED and unchanged payload bytes.
+
+The artifact uploads only if this stage passes; failure uploads only
+a sanitized receipt. A package produced before a failed smoke is not
+delivered as successful. Separate existing Foundation CI, dependency
+review, interactive Windows browser/physical-console, genuine model,
+full security, clean install/rollback and owner release approval remain
+separate gates; this test ZIP is not an installer or a production claim.

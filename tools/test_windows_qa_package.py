@@ -1,0 +1,110 @@
+# Dosya Yolu: REPO_ROOT/tools/test_windows_qa_package.py
+# Amac: Windows QA paket aracinin negatif / metadata regresyonu
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Yalitilmis olgular; gercek Windows build/runtime kaniti degil
+# Bagimli Oldugu Katman: Test | Tool
+
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+import stat
+import json
+
+from tools.windows_qa_package import (clean_relative, extract_verified_zip, pinned_inputs,
+    sha_inventory, zip_package, verify_extracted, digest, stage_source, ROOT_FILES,
+    pe_imports, PackageError, NODE, PYTHON)
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class WindowsQAPackageTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+
+    def archive(self,entries):
+        path=self.root/"fixture.zip"
+        with zipfile.ZipFile(path,"w") as z:
+            for entry,body in entries:z.writestr(entry,body)
+        return path
+
+    def test_bad_windows_paths(self):
+        for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
+                     "dir/NUL","trail. ","a:stream","a/./b"):
+            with self.subTest(path=path),self.assertRaisesRegex(PackageError,"PATH_INVALID"):
+                clean_relative(path)
+        self.assertEqual(clean_relative("dir/file.txt").as_posix(),"dir/file.txt")
+
+    def test_traversal_archive_rejected(self):
+        path=self.archive([("../fixture.txt",b"fixture")])
+        with self.assertRaisesRegex(PackageError,"PATH_INVALID"):
+            extract_verified_zip(path,self.root/"out")
+        self.assertFalse((self.root/"fixture.txt").exists())
+
+    def test_case_collision_rejected(self):
+        path=self.archive([("Dir/a.txt",b"fixture"),("dir/b.txt",b"fixture")])
+        with self.assertRaisesRegex(PackageError,"CASE_COLLISION"):
+            extract_verified_zip(path,self.root/"out")
+
+    def test_symlink_rejected(self):
+        link=zipfile.ZipInfo("link")
+        link.create_system=3
+        link.external_attr=(stat.S_IFLNK|0o777)<<16
+        path=self.archive([(link,b"../outside")])
+        with self.assertRaisesRegex(PackageError,"SPECIAL_FILE"):
+            extract_verified_zip(path,self.root/"out")
+
+    def test_wheel_pth_rejected(self):
+        path=self.archive([("bad.pth",b"import fixture")])
+        with self.assertRaisesRegex(PackageError,"WHEEL_UNSUPPORTED_LAYOUT"):
+            extract_verified_zip(path,self.root/"out",wheel=True)
+
+    def test_manifest_round_trip_and_changed_file_rejection(self):
+        stage=self.root/"stage";stage.mkdir()
+        (stage/"fixture.py").write_text("fixture")
+        manifest=stage/"package-manifest.json"
+        manifest.write_text(json.dumps({"files":sha_inventory(stage)}))
+        expected=digest(manifest)
+        archive=self.root/"package.zip"
+        zip_package(stage,archive)
+        extract_verified_zip(archive,self.root/"extracted")
+        verify_extracted(self.root/"extracted",expected)
+        (self.root/"extracted/fixture.py").write_text("changed")
+        with self.assertRaisesRegex(PackageError,"FILE_MISMATCH"):
+            verify_extracted(self.root/"extracted",expected)
+        with self.assertRaisesRegex(PackageError,"OUTPUT_EXISTS"):
+            zip_package(stage,archive)
+
+    def test_runtime_source_allowlist(self):
+        stage=self.root/"stage";stage.mkdir()
+        names=[*ROOT_FILES,"config/bootstrap.yml","tools/runtime_composition_root.py",
+               "tools/test_example.py","tools/verify_example.py","data/real.db",".env","private/key.pem"]
+        copied=stage_source([("100644",n) for n in names],lambda n:n.encode(),stage)
+        self.assertIn("tools/runtime_composition_root.py",copied)
+        for name in ("tools/test_example.py","tools/verify_example.py","data/real.db",".env","private/key.pem"):
+            self.assertNotIn(name,copied)
+
+    def test_pe_non_windows_binary_rejected(self):
+        p=self.root/"fake.exe";p.write_bytes(b"not-a-PE")
+        with self.assertRaisesRegex(PackageError,"PE_INVALID"):
+            pe_imports(p)
+
+    def test_published_input_lock_and_workflow_scope(self):
+        inputs=pinned_inputs(ROOT/"scripts/windows-qa-inputs.json")
+        self.assertEqual(inputs["cpython"]["version"],PYTHON)
+        self.assertEqual(inputs["node-build"]["version"],NODE)
+        self.assertEqual(len(inputs),7)
+        workflow=(ROOT/".github/workflows/ci.yml").read_text()
+        self.assertIn("windows-portable-qa:",workflow)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository",workflow)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}",workflow)
+        self.assertIn("if-no-files-found: error",workflow)
+        self.assertNotIn("pull_request_target:",workflow)
+        self.assertNotIn("contents: write",workflow)
+
+
+if __name__=="__main__":
+    unittest.main()
