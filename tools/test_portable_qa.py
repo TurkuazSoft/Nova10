@@ -10,7 +10,7 @@ import json
 import tempfile
 import unittest
 from unittest.mock import Mock
-from tools.portable_qa import configure_portable_environment, open_local_browser
+from tools.portable_qa import configure_portable_environment, open_local_browser, open_local_handoff
 
 
 class PortableQATests(unittest.TestCase):
@@ -63,6 +63,18 @@ class PortableQATests(unittest.TestCase):
                     "http://u:p@127.0.0.1:8766/", "http://127.0.0.1:8766/api",
                     "http://127.0.0.1:99999/", "file:///C:/Windows"):
             self.assertFalse(open_local_browser(url, opener=start))
+        start.assert_called_once()
+
+    def test_automatic_handoff_exact_loopback_fragment_only(self):
+        start=Mock()
+        code="a"*43
+        self.assertTrue(open_local_handoff("http://127.0.0.1:8766/",code,opener=start))
+        start.assert_called_once_with("http://127.0.0.1:8766/#nova10-pair="+code)
+        for url in ("https://127.0.0.1:8766/", "http://localhost:8766/", "http://127.0.0.1:8766/?token=bad",
+                    "http://127.0.0.1:8766/#x","http://127.0.0.1:8766/api"):
+            self.assertFalse(open_local_handoff(url,code,opener=start))
+        for bad in ("bad","a"*44,None,"a"*42+"/"):
+            self.assertFalse(open_local_handoff("http://127.0.0.1:8766/",bad,opener=start))
         start.assert_called_once()
 
     def test_browser_failure_is_nonfatal(self):

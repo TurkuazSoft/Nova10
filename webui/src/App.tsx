@@ -15,6 +15,7 @@ import { createProject, readProjects, patchProject, deleteProject } from "./proj
 import type { Project } from "./projectApi";
 import { LocalLogin } from "./LocalLogin";
 import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
+import { startDesktopHandoff } from "./DesktopHandoff";
 import { ChatSidebar } from "./ChatSidebar";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
@@ -1188,7 +1189,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
 type Auth =
   | { state: "loading" }
-  | { state: "signed-out"; setupRequired: boolean }
+  | { state: "signed-out"; setupRequired: boolean; desktopHandoff: boolean }
   | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean }
   | { state: "unavailable" };
 
@@ -1197,12 +1198,25 @@ export function App() {
   const theme = appearance.effective.theme;
   const setTheme = appearance.selectTheme;
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
+  const handoffRef = useRef<Promise<string | null> | null>(null);
   useLayoutEffect(() => {
+    // Fragment is removed before exchange; share one promise across StrictMode.
+    if (handoffRef.current === null) handoffRef.current = startDesktopHandoff();
     // Runs before useEffect/network requests and is repeat-safe in StrictMode.
     if (consumeRecoveryLink()) redactRecoveryFragment();
   }, []);
   const [version, setVersion] = useState(0);
   const [proof, setProof] = useState("");
+  useLayoutEffect(() => {
+    // A tray Open can target an existing local tab, not just a fresh document.
+    const onHandoff = () => {
+      if (!window.location.hash.startsWith("#nova10-pair=")) return;
+      handoffRef.current = startDesktopHandoff();
+      setVersion(v => v + 1);
+    };
+    window.addEventListener("hashchange", onHandoff);
+    return () => window.removeEventListener("hashchange", onHandoff);
+  }, []);
   const refreshPermissions = useCallback(() => setVersion(v => v + 1), []);
   useEffect(() => {
     const controller = new AbortController();
@@ -1210,6 +1224,13 @@ export function App() {
     const timer = window.setTimeout(() => controller.abort(), 8000);
     const load = async () => {
       try {
+        const desktopProof = await handoffRef.current;
+        if (!active) return;
+        if (desktopProof) {
+          handoffRef.current = Promise.resolve(null);
+          setProof(desktopProof);
+          return;
+        }
         const response = await fetch("/api/auth/me", {
           credentials: "same-origin", cache: "no-store", signal: controller.signal,
           headers: { Accept: "application/json", "X-Nova10-CSRF": proof },
@@ -1231,7 +1252,8 @@ export function App() {
             workspaceReady: "workspace_ready" in raw && raw.workspace_ready === true });
         } else if ("authenticated" in raw && raw.authenticated === false) {
           if (active) setAuth({ state: "signed-out", setupRequired:
-            "setup_required" in raw && raw.setup_required === true });
+            "setup_required" in raw && raw.setup_required === true,
+            desktopHandoff: "desktop_handoff" in raw && raw.desktop_handoff === true });
         } else throw new Error("INVALID_AUTH_STATE");
       } catch {
         if (active) setAuth({ state: "unavailable" });
@@ -1276,7 +1298,7 @@ export function App() {
     </div></main>;
   }
   if (auth.state === "signed-out") {
-    return <LocalLogin theme={theme} onThemeChange={setTheme} setupRequired={auth.setupRequired}
+    return <LocalLogin theme={theme} onThemeChange={setTheme} setupRequired={auth.setupRequired} desktopHandoff={auth.desktopHandoff}
       onRefresh={() => setVersion((v) => v + 1)}
       onAuthenticated={(value) => { setProof(value); setVersion((v) => v + 1); }} />;
   }

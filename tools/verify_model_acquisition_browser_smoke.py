@@ -22,7 +22,8 @@ from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
 from tools.test_local_model_acquisition import pull_server, MODEL, BILGE, GATED
 from tools.test_local_model_import import source_fixture
-from tools.verify_browser_smoke import pair
+from tools.verify_browser_smoke import pair, ORIGIN
+from tools.portable_qa import open_local_handoff
 from tools.verify_product_smoke import require
 from tools.webui_assets import load_webui_assets
 
@@ -30,6 +31,7 @@ from tools.webui_assets import load_webui_assets
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium",type=Path,required=True)
+    parser.add_argument("--desktop",action="store_true",help="exercise real no-code tray handoff")
     args=parser.parse_args()
     app_root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="nova10-acquire-") as temp,pull_server() as (provider,port),sync_playwright() as driver:
@@ -43,15 +45,38 @@ def main():
         repo=SQLiteWorkspace(root/"workspace.db");repo.initialize()
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(app_root/"webui/dist"),WorkspaceData(repo),
-            local_chat=chat,portable_runtime=runtime,model_acquisition=acq)
+            local_chat=chat,portable_runtime=runtime,model_acquisition=acq,desktop_handoff=args.desktop)
         native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
         server.start()
         try:
-            _,code=server.issue_workspace_pairing()
+            url,code=server.issue_workspace_pairing()
             browser=driver.chromium.launch(executable_path=str(args.chromium.resolve(strict=True)),headless=True)
             try:
-                context,page=pair(browser,code)
+                if args.desktop:
+                    context=browser.new_context()
+                    context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(ORIGIN+"/") else route.abort())
+                    page=context.new_page()
+                    page.goto(ORIGIN,wait_until="domcontentloaded")
+                    expect(page.get_by_role("heading",name="Nova10'u aç")).to_be_visible()
+                    expect(page.get_by_label("Eşleme kodu")).to_have_count(0)
+                    try:
+                        require(open_local_handoff(url,code,opener=lambda link:page.goto(link,wait_until="domcontentloaded")),
+                                "desktop open failed")
+                        expect(page.locator(".app-shell")).to_be_visible()
+                        require(page.evaluate("location.hash === '' && location.search === ''"),"desktop handoff URL not redacted")
+                        # A replay from another fresh page cannot create a second session.
+                        replay=context.new_page()
+                        require(open_local_handoff(url,code,opener=lambda link:replay.goto(link,wait_until="domcontentloaded")),
+                                "desktop replay launch failed")
+                        expect(replay.get_by_role("heading",name="Nova10'u aç")).to_be_visible()
+                        require(replay.evaluate("location.hash === ''"),"replay fragment not redacted")
+                        replay.close()
+                    except Exception:
+                        context.close()
+                        raise RuntimeError("automatic desktop handoff browser failed") from None
+                else:
+                    context,page=pair(browser,code)
                 try:
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()

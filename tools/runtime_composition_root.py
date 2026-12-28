@@ -310,6 +310,7 @@ class RuntimeCompositionRoot:
         workspace_memory_storage: bool = False,
         workspace_memory_semantic: SemanticSearch | None = None,
         portable_ollama: bool = False,
+        desktop_handoff: bool = False,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
             not observation_only
@@ -318,6 +319,8 @@ class RuntimeCompositionRoot:
             raise ValueError("NOVA10_NATIVE_WORKER_OBSERVATION_REQUIRED")
         if portable_ollama and (sys.platform != "win32" or not enable_webui or not observation_only or native_worker_host is not None):
             raise PermissionError("NOVA10_PORTABLE_OLLAMA_DENIED")
+        if desktop_handoff and (not portable_ollama or workspace_memory_storage):
+            raise PermissionError("NOVA10_DESKTOP_HANDOFF_DENIED")
         web_workspace = None
         workspace_memory_access = None
         workspace_memory_catalog = None
@@ -642,7 +645,8 @@ class RuntimeCompositionRoot:
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
-                if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition)
+                if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
+                desktop_handoff=desktop_handoff)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

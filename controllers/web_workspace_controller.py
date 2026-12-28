@@ -60,7 +60,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -75,6 +75,7 @@ class WebWorkspaceController:
         if model_acquisition is not None and portable_runtime is None:
             raise ValueError("MODEL_ACQUISITION_REQUIRES_OWNED_ENGINE")
         self._acquire = model_acquisition
+        self._desktop_handoff = desktop_handoff is True
 
     def stop_chat(self):
         if self._acquire is not None:
@@ -96,6 +97,8 @@ class WebWorkspaceController:
         token = _read_cookie(headers.get('Cookie'))
         if method == 'GET' and path == ME and not body:
             status = self.session.status(token, headers.get(CSRF_HEADER))
+            if self._desktop_handoff:
+                status["desktop_handoff"] = True
             if status["authenticated"] and self._data is not None:
                 permissions = ["chat.use", "projects.view", "settings.personal"]
                 if self._local_chat is not None and self._local_chat.selectable:

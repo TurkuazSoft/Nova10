@@ -658,3 +658,26 @@ do not claim acceptance of terms on the operator's behalf. The two official
 gated models still link to their upstream sources and cannot be pulled by
 Nova10. Native QA tests source access denial and strict normal confirmation
 without downloading the large model; real Kıvılcım inference remains NOT_RUN.
+
+## P0.17 — Native Windows tray and automatic local handoff
+
+The owner requested no visible one-use code entry and no persistent DOS
+window. Default packaged Windows nova10.exe now selects the existing
+observation lifecycle with a Win32 notification icon (Open/Exit). The
+manual console flow stays available explicitly via --console; existing
+CLI run and noninteractive denial remain. The dedicated console is hidden
+only if its attached process list contains exactly the Rust launcher and
+Python runtime; a shared shell is not changed. No execution, memory,
+admin, model activation or remote access capability is added.
+
+Open issues the existing one-use pairing proof and uses the fixed local
+browser handoff fragment; React redacts it before the POST to the
+unchanged login route, retains CSRF in memory, never logs or stores the
+secret, and handles opening an already existing local tab. Reload or
+expiry returns to tray-open guidance; explicit diagnostic console mode
+still permits manual entry. Replay, bare URL and external origin do not
+authenticate. Initial browser acceptance identified same-document hash
+navigation (existing tab); a hashchange handler now drives the same
+single bounded exchange. Native QA distinguishes actual tray/console
+visibility and graceful exit from physical browser acceptance; developer
+Chromium exercises both manual and tray handoff modes.

@@ -38,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(ARG_ONCE, action="store_true")
     mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
     mode.add_argument("--portable-qa", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--portable-tray", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         ARG_NATIVE_HOST_OBSERVATION, action="store_true", help=argparse.SUPPRESS
     )
@@ -68,7 +69,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_config and args.native_host_observation:
         parser.error("native host observation requires the runtime lifecycle")
-    if args.portable_qa:
+    if args.portable_qa or args.portable_tray:
         from tools.portable_qa import configure_portable_environment
 
         if (sys.platform != "win32" or args.native_host_observation
@@ -161,7 +162,8 @@ def main() -> int:
             native_worker_host=native_worker_host, enable_webui=enable_webui,
             webui_memory_grant=webui_memory_grant,
             workspace_memory_storage=memory_storage_request == "1",
-            portable_qa=args.portable_qa,
+            portable_qa=args.portable_qa or args.portable_tray,
+            portable_tray=args.portable_tray,
         )
 
 
@@ -171,7 +173,7 @@ def run_observation(composition_root, operator_root, readiness_check,
                     native_worker_host: str | None = None, enable_webui: bool = False,
                     webui_memory_grant: str | None = None,
                     workspace_memory_storage: bool = False,
-                    portable_qa: bool = False) -> int:
+                    portable_qa: bool = False, portable_tray: bool = False) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -196,6 +198,10 @@ def run_observation(composition_root, operator_root, readiness_check,
             native_options["workspace_memory_storage"] = True
         if portable_qa:
             native_options["portable_ollama"] = True
+        if portable_tray:
+            if not portable_qa or webui_memory_grant is not None or workspace_memory_storage:
+                raise PermissionError("NOVA10_DESKTOP_HANDOFF_DENIED")
+            native_options["desktop_handoff"] = True
         composition = composition_root().build(
             config_directory, observation_only=True, **native_options
         )
@@ -215,6 +221,7 @@ def run_observation(composition_root, operator_root, readiness_check,
     stage = "host_start"
     host_started = False
     failed = False
+    tray = None
     try:
         if not stop_event.is_set():
             started = composition.controller.start()
@@ -234,7 +241,22 @@ def run_observation(composition_root, operator_root, readiness_check,
                 "control_plane": {"host": host, "port": port},
                 "execution_enabled": False,
             })
-            if enable_webui:
+            if enable_webui and portable_tray:
+                stage = "desktop_tray"
+                from tools.portable_qa import open_local_handoff
+                from tools.windows_tray import WindowsTray, hide_owned_console
+                def show_desktop():
+                    if stop_event.is_set():
+                        return False
+                    url, one_use = composition.control_plane_server.issue_workspace_pairing()
+                    return open_local_handoff(url, one_use)
+                tray = WindowsTray(show_desktop, stop_event.set)
+                tray.start()
+                if not show_desktop():
+                    print("NOVA10: Tarayiciyi sistem tepsisindeki Ac seceneginden tekrar acin.",
+                          file=sys.stderr, flush=True)
+                hide_owned_console()
+            elif enable_webui:
                 stage = "webui_pairing"
                 # No code in JSON stdout, command-line, URL, log or persistent store.
                 if not sys.stdin.isatty() or not sys.stderr.isatty():
@@ -293,16 +315,25 @@ def run_observation(composition_root, operator_root, readiness_check,
                 code = "NOVA10_CONTROL_PLANE_BIND_FAILED"
         elif stage == "control_plane_readiness":
             code = "NOVA10_CONTROL_PLANE_NOT_READY"
+        elif stage == "desktop_tray":
+            code = "NOVA10_TRAY_UNAVAILABLE"
         failure(stage, code)
     except Exception:
         failed = True
         code = (
             "NOVA10_CONTROL_PLANE_NOT_READY"
             if stage == "control_plane_readiness"
+            else "NOVA10_TRAY_UNAVAILABLE" if stage == "desktop_tray"
             else "NOVA10_RUNTIME_LIFECYCLE_FAILED"
         )
         failure(stage, code)
     finally:
+        if tray is not None:
+            try:
+                tray.close()
+            except Exception:
+                failed = True
+                failure("desktop_tray_stop", "NOVA10_TRAY_STOP_FAILED")
         try:
             composition.control_plane_server.stop()
         except Exception:

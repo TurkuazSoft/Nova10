@@ -519,6 +519,19 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.finish_stage()
+        self.stage="native-windows-tray"
+        from tools.verify_windows_console_session import verify_native_tray
+        tray_local=state/"TrayLocal"
+        tray_local.mkdir()
+        try:
+            self.receipt["native_windows_tray"]=verify_native_tray(nova,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(tray_local)))
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
+                               else "QA_DESKTOP_TRAY_RUNTIME_ERROR") from None
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
         self.stage="native-windows-portable-ollama"
         # Separate disposable copy: the actual product will download its
         # verified vendor ZIP; the test-only published archive stays unchanged.

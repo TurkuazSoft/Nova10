@@ -47,6 +47,12 @@ def console_operation(pid, operation):
         return {"error":"QA_CONSOLE_ATTACH", "winerror":C.get_last_error()}
     h = None
     try:
+        if operation == "visibility":
+            hwnd = bind("GetConsoleWindow", W.HWND)()
+            user = C.WinDLL("user32", use_last_error=True)
+            visible = user.IsWindowVisible
+            visible.argtypes, visible.restype = [W.HWND], W.BOOL
+            return {"visible": bool(hwnd and visible(hwnd))}
         if operation == "stop":
             # Ignore Ctrl+C only in this helper, not the application.
             ignore = bind("SetConsoleCtrlHandler", W.BOOL, C.c_void_p, W.BOOL)
@@ -147,8 +153,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
     require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
             "QA_DESKTOP_NONINTERACTIVE_DENIAL")
     require(not expected_state.exists(), "QA_DESKTOP_DENIED_STATE_WRITE")
-    # No STARTF_USESTDHANDLES override. Windows creates ordinary console handles.
-    proc = subprocess.Popen([str(exe)], cwd=cwd, env=env,
+    # Explicit diagnostic mode retains the original console acceptance.
+    # The no-argument application is verified separately through its native tray.
+    proc = subprocess.Popen([str(exe), "--console"], cwd=cwd, env=env,
                             creationflags=subprocess.CREATE_NEW_CONSOLE)
     try:
         deadline = time.monotonic() + 35
@@ -336,7 +343,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             else:
                 raise RuntimeError("QA_DESKTOP_OLLAMA_PORT_STILL_OPEN")
             engine_result["owned_engine_stopped"]="PASS"
-        return {"console":"Windows CREATE_NEW_CONSOLE", "no_argument_launch":"PASS",
+        return {"console":"Windows CREATE_NEW_CONSOLE", "console_diagnostic_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
@@ -345,8 +352,69 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         terminate_exact_tree(proc)
 
 
+def verify_native_tray(exe, cwd, env):
+    """Real default EXE, shell icon lifecycle and graceful tray exit."""
+    from tools.verify_windows_portable_desktop import require, request
+    from tools.windows_tray import CLASS_NAME, WINDOW_NAME, WM_COMMAND, QUIT
+    require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
+    expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
+    require(not expected_state.exists(), "QA_DESKTOP_STATE_NOT_FRESH")
+    u=C.WinDLL("user32",use_last_error=True)
+    find=u.FindWindowW
+    find.argtypes,find.restype=[W.LPCWSTR,W.LPCWSTR],W.HWND
+    window_pid=u.GetWindowThreadProcessId
+    window_pid.argtypes,window_pid.restype=[W.HWND,C.POINTER(W.DWORD)],W.DWORD
+    post=u.PostMessageW
+    post.argtypes,post.restype=[W.HWND,W.UINT,W.WPARAM,W.LPARAM],W.BOOL
+    require(not find(CLASS_NAME,WINDOW_NAME),"QA_DESKTOP_TRAY_PREEXISTING")
+    proc=subprocess.Popen([str(exe)],cwd=cwd,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+    try:
+        deadline=time.monotonic()+45
+        hwnd=None
+        last={}
+        while time.monotonic()<deadline and proc.poll() is None:
+            hwnd=find(CLASS_NAME,WINDOW_NAME)
+            last=helper(proc.pid,"capture")
+            if hwnd:
+                visible=helper(proc.pid,"visibility")
+                if "OBSERVATION_READY" in "".join(last.get("output","").split()) and visible.get("visible") is False:
+                    break
+            time.sleep(.2)
+        else:
+            codes=sorted(set(re.findall(r"NOVA10_[A-Z0-9_]+",last.get("output",""))))
+            print("QA_TRAY_READINESS","codes",codes,"hwnd",bool(hwnd),"exit",proc.poll(),flush=True)
+            raise RuntimeError("QA_DESKTOP_TRAY_NOT_READY")
+        pid=W.DWORD()
+        window_pid(hwnd,C.byref(pid))
+        embedded=Path(exe).parent/"python/python.exe"
+        check=subprocess.run([str(embedded),"-I","-B","-c",
+            "import psutil,sys; p=psutil.Process(int(sys.argv[1])); assert p.ppid()==int(sys.argv[2])",
+            str(pid.value),str(proc.pid)],cwd=cwd,env=env,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+        require(check.returncode==0,"QA_DESKTOP_TRAY_OWNER")
+        require("Tek kullanimlik esleme kodu" not in last.get("output",""),"QA_DESKTOP_TRAY_CODE_EXPOSED")
+        me,_=request("GET","/api/auth/me",200)
+        require(me.get("desktop_handoff") is True and me.get("authenticated") is False,
+                "QA_DESKTOP_TRAY_AUTOMATIC_HANDOFF_SCOPE")
+        require(expected_state.is_dir(),"QA_DESKTOP_TRAY_STATE")
+        with socket.socket() as sock:
+            sock.settimeout(.2)
+            require(sock.connect_ex(("127.0.0.1",11434))!=0,"QA_DESKTOP_TRAY_IMPLICIT_MODEL")
+        require(post(hwnd,WM_COMMAND,QUIT,0),"QA_DESKTOP_TRAY_EXIT_COMMAND")
+        require(proc.wait(timeout=20)==0,"QA_DESKTOP_TRAY_EXIT")
+        require(not find(CLASS_NAME,WINDOW_NAME),"QA_DESKTOP_TRAY_WINDOW_RESIDUE")
+        with socket.socket() as sock:
+            sock.settimeout(.3)
+            require(sock.connect_ex(("127.0.0.1",8766))!=0,"QA_DESKTOP_TRAY_PORT_RESIDUE")
+        return {"actual_tray":"PASS","default_launch":"PASS","owned_console_hidden":"PASS",
+                "no_manual_code":"PASS","desktop_handoff_scope":"PASS","exit_cleanup":"PASS",
+                "physical_browser":"NOT_RUN"}
+    finally:
+        terminate_exact_tree(proc)
+
+
 if __name__ == "__main__":
-    if os.name != "nt" or len(sys.argv) != 3 or sys.argv[1] not in ("capture","stop"):
+    if os.name != "nt" or len(sys.argv) != 3 or sys.argv[1] not in ("capture","stop","visibility"):
         raise SystemExit(2)
     # Only the private pipe created by the harness receives this exact console.
     print(json.dumps(console_operation(int(sys.argv[2]), sys.argv[1]), ensure_ascii=True))

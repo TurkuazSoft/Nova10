@@ -28,13 +28,19 @@ Rust toolchain should be needed after successful packaging. Windows OS
 UCRT/system components remain required. No dependency download at launch.
 
 **Normal test:** Double-click `nova10.exe` in the extracted folder.
-The console stays open, prints the one-use pairing code and opens the
-local web interface using the default browser. If browser launch fails,
-copy the displayed local URL manually; if startup fails, the console
-shows the error and waits for Enter. Test data persists in the separate
+Nova10 registers an icon in the Windows notification area and opens the
+local browser automatically; no code entry is required. A console created
+exclusively for the launcher and runtime is hidden after tray registration.
+An existing PowerShell/cmd window is never hidden. Double-click the tray
+icon or choose **Nova10'u Aç** to open/re-pair; choose **Çıkış** to stop
+the owned runtime and engine. Refresh or expiry requires opening from the
+tray again, not manual code entry. The hidden one-use handoff travels in a
+local URL fragment (not a query); React removes it before exchanging the
+existing pairing proof. Explicit `nova10.exe --console` retains the old
+manual diagnostic mode. Test data persists in the separate
 `%LOCALAPPDATA%\Nova10-QA\Nova10` directory (not the normal installation).
 No downloaded model, memory grant, native worker permission or execution
-permission is inherited. Do not close the console while using the UI.
+permission is inherited.
 
 For explicit advanced/manual tests in a separate, disposable state,
 enter the verified extracted application directory in PowerShell:
@@ -137,11 +143,13 @@ uses the **packaged** Python to check isolated imports and compiled
 WebUI assets, runs the **packaged** canonical CLI `check-config` and
 `run --once` against an isolated local state and verifies readiness,
 execution disabled, STOPPED and unchanged payload bytes. The additional
-native Windows new-console gate opens the extracted EXE without arguments
-from another working directory, verifies ordinary local HTTP pairing and
-the QA data directory, denies redirected headless use and implicit
-model/memory grants, then checks listener closure. Physical desktop
-browser activation remains separate.
+native Windows new-console gate runs the extracted EXE with explicit
+--console from another working directory, verifies ordinary local HTTP
+pairing and QA state, denies redirected headless use and implicit grants.
+A separate default EXE tray gate checks the native icon/message window,
+owned-console visibility, automatic handoff scope and graceful tray exit.
+The browser handoff is separately tested in actual Chromium; a physical
+Windows browser, owner PC and Bilge inference are distinct.
 
 The artifact uploads only if this stage passes; failure uploads only
 a sanitized receipt. A package produced before a failed smoke is not

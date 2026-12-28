@@ -221,7 +221,7 @@ def verify_desktop(exe: Path, cwd: Path, env: dict):
     require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
             "QA_DESKTOP_NONINTERACTIVE_DENIAL")
     require(not expected_state.exists(), "QA_DESKTOP_DENIED_STATE_WRITE")
-    proc, output, stop, cleanup, process_status = open_pty_process(exe, cwd, env)
+    proc, output, stop, cleanup, process_status = open_pty_process(exe, cwd, env,args=('--console',))
     try:
         deadline = time.monotonic() + 35
         code = None

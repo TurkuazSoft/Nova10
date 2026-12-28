@@ -7,6 +7,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -52,6 +53,25 @@ def open_local_browser(url, *, opener=None):
         if opener is None:
             opener = os.startfile
         opener(url)
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+# Desktop handoff uses a one-use fragment, never a query, log or API URL.
+# It is consumed and removed by the local React entrypoint before any fetch.
+# The backend still requires the ordinary single-use pairing secret.
+def open_local_handoff(url, code, *, opener=None):
+    if not isinstance(code, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", code) is None:
+        return False
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != "http" or parts.hostname != "127.0.0.1"
+                or parts.port is None or not 1 <= parts.port <= 65535
+                or url != f"http://127.0.0.1:{parts.port}/"):
+            return False
+        if opener is None:
+            opener = os.startfile
+        opener(url + "#nova10-pair=" + code)
         return True
     except (OSError, ValueError, AttributeError):
         return False

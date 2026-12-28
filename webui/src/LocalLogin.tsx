@@ -8,8 +8,9 @@
 import { useState } from "react";
 import type { NovaTheme } from "./theme";
 
-export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, onThemeChange }: {
+export function LocalLogin({ setupRequired, desktopHandoff, onAuthenticated, onRefresh, theme, onThemeChange }: {
   setupRequired: boolean;
+  desktopHandoff: boolean;
   theme: NovaTheme;
   onThemeChange: (theme: NovaTheme) => void;
   onAuthenticated: (proof: string) => void;
@@ -47,7 +48,11 @@ export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, o
     <div className="login-card">
       <div className="login-brand">✦ <strong>NOVA<span>10</span></strong></div>
       <p className="model-overline">YEREL OPERATÖR OTURUMU</p>
-      <h1>Tarayıcıyı eşleştir</h1>
+      <h1>{desktopHandoff ? "Nova10'u aç" : "Tarayıcıyı eşleştir"}</h1>
+      {desktopHandoff ? <>
+        <p>Sistem tepsisindeki Nova10 simgesine çift tıkla veya <strong>Nova10'u Aç</strong> seçeneğini kullan. Oturum otomatik bağlanır; kod girmen gerekmez.</p>
+        <button type="button" onClick={onRefresh}>Tekrar kontrol et</button>
+      </> : <>
       <p>Yalnızca NOVA10 terminalinde gösterilen tek kullanımlık eşleme kodunu gir. Bu oturum komut çalıştırma izni vermez.</p>
       {setupRequired ? <>
         <p>Etkin eşleme kodu yok. Sayfa yenilendiğinde güvenlik nedeniyle yeniden eşleme gerekir. Yerel operatörün yeni bir NOVA10 oturumu başlatması gerekiyor.</p>
@@ -63,7 +68,7 @@ export function LocalLogin({ setupRequired, onAuthenticated, onRefresh, theme, o
         </button>
         <p className="login-hint">Kod 5 dakika, oturum 15 dakika geçerlidir.</p>
         <button type="button" onClick={onRefresh} disabled={busy}>Oturumu kontrol et</button>
-      </form>}
+      </form>}</>}
     </div>
   </main>;
 }
