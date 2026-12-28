@@ -623,7 +623,8 @@ class RuntimeCompositionRoot:
             if fixture_enabled and local_model is not None:
                 raise ValueError("CHAT_PROVIDER_CONFLICT")
             workspace_data.repo.interrupt_chat_jobs()
-            local_chat = WorkspaceLocalChat(workspace_data.repo, LocalOllamaProvider(local_model)) if local_model is not None else None
+            local_chat = None if fixture_enabled else WorkspaceLocalChat(
+                workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)

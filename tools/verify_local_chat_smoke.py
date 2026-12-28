@@ -22,6 +22,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--chromium", required=True, type=Path)
+    parser.add_argument("--selection", action="store_true", help="Explicit paired-session model selection")
     args=parser.parse_args()
     require(sys.platform.startswith("linux"), "Linux browser smoke only")
     binary,chromium=(value.resolve(strict=True) for value in (args.binary,args.chromium))
@@ -33,11 +34,26 @@ def main():
         env.pop("NOVA10_WEBUI_MEMORY_GRANT",None)
         env.pop("NOVA10_WEBUI_MEMORY_STORAGE",None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE",None)
+        provider.extra_tags=[{"name":"other:latest","digest":"b"*64}]
+        if args.selection:
+            env.pop("NOVA10_WEBUI_OLLAMA_MODEL",None)
         browser=driver.chromium.launch(executable_path=str(chromium),headless=True)
         try:
             with running_runtime(binary,root,env) as code:
                 context,page=pair(browser,code)
                 try:
+                    if args.selection:
+                        require(provider.tag_reads == 0, "no implicit inventory")
+                        page.get_by_title("Hesap menüsünü aç").click()
+                        page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                        expect(page.get_by_text("Etkin model: Yok",exact=True)).to_be_visible()
+                        page.get_by_role("button",name="Kurulu modelleri listele").click()
+                        select=page.get_by_label("Yerel model seç")
+                        expect(select.locator("option")).to_have_count(3)
+                        select.select_option(MODEL)
+                        page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                        expect(page.get_by_text("Etkin model: "+MODEL,exact=True)).to_be_visible()
+                        require(provider.requests == [], "activation must not infer")
                     page.locator(".ow-new-chat").click()
                     field=page.get_by_label("Nova10'a soru sor")
                     for question,count in (("Merhaba Türkiye",1),("İkinci soru",3)):
@@ -54,6 +70,12 @@ def main():
             with running_runtime(binary,root,env) as code:
                 context,page=pair(browser,code)
                 try:
+                    if args.selection:
+                        reads=provider.tag_reads
+                        page.get_by_title("Hesap menüsünü aç").click()
+                        page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                        expect(page.get_by_text("Etkin model: Yok",exact=True)).to_be_visible()
+                        require(provider.tag_reads==reads,"restart must not read inventory")
                     page.locator(".ow-conversations").get_by_text("Yeni sohbet",exact=True).click()
                     for text in ("Merhaba Türkiye","İkinci soru","Sentetik Ollama HTTP: 1 mesaj.","Sentetik Ollama HTTP: 3 mesaj."):
                         expect(page.get_by_text(text,exact=True)).to_have_count(1)

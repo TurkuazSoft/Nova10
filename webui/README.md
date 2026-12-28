@@ -377,3 +377,14 @@ is the next product milestone, not a fake or preselected model.
 Regression: browser viewport-relative sizes are divided by the saved UI zoom
 to avoid the scaled workspace/dialog extending beyond the viewport. Existing
 theme settings and palette policy are unchanged.
+
+## P0.11b — Choose an already installed local model
+
+Start and pair Nova10 normally. Open **Ayarlar → Genel → Model Merkezi**.
+Click **Kurulu modelleri listele**, pick an installed local model and click
+**Bu oturum için etkinleştir**. Then return to Sohbetler. This is limited to
+Ollama on 127.0.0.1:11434; no installation/download, external model or tool
+execution. Empty inventory is distinct from Ollama being unavailable. A
+new pairing/restart requires explicit selection again; a changed model
+digest requires re-listing, and an active chat must finish before changing
+models. Replies persist in the local workspace, not model activation.

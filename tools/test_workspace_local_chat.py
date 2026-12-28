@@ -33,6 +33,8 @@ MODEL = "qa-local:latest"
 class SyntheticOllama:
     def __init__(self):
         self.requests = []
+        self.tag_reads = 0
+        self.extra_tags = []
         self.model = MODEL
         self.tag = {"name": MODEL, "digest": "a"*64}
         self.entered = Event()
@@ -62,7 +64,8 @@ class SyntheticOllama:
                 if self.path != "/api/tags":
                     self.send_json({}, 404)
                     return
-                self.send_json({"models": [outer.tag]})
+                outer.tag_reads += 1
+                self.send_json({"models": [outer.tag, *outer.extra_tags]})
 
             def do_POST(self):
                 if self.path != "/api/chat":
@@ -76,6 +79,8 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if outer.behavior == "thinking":
+                    result["message"].update(content="", thinking="private synthetic reasoning")
                 if outer.behavior == "tool":
                     result["message"]["tool_calls"] = [{"function":{"name":"never_execute"}}]
                 if outer.behavior == "redirect":
@@ -106,6 +111,7 @@ def synthetic_server(port=0):
 
 
 class LocalChatTests(unittest.TestCase):
+    selectable = False
     request = _HttpHarness.request
     login = _HttpHarness.login
 
@@ -120,7 +126,7 @@ class LocalChatTests(unittest.TestCase):
         port_fixture = synthetic_server()
         self.ollama, self.provider_port = port_fixture.__enter__()
         self.addCleanup(port_fixture.__exit__, None, None, None)
-        self.chat = WorkspaceLocalChat(self.repo, LocalOllamaProvider(MODEL, port=self.provider_port))
+        self.chat = WorkspaceLocalChat(self.repo, None if self.selectable else LocalOllamaProvider(MODEL, port=self.provider_port), **({"selection_port": self.provider_port} if self.selectable else {}))
         native = Mock()
         native.handle.return_value = SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         self.server = ControlPlaneHttpServer(native, "127.0.0.1", 0, 2, 1024,
@@ -241,6 +247,77 @@ class LocalChatTests(unittest.TestCase):
         self.repo.initialize()
         self.assertEqual(fixture.poll("a"*32)["status"],"completed")
         self.assertEqual(self.ollama.requests,[])
+
+
+class LocalModelSelectionTests(unittest.TestCase):
+    selectable = True
+    setUp = LocalChatTests.setUp
+    request = LocalChatTests.request
+    login = LocalChatTests.login
+    call = LocalChatTests.call
+    fields = LocalChatTests.fields
+    wait_result = LocalChatTests.wait_result
+
+    def test_explicit_inventory_activation_and_repairing(self):
+        self.ollama.extra_tags = [{"name":"other:latest","digest":"b"*64}]
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.ollama.tag_reads,0)
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],403)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],403)
+        self.assertEqual(self.ollama.tag_reads,0)
+        self.assertEqual(self.request("POST","/api/models/local/list",{},headers={"Cookie":self.cookie,
+            "X-Nova10-CSRF":self.proof,"Origin":"http://example.invalid"})[0],403)
+        self.assertEqual(self.request("POST","/api/models/local/list",{},headers={"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        status, result = self.call("POST","/api/models/local/list",{})
+        self.assertEqual(status,200)
+        self.assertEqual([m["name"] for m in result["models"]],["other:latest",MODEL])
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.assertEqual(self.call("GET","/api/models")[1]["models"][0]["name"],MODEL)
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
+        self.origin,self.code=self.server.issue_workspace_pairing()
+        self.origin=self.origin.rstrip("/")
+        self.cookie=self.login()
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],403)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],403)
+        self.assertEqual(len(self.ollama.requests),1)
+
+    def test_reject_remote_duplicate_forged_and_changed_digest(self):
+        self.ollama.extra_tags=[{"name":"remote:latest","digest":"b"*64,"remote_host":"https://example.invalid"},
+                                {"name":"dupe:latest","digest":"c"*64},{"name":"dupe:latest","digest":"d"*64}]
+        result=self.call("POST","/api/models/local/list",{})[1]
+        self.assertEqual([m["name"] for m in result["models"]],[MODEL])
+        for fields in ({"model":"remote:latest","confirm":True},{"model":"dupe:latest","confirm":True},
+                       {"model":MODEL,"confirm":False},{"model":MODEL,"confirm":True,"endpoint":"http://example.invalid"}):
+            self.assertIn(self.call("POST","/api/models/local/activate",fields)[0],(400,403))
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.ollama.tag["digest"]="e"*64
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertEqual(self.wait_result("a"*32)["error"],"MODEL_NOT_INSTALLED")
+        self.assertEqual(self.ollama.requests,[])
+
+    def test_empty_inventory_distinct_from_unavailable_provider(self):
+        self.ollama.tag={"name":"remote:cloud","digest":"b"*64}
+        self.assertEqual(self.call("POST","/api/models/local/list",{}),(200,{"ok":True,"models":[]}))
+        with unittest.mock.patch.object(LocalOllamaProvider,"inventory",side_effect=LocalModelError("PROVIDER_UNAVAILABLE")):
+            self.assertEqual(self.call("POST","/api/models/local/list",{}),(503,{"ok":False,"error":"PROVIDER_UNAVAILABLE"}))
+        self.assertEqual(self.ollama.requests,[])
+
+    def test_no_switch_while_running_and_no_thinking_as_answer(self):
+        self.ollama.release.clear()
+        self.ollama.extra_tags=[{"name":"other:latest","digest":"b"*64}]
+        self.call("POST","/api/models/local/list",{})
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.ollama.behavior="thinking"
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":"other:latest","confirm":True})[0],429)
+        self.ollama.release.set()
+        self.assertEqual(self.wait_result("a"*32)["error"],"MODEL_NO_FINAL_ANSWER")
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
 
 
 del _HttpHarness

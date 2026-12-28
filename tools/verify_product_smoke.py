@@ -158,7 +158,9 @@ def main():
 
         def create(headers):
             request("GET", "/api/models", 404, headers=headers)
-            request("POST", "/api/chat", 404, {"prompt": "disabled"}, headers)
+            # A real route now exists but the new session has no active model.
+            request("POST", "/api/chat", 403, {"prompt": "disabled"}, headers)
+            request("POST", "/api/models/local/activate", 403, {"model":"fake:latest","confirm":True}, headers)
             record, _ = request("POST", "/api/projects", 201, {"name": "QA Project"}, headers)
             state["project"] = record["project"]["id"]
             record, _ = request("POST", "/api/conversations", 201,

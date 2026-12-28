@@ -41,6 +41,8 @@ type Props = {
   preferences: UserPreferences;
   available: boolean;
   models: string[];
+  modelBusy: boolean;
+  onModelActivated: () => void;
   permissions: string[];
   conversations: number;
   onSave: (patch: Partial<UserPreferences>) => Promise<boolean>;
@@ -59,8 +61,12 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 
 export function SettingsCenter({
   tab, onTab, appearance, username, csrf, canAdmin, preferences, available, models,
-  conversations, onSave, onPasswordChanged, permissions,
+  conversations, onSave, onPasswordChanged, permissions, modelBusy, onModelActivated,
 }: Props) {
+  const [installedModels, setInstalledModels] = useState<string[]>([]);
+  const [chosenModel, setChosenModel] = useState("");
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelNotice, setModelNotice] = useState("");
   const [displayName, setDisplayName] = useState(preferences.display_name);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -76,6 +82,35 @@ export function SettingsCenter({
       const saved = await onSave(patch);
       setNotice(saved ? "Tercih yerel çalışma alanına kaydedildi." : "Tercih kaydedilemedi; bağlantıyı kontrol et.");
     } finally { setSaving(false); }
+  };
+
+  const modelAction = async (activate: boolean) => {
+    if (loadingModels || modelBusy || (activate && !installedModels.includes(chosenModel))) return;
+    setLoadingModels(true); setModelNotice("");
+    try {
+      const response = await fetch(activate ? "/api/models/local/activate" : "/api/models/local/list", {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
+        body: JSON.stringify(activate ? { model: chosenModel, confirm: true } : {}),
+      });
+      if (!response.ok) throw new Error(response.status === 429 ? "Yanıt tamamlanmadan model değiştirilemez." : "Yerel Ollama doğrulanamadı. Ollama'nın açık ve modelin kurulu olduğunu kontrol et.");
+      const raw = await response.json();
+      if (raw.ok !== true || !Array.isArray(raw.models) || raw.models.length > 64 ||
+          !raw.models.every((m: unknown) => typeof m === "object" && m !== null && "name" in m &&
+            typeof m.name === "string" && m.name.length <= 128)) throw new Error("Model listesi geçersiz.");
+      const names: string[] = raw.models.map((m: {name: string}) => m.name);
+      if (activate) {
+        if (names.length !== 1 || names[0] !== chosenModel) throw new Error("Model etkinleştirmesi doğrulanamadı.");
+        setModelNotice("Bu oturum için yerel model etkin. Sohbetler bölümüne geçebilirsin.");
+        onModelActivated();
+      } else {
+        setInstalledModels(names); setChosenModel("");
+        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : "Kurulu, desteklenen yerel model bulunamadı.");
+      }
+    } catch (error) {
+      if (!activate) { setInstalledModels([]); setChosenModel(""); }
+      setModelNotice(error instanceof Error ? error.message : "Yerel model işlemi tamamlanamadı.");
+    } finally { setLoadingModels(false); }
   };
 
   const updatePassword = async () => {
@@ -122,15 +157,23 @@ export function SettingsCenter({
             <h3>Genel</h3>
             <p>Günlük çalışma alanının başlangıç seçenekleri.</p>
             <div className="nova-settings-field">
-              <label htmlFor="nova-default-model">Varsayılan Ollama modeli</label>
-              <span>Yeni oturum açıldığında öncelikle bu model seçilir. Yalnızca kurulu modeller.</span>
-              <select id="nova-default-model" value={models.includes(preferences.default_model) ? preferences.default_model : ""}
-                disabled={!available || saving || !models.length || !permissions.includes("models.select")}
-                onChange={(event) => { void change({ default_model: event.target.value }); }}>
-                <option value="">Otomatik seç</option>
-                {models.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-              <span>{permissions.includes("models.select") ? "Yalnızca doğrulanmış yerel modeller seçilebilir." : "Model seçimi henüz bağlı değil; otomatik indirme veya etkinleştirme yapılmaz."}</span>
+              <h4>Model Merkezi</h4>
+              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. İndirme, bulut ve araç erişimi yoktur.</span>
+              <strong>Etkin model: {models[0] || "Yok"}</strong>
+              {permissions.includes("models.select") ? <>
+                <button type="button" className="model-refresh" disabled={loadingModels || modelBusy}
+                  onClick={() => { void modelAction(false); }}>Kurulu modelleri listele</button>
+                <label htmlFor="nova-default-model">Yerel model seç</label>
+                <select id="nova-default-model" value={chosenModel}
+                  disabled={loadingModels || modelBusy || !installedModels.length}
+                  onChange={(event) => setChosenModel(event.target.value)}>
+                  <option value="">Model seç</option>
+                  {installedModels.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <button type="button" className="model-refresh" disabled={loadingModels || modelBusy || !chosenModel}
+                  onClick={() => { void modelAction(true); }}>Bu oturum için etkinleştir</button>
+                {modelNotice && <span role="status">{modelNotice}</span>}
+              </> : <span>Bu çalışma modunda model seçimi kullanılamaz.</span>}
             </div>
             <AppearanceSettings appearance={appearance} />
           </div>}

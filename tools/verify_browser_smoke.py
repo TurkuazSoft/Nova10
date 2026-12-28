@@ -230,7 +230,11 @@ def verify_personal_settings(page, *, persisted=False):
     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
     nav = page.get_by_role("navigation",name="Ayar bölümleri")
     expect(nav).to_be_visible()
-    expect(page.get_by_label("Varsayılan Ollama modeli")).to_be_disabled()
+    if page.get_by_label("Yerel model seç").count():
+        expect(page.get_by_label("Yerel model seç")).to_be_disabled()
+        expect(page.get_by_role("button",name="Bu oturum için etkinleştir")).to_be_disabled()
+    else:
+        expect(page.get_by_text("Bu çalışma modunda model seçimi kullanılamaz.")).to_be_visible()
     expect(nav.get_by_text("SMTP",exact=True)).to_have_count(0)
     expect(page.get_by_text("Admin Paneli",exact=True)).to_have_count(0)
     nav.get_by_text("Hesap",exact=True).click()

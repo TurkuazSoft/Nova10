@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
+from services.web_workspace_ollama import LocalModelError
 from services.web_workspace_memory import WorkspaceMemoryReader
 from services.project_memory import MemoryConflict
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
@@ -86,6 +87,8 @@ class WebWorkspaceController:
             status = self.session.status(token, headers.get(CSRF_HEADER))
             if status["authenticated"] and self._data is not None:
                 permissions = ["chat.use", "projects.view", "settings.personal"]
+                if self._local_chat is not None and self._local_chat.selectable:
+                    permissions.append("models.select")
                 if self._memory is not None:
                     try:
                         if self.session.run_bound(token, headers.get(CSRF_HEADER), self._memory.available):
@@ -137,10 +140,13 @@ class WebWorkspaceController:
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
-            return self.session.run(token, headers.get(CSRF_HEADER),
-                                    lambda: self._route_data(method,path,headers,body))
+            run = self.session.run_bound if method == "GET" or path == "/api/models/local/list" else self.session.run_bound_write
+            return run(token, headers.get(CSRF_HEADER),
+                       lambda binding: self._route_data(method,path,headers,body,binding))
         except PermissionError:
             return denied()
+        except LocalModelError as exc:
+            return _json(503 if str(exc) != "MODEL_NOT_INSTALLED" else 400, {"ok":False,"error":str(exc)})
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
@@ -177,14 +183,15 @@ class WebWorkspaceController:
         result = self._memory.detail(binding, fields)
         return denied(404) if result is None else _json(200, {"ok": True, **result})
 
-    def _route_data(self, method, path, headers, body):
+    def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
         if method == "GET" and not body:
             if path == "/api/settings":
                 return _json(200, {"ok":True,"settings":data.read_settings()})
             if self._chat is not None:
                 if path == "/api/models":
-                    return _json(200, {"ok": True, "models": self._chat.models()})
+                    models = self._local_chat.models(binding) if self._local_chat is not None else self._chat.models()
+                    return _json(200, {"ok": True, "models": models}) if models else denied(404)
                 job = re.fullmatch(r"/api/chat/([A-Za-z0-9_-]{32})", path)
                 if job:
                     return _json(200, self._chat.poll(job[1]))
@@ -199,8 +206,15 @@ class WebWorkspaceController:
                 return _json(200, {"ok":True,"export":result} if match[2] else {"ok":True,**result})
             return denied(404)
         if method == "POST":
+            if path == "/api/models/local/list" and self._local_chat is not None:
+                if self._body(headers,body) != {}:
+                    raise ValueError("MODEL_FIELDS_INVALID")
+                return _json(200, {"ok":True,"models":self._local_chat.list_installed(binding)})
+            if path == "/api/models/local/activate" and self._local_chat is not None:
+                return _json(200, {"ok":True,"models":self._local_chat.activate(binding,self._body(headers,body))})
             if path == "/api/chat" and self._chat is not None:
-                return _json(202, self._chat.submit(self._body(headers,body)))
+                fields = self._body(headers,body)
+                return _json(202, self._local_chat.submit(fields,binding) if self._local_chat is not None else self._chat.submit(fields))
             if path == "/api/projects":
                 return _json(201,{"ok":True,"project":data.create_project(self._body(headers,body))})
             if path == "/api/conversations":

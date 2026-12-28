@@ -30,10 +30,11 @@ def _unique(pairs):
 
 class LocalOllamaProvider:
     """Trusted operator-selected installed local model; never auto-selects or downloads."""
-    def __init__(self, model, *, port=11434):
-        if type(model) is not str or not MODEL_PATTERN.fullmatch(model) or "cloud" in model.lower():
+    def __init__(self, model=None, *, port=11434, expected_digest=None):
+        if model is not None and (type(model) is not str or not MODEL_PATTERN.fullmatch(model) or "cloud" in model.lower()):
             raise ValueError("OLLAMA_MODEL_INVALID")
         self.model = model
+        self._expected_digest = expected_digest
         # Production composition uses the fixed default port. Override is only for isolated tests.
         self._port = port
 
@@ -74,16 +75,31 @@ class LocalOllamaProvider:
                 timer.cancel()
             connection.close()
 
-    def _installed(self):
-        models = self._request("GET", "/api/tags").get("models")
+    def inventory(self):
+        """Bounded local tag inventory; never download, expose paths or proxy."""
+        models = self._request("GET", "/api/tags", timeout=3).get("models")
         if type(models) is not list or len(models) > 512:
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
-        matches = [row for row in models if type(row) is dict and row.get("name") == self.model]
-        if len(matches) != 1:
-            raise LocalModelError("MODEL_NOT_INSTALLED")
-        record = matches[0]
-        if (record.get("remote_host") or record.get("remote_model")
-                or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", str(record.get("digest", "")))):
+        counts = {}
+        valid = {}
+        for row in models:
+            if type(row) is not dict or type(row.get("name")) is not str:
+                continue
+            name = row["name"]
+            if not MODEL_PATTERN.fullmatch(name) or "cloud" in name.lower():
+                continue
+            counts[name] = counts.get(name, 0) + 1
+            digest = row.get("digest")
+            if (row.get("remote_host") or row.get("remote_model")
+                    or type(digest) is not str
+                    or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest)):
+                continue
+            valid[name] = digest.removeprefix("sha256:")
+        return {name: digest for name, digest in sorted(valid.items()) if counts[name] == 1}
+
+    def _installed(self):
+        digest = self.inventory().get(self.model)
+        if digest is None or (self._expected_digest is not None and digest != self._expected_digest):
             raise LocalModelError("MODEL_NOT_INSTALLED")
 
     def respond(self, messages):
@@ -108,6 +124,8 @@ class LocalOllamaProvider:
                 or message.get("tool_calls") or message.get("images")):
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
         answer = message.get("content")
+        if (answer is None or answer == "" or (type(answer) is str and not answer.strip())) and message.get("thinking"):
+            raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if type(answer) is not str or not answer.strip() or len(answer.encode("utf-8")) > MAX_RESPONSE:
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
         return answer

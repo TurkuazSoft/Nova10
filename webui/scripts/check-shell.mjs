@@ -333,7 +333,10 @@ assert.equal((downloads.match(/fetch\s*\(/g) ?? []).length, 5);
 assert.match(app, /fetch\(`\/api\/chat\/\$\{jobId\}`/);
 assert.equal((app.match(/fetch\s*\(/g) ?? []).length, 15);
 assert.equal((memories.match(/fetch\s*\(/g) ?? []).length, 1);
-assert.equal((settings.match(/fetch\s*\(/g) ?? []).length, 1);
+assert.equal((settings.match(/fetch\s*\(/g) ?? []).length, 2);
+assert.match(settings, /fetch\(activate \? "\/api\/models\/local\/activate" : "\/api\/models\/local\/list"/);
+assert.match(settings, /confirm: true/);
+assert.match(settings, /permissions.includes\("models.select"\)/);
 // Explicit allowlist: one-time pairing only, no password or recovery API.
 assert.match(login, /fetch\("\/api\/auth\/login"/);
 assert.doesNotMatch(login, /\/api\/auth\/recovery/);

@@ -452,3 +452,23 @@ Native Windows packaged test extends actual authenticated console HTTP with
 settings defaults, write/readback, cookie-only denial and role escalation
 denial; actual native CI remains pending. Physical browser and real local
 Ollama inference distinct open gates.
+
+## P0.11b — Paired-session local model selection
+
+The normal launch now exposes an explicit, bounded local Ollama list and
+activation in Settings / General. It performs **no** tag query or inference on
+startup. GET /api/models still returns 404 until a model is active; the
+chat route is implemented but refuses an unactivated session with 403,
+including a forged activation without a prior inventory. Existing explicit
+trusted process-configured model and test fixture retain their own contracts.
+Inventory and activation are separate actions, tied to the current opaque
+pairing binding; a new pairing or process restart cannot inherit selection.
+Tag and digest are revalidated before sending a chat; no remote models,
+pulls, credentials, tools or native grants. Model changes are denied while a
+job is running. A thinking-only reply is not saved or presented as an answer.
+
+The selection smoke adds an explicit --selection variant to the existing
+canonical browser test; a synthetic Ollama HTTP service binds exclusively
+to loopback and records exact requests. The default configured-model test
+remains required. Actual installed LLM, physical Windows browser and native
+package verification are separate; synthetic responses are not AI inference.

@@ -141,7 +141,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             mode === "Work" ? "Yapılmasını istediğin işi anlat (yalnızca plan hazırlanır)…" :
             mode === "Reason" ? "Üzerinde düşünmemi istediğin konuyu yaz…" :
             "Nova10'a mesaj gönder…"
-          ) : "Ollama modelleri yükleniyor…"}
+          ) : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
           rows={landing ? 1 : 2}
           maxLength={2000}
           disabled={busy}
@@ -211,7 +211,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
           mode === "Auto" ? "Otomatik: Şu anda yerel metin sohbeti kullanılır; araç yetkisi yok." :
           mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
           "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
-        ) : "Model bağlantısı bekleniyor. Yetkili görev ve dosya işlemleri kapalı."}
+        ) : "Model etkin değil. Ayarlar → Genel → Model Merkezi bölümünden kurulu modeli seç. Görev ve dosya işlemleri kapalı."}
       </p>
     </div>
   );
@@ -231,7 +231,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
-  const preferredModelApplied = useRef(false);
   const [tab, setTab] = useState<WorkTab>("Durum");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -293,12 +292,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => { document.documentElement.style.removeProperty("--nova-ui-scale"); };
   }, [preferences.ui_scale, preferencesReady]);
 
-  useEffect(() => {
-    if (!preferencesReady || modelState !== "ready" || preferredModelApplied.current) return;
-    preferredModelApplied.current = true;
-    if (models.includes(preferences.default_model)) setSelectedModel(preferences.default_model);
-  }, [preferencesReady, preferences.default_model, models, modelState]);
-
   const savePreferences = async (patch: Partial<UserPreferences>): Promise<boolean> => {
     if (!preferencesReady || Object.keys(patch).length !== 1) return false;
     try {
@@ -312,8 +305,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
           !("settings" in raw) || !isPreferences(raw.settings)) return false;
       setPreferences(raw.settings);
-      if ("default_model" in patch && models.includes(raw.settings.default_model))
-        setSelectedModel(raw.settings.default_model);
       return true;
     } catch { return false; }
   };
@@ -858,7 +849,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             throw new Error("Model yanıtı üretildi ancak yerel veritabanına kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
           }
           if ("error" in state && state.error === "MODEL_NOT_INSTALLED") {
-            throw new Error("Seçili model Ollama üzerinde kurulu değil.");
+            throw new Error("Seçili model artık doğrulanamıyor. Ayarlar → Genel bölümünden yeniden listele ve etkinleştir.");
+          }
+          if ("error" in state && state.error === "MODEL_NO_FINAL_ANSWER") {
+            throw new Error("Model düşünme çıktısı üretti ancak son yanıt vermedi. Sohbete kaydedilmedi.");
           }
           if ("error" in state && state.error === "MESSAGE_CONTEXT_TOO_LONG") {
             throw new Error("Mesaj bu modelin güvenli bağlam sınırını aşıyor. Soruyu kısalt veya yeni sohbet aç.");
@@ -1116,6 +1110,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             appearance={appearance}
             username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
             available={preferencesReady} models={models} permissions={permissions}
+            modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
             onPasswordChanged={onReauthRequired} />

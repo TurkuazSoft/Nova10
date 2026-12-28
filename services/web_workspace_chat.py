@@ -64,24 +64,65 @@ class WorkspaceFixtureChat:
 
 class WorkspaceLocalChat:
     """One durable in-flight text job, independent of HTTP/session/DB locks."""
-    def __init__(self, repository, provider: LocalOllamaProvider):
+    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434):
         self._repo = repository
         self._provider = provider
+        self.selectable = provider is None
+        self._selection_port = selection_port
+        self._binding = None
+        self._inventory_binding = None
+        self._inventory = {}
         self._lock = Lock()
         self._worker = None
         self._stopped = False
         self._repo.interrupt_chat_jobs()
 
-    def models(self):
-        # This is the explicitly configured model, not an installation claim.
-        # Inventory is checked before every inference, outside the session lock.
-        return [{"name": self._provider.model, "provider": "ollama-local", "configured": True}]
-
-    def submit(self, fields):
-        conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model)
+    def list_installed(self, binding):
+        if not self.selectable or binding is None:
+            raise PermissionError("MODEL_SELECTION_DENIED")
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
+            self._inventory_binding = None
+            self._inventory = {}
+            inventory = LocalOllamaProvider(port=self._selection_port).inventory()
+            if len(inventory) > 64:
+                raise LocalModelError("MODEL_INVENTORY_LIMIT")
+            self._inventory, self._inventory_binding = inventory, binding
+            return [{"name": model} for model in inventory]
+
+    def activate(self, binding, fields):
+        if not self.selectable or binding is None:
+            raise PermissionError("MODEL_SELECTION_DENIED")
+        if set(fields) != {"model", "confirm"} or fields["confirm"] is not True or type(fields["model"]) is not str:
+            raise ValueError("MODEL_CONFIRM_REQUIRED")
+        with self._lock:
+            if self._stopped:
+                raise PermissionError("CHAT_STOPPED")
+            if self._worker is not None and self._worker.is_alive():
+                raise WorkspaceConflict("CHAT_BUSY")
+            model = fields["model"]
+            if binding is not self._inventory_binding or model not in self._inventory:
+                raise PermissionError("MODEL_SELECTION_DENIED")
+            provider = LocalOllamaProvider(model, port=self._selection_port,
+                                           expected_digest=self._inventory[model])
+            provider._installed()
+            self._provider, self._binding = provider, binding
+            return [{"name": model, "provider": "ollama-local", "configured": True}]
+
+    def models(self, binding=None):
+        with self._lock:
+            if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
+                return []
+            return [{"name": self._provider.model, "provider": "ollama-local", "configured": True}]
+
+    def submit(self, fields, binding=None):
+        with self._lock:
+            if self._stopped:
+                raise PermissionError("CHAT_STOPPED")
+            if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
+                raise PermissionError("MODEL_SELECTION_DENIED")
+            conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model)
             if self._worker is not None and self._worker.is_alive():
                 # An identical request still returns its receipt; a different
                 # request must not reserve a job while this worker is alive.

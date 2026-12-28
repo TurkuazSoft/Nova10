@@ -176,8 +176,10 @@ def verify_native_desktop(exe, cwd, env):
         require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
         request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
         request("GET", "/api/models", 404, headers=headers)
-        require("settings.personal" in status["permissions"] and "admin.panel.view" not in status["permissions"],
+        require({"settings.personal","models.select"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
+        request("POST", "/api/models/local/activate", 403, {"model":"fake:latest","confirm":True}, headers)
+        request("POST", "/api/chat", 403, {"prompt":"disabled"}, headers)
         request("GET", "/api/settings", 403, headers={"Cookie":headers["Cookie"]})
         prefs, _ = request("GET", "/api/settings", 200, headers=headers)
         require(prefs["settings"]["ui_scale"]==100, "QA_DESKTOP_SETTINGS_DEFAULT")
