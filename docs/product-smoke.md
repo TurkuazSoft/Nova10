@@ -564,3 +564,22 @@ isolated harmless prompt and verifies two persisted messages. A disposable
 QA-only source model store is used for a fresh explicit local copy/import
 and another real local turn; the original source remains intact. No real
 user data/weights, GPU, physical browser or production deployment.
+
+P0.13 native import root-cause evidence: Windows runs 52382952311 and
+52384008336 reached real pull, exact digest, inference and persistence,
+but rejected the legacy named manifest. The second run's independent
+scan observed one legacy manifest, seven blobs and
+MODEL_IMPORT_MANIFEST_INVALID. Ollama v0.40.26 writes canonical manifests
+to manifests-v2/ollama.com and duplicates the exact manifest as a blob;
+its legacy downgrade anchor adds a manifest descriptor that is not a
+model layer. See pinned upstream
+https://github.com/ollama/ollama/blob/v0.40.26/manifest/paths.go and
+https://github.com/ollama/ollama/blob/v0.40.26/manifest/manifest.go
+(WriteLegacyAnchor, linkManifest, resolveManifestPath). Prefer the
+verified regular v2 manifest, never fall back to a stale legacy anchor,
+and copy the content-addressed manifest blob along with every referenced
+blob before publication. Legacy-only local files remain supported;
+redirected entries, manifest lists and unsupported layer kinds remain
+rejected rather than weakening existing guards. Synthetic dual-layout,
+invalid-v2 and v2-only regressions supplement the original gates. Real
+native acceptance must be rerun on the corrected exact candidate.

@@ -85,7 +85,7 @@ class ImportTests(unittest.TestCase):
             inspect_store(str(self.source),self.source)
 
     def test_native_registry_manifest_shape_and_scan_diagnostics(self):
-        # Real registry manifest structure (sizes only, sparse placeholders).
+        # Registry descriptor shape; synthetic reduced-size payloads.
         blobs=self.source/"blobs"
         manifest=self.source/"manifests"/"registry.ollama.ai"/"library"/"smollm2"/"135m"
         manifest.parent.mkdir(parents=True)
@@ -95,7 +95,7 @@ class ImportTests(unittest.TestCase):
             ("application/vnd.ollama.image.system","fbacade46b4da804e0398c339c64b944d4b954452adf77cf050b49420116129e",68),
             ("application/vnd.ollama.image.template","d502d55c1d609104ae6127aee92eb940e51e15c56dfb26dbd067e2771ee746f1",675),
             ("application/vnd.ollama.image.license","58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",11357),
-            ("application/vnd.ollama.image.params","f"*64,59),
+            ("application/vnd.ollama.image.params","f02dd72bb2423204352eabc5637b44d79d17f109fdb510a7c51455892aa2d216",59),
         ]
         descriptions=[]
         for med,digest,size in descriptors:
@@ -111,6 +111,54 @@ class ImportTests(unittest.TestCase):
         self.assertIn("smollm2:135m",[m.id for m in models])
         self.assertEqual(diagnostic["manifest_count"],2)
         self.assertEqual(diagnostic["accepted"],2)
+
+    def v2_fixture(self):
+        # Ollama v0.40.26 manifest/paths.go + manifest/manifest.go:
+        # Windows copies the exact manifest to manifests-v2/ollama.com;
+        # the legacy tree contains a downgrade anchor with one extra layer.
+        raw=self.manifest.read_bytes()
+        digest=hashlib.sha256(raw).hexdigest()
+        v2=self.source/"manifests-v2"/"ollama.com"/"library"/"example"/"latest"
+        v2.parent.mkdir(parents=True)
+        v2.write_bytes(raw)
+        (self.source/"blobs"/("sha256-"+digest)).write_bytes(raw)
+        doc=json.loads(raw)
+        doc["layers"].append({"mediaType":"application/vnd.docker.distribution.manifest.v2+json",
+                              "digest":"sha256:"+digest,"size":len(raw)})
+        self.manifest.write_text(json.dumps(doc))
+        return v2,digest
+
+    def test_v2_windows_manifest_precedes_legacy_downgrade_anchor(self):
+        v2,digest=self.v2_fixture()
+        diagnostic={}
+        source,models=inspect_store(str(self.source),self.dest,diagnostics=diagnostic)
+        self.assertEqual(len(models),1)
+        self.assertEqual(models[0].digest,digest)
+        self.assertEqual(models[0].store,"manifests-v2")
+        self.assertEqual(diagnostic["manifest_count"],2)
+        source_hash={p.relative_to(source).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in source.rglob("*") if p.is_file()}
+        copy_model(source,self.dest,models[0],lambda *a:None,Event())
+        self.assertEqual((self.dest/v2.relative_to(source)).read_bytes(),v2.read_bytes())
+        self.assertEqual((self.dest/"blobs"/("sha256-"+digest)).read_bytes(),v2.read_bytes())
+        self.assertFalse((self.dest/"manifests").exists())
+        self.assertEqual(source_hash,{p.relative_to(source).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                                     for p in source.rglob("*") if p.is_file()})
+
+    def test_invalid_v2_no_downgrade_fallback(self):
+        v2,digest=self.v2_fixture()
+        # Even a valid legacy manifest must not override the authoritative v2 value.
+        self.manifest.write_bytes(v2.read_bytes())
+        (self.source/"blobs"/("sha256-"+digest)).write_bytes(b"invalid")
+        self.assertEqual(inspect_store(str(self.source),self.dest)[1],())
+
+    def test_v2_only_store(self):
+        v2,digest=self.v2_fixture()
+        self.manifest.unlink()
+        import shutil
+        shutil.rmtree(self.source/"manifests")
+        _,models=inspect_store(str(self.source),self.dest)
+        self.assertEqual([m.digest for m in models],[digest])
 
     def test_cancel_before_publish(self):
         source,model=self.candidate()

@@ -162,7 +162,7 @@ The small test model is for checking the connection, not recommended for
 quality. Each new pairing requires new model activation.
 
 To reuse existing models without a fresh download, give the old local
-Ollama models folder (containing manifests and blobs) in Model Kataloğu,
+Ollama models folder (containing blobs and manifests or manifests-v2) in Model Kataloğu,
 click Klasörü kontrol et, then select and confirm copying a model.
 The source is read-only and only the verified model files are copied to
 the portable store; existing verified shared blobs are reused. No automatic

@@ -23,6 +23,8 @@ MAX_MANIFEST = 131072
 MAX_MODEL_BYTES = 128 * 1024**3
 MAX_ENTRIES = 4096
 MAX_MODELS = 256
+LEGACY = "manifests"
+V2 = "manifests-v2"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 MEDIA = {"application/vnd.ollama.image."+suffix for suffix in
          ("model","projector","adapter","template","system","license","params","messages")}
@@ -57,10 +59,16 @@ def _local_models_root(raw):
             _plain(path)
         _plain(root)
         _need(root.is_dir() and root.resolve()==root,"MODEL_IMPORT_PATH_INVALID")
-        for name in ("manifests","blobs"):
+        _plain(root/"blobs")
+        _need((root/"blobs").is_dir(),"MODEL_IMPORT_STORE_INVALID")
+        present=False
+        for name in (LEGACY,V2):
             folder=root/name
             _plain(folder)
-            _need(folder.is_dir(),"MODEL_IMPORT_STORE_INVALID")
+            if folder.exists():
+                _need(folder.is_dir(),"MODEL_IMPORT_STORE_INVALID")
+                present=True
+        _need(present,"MODEL_IMPORT_STORE_INVALID")
     except (OSError,PortableOllamaError):
         raise ModelImportError("MODEL_IMPORT_PATH_INVALID") from None
     return root
@@ -83,21 +91,46 @@ class ImportCandidate:
     digest: str
     blobs: tuple[tuple[str,int],...]
     size_bytes: int
+    store: str = LEGACY
 
     def public(self):
         return {"id":self.id,"size_bytes":self.size_bytes,"digest":self.digest}
 
 
-def _manifest(source, parts):
-    _need(len(parts)==4,"MODEL_IMPORT_MANIFEST_INVALID")
+def _model_name(parts,store):
+    _need(len(parts)==4 and store in (LEGACY,V2),"MODEL_IMPORT_MANIFEST_INVALID")
     registry,namespace,name,tag=parts
-    _need(registry in ("registry.ollama.ai","hf.co"),"MODEL_IMPORT_MANIFEST_INVALID")
+    _need(registry in (("ollama.com","hf.co") if store==V2 else ("registry.ollama.ai","hf.co")),
+          "MODEL_IMPORT_MANIFEST_INVALID")
+    if registry=="ollama.com":
+        registry="registry.ollama.ai"
     model=(name if namespace=="library" and registry=="registry.ollama.ai"
            else namespace+"/"+name if registry=="registry.ollama.ai"
            else registry+"/"+namespace+"/"+name)+":"+tag
     identity=model_identity(model)
-    _need(identity is not None and identity==tuple(x.lower() for x in parts),"MODEL_IMPORT_MANIFEST_INVALID")
-    path=source/"manifests"
+    _need(identity is not None and identity==tuple(x.lower() for x in (registry,namespace,name,tag)),
+          "MODEL_IMPORT_MANIFEST_INVALID")
+    return model
+
+
+def _peer_parts(parts):
+    registry,*rest=parts
+    return (("ollama.com" if registry=="registry.ollama.ai" else "registry.ollama.ai"
+             if registry=="ollama.com" else registry),*rest)
+
+
+def _model_path(root,store,parts):
+    path=root/store
+    _plain(path)
+    for part in parts:
+        path=path/part
+        _plain(path)
+    return path
+
+
+def _manifest(source, parts, store=LEGACY):
+    model=_model_name(parts,store)
+    path=source/store
     for part in parts:
         path=path/part
         _plain(path)
@@ -121,9 +154,19 @@ def _manifest(source, parts):
         blob=source/"blobs"/digest.replace(":","-")
         _plain(blob)
         _need(blob.is_file() and blob.stat().st_size==size,"MODEL_IMPORT_BLOB_MISSING")
+    digest=hashlib.sha256(raw).hexdigest()
+    if store==V2:
+        # Ollama 0.40.26 stores the exact content-addressed manifest as a
+        # blob and copies it to the canonical name on Windows. The legacy
+        # downgrade anchor is not the runnable manifest.
+        blob=source/"blobs"/("sha256-"+digest)
+        _plain(blob)
+        _need(blob.is_file() and blob.stat().st_size==len(raw) and blob.read_bytes()==raw,
+              "MODEL_IMPORT_MANIFEST_BLOB")
+        blobs["sha256:"+digest]=len(raw)
     total=sum(blobs.values())
     _need(0<total<=MAX_MODEL_BYTES,"MODEL_IMPORT_LIMIT")
-    return ImportCandidate(model,parts,hashlib.sha256(raw).hexdigest(),tuple(sorted(blobs.items())),total),raw
+    return ImportCandidate(model,parts,digest,tuple(sorted(blobs.items())),total,store),raw
 
 
 def inspect_store(raw,destination,*,diagnostics=None):
@@ -136,7 +179,7 @@ def inspect_store(raw,destination,*,diagnostics=None):
     candidates=[]
     seen=set()
     try:
-        def walk(path,parts=()):
+        def walk(path,store,parts=()):
             nonlocal count,manifest_count
             _plain(path)
             for child in path.iterdir():
@@ -148,12 +191,19 @@ def inspect_store(raw,destination,*,diagnostics=None):
                     continue
                 next_parts=(*parts,child.name)
                 if len(next_parts)<4:
-                    if child.is_dir() and (len(parts)>0 or child.name in ("registry.ollama.ai","hf.co")):
-                        walk(child,next_parts)
+                    hosts=("ollama.com","hf.co") if store==V2 else ("registry.ollama.ai","hf.co")
+                    if child.is_dir() and (len(parts)>0 or child.name in hosts):
+                        walk(child,store,next_parts)
                 elif child.is_file():
                     manifest_count+=1
                     try:
-                        candidate,_=_manifest(source,next_parts)
+                        if store==LEGACY:
+                            # V2 takes precedence, including when it is invalid
+                            # or redirected; never import a stale downgrade anchor.
+                            peer=_model_path(source,V2,_peer_parts(next_parts))
+                            if peer.exists():
+                                continue
+                        candidate,_=_manifest(source,next_parts,store)
                     except (ModelImportError,PortableOllamaError,OSError) as exc:
                         reason=str(exc) if isinstance(exc,(ModelImportError,PortableOllamaError)) else "MODEL_IMPORT_IO"
                         if not re.fullmatch(r"(?:MODEL_IMPORT|OLLAMA)_[A-Z0-9_]+",reason):
@@ -168,7 +218,9 @@ def inspect_store(raw,destination,*,diagnostics=None):
                     seen.add(identity)
                     candidates.append(candidate)
                     _need(len(candidates)<=MAX_MODELS,"MODEL_IMPORT_LIMIT")
-        walk(source/"manifests")
+        for store in (V2,LEGACY):
+            if (source/store).is_dir():
+                walk(source/store,store)
     except (OSError,PortableOllamaError):
         raise ModelImportError("MODEL_IMPORT_STORE_INVALID") from None
     if diagnostics is not None:
@@ -197,11 +249,17 @@ def copy_model(source,destination,candidate,progress,cancel):
     _plain(dst)
     _need(dst.is_dir() and dst.resolve()==dst and source!=dst
           and source not in dst.parents and dst not in source.parents,"MODEL_IMPORT_SAME_STORE")
-    found,raw=_manifest(source,candidate.relative_manifest)
+    if candidate.store==LEGACY:
+        _need(not _model_path(source,V2,_peer_parts(candidate.relative_manifest)).exists(),
+              "MODEL_IMPORT_SOURCE_CHANGED")
+    found,raw=_manifest(source,candidate.relative_manifest,candidate.store)
     _need(found==candidate,"MODEL_IMPORT_SOURCE_CHANGED")
     blobs=dst/"blobs"
     _mkdir(blobs)
-    manifest_root=dst/"manifests"
+    other=LEGACY if candidate.store==V2 else V2
+    _need(not _model_path(dst,other,_peer_parts(candidate.relative_manifest)).exists(),
+          "MODEL_IMPORT_EXISTS")
+    manifest_root=dst/candidate.store
     _mkdir(manifest_root)
     target=manifest_root
     for name in candidate.relative_manifest[:-1]:
