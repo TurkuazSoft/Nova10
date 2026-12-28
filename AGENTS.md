@@ -8,7 +8,38 @@ Bagimli Oldugu Katman: Documentation
 -->
 # NOVA10 Agent Contract
 
-BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 4de0db5ab25a59c06e841958aae1ecb136bb2577 uzerinden okumali; erisim yoksa acikca raporlamali. Rust profili, scope, security, testing, portable paths ve git workflow baglayicidir.
+BURAK DEV STANDARD v3.6.0 merkezi main kaynagi, commit
+`95f9ea8361a83fe71d93b470db725437115c9476` (TurkuazSoft/DevStandards)
+pinlenmistir. Yetkili gelistirici kaynak AGENTS ve uygulanabilir standartlari
+okumali; erisim yoksa acikca raporlamali. Rust, Python,
+TypeScript/JavaScript, AI/LLM, PowerShell ve Linux/bash profilleri;
+scope, security, testing, portable paths, documentation ve git workflow
+baglayicidir. Kullanici talebiyle v3.6.1 palet adayi #41
+`2afad1d1d34ce7cd88443aeee9f608d53dad33c0` ile BURAK-TEST-001/002 adayi
+#43 `536b6be5739f0244a4daf4eb74568dbd713a94d7` ayrica uygulanir;
+bunlar merkezi main/release olarak sunulmaz. Mevcut lisans degismez.
+
+## Test hatasi onleme ve kalici envanter (28 Aralik 2026)
+
+- BURAK-TEST-001: pahali/native/manuel test oncesi repo/branch/SHA,
+  senaryo, lock, arac/runtime/OS/mimari, beklenen digest, izin/disk/port,
+  yalitim ve cakismayan run ID/rapor yolunu kontrol et. Eksik on kosul
+  NOT_RUN; baslayan asamanin FAIL'i ile karistirma.
+- Ilk hatada gate, arindirilmis komut/kanit, aday, ortam, exit/status,
+  sure, beklenen/gozlenen ve siradaki kontrolu kaydet. En kucuk
+  deterministik tekrarla altyapi/harness/urun ayrimini yap; urun
+  kontratini degistirmeden regresyon ekle. Ayni gate ikinci ayni hatada
+  yeni kanit ve duzeltilmis on kosul olmadan tekrar kosulmaz; diger
+  guvenli isler devam eder.
+- BURAK-TEST-002: [kalici envanteri](tools/test-registry.json) ve
+  [uygulama/kanit kurallarini](docs/test-policy.md) koru. Test ID'leri
+  degismez, yeni davranisa tekrar atanmaz. Belirsiz etki genis test
+  secimi gerektirir; mevcut CI ve son teslim kapilari azaltilmaz.
+- Kaynak ve girdi hash'leri, runtime, fixture, lock ve aday kimligi
+  eslesmeden eski PASS veya cache hit yeni kabul degildir. Run kaniti
+  benzersiz ve arindirilmis olmalidir; gercek Windows/model ile
+  sentetik test ayridir. Manuel kabulde once gelistirici testleri,
+  tek kanonik komut ve guvenli rapor/hataya yonlendirme hazirlanir.
 
 - Tek kanonik CLI: nova10.
 - Rust enforcement; Python proposals only. Default deny.
@@ -38,7 +69,7 @@ BURAK DEV STANDARD v3.1.0 uygulanir. Yetkili gelistirici merkezi kaynagi commit 
   uygulama smoke kontrollerini birlikte calistir. Zorunlu kontroller
   gecmeden main merge/release yok; kullanici onayi ayrica gerekli.
 - Bu gecici gelistirme fazi yalniz Nova10 icindir. Merkezi standart
-  v3.1.0 BURAK-FLOW-001 ve zorunlu teslim kapilari gecerlidir.
+  v3.6.0 BURAK-FLOW-001 ve zorunlu teslim kapilari gecerlidir.
 
 ## Nova9 kaynak aktarimi ve urun revizyonu
 

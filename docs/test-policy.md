@@ -1,0 +1,116 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/test-policy.md
+Amac: Nova10 test envanteri ve tekrar hatasi onleme uygulamasi
+Modul - Markdown
+Version: 0.1.0
+Aciklama: Merkezi standard pinleri, kanonik testler ve kanit saklama
+Bagimli Oldugu Katman: Documentation | Test
+-->
+# Nova10 test and evidence policy
+
+Goal and canonical product entry point remain in [product-smoke.md](product-smoke.md)
+and [AGENTS.md](../AGENTS.md). Existing draft PR #4, feat/nova9-revision,
+repository ID 1485149105. No parallel CLI/runner, changed required check,
+main merge or release. DevStandards main v3.6.0 pin
+`95f9ea8361a83fe71d93b470db725437115c9476`; user-requested newer
+BURAK-TEST-001/002 candidate PR #43 pin
+`536b6be5739f0244a4daf4eb74568dbd713a94d7`; neutral theme candidate PR #41
+pin `2afad1d1d34ce7cd88443aeee9f608d53dad33c0`.
+Candidate policies are adopted locally, not represented as merged central releases.
+MPL policy is not a license change for this repository.
+
+## Persistent suite inventory
+
+- `tools/test-registry.json` is the one canonical suite-level inventory
+  (JSON cannot contain metadata comments: purpose = stable reusable test
+  definitions; version = 1; layer = Test). Keep IDs stable on rename,
+  keep explicitly retired IDs and rationale, never insert verdicts or
+  executable commands. A suite entry is not a count of individual assertions.
+- Existing Python unittest discovery, Rust Cargo tests and native PowerShell
+  verification, Node scripts and four current product smoke scripts are
+  the runners. Old version-specific Nova9 verification/smoke examples remain
+  in source as historical reference; they are not substituted for Nova10
+  product gates. Neither the inventory nor its validator executes a shell
+  command from JSON.
+- Registry metadata checks: `python -B -m unittest -v tools.test_test_registry`.
+  Central candidate JSON Schema validation is separately performed using its
+  immutable source, not a network dependency of the product.
+- Scope mappings are conservative, intentionally broad until dependency-level
+  evidence exists. A missing/new/unmapped dependency widens the matrix.
+  Do not use registry filtering to skip the final full suite, native
+  qualification, build/format/Clippy, locked dependency review, browser,
+  security, migration, packaging/rollback or existing CI. No automatic
+  test selection has been installed.
+- Existing `docs/product-smoke.md` receipts retain their historical meaning.
+  Synthetic provider or Windows identity fixture is not native Windows/model
+  acceptance. New commit/runtime or changed artifact requires fresh
+  applicable evidence, not a rerendered old PASS.
+
+## Before, during and after a run
+
+1. Identify exact repo, branch, commit and dirty status, expected suite IDs,
+   existing artifact/source hashes, tools/runtime/OS/architecture, fixture,
+   dependency lock and effective config. Verify trusted binary and assets,
+   disk space/permissions, local ports and isolated disposable state before
+   expensive steps. A missing prerequisite is NOT_RUN, not product FAIL.
+2. Use a unique run ID and new output path. Capture first failed gate, UTC
+   time, class (infrastructure/harness/product/artifact/UNKNOWN),
+   bounded sanitized command/status/duration, expected versus observed
+   result, remaining suite IDs and next minimal diagnostic; no raw secrets,
+   pairing codes, customer data or private environment details.
+3. Reproduce the smallest relevant failure. Attach a durable regression ID
+   to its correction and fail-before/pass-after evidence or explain why
+   unavailable. After a second identical gate failure, do not rerun the
+   expensive/full/manual test without new evidence and corrected preflight.
+   Continue independent work; never weaken product assertions.
+4. Record exact runtime actually loaded, including restart/upgrade/cache
+   state. Preserve prior failure and label recovery separately. Test with
+   synthetic state and delete only run-owned resources.
+5. Keep source tests and fixtures in Git. Keep only sanitized durable
+   summaries with exact source and evidence links, and restricted logs/
+   artifacts separately. Suggested retention: input cache 14 days, routine
+   test evidence 60 days; no automatic deletion of active release,
+   migration, rollback or security evidence. Reuse only trusted
+   checksum-verified compatible inputs, not old verdicts.
+6. Before manual acceptance, finish locally accessible tests; provide one
+   copyable existing CLI command, verified input hashes, unique receipt,
+   expected output and safe failure guidance. Preserve actual target
+   Windows/real-model results separately.
+
+## Adoption state and outstanding implementation
+
+This is the initial registry/schema/negative-test adoption and project
+policy pin. It does not certify complete BURAK-TEST-001/002 runtime
+compliance. The active product smoke harnesses already use disposable
+state and do not print pairing secrets, but common preflight, immutable
+per-run receipts, failure classification/retry tracking and native Windows
+handoff evidence require further implementation in the existing test tools.
+Do not build a new parallel product pipeline. Existing CI matrix is
+unchanged during the approved draft-development phase. The next
+product package continues the original safe first-use memory onboarding;
+test policy is enforced in its acceptance and subsequent packaging.
+The existing palette tests cover three colors; explicit persistent
+automatic/system and schedule behavior, effective theme changes and
+browser acceptance remain to be checked against the current theme contract.
+
+## Final candidate gates
+
+Clean exact candidate, full locked Linux and Windows build and tests,
+native security, dependency/secret/license review, real canonical CLI
+and WebUI, actual local model (only with explicit configured provider),
+safe onboarding, package integrity, and Windows installation/rollback
+where applicable. Missing genuine environment is NOT RUN/BLOCKED.
+No production readiness, merge or release without evidence and owner approval.
+
+## Initial adoption evidence (2026-12-28)
+
+Run `nova10-standards-20261228-1226Z`, isolated Linux x86_64 checkout of
+parent `5743fd8f45cf54f13a64b09fedb51cd9ea14de39` with the adoption diff
+(working tree dirty; not a clean final source commit verdict).
+- Pinned PR #43 JSON schema: 78 definitions validated with Draft7Validator.
+- `python -B -m unittest -v tools.test_test_registry`: 8/8 PASS.
+- `python -B -m unittest discover -s tools -p 'test_*.py'`: 556 discovered,
+  555 PASS, one existing SKIP, 41.875 seconds, exit 0. Existing resource
+  warning was not suppressed; no observed test failure.
+- Rust/Node/Chromium/Windows/model/full CI for this changed candidate:
+  NOT RUN. These historical checks must be repeated for final acceptance.
