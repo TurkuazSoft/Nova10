@@ -163,3 +163,30 @@ Siradaki: gercek memory servislerine explicit principal/project
 membership ve consent eslemesi, PostgreSQL adapter; sonra model
 inference ve AURA. Yerel WebUI proje ID'si memory project membership
 veya model aktarim izni degildir.
+
+## Real canonical product smoke (2026-12-28)
+
+From a clean checkout on Linux with the pinned Rust toolchain and trusted
+Python dependencies, build the existing UI and default CLI; then run the
+repeatable, disposable runtime integration test:
+
+```sh
+cd webui
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+cd ..
+cargo build --locked -p nova10-cli
+python3 -B tools/verify_product_smoke.py --binary target/debug/nova10
+```
+
+The test requires unused loopback port 8766, creates its own temporary
+Nova10 data root, and starts the canonical CLI twice through a test PTY.
+No actual user data, pairing code or cookie is written to a report.
+Real HTML/assets, one-use pairing, cookie-only denial, project/sohbet
+persistence across restart, confirmed deletion and logout were verified.
+The first run exposed a Linux TIME_WAIT restart issue. The fix permits
+Linux address reuse only and rejects simultaneous listeners; Windows
+socket behavior remains unchanged. No real browser, model inference,
+external effect or production security qualification in this checkpoint.
+
+[Full-checkout verification receipt](../docs/product-smoke.md).

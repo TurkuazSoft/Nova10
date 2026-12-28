@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/control_plane_http_server.py
 # Amac: Local Control Plane Controller'i loopback-only bounded HTTP socket transportuna baglamak
 # Tool - Python
-# Version: 1.10.18
+# Version: 1.10.19
 # Aciklama: HTTP parse, request-id, bounded body read, JSON response ve server lifecycle islemlerini uygular; business routing Controller/Service katmaninda kalir.
 
 # Bagimli Oldugu Katman: Tool
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 import threading
 from http.server import (
     BaseHTTPRequestHandler,
@@ -37,15 +38,21 @@ from services.control_plane_contracts import (
 )
 
 
+# @dev-id NOVA10-CP-RESTART-001
+# Linux SO_REUSEADDR permits restart over closed TIME_WAIT connections, not
+# concurrent listeners. Do not enable it on Windows (different semantics).
+# SO_REUSEPORT stays disabled on both address families.
 class _Ipv4ControlPlaneServer(ThreadingHTTPServer):
     address_family = socket.AF_INET
-    allow_reuse_address = False
+    allow_reuse_address = sys.platform.startswith("linux")
+    allow_reuse_port = False
     daemon_threads = True
 
 
 class _Ipv6ControlPlaneServer(ThreadingHTTPServer):
     address_family = socket.AF_INET6
-    allow_reuse_address = False
+    allow_reuse_address = sys.platform.startswith("linux")
+    allow_reuse_port = False
     daemon_threads = True
 
 

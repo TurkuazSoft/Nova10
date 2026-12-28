@@ -481,7 +481,11 @@ mod tests {
 
     #[test]
     fn transport_failure_and_invalid_response_burn_grant() {
-        for response in [None, Some(vec![0xff]), Some(vec![0; MAX_RESPONSE_BYTES + 1])] {
+        for response in [
+            None,
+            Some(vec![0xff]),
+            Some(vec![0; MAX_RESPONSE_BYTES + 1]),
+        ] {
             let mut native = session();
             let mut ledger = Ledger::default();
             let mut transport = Transport {

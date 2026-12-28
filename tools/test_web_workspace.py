@@ -1,12 +1,13 @@
 # Dosya Yolu: REPO_ROOT/tools/test_web_workspace.py
 # Amac: WebUI esleme, oturum ve gercek loopback HTTP sinirlarini test etmek
 # Modul - Python Test
-# Version: 0.6.0
+# Version: 0.6.1
 # Aciklama: Sentetik credentials, gecici asset, native authority yok
 # Bagimli Oldugu Katman: Test | Tool | Service
 
 import http.client
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -186,6 +187,18 @@ class HttpTests(unittest.TestCase):
         cookie = self.login().split('=', 1)[1]
         self.server.stop()
         self.assertFalse(self.session.status(cookie,self.proof)['authenticated'])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux restart semantics")
+    def test_restart_same_port_after_real_http_and_reject_parallel_listener(self):
+        self.request("GET", "/")
+        second = ControlPlaneHttpServer(self.native, "127.0.0.1", self.port, 2, 1024)
+        with self.assertRaises(OSError):
+            second.start()
+        self.server.stop()
+        try:
+            self.assertEqual(second.start(), (self.host, self.port))
+        finally:
+            second.stop()
 
     def test_native_and_unimplemented_apis_denied(self):
         cookie = self.login()
