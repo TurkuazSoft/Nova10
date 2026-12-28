@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/windows_qa_package.py
 # Amac: Dogrulanmis Windows x64 test-only portable paketi uretmek
 # Modul - Python Test Tool
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Sabit girdiler, exact Git kaynak/ZIP, gercek Windows acilis kaniti
 # Bagimli Oldugu Katman: Tool | Packaging | Test
 
@@ -485,6 +485,21 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.receipt["native_windows_observation_smoke"]="PASS"
+        self.finish_stage()
+        self.stage="native-windows-desktop-console"
+        from tools.verify_windows_portable_desktop import verify_desktop
+        # Inherited settings must not silently grant access in the portable profile.
+        desktop_env=dict(smoke_env, NOVA10_WEBUI_CHAT_FIXTURE="1",
+                         NOVA10_WEBUI_MEMORY_STORAGE="1", NOVA10_WEBUI_MEMORY_GRANT="enroll")
+        try:
+            self.receipt["native_windows_desktop_console"]=verify_desktop(
+                nova, state/"Temp", desktop_env)
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
+                               else "QA_DESKTOP_RUNTIME_ERROR") from None
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         (self.out/"SHA256SUMS.txt").write_text(f"{package_sha}  {package.name}\n",encoding="ascii")
         self.finish_stage()
         return package

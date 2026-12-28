@@ -2,7 +2,7 @@
 Dosya Yolu: REPO_ROOT/docs/windows-portable-qa.md
 Amac: Windows x64 test-only Nova10 portable paket ve kabul kosullari
 Modul - Markdown
-Version: 0.1.0
+Version: 0.1.1
 Aciklama: Tek kanonik CLI; kaynak, paket ve gercek Windows smoke kaniti
 Bagimli Oldugu Katman: Tool | Documentation | Test
 -->
@@ -12,7 +12,7 @@ Bagimli Oldugu Katman: Tool | Documentation | Test
 is an isolated Windows x64 observation/WebUI candidate, not a native
 execution authority grant. No automatic update, model download, live
 data migration, credentials, secrets, or production deployment. The
-default application entry point is always `nova10.exe run`.
+default application entry point is always the same `nova10.exe` observation lifecycle.
 
 ## Before launching (Windows 10/11 x64, local console)
 
@@ -27,7 +27,17 @@ CPython 3.14.11, PyYAML 6.0.5 and psutil 7.2.2; no system Python, Node or
 Rust toolchain should be needed after successful packaging. Windows OS
 UCRT/system components remain required. No dependency download at launch.
 
-In PowerShell, enter the verified extracted application directory:
+**Normal test:** Double-click `nova10.exe` in the extracted folder.
+The console stays open, prints the one-use pairing code and opens the
+local web interface using the default browser. If browser launch fails,
+copy the displayed local URL manually; if startup fails, the console
+shows the error and waits for Enter. Test data persists in the separate
+`%LOCALAPPDATA%\Nova10-QA\Nova10` directory (not the normal installation).
+No downloaded model, memory grant, native worker permission or execution
+permission is inherited. Do not close the console while using the UI.
+
+For explicit advanced/manual tests in a separate, disposable state,
+enter the verified extracted application directory in PowerShell:
 
 ```powershell
 $root = (Resolve-Path .).Path

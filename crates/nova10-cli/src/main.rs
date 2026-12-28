@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-cli/src/main.rs
 // Amac: Kanonik Nova10 CLI ve mevcut Python uygulama akisina baglanti
 // Modul - Rust
-// Version: 0.1.6
+// Version: 0.1.7
 // Aciklama: Config, observation lifecycle ve salt okunur operator sorgulari
 // Bagimli Oldugu Katman: Core
 
@@ -14,7 +14,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       Windows portable QA: nova10.exe (double click)\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
@@ -248,9 +248,41 @@ fn dispatch_detail(
     }
 }
 
+// @dev-id NOVA10-CLI-WIN-PORTABLE-001
+// @contract No arguments in a packaged default Windows build use the same
+// canonical observation lifecycle; never infer a Python executable from PATH.
+#[cfg(all(windows, not(feature = "experimental-auth")))]
+fn portable_desktop() -> ExitCode {
+    use std::io::{self, IsTerminal};
+    let status = (|| {
+        let exe = env::current_exe().ok()?.canonicalize().ok()?;
+        let root = exe.parent()?;
+        if !root.join("package-manifest.json").is_file() {
+            eprintln!(
+                "NOVA10_PORTABLE_PACKAGE_MISSING: Extract the complete QA ZIP before starting."
+            );
+            return Some(ExitCode::from(2));
+        }
+        let python = root.join("python").join("python.exe");
+        Some(launch(root, &python, "nova9.py", &["--portable-qa"], true))
+    })()
+    .unwrap_or_else(|| {
+        eprintln!("NOVA10_APPLICATION_PATH_INVALID");
+        ExitCode::from(2)
+    });
+    if status != ExitCode::SUCCESS && io::stdin().is_terminal() {
+        eprintln!("Nova10 could not start. Press Enter to close.");
+        let _ = io::stdin().read_line(&mut String::new());
+    }
+    status
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        #[cfg(all(windows, not(feature = "experimental-auth")))]
+        [] => portable_desktop(),
+        #[cfg(not(all(windows, not(feature = "experimental-auth"))))]
         [] => {
             println!("{HELP}");
             ExitCode::SUCCESS

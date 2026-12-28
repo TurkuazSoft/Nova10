@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.15
+# Version: 1.10.16
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(ARG_ONCE, action="store_true")
     mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
+    mode.add_argument("--portable-qa", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         ARG_NATIVE_HOST_OBSERVATION, action="store_true", help=argparse.SUPPRESS
     )
@@ -67,6 +68,20 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_config and args.native_host_observation:
         parser.error("native host observation requires the runtime lifecycle")
+    if args.portable_qa:
+        from tools.portable_qa import configure_portable_environment
+
+        if (sys.platform != "win32" or args.native_host_observation
+                or args.config_dir != DEFAULT_CONFIG_DIRECTORY
+                or not sys.stdin.isatty() or not sys.stderr.isatty()):
+            failure("portable_qa", "NOVA10_PORTABLE_INTERACTIVE_REQUIRED")
+            return EXIT_STARTUP_FAILED
+        try:
+            configure_portable_environment(os.environ)
+        except (OSError, ValueError, RuntimeError):
+            failure("portable_qa", "NOVA10_PORTABLE_STATE_INVALID")
+            return EXIT_STARTUP_FAILED
+
     stop_event = threading.Event()
     native_worker_host = None
     if args.native_host_observation:
@@ -146,6 +161,7 @@ def main() -> int:
             native_worker_host=native_worker_host, enable_webui=enable_webui,
             webui_memory_grant=webui_memory_grant,
             workspace_memory_storage=memory_storage_request == "1",
+            portable_qa=args.portable_qa,
         )
 
 
@@ -154,7 +170,8 @@ def run_observation(composition_root, operator_root, readiness_check,
                     *, stop_event: threading.Event | None = None,
                     native_worker_host: str | None = None, enable_webui: bool = False,
                     webui_memory_grant: str | None = None,
-                    workspace_memory_storage: bool = False) -> int:
+                    workspace_memory_storage: bool = False,
+                    portable_qa: bool = False) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -253,6 +270,11 @@ def run_observation(composition_root, operator_root, readiness_check,
                 print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
                       file=sys.stderr, flush=True)
                 del code
+                if portable_qa:
+                    from tools.portable_qa import open_local_browser
+                    if not open_local_browser(url):
+                        print("Tarayicida yukaridaki yerel adresi acin.",
+                              file=sys.stderr, flush=True)
             stage = "runtime_tick"
             if once:
                 emit(composition.controller.tick())

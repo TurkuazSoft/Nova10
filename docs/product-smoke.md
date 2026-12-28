@@ -367,3 +367,23 @@ its manifest, execute the embedded runtime and canonical CLI, and
 publish the candidate-specific receipt. Physical Windows interactive
 WebUI/memory and real local model acceptance remain separate gates.
 See [Windows portable QA](windows-portable-qa.md).
+
+### P0.10 portable no-argument startup
+
+Owner reported the P0.09 Windows EXE closed when double-clicked.
+Root cause: the canonical CLI with no arguments printed help and exited.
+The default packaged Windows EXE now enters the existing observation
+WebUI lifecycle, using bundled absolute sibling paths and persistent
+QA-only application state. Pairing is unchanged; browser launch is
+restricted to its local root URL. Startup errors remain visible.
+Explicit CLI commands and experimental authority behavior are unchanged.
+New tests cover state isolation, inherited grant denial, browser URL
+allowlist and failure fallback, plus extracted no-argument Windows
+ConPTY/HTTP acceptance in the existing package job. Physical desktop
+activation and real local model remain separately qualified.
+
+Local preflight at parent a5356e5: 589 Python tests discovered, 588 PASS,
+one existing SKIP; 22 focused tests and 87 registry groups/schema PASS.
+Locked Rust 1.85.1 CLI 3 tests, rustfmt and Clippy PASS; Windows MSVC x64
+target cross-check and Clippy PASS (no native execution on Linux).
+Native packaged no-argument acceptance is required in the new CI run.
