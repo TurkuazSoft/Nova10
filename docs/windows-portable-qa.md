@@ -109,7 +109,12 @@ path with spaces and Unicode, verifies every manifest hash, then
 uses the **packaged** Python to check isolated imports and compiled
 WebUI assets, runs the **packaged** canonical CLI `check-config` and
 `run --once` against an isolated local state and verifies readiness,
-execution disabled, STOPPED and unchanged payload bytes.
+execution disabled, STOPPED and unchanged payload bytes. The additional
+native Windows new-console gate opens the extracted EXE without arguments
+from another working directory, verifies ordinary local HTTP pairing and
+the QA data directory, denies redirected headless use and implicit
+model/memory grants, then checks listener closure. Physical desktop
+browser activation remains separate.
 
 The artifact uploads only if this stage passes; failure uploads only
 a sanitized receipt. A package produced before a failed smoke is not

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/windows_qa_package.py
 # Amac: Dogrulanmis Windows x64 test-only portable paketi uretmek
 # Modul - Python Test Tool
-# Version: 0.1.2
+# Version: 0.1.3
 # Aciklama: Sabit girdiler, exact Git kaynak/ZIP, gercek Windows acilis kaniti
 # Bagimli Oldugu Katman: Tool | Packaging | Test
 
@@ -348,6 +348,15 @@ class Build:
             raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
                                else "QA_DESKTOP_TRANSPORT_ERROR") from None
         self.finish_stage()
+        self.stage="native-windows-new-console-transport"
+        from tools.verify_windows_console_session import verify_new_console_transport
+        try:
+            self.receipt["native_windows_new_console_transport"]=verify_new_console_transport(self.work, self.env)
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
+                               else "QA_DESKTOP_TRANSPORT_ERROR") from None
+        self.finish_stage()
         self.stage="pinned-inputs"
         rows=pinned_inputs(self.root/"scripts/windows-qa-inputs.json")
         inputs=obtain_inputs(rows,self.work/"inputs")
@@ -496,12 +505,12 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         self.receipt["native_windows_observation_smoke"]="PASS"
         self.finish_stage()
         self.stage="native-windows-desktop-console"
-        from tools.verify_windows_portable_desktop import verify_desktop
+        from tools.verify_windows_console_session import verify_native_desktop
         # Inherited settings must not silently grant access in the portable profile.
         desktop_env=dict(smoke_env, NOVA10_WEBUI_CHAT_FIXTURE="1",
                          NOVA10_WEBUI_MEMORY_STORAGE="1", NOVA10_WEBUI_MEMORY_GRANT="enroll")
         try:
-            self.receipt["native_windows_desktop_console"]=verify_desktop(
+            self.receipt["native_windows_desktop_console"]=verify_native_desktop(
                 nova, state/"Temp", desktop_env)
         except RuntimeError as exc:
             code=str(exc)

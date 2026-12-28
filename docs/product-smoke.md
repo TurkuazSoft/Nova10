@@ -400,3 +400,16 @@ https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-sessi
 Retain those handles until CreateProcess, add inexpensive native cmd
 console-output preflight before package work and record bounded
 output/exit/listener facts on a failure. No product or pairing guard weakened.
+
+Second native run 52354011101, commit 995c070: independent ConPTY
+transport probe passed, but actual no-arg process exited code 1 before
+QA state or listener existed, with zero captured bytes. No ZIP delivered.
+The same failing ConPTY app gate is not rerun blindly. Instead retain its
+transport probe and qualify the actual Explorer-like new Windows console
+with CREATE_NEW_CONSOLE, a private AttachConsole screen-buffer reader and
+preflight on cmd.exe before building. Test the exact same unmodified
+packaged EXE, with identical negative, pairing, state, model and shutdown
+assertions. This tests ordinary native console startup rather than a
+pseudoterminal. No physical desktop activation is claimed.
+
+Second failed receipt artifact 18074177578 SHA-256 2dd00879134766b5372e3e0841b4c09b71d01992507312111bb28c59ef607ca2. Native console references: https://learn.microsoft.com/en-us/windows/console/creation-of-a-console and https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter.

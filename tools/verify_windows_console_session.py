@@ -1,0 +1,205 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_windows_console_session.py
+# Amac: Windows yeni konsolda paket EXE parametresiz baslangic kabul testi
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Explorer benzeri CREATE_NEW_CONSOLE ve yerel konsol ekran tamponu
+# Bagimli Oldugu Katman: Test | CLI
+
+"""A new Windows console and private screen reader; no physical desktop claim."""
+from ctypes import wintypes as W
+import ctypes as C
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+
+
+class COORD(C.Structure):
+    _fields_ = [("X", W.SHORT), ("Y", W.SHORT)]
+
+
+class SMALL_RECT(C.Structure):
+    _fields_ = [("Left", W.SHORT), ("Top", W.SHORT),
+                ("Right", W.SHORT), ("Bottom", W.SHORT)]
+
+
+class CSBI(C.Structure):
+    _fields_ = [("dwSize", COORD), ("dwCursorPosition", COORD),
+                ("wAttributes", W.WORD), ("srWindow", SMALL_RECT),
+                ("dwMaximumWindowSize", COORD)]
+
+
+def console_operation(pid, operation):
+    # Invoked only by the CI harness for the exact new test console PID.
+    k = C.WinDLL("kernel32", use_last_error=True)
+    def bind(name, restype, *args):
+        f = getattr(k, name)
+        f.restype, f.argtypes = restype, args
+        return f
+    free = bind("FreeConsole", W.BOOL)
+    attach = bind("AttachConsole", W.BOOL, W.DWORD)
+    free()
+    if not attach(pid):
+        return {"error":"QA_CONSOLE_ATTACH", "winerror":C.get_last_error()}
+    h = None
+    try:
+        if operation == "stop":
+            # Ignore Ctrl+C only in this helper, not the application.
+            ignore = bind("SetConsoleCtrlHandler", W.BOOL, C.c_void_p, W.BOOL)
+            generate = bind("GenerateConsoleCtrlEvent", W.BOOL, W.DWORD, W.DWORD)
+            if not ignore(None, True) or not generate(0, 0):
+                return {"error":"QA_CONSOLE_SIGNAL", "winerror":C.get_last_error()}
+            return {"sent":True}
+        open_file = bind("CreateFileW", W.HANDLE, W.LPCWSTR, W.DWORD, W.DWORD,
+                         C.c_void_p, W.DWORD, W.DWORD, W.HANDLE)
+        screen_info = bind("GetConsoleScreenBufferInfo", W.BOOL, W.HANDLE, C.POINTER(CSBI))
+        read = bind("ReadConsoleOutputCharacterW", W.BOOL, W.HANDLE, W.LPWSTR,
+                    W.DWORD, COORD, C.POINTER(W.DWORD))
+        h = open_file("CONOUT$", 0x80000000, 3, None, 3, 0, None)
+        if h == C.c_void_p(-1).value:
+            h = None
+            return {"error":"QA_CONSOLE_BUFFER_OPEN","winerror":C.get_last_error()}
+        info = CSBI()
+        if not screen_info(h, C.byref(info)):
+            return {"error":"QA_CONSOLE_BUFFER_INFO","winerror":C.get_last_error()}
+        width = int(info.dwSize.X)
+        y = int(info.dwCursorPosition.Y)
+        if not 1 <= width <= 2000 or y < 0:
+            return {"error":"QA_CONSOLE_BUFFER_BOUNDS"}
+        top = max(0, y - 60)
+        length = width * (y - top + 1)
+        buf = C.create_unicode_buffer(length + 1)
+        n = W.DWORD()
+        if not read(h, buf, length, COORD(0, top), C.byref(n)):
+            return {"error":"QA_CONSOLE_BUFFER_READ","winerror":C.get_last_error()}
+        raw = buf[:n.value]
+        rows = [raw[i:i+width].rstrip() for i in range(0,len(raw),width)]
+        # Printed solely to private parent pipe, never CI logs or receipts.
+        return {"output":"\n".join(rows)}
+    finally:
+        if h:
+            bind("CloseHandle", W.BOOL, W.HANDLE)(h)
+        free()
+
+
+def helper(pid, operation):
+    completed = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()),
+                                operation, str(pid)],
+                               creationflags=subprocess.CREATE_NO_WINDOW,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=6)
+    if completed.returncode:
+        return {"error":"QA_CONSOLE_HELPER_EXIT", "exit":completed.returncode}
+    try:
+        return json.loads(completed.stdout)
+    except (ValueError, UnicodeError):
+        return {"error":"QA_CONSOLE_HELPER_RESPONSE"}
+
+
+def terminate_exact_tree(proc):
+    if proc.poll() is None:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        proc.wait(timeout=5)
+
+
+def verify_new_console_transport(cwd, env):
+    from tools.verify_windows_portable_desktop import require
+    systemroot = env.get("SYSTEMROOT") or env.get("SystemRoot")
+    require(bool(systemroot), "QA_DESKTOP_SYSTEM_ROOT")
+    cmd = Path(systemroot) / "System32/cmd.exe"
+    proc = subprocess.Popen([str(cmd), "/d", "/k", "echo QA_NEW_CONSOLE_PROBE_OK"],
+                            cwd=cwd, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    try:
+        deadline = time.monotonic() + 10
+        last = {}
+        while time.monotonic() < deadline and proc.poll() is None:
+            last = helper(proc.pid, "capture")
+            if "QA_NEW_CONSOLE_PROBE_OK" in last.get("output", ""):
+                return "PASS"
+            time.sleep(.15)
+        print("QA_NEW_CONSOLE_PROBE", "error", last.get("error","NONE"),
+              "winerror", last.get("winerror"), "bytes",len(last.get("output","")),
+              "exit",proc.poll())
+        raise RuntimeError("QA_DESKTOP_NEW_CONSOLE_PROBE_FAILED")
+    finally:
+        terminate_exact_tree(proc)
+
+
+def verify_native_desktop(exe, cwd, env):
+    from tools.verify_windows_portable_desktop import require, request, URL
+    require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
+    expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
+    require(not expected_state.exists(), "QA_DESKTOP_STATE_NOT_FRESH")
+    denied = subprocess.run([str(exe)], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
+            "QA_DESKTOP_NONINTERACTIVE_DENIAL")
+    require(not expected_state.exists(), "QA_DESKTOP_DENIED_STATE_WRITE")
+    # No STARTF_USESTDHANDLES override. Windows creates ordinary console handles.
+    proc = subprocess.Popen([str(exe)], cwd=cwd, env=env,
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+    try:
+        deadline = time.monotonic() + 35
+        code = None
+        last = {}
+        while time.monotonic() < deadline and proc.poll() is None:
+            last = helper(proc.pid, "capture")
+            output = last.get("output", "")
+            match = re.search(r"Tek kullanimlik esleme kodu:\s*([A-Za-z0-9_-]{43})", output)
+            if match and "OBSERVATION_READY" in "".join(output.split()):
+                code = match[1]
+                break
+            time.sleep(.15)
+        if code is None:
+            codes = sorted(set(re.findall(r"NOVA10_[A-Z0-9_]+", last.get("output", ""))))
+            with socket.socket() as sock:
+                sock.settimeout(.2)
+                listening = sock.connect_ex(("127.0.0.1", 8766)) == 0
+            print("QA_NEW_CONSOLE_READINESS", "codes", ",".join(codes),
+                  "error", last.get("error","NONE"), "winerror",last.get("winerror"),
+                  "bytes",len(last.get("output","")), "exit",proc.poll(),
+                  "qa_state_exists",expected_state.is_dir(),"listener",listening)
+            raise RuntimeError("QA_DESKTOP_NEW_CONSOLE_NOT_READY")
+        html, _ = request("GET", "/", 200)
+        require(b"/assets/" in html, "QA_DESKTOP_ASSETS_MISSING")
+        before, _ = request("GET", "/api/auth/me", 200)
+        require(not before["authenticated"], "QA_DESKTOP_PREAUTH")
+        origin = {"Origin": URL}
+        login, cookie = request("POST", "/api/auth/login", 200, {"code":code}, origin)
+        require(cookie and login["csrf"], "QA_DESKTOP_PAIRING_PROOF")
+        headers = {**origin, "Cookie":cookie.split(";", 1)[0], "X-Nova10-CSRF":login["csrf"]}
+        status, _ = request("GET", "/api/auth/me", 200, headers=headers)
+        require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
+        request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
+        request("GET", "/api/models", 404, headers=headers)
+        request("POST", "/api/auth/logout", 200, headers=headers)
+        require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
+        require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
+        status = proc.wait(timeout=15)
+        require(status in (0,0xC000013A), "QA_DESKTOP_EXIT_FAILED")
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            with socket.socket() as sock:
+                sock.settimeout(.2)
+                if sock.connect_ex(("127.0.0.1",8766)) != 0:
+                    break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("QA_DESKTOP_PORT_STILL_OPEN")
+        return {"console":"Windows CREATE_NEW_CONSOLE", "no_argument_launch":"PASS",
+                "pairing_http":"PASS", "noninteractive_denial":"PASS",
+                "qa_state_isolated":"PASS", "local_model_disabled":"PASS",
+                "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN"}
+    finally:
+        terminate_exact_tree(proc)
+
+
+if __name__ == "__main__":
+    if os.name != "nt" or len(sys.argv) != 3 or sys.argv[1] not in ("capture","stop"):
+        raise SystemExit(2)
+    # Only the private pipe created by the harness receives this exact console.
+    print(json.dumps(console_operation(int(sys.argv[2]), sys.argv[1]), ensure_ascii=True))
