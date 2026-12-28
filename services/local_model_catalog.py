@@ -1,5 +1,5 @@
 # Dosya Yolu: REPO_ROOT/services/local_model_catalog.py
-# Amac: Yetkili Ollama resmi model katalogu ve kesin indirme kimlikleri
+# Amac: Yetkili yerel model katalogu ve kesin indirme kimlikleri
 # Modul - Python Service
 # Version: 0.1.0
 # Aciklama: 2026-12-28 resmi registry manifestlerinden dogrulandi
@@ -15,14 +15,22 @@ class CatalogModel:
     family: str
     kind: str
     note: str
-    size_bytes: int
-    digest: str
+    size_bytes: int | None
+    digest: str | None
     recommended: bool = False
+    availability: str = "download"
+    source_url: str | None = None
+    license_url: str | None = None
+    source_revision: str | None = None
+    qualification: str | None = None
 
     def public(self):
         return {"id":self.id, "title":self.title, "family":self.family, "kind":self.kind,
-                "note":self.note, "size_gb": round(self.size_bytes/1_000_000_000,2),
-                "size_bytes":self.size_bytes, "digest":self.digest, "recommended":self.recommended}
+                "note":self.note, "size_gb": round(self.size_bytes/1_000_000_000,2) if self.size_bytes else None,
+                "size_bytes":self.size_bytes, "digest":self.digest, "recommended":self.recommended,
+                "availability":self.availability, "source_url":self.source_url,
+                "license_url":self.license_url, "source_revision":self.source_revision,
+                "qualification":self.qualification}
 
 
 # Exact registry.ollama.ai/v2/library/<model>/manifests/<tag> response hashes.
@@ -49,5 +57,27 @@ CATALOG = (
     CatalogModel("qwen3:8b","Qwen3 8B","Qwen","Sohbet",
                  "Daha fazla disk ve bellek gerektiren genel amaçlı aday.",5225388164,
                  "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"),
+    # 2026-12-29: official HF model cards are public but gated; never
+    # treat their repository IDs as runnable or allow a direct pull.
+    CatalogModel("BILGEM-AI/Bilge-9B-base","Bilge 9B Base","TÜBİTAK BİLGEM · Resmî","Metin tamamlama",
+                 "Temel model; doğrudan sohbet için değil. Ağırlıklara erişim Hugging Face lisans onayı gerektirir.",
+                 None,None,availability="gated",source_url="https://huggingface.co/BILGEM-AI/Bilge-9B-base",
+                 license_url="https://bilge.gov.tr/license/",
+                 source_revision="e7579703dd60b6ad3b97630560cc4840f7ba755b",qualification="Resmî kaynak · yerel çalışma doğrulanmadı"),
+    CatalogModel("hf.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF:Q4_K_M",
+                 "Kıvılcım Bilge 9B Instruct","Bilge tabanlı · Bağımsız topluluk","Türkçe sohbet",
+                 "5,5 GB GGUF Q4_K_M. TÜBİTAK'ın resmî sohbet modeli değildir.",
+                 5531069624,"06600bbc0db1eefb0211085617b72e3b66080feb55720ce375cc575820bea29c",
+                 source_url="https://huggingface.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF",
+                 license_url="https://bilge.gov.tr/license/",
+                 source_revision="21a69a59855d967dc92580abfdb4516a1f202cc3",
+                 qualification="Manifest doğrulandı · gerçek model testi bekliyor"),
+    CatalogModel("BILGEM-AI/Bilge-gemma3-27b-translate","Bilge 27B Translate","TÜBİTAK BİLGEM · Resmî",
+                 "Türkçe–İngilizce çeviri","Çeviriye özel model. Genel sohbet için değil; erişim ve Gemma/Bilge koşulları kaynağında.",
+                 None,None,availability="gated",
+                 source_url="https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate",
+                 license_url="https://bilge.gov.tr/license/",
+                 source_revision="eeb5e232921a1a6c7e56f97a6e4d142fac020bd3",
+                 qualification="Resmî kaynak · yerel çalışma doğrulanmadı"),
 )
-BY_ID = {item.id:item for item in CATALOG}
+BY_ID = {item.id:item for item in CATALOG if item.availability=="download"}

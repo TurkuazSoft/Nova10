@@ -20,7 +20,7 @@ from unittest.mock import Mock
 from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.local_model_acquisition import LocalModelAcquisition, ModelPullError, pull_stream
-from services.local_model_catalog import BY_ID
+from services.local_model_catalog import BY_ID, CATALOG
 from services.web_workspace_chat import WorkspaceLocalChat
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
@@ -29,6 +29,8 @@ from tools.test_web_workspace import HttpTests as _Harness
 from tools.test_local_model_import import source_fixture
 
 MODEL=BY_ID["smollm2:135m"]
+BILGE=BY_ID["hf.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF:Q4_K_M"]
+GATED={entry.id for entry in CATALOG if entry.availability=="gated"}
 
 
 @contextmanager
@@ -51,6 +53,9 @@ def pull_server(port=0):
                 self.send_error(404);return
             fields=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             fixture.requests.append(fields)
+            selected=BY_ID.get(fields.get("model"))
+            if selected is None:
+                self.send_error(404);return
             self.send_response(200);self.send_header("Content-Type","application/x-ndjson");self.end_headers()
             def emit(obj):
                 try:
@@ -58,16 +63,16 @@ def pull_server(port=0):
                     return True
                 except (BrokenPipeError,ConnectionResetError,OSError): return False
             emit({"status":"pulling manifest"})
-            emit({"status":"pulling aaaaaaaa","digest":"sha256:"+"a"*64,"total":MODEL.size_bytes})
+            emit({"status":"pulling aaaaaaaa","digest":"sha256:"+"a"*64,"total":selected.size_bytes})
             fixture.entered.set()
             if not fixture.release.wait(5):return
             if fixture.behavior=="invalid":
                 emit({"status":"pulling aaaaaaaa","digest":"sha256:"+"a"*64,
-                      "total":MODEL.size_bytes+1,"completed":0});return
+                      "total":selected.size_bytes+1,"completed":0});return
             if fixture.behavior=="incomplete":return
             if not emit({"status":"pulling aaaaaaaa","digest":"sha256:"+"a"*64,
-                         "total":MODEL.size_bytes,"completed":MODEL.size_bytes}):return
-            fixture.tags=[{"name":MODEL.id,"digest": "a"*64 if fixture.behavior=="digest" else MODEL.digest}]
+                         "total":selected.size_bytes,"completed":selected.size_bytes}):return
+            fixture.tags=[{"name":selected.id,"digest": "a"*64 if fixture.behavior=="digest" else selected.digest}]
             emit({"status":"success"})
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -138,6 +143,30 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(self.call("GET","/api/models")[0],404)
         self.assertEqual(self.call("GET","/api/models/local/installed")[1]["models"],[{"name":MODEL.id}])
         self.assertEqual(self.call("POST","/api/models/pulls",{"model":MODEL.id,"confirm":True})[0],409)
+
+    def test_bilge_tracked_official_and_explicit_community_license(self):
+        models=self.call("GET","/api/models/catalog")[1]["models"]
+        self.assertEqual(len(models),10)
+        self.assertEqual(GATED,{"BILGEM-AI/Bilge-9B-base","BILGEM-AI/Bilge-gemma3-27b-translate"})
+        for item in models:
+            if item["id"] in GATED:
+                self.assertEqual(item["availability"],"gated")
+                self.assertIsNone(item["digest"])
+                self.assertIsNone(item["size_bytes"])
+                self.assertEqual(self.call("POST","/api/models/pulls",
+                    {"model":item["id"],"confirm":True,"license_accepted":True})[0],403)
+        self.assertEqual(self.call("POST","/api/models/pulls",{"model":BILGE.id,"confirm":True})[0],400)
+        self.assertEqual(self.call("POST","/api/models/pulls",
+                    {"model":BILGE.id,"confirm":True,"license_accepted":False})[0],400)
+        self.assertEqual(self.provider.requests,[])
+        status,result=self.call("POST","/api/models/pulls",
+                    {"model":BILGE.id,"confirm":True,"license_accepted":True})
+        self.assertEqual(status,202)
+        self.assertEqual(self.wait_job(result["job_id"])["status"],"completed")
+        self.assertEqual(self.provider.requests,[{"model":BILGE.id,"stream":True,"insecure":False}])
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/models/pulls",
+                    {"model":BILGE.id,"confirm":True,"license_accepted":True})[0],409)
 
     def test_single_pull_and_cancel(self):
         self.provider.release.clear()

@@ -169,3 +169,14 @@ the portable store; existing verified shared blobs are reused. No automatic
 copy, deletion, overwrite or activation. The original store must not be
 changed during copying. Network paths, remote/cloud entries and invalid
 manifests are rejected. If disk space is insufficient, the operation stops.
+
+### Bilge catalogue (P0.14)
+
+In Settings → Model Kataloğu, the two official gated Bilge entries
+link to their original model cards; Nova10 does not accept their license
+or obtain HF credentials on your behalf. The independent Kıvılcım 9B
+Instruct GGUF Q4_K_M (approximately 5.5 GB) is an opt-in candidate with
+a pinned manifest. Read the license link, check the acknowledgement,
+then confirm the download. It is not an official TÜBİTAK chatbot and
+actual real-model acceptance is pending. No model is automatically
+downloaded or selected. Built with Bilge — https://bilge.gov.tr/license/.

@@ -583,3 +583,41 @@ redirected entries, manifest lists and unsupported layer kinds remain
 rejected rather than weakening existing guards. Synthetic dual-layout,
 invalid-v2 and v2-only regressions supplement the original gates. Real
 native acceptance must be rerun on the corrected exact candidate.
+
+## P0.14 — Optional Bilge catalogue and tracking
+
+29 Dec 2026. Verified official source metadata (Hugging Face API): both
+[BILGEM-AI/Bilge-9B-base](https://huggingface.co/BILGEM-AI/Bilge-9B-base)
+(revision e7579703dd60b6ad3b97630560cc4840f7ba755b) and
+[BILGEM-AI/Bilge-gemma3-27b-translate](https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate)
+(revision eeb5e232921a1a6c7e56f97a6e4d142fac020bd3) have gated=auto
+and Transformers/Safetensors weights. Their public cards appear as tracked
+official entries, non-downloadable through Ollama. Base is completion,
+not chat; 27B Translate is a dedicated Turkish/English translation model.
+No sign-in, license acceptance or credentials are delegated to Nova10.
+These are not inferred to be directly runnable.
+
+The independent community
+[Kıvılcım Bilge 9B Instruct TR GGUF](https://huggingface.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF)
+is not an official TÜBİTAK release. Revision
+21a69a59855d967dc92580abfdb4516a1f202cc3, public ungated HF registry
+GET https://hf.co/v2/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF/manifests/Q4_K_M
+returned OCI-schema manifest HTTP 200, SHA-256
+06600bbc0db1eefb0211085617b72e3b66080feb55720ce375cc575820bea29c,
+config + five layers 5,531,069,624 bytes. The exact selected HF tag is
+allowed only after the operator explicitly acknowledges the Bilge license
+and confirms download. Keep bounded owned loopback pull, paid/remote
+cloud denial, exact post-pull digest, no automatic download/activation.
+Seven original downloadable entries remain unchanged; the two gated
+official rows are not accepted by the pull endpoint. Model card states
+GGUF/Ollama compatibility; actual Kıvılcım Windows/GPU inference remains
+NOT_RUN until a separately authorized appropriate real-model test.
+No multi-gigabyte BILGE weights in default CI, source or ZIP. The ordinary
+small real-model Windows acceptance gate remains mandatory.
+
+Built with Bilge — https://bilge.gov.tr/license/ . Display this notice
+and link in the model catalogue; separate official and community names.
+Monitor official model availability, instruct/chat releases, changed
+license/gating and exact supported artifact identity; notify only
+meaningful changes. No automatic upgrading, redistribution or default
+routing. The optional Bilge integration branch remains independent.

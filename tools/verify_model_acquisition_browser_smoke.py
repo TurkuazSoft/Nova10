@@ -19,7 +19,7 @@ from services.web_workspace_chat import WorkspaceLocalChat
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
-from tools.test_local_model_acquisition import pull_server, MODEL
+from tools.test_local_model_acquisition import pull_server, MODEL, BILGE, GATED
 from tools.test_local_model_import import source_fixture
 from tools.verify_browser_smoke import pair
 from tools.verify_product_smoke import require
@@ -58,6 +58,21 @@ def main():
                     card=page.locator(".download-entry",has_text=MODEL.id)
                     expect(card).to_be_visible()
                     require(provider.requests==[],"catalog must not download")
+                    expect(page.locator(".download-entry")).to_have_count(10)
+                    for model_id in GATED:
+                        tracked=page.locator(".download-entry",has_text=model_id)
+                        expect(tracked.get_by_text("LİSANS ONAYI GEREKİYOR · TAKİPTE")).to_be_visible()
+                        expect(tracked.get_by_role("button",name="İndir",exact=True)).to_have_count(0)
+                        expect(tracked.get_by_role("link",name="Model kaynağı")).to_be_visible()
+                    bilge=page.locator(".download-entry",has_text=BILGE.id)
+                    expect(bilge.get_by_text("Manifest doğrulandı · gerçek model testi bekliyor")).to_be_visible()
+                    bilge.get_by_role("button",name="İndir",exact=True).click()
+                    expect(bilge.get_by_role("button",name="İndirmeyi onayla")).to_be_disabled()
+                    bilge.get_by_role("checkbox",name="Bilge lisans ve kullanım koşullarını okudum, kabul ediyorum.").check()
+                    expect(bilge.get_by_role("button",name="İndirmeyi onayla")).to_be_enabled()
+                    require(provider.requests==[],"license checkbox alone must not pull")
+                    bilge.get_by_role("button",name="Vazgeç").click()
+                    # Preserve the original portable download/import acceptance.
                     provider.release.clear()
                     card.get_by_role("button",name="İndir",exact=True).click()
                     require(provider.requests==[],"first action is confirmation only")

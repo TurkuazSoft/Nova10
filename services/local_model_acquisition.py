@@ -237,11 +237,14 @@ class LocalModelAcquisition:
                 self._job.update(status="completed",phase="Model doğrulandı",completed_bytes=item.size_bytes,error=None)
 
     def begin(self,fields):
-        if set(fields)!={"model","confirm"} or fields["confirm"] is not True or type(fields["model"]) is not str:
+        if fields.get("confirm") is not True or type(fields.get("model")) is not str:
             raise ValueError("MODEL_PULL_CONFIRM_REQUIRED")
         model=BY_ID.get(fields["model"])
         if model is None:
             raise PermissionError("MODEL_NOT_IN_CATALOG")
+        expected={"model","confirm","license_accepted"} if model.license_url else {"model","confirm"}
+        if set(fields)!=expected or model.license_url and fields.get("license_accepted") is not True:
+            raise ValueError("MODEL_PULL_LICENSE_REQUIRED" if model.license_url else "MODEL_PULL_CONFIRM_REQUIRED")
         with self._lock:
             if self._stopped:
                 raise PermissionError("MODEL_PULL_STOPPED")

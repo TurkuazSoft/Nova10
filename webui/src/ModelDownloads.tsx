@@ -8,7 +8,9 @@
 import { useEffect, useState } from "react";
 
 type Entry = { id: string; title: string; family: string; kind: string;
-  note: string; size_gb: number; recommended: boolean };
+  note: string; size_gb: number | null; recommended: boolean;
+  availability: "download" | "gated"; source_url: string | null;
+  license_url: string | null; qualification: string | null };
 type Pull = { job_id: string; model: string; status: "running" | "completed" | "failed";
   phase: string; completed_bytes: number; total_bytes: number; error: string | null; operation?: "pull" | "import" };
 const JOB_ID = /^[A-Za-z0-9_-]{32}$/;
@@ -25,12 +27,23 @@ function asPull(value: unknown): Pull | null {
     !(v.error === null || typeof v.error === "string")) return null;
   return v as unknown as Pull;
 }
+const BILGE_SOURCE_URLS = new Set([
+  "https://huggingface.co/BILGEM-AI/Bilge-9B-base",
+  "https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate",
+  "https://huggingface.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF",
+]);
+const BILGE_LICENSE = "https://bilge.gov.tr/license/";
 function isEntry(value: unknown): value is Entry {
   const v = objectOf(value);
   return !!v && typeof v.id === "string" && typeof v.title === "string" &&
     typeof v.family === "string" && typeof v.kind === "string" &&
-    typeof v.note === "string" && typeof v.size_gb === "number" &&
-    v.size_gb > 0 && typeof v.recommended === "boolean";
+    typeof v.note === "string" && typeof v.recommended === "boolean" &&
+    ((v.availability === "download" && typeof v.size_gb === "number" &&
+      Number.isFinite(v.size_gb) && v.size_gb > 0) ||
+      (v.availability === "gated" && v.size_gb === null && typeof v.source_url === "string")) &&
+    (v.source_url === null || typeof v.source_url === "string" && BILGE_SOURCE_URLS.has(v.source_url)) &&
+    (v.license_url === null || v.license_url === BILGE_LICENSE) &&
+    (v.qualification === null || typeof v.qualification === "string");
 }
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
 
@@ -46,6 +59,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
   const [confirmId, setConfirmId] = useState("");
+  const [licenseAccepted, setLicenseAccepted] = useState(false);
   const [job, setJob] = useState<Pull | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -74,7 +88,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         for (const item of modelsData.models) {
           const entry = objectOf(item);
           if (!entry || typeof entry.name !== "string") throw new Error("INVALID_MODEL");
-          names.add(entry.name);
+          names.add(entry.name.toLowerCase());
         }
         if (active) {
           setCatalog(catalogData.models);
@@ -137,20 +151,25 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
   }, [job?.job_id, job?.status, csrf]);
 
   const begin = async (model: Entry) => {
-    if (loading || submitting || !engineReady || job?.status === "running" || installed.has(model.id)) return;
+    if (model.availability !== "download" || loading || submitting || !engineReady ||
+      job?.status === "running" || installed.has(model.id.toLowerCase())) return;
     if (confirmId !== model.id) {
+      setLicenseAccepted(false);
       setConfirmId(model.id);
       setProblem("");
       return;
     }
+    if (model.license_url && !licenseAccepted) return;
     setConfirmId("");
+    setLicenseAccepted(false);
     setProblem("");
     setSubmitting(true);
     try {
       const response = await fetch("/api/models/pulls", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
-        body: JSON.stringify({ model: model.id, confirm: true }),
+        body: JSON.stringify({ model: model.id, confirm: true,
+          ...(model.license_url ? {license_accepted: true} : {}) }),
       });
       if (response.status === 409) { setVersion((v) => v + 1); return; }
       if (!response.ok) {
@@ -264,7 +283,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
       <div className="nova-settings-field">
         <h3>Mevcut modelleri içe aktar</h3>
         <label htmlFor="nova-model-import-source">Eski Ollama models klasörü</label>
-        <span>Manifests ve blobs klasörlerini içeren yerel models klasörünü seç. Kaynaklar silinmez; seçtiğin model doğrulanıp portable depoya kopyalanır.</span>
+        <span>Manifests veya manifests-v2 ile blobs klasörlerini içeren yerel models klasörünü seç. Kaynaklar silinmez; seçtiğin model doğrulanıp portable depoya kopyalanır.</span>
         <input id="nova-model-import-source" value={sourcePath} placeholder="D:\Ollama\models" maxLength={1024}
           disabled={submitting || job?.status==="running"} onChange={event=>{setSourcePath(event.target.value);setInspection(null);setImportModel("");setImportConfirm(false);}}/>
         <button type="button" className="model-refresh" disabled={submitting || !engineReady || job?.status==="running" || !sourcePath.trim()}
@@ -284,7 +303,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
       {loading ? <p className="model-feedback" role="status">Katalog yükleniyor…</p>
         : catalog.length === 0 ? <p className="model-feedback">Önerilen model bulunamadı.</p>
         : <div className="download-catalog">{catalog.map((model) => {
-          const done = installed.has(model.id);
+          const done = model.availability === "download" && installed.has(model.id.toLowerCase());
           const busy = submitting || job?.status === "running";
           return <article className="download-entry" key={model.id}>
             <div className="download-entry-heading">
@@ -293,21 +312,29 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
               {model.recommended && <span className="model-local-tag">ÖNERİLEN</span>}
             </div>
             <p>{model.note}</p>
+            {model.qualification && <p className="model-feedback">{model.qualification}</p>}
+            {model.source_url && <p><a href={model.source_url} target="_blank" rel="noopener noreferrer">Model kaynağı</a>
+              {model.license_url && <> · <a href={model.license_url} target="_blank" rel="noopener noreferrer">Built with Bilge · Lisans</a></>}</p>}
             <div className="download-bottom">
-              <span>Yaklaşık {model.size_gb.toLocaleString("tr-TR")} GB</span>
-              {done ? <span className="download-installed">Kurulu ✓</span> :
-                <button type="button" className="model-refresh" disabled={busy || !engineReady}
+              <span>{model.size_gb === null ? "Kaynaktan erişim" : `Yaklaşık ${model.size_gb.toLocaleString("tr-TR")} GB`}</span>
+              {model.availability === "gated" ? <span className="model-local-tag">LİSANS ONAYI GEREKİYOR · TAKİPTE</span>
+                : done ? <span className="download-installed">Kurulu ✓</span> :
+                <button type="button" className="model-refresh" disabled={busy || !engineReady ||
+                  (confirmId === model.id && !!model.license_url && !licenseAccepted)}
                   onClick={() => { void begin(model); }}>
                   {busy ? "İndirme sürüyor" : confirmId === model.id ? "İndirmeyi onayla" : "İndir"}
                 </button>}
             </div>
             {confirmId === model.id && !done && !busy && <div className="download-confirm">
               <span>İnternetten indirilecek ve disk alanı kullanacak.</span>
-              <button type="button" onClick={() => setConfirmId("")}>Vazgeç</button>
+              {model.license_url && <label><input type="checkbox" checked={licenseAccepted}
+                onChange={event => setLicenseAccepted(event.target.checked)} />
+                Bilge lisans ve kullanım koşullarını okudum, kabul ediyorum.</label>}
+              <button type="button" onClick={() => {setConfirmId(""); setLicenseAccepted(false);}}>Vazgeç</button>
             </div>}
           </article>;
         })}</div>}
-      <p className="model-restriction">Yalnızca katalogda listelenen resmi modeller indirilebilir.
+      <p className="model-restriction">Yalnızca indirmeye açık, kimliği doğrulanmış katalog kayıtları indirilebilir. Takip edilen resmî modellerin lisansı kendi sitesinde onaylanır.
         OWNER, Work ve Goal izinleri bu sayfadan açılmaz.</p>
     </section>
   );

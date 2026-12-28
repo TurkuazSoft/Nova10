@@ -242,6 +242,19 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             catalog,_=request("GET","/api/models/catalog",200,headers=headers)
             require(any(m["id"]==item.id and m["digest"]==item.digest for m in catalog["models"]),
                     "QA_DESKTOP_MODEL_CATALOG")
+            # P0.14: actual packaged catalog metadata and license boundaries.
+            # Never download multi-GB optional Bilge weights in the default QA.
+            entries={m["id"]:m for m in catalog["models"]}
+            require(len(entries)==10,"QA_DESKTOP_BILGE_CATALOG")
+            for official in ("BILGEM-AI/Bilge-9B-base","BILGEM-AI/Bilge-gemma3-27b-translate"):
+                require(entries[official]["availability"]=="gated" and entries[official]["digest"] is None,
+                        "QA_DESKTOP_BILGE_GATED")
+                request("POST","/api/models/pulls",403,{"model":official,"confirm":True,"license_accepted":True},headers)
+            community=BY_ID["hf.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF:Q4_K_M"]
+            require(entries[community.id]["digest"]==community.digest and
+                    entries[community.id]["size_bytes"]==community.size_bytes and
+                    entries[community.id]["availability"]=="download","QA_DESKTOP_BILGE_MANIFEST")
+            request("POST","/api/models/pulls",400,{"model":community.id,"confirm":True},headers)
             request("POST","/api/models/pulls",400,{"model":item.id},headers)
             request("POST","/api/models/pulls",403,{"model":"https://example.invalid/x","confirm":True},headers)
             if import_source is not None:
@@ -295,7 +308,8 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             require(len(saved["messages"])==2,"QA_DESKTOP_ACTUAL_MODEL_PERSISTENCE")
             model_result={"actual_model":"PASS","id":item.id,"catalog_digest":item.digest,
                           "acquisition":"import" if import_source is not None else "official_pull",
-                          "explicit_activation":"PASS","persisted_turn":"PASS"}
+                          "explicit_activation":"PASS","persisted_turn":"PASS",
+                          "bilge_catalog_license_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
