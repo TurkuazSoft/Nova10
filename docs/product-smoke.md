@@ -308,3 +308,45 @@ Focused corrected legacy browser gate PASS, with actual 403 observed.
 This is a harness race correction and targeted new evidence; a fresh
 clean candidate must still rerun both memory gates and other final
 required tests. Previous failed receipts are retained, not overwritten.
+
+## P0.08: automatic and manual appearance (2026-12-28)
+
+Baseline `6ac08722b03b76661729a420d7f6dee51f27e504`; immutable
+DevStandards PR #41 `2afad1d1d34ce7cd88443aeee9f608d53dad33c0`
+BURAK-THEME-001 contract and fixture blob
+`b9cef26f6f7a5308ea1f2c0d069e818443565e45` (retrieved bytes SHA-256
+`88adb86c36dd527ea0dbe6a928e68ce230f1f84cc8c795efec2b29df470ea426`).
+Current product selection auto/time defaults 07:00–19:00; optional
+system method with visible time fallback, editable minute-level
+overnight schedule, independent manual choices, and preference-only
+cookie migration/reset. Effective palette never overwrites selection.
+Three pinned color palettes unchanged. Ordinary account menu reuses
+the existing local appearance panel even without settings.personal;
+no general settings, admin, model, native or memory authority added.
+Native dialog handles keyboard/focus return and mobile bounds.
+
+Initial P0.08 dirty working-tree checks:
+- 41/41 Node unit tests (31 added test cases), static contract and
+  actual TypeScript/Vite build (55 modules) PASS; externally verified
+  immutable DevStandards fixture 18 valid + 7 invalid cases PASS
+  without copying central private source files.
+- Registry 83 suite IDs, pinned test schema PASS.
+- Actual Chromium, canonical CLI, loopback, SQLite and synthetic chat
+  fixture: automatic default and 07:00 timer boundary; unchanged draft,
+  focus/selection; ordinary appearance with disabled general Settings
+  and no Admin; all three rendered palettes/option text contrast and
+  keyboard; system query events and synthetic unavailable fallback;
+  custom overnight, invalid equal times, reset and persisted schedule
+  surviving reload; Escape returns account focus, mobile viewport
+  bounds; actual DST/resume/timezone emulated in Chromium. Legacy
+  manual cookie migration PASS. Existing project/chat/restart/reload
+  denial/logout regression PASS. This is Linux Chromium and browser
+  clock/OS fixture, not physical Windows.
+- A first shell preflight command was syntactically invalid before
+  product test start; corrected the grouping and ran the actual
+  acceptance. No product failure concealed. The full clean candidate
+  and final accessibility media smoke are separate evidence.
+
+Remaining durable delivery candidate: actual Windows build/package and
+installation/rollback, native security/platform matrix, real selected
+local model evaluation and final CI. No production or merge authorization.

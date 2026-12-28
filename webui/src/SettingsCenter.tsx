@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/webui/src/SettingsCenter.tsx
 // Amac: Nova10 profil/kisisel ayarlar paneli, Open WebUI bilgi mimarisini ornek alir
 // Modul - View TypeScript React
-// Version: 0.7.0-preview
-// Aciklama: Calisan tercihler PostgreSQL'dedir; OWNER ayarlari ve sahte kontroller yok
+// Version: 0.7.1-preview
+// Aciklama: Hesap tercihleri mevcut API'den; gorunum yalniz tarayiciya ozeldir
 // Bagimli Oldugu Katman: App | AppearanceSettings | local-auth
 
 import { useEffect, useState } from "react";
@@ -10,7 +10,7 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
 import { SmtpSettings } from "./SmtpSettings";
-import type { NovaTheme } from "./theme";
+import type { AppearanceControls } from "./useAppearance";
 
 export type SettingsTab = "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
 export type UserPreferences = {
@@ -34,8 +34,7 @@ export function isPreferences(value: unknown): value is UserPreferences {
 type Props = {
   tab: SettingsTab;
   onTab: (value: SettingsTab) => void;
-  theme: NovaTheme;
-  onThemeChange: (theme: NovaTheme) => void;
+  appearance: AppearanceControls;
   username: string;
   csrf: string;
   canAdmin: boolean;
@@ -58,7 +57,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 ];
 
 export function SettingsCenter({
-  tab, onTab, theme, onThemeChange, username, csrf, canAdmin, preferences, available, models,
+  tab, onTab, appearance, username, csrf, canAdmin, preferences, available, models,
   conversations, onSave, onPasswordChanged,
 }: Props) {
   const [displayName, setDisplayName] = useState(preferences.display_name);
@@ -116,7 +115,7 @@ export function SettingsCenter({
         </nav>
         <div className="nova-settings-content">
           {!available && <p className="nova-settings-warning" role="status">
-            PostgreSQL kullanıcı tercihleri okunamadı. Kaydetme işlemleri kapalı.
+            Hesap tercihleri okunamadı. Hesap kaydetme işlemleri kapalı; görünüm tercihi yereldir.
           </p>}
           {tab === "Genel" && <div className="nova-settings-panel">
             <h3>Genel</h3>
@@ -132,7 +131,7 @@ export function SettingsCenter({
               </select>
               <span>Yeni model indirme ve sistem genelindeki model yönetimi Admin Paneli yetkisi gerektirir.</span>
             </div>
-            <AppearanceSettings theme={theme} onThemeChange={onThemeChange} />
+            <AppearanceSettings appearance={appearance} />
           </div>}
           {tab === "Arayüz" && <div className="nova-settings-panel">
             <h3>Arayüz</h3><p>Sohbet ve metin sunumunu kişiselleştir.</p>

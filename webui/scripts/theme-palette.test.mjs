@@ -1,13 +1,13 @@
 // Dosya Yolu: REPO_ROOT/webui/scripts/theme-palette.test.mjs
 // Amac: Pinli tema renkleri ve cookie davranisi regresyonu
 // Modul - Test JavaScript
-// Version: 0.2.0
+// Version: 0.3.0
 // Aciklama: Uc tema, fallback, kontrast ve mevcut durum renklerini dogrular
 // Bagimli Oldugu Katman: View | theme.ts | styles.css
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {readTheme, applyTheme} from "../src/theme.ts";
+import {readTheme, readThemePreference, persistThemePreference, DEFAULT_THEME_PREFERENCE, applyTheme} from "../src/theme.ts";
 
 const css=fs.readFileSync(new URL("../src/styles.css",import.meta.url),"utf8");
 const expected={
@@ -37,17 +37,19 @@ for (const [name, values] of Object.entries(expected)) {
   test(name+" saved preference and effective native color-scheme",()=>{
     globalThis.document={cookie:"",documentElement:{dataset:{},style:{}}};
     globalThis.window={matchMedia:()=>({matches:name!=="dark"})};
-    applyTheme(name,true);
+    const preference={...DEFAULT_THEME_PREFERENCE,selection:name};
+    assert.equal(persistThemePreference(preference),true);
+    applyTheme(name);
     assert.equal(document.documentElement.dataset.theme,name);
     assert.equal(document.documentElement.style.colorScheme,name==="dark"?"dark":"light");
-    assert.match(document.cookie,new RegExp("nova10_appearance="+name+"; Path=/; SameSite=Strict; Max-Age=31536000"));
+    assert.match(document.cookie,/nova10_appearance=.*; Path=\/; SameSite=Strict; Max-Age=31536000/);
+    assert.deepEqual(readThemePreference(),preference);
     assert.equal(readTheme(),name);
   });
 }
-test("invalid cookie uses existing system fallback and no auth/session values",()=>{
+test("invalid cookie safely uses automatic time preference without granting any authority",()=>{
   globalThis.document={cookie:"nova10_appearance=unknown",documentElement:{dataset:{},style:{}}};
-  globalThis.window={matchMedia:()=>({matches:true})};assert.equal(readTheme(),"light");
-  window.matchMedia=()=>({matches:false});assert.equal(readTheme(),"dark");
+  assert.deepEqual(readThemePreference(),DEFAULT_THEME_PREFERENCE);
   applyTheme("light");assert.equal(document.cookie,"nova10_appearance=unknown");
 });
 test("normal status colors not altered by palette-only update",()=>{

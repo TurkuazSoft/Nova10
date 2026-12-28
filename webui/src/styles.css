@@ -1,5 +1,5 @@
 /*
- Nova10: DevStandards v3.6.1 palette-only candidate, pinned 2afad1d1d34ce7cd88443aeee9f608d53dad33c0.
+ Nova10: DevStandards v3.6.1 theme candidate, pinned 2afad1d1d34ce7cd88443aeee9f608d53dad33c0.
  macOS-inspired light / Windows 11-inspired dark / separate Turkuaz.
  All backgrounds, foregrounds, borders, selection and status colors use tokens.
  */
@@ -18,7 +18,7 @@
   --nova-warn:#ffcf99;--nova-warn-bg:#30261e;--nova-warn-border:#8a6748;
   --nova-danger:#ffbbc5;--nova-danger-bg:#392430;--nova-on-danger:#202020;
   --nova-focus:#9BCBFF;--nova-decorative-accent:#60CDFF;
-  --nova-shadow:rgba(0,0,0,.38);
+  --nova-shadow:rgba(0,0,0,.38);--nova-overlay:rgba(13,15,30,.52);
 }
 :root[data-theme="light"]{
   color-scheme:light;
@@ -58,7 +58,7 @@
 Dosya Yolu: REPO_ROOT/webui/src/styles.css
 Amac: Nova10 Workspace neutral acik/koyu ve ayri Turkuaz tema
 Modul - View CSS
-Version: 0.2.0-preview
+Version: 0.3.0-preview
 Aciklama: Dis font, CDN ve network asset bagimliligi olmayan UI tasarimi
 Bagimli Oldugu Katman: View
 */
@@ -364,7 +364,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .appearance-settings{padding:32px clamp(18px,4.5vw,68px) 36px}
 .appearance-heading h2{font-size:clamp(22px,2.6vw,29px);color:var(--nova-text);letter-spacing:-.6px;margin:8px 0}
 .appearance-heading p{font-size:12px;color:var(--nova-muted);line-height:1.7;margin:0}
-.appearance-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;max-width:790px;margin-top:23px}
+.appearance-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;max-width:790px;margin-top:23px}
 .appearance-option{background:var(--nova-card);border:2px solid var(--nova-border);border-radius:15px;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) 26px;gap:12px;padding:13px;color:var(--nova-text)}
 .appearance-option.chosen{border-color:var(--nova-accent);box-shadow:0 0 0 3px var(--nova-accent-soft)}
 .appearance-preview{display:flex;grid-column:1/-1;height:108px;overflow:hidden;border-radius:10px;border:1px solid var(--nova-border)}
@@ -789,7 +789,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 /* Unified typography and accessible modal styling. No remote font dependencies. */
 :root{font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif}
-.nova-modal-backdrop{position:fixed;inset:0;z-index:9999;background:rgba(13,15,30,.52);display:grid;place-items:center;padding:20px;backdrop-filter:blur(5px)}
+.nova-modal-backdrop{position:fixed;inset:0;z-index:9999;background:var(--nova-overlay);display:grid;place-items:center;padding:20px;backdrop-filter:blur(5px)}
 .nova-confirm-dialog{width:min(100%,430px);border-radius:18px;background:var(--nova-card);border:1px solid var(--nova-border);padding:27px;box-shadow:0 24px 84px rgba(0,0,0,.22);color:var(--nova-text)}
 .nova-confirm-symbol{display:grid;place-items:center;width:46px;height:46px;border-radius:13px;background:var(--nova-danger-bg);color:var(--nova-danger);font-size:22px;font-weight:800;margin-bottom:16px}
 .nova-confirm-dialog h2{font-size:20px;letter-spacing:-.025em;margin:0 0 10px}
@@ -1132,3 +1132,26 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-admin-user-table th,.nova-admin-user-table td{text-align:left;padding:12px;border-bottom:1px solid var(--nova-border)}
 .nova-admin-user-table th{color:var(--nova-text-2);font-weight:700}
 @media(max-width:680px){.nova-admin-content{padding:14px}.nova-admin-tabs{gap:4px}.nova-admin-tabs button{padding:9px 11px}.nova-admin-content .model-hub-tabs{grid-template-columns:1fr}}
+
+
+/* Shared local appearance dialog and automatic resolver controls. */
+.appearance-dialog{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border-strong);border-radius:16px;width:min(760px,calc(100vw - 32px));max-width:100%;max-height:calc(100dvh - 32px);padding:0;overflow:auto}
+.appearance-dialog::backdrop{background:var(--nova-overlay)}
+.appearance-dialog-header{display:flex;justify-content:flex-end;padding:12px 18px 0}
+.appearance-dialog .appearance-settings{padding:8px clamp(16px,4vw,32px) 24px}
+.appearance-dialog .appearance-preview{height:70px}
+.appearance-heading .appearance-effective{margin-top:9px}
+.appearance-auto{margin:18px 0 12px;padding:14px;border:1px solid var(--nova-border);border-radius:12px;min-width:0;background:var(--nova-card)}
+.appearance-auto legend{font-weight:600;color:var(--nova-text);padding:0 6px}
+.appearance-auto label{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;min-width:0}
+.appearance-auto input,.appearance-auto select{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border-strong);border-radius:7px;padding:8px;min-height:38px;max-width:100%;font:inherit}
+.appearance-auto select{width:min(100%,240px)}
+.appearance-schedule p{color:var(--nova-muted);font-size:12px;line-height:1.5;margin:12px 0}
+.appearance-times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.appearance-action{background:var(--nova-card);color:var(--nova-text);border:1px solid var(--nova-border-strong);border-radius:8px;padding:9px 13px;font:inherit;font-size:12px;min-height:38px;cursor:pointer}
+.appearance-action:hover{background:var(--nova-hover)}
+.appearance-action.primary{background:var(--nova-accent);color:var(--nova-on-accent);border-color:var(--nova-accent)}
+.appearance-action.primary:hover{background:var(--nova-accent-hover)}
+.appearance-action:focus-visible,.appearance-option:focus-visible,.appearance-auto input:focus-visible,.appearance-auto select:focus-visible{outline:2px solid var(--nova-focus);outline-offset:2px}
+.appearance-warning{color:var(--nova-warn);background:var(--nova-warn-bg);border:1px solid var(--nova-warn-border);border-radius:8px;padding:8px;margin:10px 0;font-size:12px;line-height:1.5}
+@media(max-width:540px){.appearance-dialog .appearance-options,.appearance-times{grid-template-columns:1fr}.appearance-dialog{max-height:calc(100dvh - 16px);width:calc(100vw - 16px)}}

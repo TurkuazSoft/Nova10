@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/main.tsx
 // Amac: Nova10 Workspace React giris noktasi
 // Modul - View TypeScript React
-// Version: 0.1.1-preview
+// Version: 0.1.2-preview
 // Aciklama: Yerel-only; backend ile baglanti ve otomatik eylem yok
 // Bagimli Oldugu Katman: View
 
@@ -12,7 +12,7 @@ import "./styles.css";
 import "./shell-refresh.css";
 import { applyTheme, readTheme } from "./theme";
 
-// Apply saved/system theme before the first React render to avoid light/dark flash.
+// Resolve saved/default automatic theme before first React render; no preference write.
 applyTheme(readTheme());
 
 const root = document.getElementById("root");

@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/ChatSidebar.tsx
 // Amac: Nova10 sohbet gecmisi, arama, tarihe gore gruplama ve tek tikla acma
 // Modul - View TypeScript React
-// Version: 0.4.1-preview
+// Version: 0.4.2-preview
 // Aciklama: Aktif sabitlenenler ve arsivdeki tum sohbetler eksiksiz listelenir; onayli silme
 // Bagimli Oldugu Katman: App | React | already authenticated chat history
 
@@ -59,6 +59,7 @@ type Props = {
   section: string;
   username: string;
   onProfile: () => void;
+  onAppearance: (returnFocus: HTMLButtonElement | null) => void;
   onLogout: () => void;
   theme: NovaTheme;
   onThemeChange: (theme: NovaTheme) => void;
@@ -91,7 +92,7 @@ export function ChatSidebar({
   onToggle, onCloseMobile, onNew, onOpen, onRename, onTogglePin, onArchive, onExport, onDelete, onMoveToProject, onEditSummary,
   projects, projectsLoading, projectsError, selectedProjectId, onSelectProject, onNewProject,
   onNewProjectChat, onProjectAction, onProjectPin, onNavigate, section, username, onProfile,
-  onLogout, theme, onThemeChange,
+  onLogout, theme, onThemeChange, onAppearance,
 }: Props) {
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<{
@@ -115,6 +116,7 @@ export function ChatSidebar({
   const [projectSectionOpen, setProjectSectionOpen] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!accountOpen) return;
     const onDismiss = (event: PointerEvent) => {
@@ -540,6 +542,9 @@ export function ChatSidebar({
               setAccountOpen(false); onNavigate("Ayarlar"); onCloseMobile();
             }}>Ayarlar</button>
             <button type="button" role="menuitem" onClick={() => {
+              setAccountOpen(false); onAppearance(accountButtonRef.current);
+            }}>Tema ve Görünüm</button>
+            <button type="button" role="menuitem" onClick={() => {
               onThemeChange(theme === "dark" ? "light" : "dark");
             }}>{theme === "dark" ? "☼ Açık tema" : "☾ Koyu tema"}</button>
             <div className="ow-account-popover-divider" />
@@ -547,7 +552,7 @@ export function ChatSidebar({
               setAccountOpen(false); onLogout();
             }}>Oturumu kapat</button>
           </div>}
-          <button type="button" className="ow-sidebar-account ow-sidebar-profile"
+          <button type="button" className="ow-sidebar-account ow-sidebar-profile" ref={accountButtonRef}
             onClick={() => { if (collapsed) onToggle(); setAccountOpen((old) => !old); }}
             title="Hesap menüsünü aç" aria-haspopup="menu" aria-expanded={accountOpen}>
             <span className="ow-avatar">{username.slice(0, 1).toLocaleUpperCase("tr-TR")}</span>

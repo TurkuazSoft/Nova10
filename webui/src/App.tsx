@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/App.tsx
 // Amac: Nova10'in ilk gercek React Workspace arayuz kabugu
 // Modul - View TypeScript React
-// Version: 0.2.9-preview
+// Version: 0.3.0-preview
 // Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
@@ -21,8 +21,9 @@ import { AdminPanel } from "./AdminPanel";
 import { RichMessage } from "./RichMessage";
 import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
 import type { SettingsTab, UserPreferences } from "./SettingsCenter";
-import { applyTheme, readTheme } from "./theme";
-import type { NovaTheme } from "./theme";
+import { AppearanceDialog } from "./AppearanceSettings";
+import { useAppearance } from "./useAppearance";
+import type { AppearanceControls } from "./useAppearance";
 
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
@@ -216,7 +217,11 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   );
 }
 
-function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, onRefreshPermissions, theme, onThemeChange }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; theme: NovaTheme; onThemeChange: (theme: NovaTheme) => void }) {
+function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
+  const theme = appearance.effective.theme;
+  const onThemeChange = appearance.selectTheme;
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const appearanceReturnFocus = useRef<HTMLButtonElement | null>(null);
   const [section, setSection] = useState<Section>("Sohbet");
   const memoryGranted = permissions.includes("memory.view");
   useEffect(() => {
@@ -961,7 +966,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           if (permissions.includes(required[next]) && (next !== "Admin Paneli" || canAdmin)) setSection(next);
         }}
         onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
+        onAppearance={(returnFocus) => { appearanceReturnFocus.current = returnFocus; setAppearanceOpen(true); }}
         onLogout={onLogout} theme={theme} onThemeChange={onThemeChange} />
+      {appearanceOpen && <AppearanceDialog appearance={appearance} onDismiss={() => {
+        setAppearanceOpen(false);
+        requestAnimationFrame(() => appearanceReturnFocus.current?.focus());
+      }}/>}
       <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
         {section === "Sohbet" && messages.length === 0 && (
           <div className="nova-home-modes" role="group" aria-label="Sohbet veya çalışma">
@@ -1101,7 +1111,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
-            theme={theme} onThemeChange={onThemeChange}
+            appearance={appearance}
             username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
             available={preferencesReady} models={models}
             conversations={conversations.length}
@@ -1185,8 +1195,9 @@ type Auth =
   | { state: "unavailable" };
 
 export function App() {
-  const [theme, setTheme] = useState<NovaTheme>(() => readTheme());
-  useEffect(() => { applyTheme(theme, true); }, [theme]);
+  const appearance = useAppearance();
+  const theme = appearance.effective.theme;
+  const setTheme = appearance.selectTheme;
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
   useLayoutEffect(() => {
     // Runs before useEffect/network requests and is repeat-safe in StrictMode.
@@ -1282,7 +1293,7 @@ export function App() {
   return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
     canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}
     permissions={auth.permissions}
-    theme={theme} onThemeChange={setTheme}
+    appearance={appearance}
     onLogout={() => { void logout(); }}
     onRefreshPermissions={refreshPermissions}
     onReauthRequired={() => { setProof(""); setVersion((v) => v + 1); }} />;

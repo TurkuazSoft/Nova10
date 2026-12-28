@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/scripts/check-shell.mjs
 // Amac: React UI kabugunun offline/onaysiz davranis guvenlik sinirlarini denetler
 // Modul - Tool JavaScript
-// Version: 0.7.0-preview
+// Version: 0.7.1-preview
 // Aciklama: Paketsiz Node statik kontrat testi; React build testi degildir
 // Bagimli Oldugu Katman: Tool | View
 
@@ -33,6 +33,7 @@ const settings = read("src/SettingsCenter.tsx");
 const smtpSettings = read("src/SmtpSettings.tsx");
 const memories = read("src/MemoryManager.tsx");
 const theme = read("src/theme.ts");
+const themeHook = read("src/useAppearance.ts");
 const stylesheet = read("src/styles.css");
 const shellRefresh = read("src/shell-refresh.css");
 const entry = read("src/main.tsx");
@@ -249,7 +250,7 @@ assert.match(app, /fetch\("\/api\/conversations\/" \+ conversation.id/);
 assert.match(inventory, /fetch\("\/api\/models"/);
 assert.match(app, /section === "Ayarlar"/);
 assert.match(app, /<SettingsCenter tab=\{settingsTab\}/);
-assert.match(settings, /<AppearanceSettings theme=\{theme\} onThemeChange=\{onThemeChange\}/);
+assert.match(settings, /<AppearanceSettings appearance=\{appearance\}/);
 assert.match(settings, /fetch\("\/api\/auth\/password"/);
 assert.match(settings, /tab === "SMTP" && canAdmin && <SmtpSettings csrf=\{csrf\}/);
 assert.match(app, /username=\{username\} csrf=\{csrf\} canAdmin=\{canAdmin\}/);
@@ -268,8 +269,20 @@ assert.match(stylesheet, /\.ow-shell\.ow-chat-bubbles/);
 assert.doesNotMatch(app, /className="theme-quick-toggle"/);
 assert.match(sidebar, /role="menuitem" className="ow-account-signout"/);
 assert.match(login, /className="login-theme-toggle"/);
-assert.match(appearance, /aria-pressed=\{theme === "light"\}/);
-assert.match(appearance, /aria-pressed=\{theme === "dark"\}/);
+assert.match(appearance, /preference\.selection === option\.id/);
+assert.match(appearance, /aria-pressed=\{chosen\}/);
+for (const id of ["auto","light","dark","turkuaz"]) assert.ok(appearance.includes('id: "'+id+'"'));
+assert.match(appearance, /Otomatik \(Varsayılan\)/);
+assert.match(appearance, /<AppearanceSettings appearance=\{appearance\}/);
+assert.match(appearance, /type="time"/);
+assert.match(appearance, /Görünümü varsayılana dön/);
+assert.match(app, /<AppearanceDialog appearance=\{appearance\}/);
+assert.match(sidebar, /onAppearance\(accountButtonRef\.current\)/);
+assert.match(sidebar, /disabled=\{!permissions\.includes\("settings.personal"\)\}/);
+assert.match(theme, /selection: "auto", method: "time", lightStart: "07:00", darkStart: "19:00"/);
+assert.match(themeHook, /persistThemePreference\(preference\)/);
+assert.match(themeHook, /watchThemeEnvironment/);
+assert.doesNotMatch(theme + themeHook + appearance, /\bfetch\s*\(|\bXMLHttpRequest\b|\blocalStorage\b|\bsessionStorage\b/);
 assert.match(theme, /prefers-color-scheme: light/);
 assert.match(theme, /document\.cookie/);
 assert.match(theme, /SameSite=Strict/);

@@ -62,8 +62,8 @@ Ayni major yamali 7.3.8 tam surumune gecildi; lock npm ile yeniden uretildi.
 - Tam CI, dependency lisans/SBOM, production guvenlik ve paketleme: NOT RUN.
 
 Derlenen dist/node_modules dosyalari commit veya release edilmez.
-Mevcut iki tema korunmustur; guncel merkezi tema/erisebilirlik ve
-surum metadata kontrati urun entegrasyonunda ayrica tamamlanacak.
+Bu tarihi arayuz kaydinin iki temasi P0.08 ile uc palete ve otomatik
+cozumleyiciye genisletildi. Guncel davranis icin asagidaki P0.08 kaydina bak.
 
 ## Sonraki sira
 1. Kanonik nova10 runtime ile ayni-origin, sunucu kontrollu WebSession;
@@ -308,3 +308,46 @@ Real browser/SQLite and synthetic Windows observation have been tested
 on Linux; physical Windows enrollment and actual installed local model
 remain separate acceptance gates. No unsupported OS fallback, database
 editing instructions, model sharing, admin or Work tool authority.
+
+## P0.08: BURAK-THEME-001 automatic appearance
+
+Open the ordinary local account menu → **Tema ve Görünüm**. Personal
+server settings and administrator access remain separately denied; the
+same appearance panel is reused from settings if that permission exists.
+No new account, route, database or server write is required.
+
+- **Otomatik (Varsayılan):** local device time, 07:00 inclusive through
+  19:00 exclusive is Açık; outside is Koyu. Pick a time-based schedule
+  including intervals that cross midnight. Invalid/equal times never replace
+  the previously saved schedule.
+- **Sistem tercihi:** tracks actual browser OS media preference if
+  supported. If unavailable, a visible notice explains the fallback to
+  the valid time schedule. Resume, local time changes, timezone/DST and
+  system appearance changes re-evaluate without reloading the page.
+- **Açık, Koyu, Turkuaz:** independent manual choices; automatic events
+  do not change them. Existing macOS/Windows 11-inspired neutral and
+  Turkuaz color tokens retained. Legacy valid manual preference migrates.
+- Appearance cookie stores only the selection, method and two times;
+  no chat, model, identity, permission or token fields. The reset button
+  resets only appearance. If the browser blocks persistence, a warning
+  explains the in-session change.
+
+The dialog uses native keyboard focus and Escape dismissal, restores
+focus to the account menu, and preserves draft/selection on automatic
+theme changes. No broad account-settings grant is needed. Actual
+Chromium UI checks use the real CLI and SQLite/loopback workspace
+with controlled browser clock/media fixtures; no native Windows or
+actual model acceptance is implied. Run the existing tests:
+
+```sh
+cd webui
+npm run test:unit
+npm run check:contracts
+npm run build
+cd ..
+python -B -m tools.verify_browser_smoke --binary target/debug/nova10 \
+  --chromium /trusted/chromium --fixture-chat --theme
+```
+
+No new application entry point. Windows portable packaging and real
+Windows/model acceptance remain separate.

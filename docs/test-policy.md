@@ -144,3 +144,18 @@ python -B -m tools.verify_memory_browser_smoke --chromium /trusted/chromium \
 The native Windows account API is simulated only in test code. The
 browser smoke actually exercises SQLite, controller, loopback HTTP and
 runtime composition. Real Windows and real local model remain NOT RUN.
+
+## P0.08 canonical browser appearance gate
+
+Existing `tools/verify_browser_smoke.py --fixture-chat --theme` exercises
+actual local CLI, a real Chromium browser, and an isolated SQLite
+workspace. Explicit browser timezone, clock, media and synthetic
+unsupported-system fixtures control only browser environment; no fake
+application route or new permission. Stable registry groups
+`nova10.web.theme-policy` and `nova10.smoke.appearance`; existing
+browser and palette groups remain mandatory. Each candidate run records
+exact checkout, lock/asset/binary digests, Chromium pin, environment,
+test IDs, sanitized output and any first failed substage. The original
+memory receipt remains independently required. Historical PASS is not
+reused for a changed source. Final native Windows and real model are
+not inferred from browser automation.
