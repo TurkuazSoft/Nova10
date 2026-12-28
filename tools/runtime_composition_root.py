@@ -31,7 +31,8 @@ from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from tools.webui_assets import load_webui_assets
 from tools.workspace_storage import initialize_workspace
 from services.web_workspace_data import WorkspaceData
-from services.web_workspace_chat import WorkspaceFixtureChat
+from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
+from services.web_workspace_ollama import LocalOllamaProvider
 
 from controllers.control_plane_controller import ControlPlaneController
 from controllers.runtime_host_controller import RuntimeHostController
@@ -603,10 +604,16 @@ class RuntimeCompositionRoot:
                     open_windows=lambda principal: WindowsMemorySession(
                         principal_repository, principal, observe=read_windows_account),
                     semantic=workspace_memory_semantic)
+            fixture_enabled = os.environ.get("NOVA10_WEBUI_CHAT_FIXTURE") == "1"
+            local_model = os.environ.get("NOVA10_WEBUI_OLLAMA_MODEL")
+            if fixture_enabled and local_model is not None:
+                raise ValueError("CHAT_PROVIDER_CONFLICT")
+            workspace_data.repo.interrupt_chat_jobs()
+            local_chat = WorkspaceLocalChat(workspace_data.repo, LocalOllamaProvider(local_model)) if local_model is not None else None
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
-                if os.environ.get("NOVA10_WEBUI_CHAT_FIXTURE") == "1" else None)
+                if fixture_enabled else None, local_chat=local_chat)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

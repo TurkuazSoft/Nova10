@@ -11,7 +11,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.web_workspace_data import WorkspaceData, identifier
-from services.web_workspace_chat import WorkspaceFixtureChat
+from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_memory import WorkspaceMemoryReader
 from services.project_memory import MemoryConflict
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
@@ -57,12 +57,20 @@ def _read_cookie(header):
 class WebWorkspaceController:
     def __init__(self, session: WorkspaceSession, assets, data: WorkspaceData | None = None,
                  *, memory: WorkspaceMemoryReader | None = None,
-                 fixture_chat: WorkspaceFixtureChat | None = None):
+                 fixture_chat: WorkspaceFixtureChat | None = None,
+                 local_chat: WorkspaceLocalChat | None = None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
         self._memory = memory
-        self._fixture_chat = fixture_chat
+        if fixture_chat is not None and local_chat is not None:
+            raise ValueError("CHAT_PROVIDER_CONFLICT")
+        self._chat = fixture_chat or local_chat
+        self._local_chat = local_chat
+
+    def stop_chat(self):
+        if self._local_chat is not None:
+            self._local_chat.stop()
 
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
@@ -127,7 +135,9 @@ class WebWorkspaceController:
             return denied()
         except WorkspaceMissing:
             return denied(404)
-        except (WorkspaceLimit, WorkspaceConflict):
+        except WorkspaceConflict as exc:
+            return denied(429 if str(exc) == "CHAT_BUSY" else 409)
+        except WorkspaceLimit:
             return denied(409)
         except (ValueError, UnicodeError):
             return denied(400)
@@ -162,12 +172,12 @@ class WebWorkspaceController:
     def _route_data(self, method, path, headers, body):
         data = self._data
         if method == "GET" and not body:
-            if self._fixture_chat is not None:
+            if self._chat is not None:
                 if path == "/api/models":
-                    return _json(200, {"ok": True, "models": self._fixture_chat.models()})
+                    return _json(200, {"ok": True, "models": self._chat.models()})
                 job = re.fullmatch(r"/api/chat/([A-Za-z0-9_-]{32})", path)
                 if job:
-                    return _json(200, self._fixture_chat.poll(job[1]))
+                    return _json(200, self._chat.poll(job[1]))
             if path == "/api/projects":
                 return _json(200, {"ok":True,"projects":data.repo.list_projects()})
             if path == "/api/conversations":
@@ -179,8 +189,8 @@ class WebWorkspaceController:
                 return _json(200, {"ok":True,"export":result} if match[2] else {"ok":True,**result})
             return denied(404)
         if method == "POST":
-            if path == "/api/chat" and self._fixture_chat is not None:
-                return _json(202, self._fixture_chat.submit(self._body(headers,body)))
+            if path == "/api/chat" and self._chat is not None:
+                return _json(202, self._chat.submit(self._body(headers,body)))
             if path == "/api/projects":
                 return _json(201,{"ok":True,"project":data.create_project(self._body(headers,body))})
             if path == "/api/conversations":

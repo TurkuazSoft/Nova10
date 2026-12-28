@@ -1,0 +1,248 @@
+# Dosya Yolu: REPO_ROOT/tools/test_workspace_local_chat.py
+# Amac: Yerel HTTP saglayicisi ve durable async sohbet kabul testleri
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Gercek loopback HTTP, sentetik Ollama yaniti; AI inference degil
+# Bagimli Oldugu Katman: Test | Provider | Repository
+
+import json
+import sqlite3
+import tempfile
+import time
+import unittest
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from controllers.web_workspace_controller import WebWorkspaceController
+from repositories.sqlite_workspace import SQLiteWorkspace
+from repositories.workspace_repository import WorkspaceConflict
+from services.web_workspace_chat import WorkspaceLocalChat, WorkspaceFixtureChat, FIXTURE_MODEL
+from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.test_web_workspace import HttpTests as _HttpHarness
+
+MODEL = "qa-local:latest"
+
+
+class SyntheticOllama:
+    def __init__(self):
+        self.requests = []
+        self.model = MODEL
+        self.tag = {"name": MODEL, "digest": "a"*64}
+        self.entered = Event()
+        self.release = Event()
+        self.release.set()
+        self.behavior = "good"
+
+    def handler(self):
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def send_json(self, value, status=200):
+                raw = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                try:
+                    self.wfile.write(raw)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_GET(self):
+                if self.path != "/api/tags":
+                    self.send_json({}, 404)
+                    return
+                self.send_json({"models": [outer.tag]})
+
+            def do_POST(self):
+                if self.path != "/api/chat":
+                    self.send_json({}, 404)
+                    return
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(data)
+                outer.entered.set()
+                if not outer.release.wait(8):
+                    self.send_json({}, 503)
+                    return
+                result = {"model": outer.model, "done": True,
+                    "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if outer.behavior == "tool":
+                    result["message"]["tool_calls"] = [{"function":{"name":"never_execute"}}]
+                if outer.behavior == "redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:1/")
+                    self.end_headers()
+                    return
+                if outer.behavior == "wrong":
+                    result["model"] = "wrong:latest"
+                self.send_json(result)
+
+        return Handler
+
+
+@contextmanager
+def synthetic_server(port=0):
+    fixture = SyntheticOllama()
+    server = ThreadingHTTPServer(("127.0.0.1", port), fixture.handler())
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield fixture, server.server_address[1]
+    finally:
+        fixture.release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+class LocalChatTests(unittest.TestCase):
+    request = _HttpHarness.request
+    login = _HttpHarness.login
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name)/"workspace.db"
+        self.repo = SQLiteWorkspace(self.path)
+        self.repo.initialize()
+        self.data = WorkspaceData(self.repo)
+        self.cid = self.data.create_conversation({"mode":"Auto"})["id"]
+        port_fixture = synthetic_server()
+        self.ollama, self.provider_port = port_fixture.__enter__()
+        self.addCleanup(port_fixture.__exit__, None, None, None)
+        self.chat = WorkspaceLocalChat(self.repo, LocalOllamaProvider(MODEL, port=self.provider_port))
+        native = Mock()
+        native.handle.return_value = SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        self.server = ControlPlaneHttpServer(native, "127.0.0.1", 0, 2, 1024,
+            web_workspace=WebWorkspaceController(WorkspaceSession(), {}, self.data, local_chat=self.chat))
+        self.host,self.port = self.server.start()
+        self.addCleanup(self.server.stop)
+        self.origin,self.code = self.server.issue_workspace_pairing()
+        self.origin = self.origin.rstrip("/")
+        self.cookie = self.login()
+
+    def call(self, method, path, body=None):
+        status, _, result = self.request(method, path, body, {"Cookie":self.cookie,
+            "X-Nova10-CSRF":self.proof,"Origin":self.origin})
+        return status,json.loads(result)
+
+    def fields(self, key="a"*32, question="Merhaba"):
+        return {"model":MODEL,"mode":"Ask","conversation_id":self.cid,
+                "request_id":key,"messages":[{"role":"user","content":question}]}
+
+    def wait_result(self, key):
+        until = time.monotonic()+5
+        while time.monotonic() < until:
+            status,result = self.call("GET", "/api/chat/"+key)
+            self.assertEqual(status, 200)
+            if result["status"] != "running":
+                return result
+            time.sleep(.02)
+        self.fail("job timeout")
+
+    def test_two_turns_replay_busy_and_unblocked_session(self):
+        self.ollama.release.clear()
+        fields = self.fields()
+        self.assertEqual(self.call("GET","/api/models")[1]["models"][0]["name"], MODEL)
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        self.assertEqual(self.call("GET","/api/chat/"+"a"*32)[1]["status"],"running")
+        self.assertEqual(self.call("GET","/api/conversations/"+self.cid)[1]["messages"],[])
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(self.call("POST","/api/chat",self.fields(question="different"))[0],409)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],429)
+        self.assertEqual(self.request("GET","/api/chat/"+"a"*32,headers={"Cookie":self.cookie})[0],403)
+        self.ollama.release.set()
+        result=self.wait_result("a"*32)
+        self.assertEqual(result["answer"],"Sentetik Ollama HTTP: 1 mesaj.")
+        self.assertEqual(len(self.ollama.requests),1)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32,"İkinci"))[0],202)
+        self.assertEqual(self.wait_result("b"*32)["answer"],"Sentetik Ollama HTTP: 3 mesaj.")
+        self.assertEqual(self.ollama.requests[1]["messages"],[
+            {"role":"user","content":"Merhaba"},
+            {"role":"assistant","content":"Sentetik Ollama HTTP: 1 mesaj."},
+            {"role":"user","content":"İkinci"}])
+        self.assertNotIn("tools",self.ollama.requests[0])
+        reopened=SQLiteWorkspace(self.path)
+        reopened.initialize()
+        self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
+        self.assertEqual(reopened.read_chat_job("a"*32)["status"],"completed")
+
+    def test_invalid_provider_response_not_saved(self):
+        for i,behavior in enumerate(("tool","redirect","wrong")):
+            self.ollama.behavior=behavior
+            key=str(i)*32
+            self.assertEqual(self.call("POST","/api/chat",self.fields(key))[0],202)
+            self.assertEqual(self.wait_result(key)["status"],"failed")
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+
+    def test_cloud_or_missing_model_never_posts(self):
+        for i,tag in enumerate(({"name":"missing:latest"},
+                {"name":MODEL,"digest":"a"*64,"remote_host":"https://example.invalid"},
+                {"name":MODEL,"digest":"bad"})):
+            self.ollama.tag=tag
+            key=str(i)*32
+            self.assertEqual(self.call("POST","/api/chat",self.fields(key))[0],202)
+            self.assertEqual(self.wait_result(key)["error"],"MODEL_NOT_INSTALLED")
+        self.assertEqual(self.ollama.requests,[])
+        with self.assertRaises(ValueError):
+            LocalOllamaProvider("model:cloud")
+
+    def test_restart_interrupts_reservation_without_replaying(self):
+        from services.web_workspace_chat import _validate_turn
+        self.repo.reserve_chat_job(*_validate_turn(self.fields(),MODEL))
+        reopened=SQLiteWorkspace(self.path)
+        reopened.initialize()
+        restarted=WorkspaceLocalChat(reopened,LocalOllamaProvider(MODEL,port=self.provider_port))
+        self.assertEqual(restarted.poll("a"*32)["error"],"JOB_INTERRUPTED")
+        self.assertEqual(restarted.submit(self.fields())["job_id"],"a"*32)
+        self.assertEqual(self.ollama.requests,[])
+        self.assertEqual(reopened.read_conversation(self.cid)[1],[])
+
+    def test_provider_deadline(self):
+        self.ollama.release.clear()
+        provider = LocalOllamaProvider(MODEL, port=self.provider_port)
+        start = time.monotonic()
+        with self.assertRaises(LocalModelError):
+            provider._request("POST", "/api/chat", {"messages":[]}, timeout=.15)
+        self.assertLess(time.monotonic()-start, 2)
+        self.ollama.release.set()
+
+    def test_stop_rejects_late_response_and_no_replay(self):
+        self.ollama.release.clear()
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        self.chat.stop()
+        self.ollama.release.set()
+        self.chat._worker.join(3)
+        self.assertFalse(self.chat._worker.is_alive())
+        self.assertEqual(self.repo.read_chat_job("a"*32)["error"],"JOB_INTERRUPTED")
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+
+    def test_fixture_context_is_not_sent_to_provider_and_v2_migration(self):
+        fixture=WorkspaceFixtureChat(self.repo)
+        fixture.submit({**self.fields(),"model":FIXTURE_MODEL})
+        with self.assertRaises(WorkspaceConflict):
+            self.chat.submit(self.fields("b"*32))
+        with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("DROP TABLE chat_jobs")
+            c.execute("PRAGMA user_version=2")
+        self.repo.initialize()
+        self.assertEqual(fixture.poll("a"*32)["status"],"completed")
+        self.assertEqual(self.ollama.requests,[])
+
+
+del _HttpHarness
+
+if __name__=="__main__":
+    unittest.main()

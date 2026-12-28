@@ -114,6 +114,7 @@ class ChatTests(unittest.TestCase):
         # Recreate the exact changes from a real v1 workspace: v1 had messages,
         # but no receipt table. No history or project row may be lost.
         with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("DROP TABLE chat_jobs")
             c.execute("DROP TABLE chat_results")
             c.execute("PRAGMA user_version=1")
             c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','existing','old')", (self.conversation,))

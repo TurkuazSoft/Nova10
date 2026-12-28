@@ -50,6 +50,7 @@ def main():
         env = dict(os.environ, XDG_DATA_HOME=temp, NOVA10_WEBUI_ENABLED="1")
         env.pop("NOVA10_WEBUI_MEMORY_GRANT", None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE", None)
+        env.pop("NOVA10_WEBUI_OLLAMA_MODEL", None)
         if args.fixture_chat:
             env["NOVA10_WEBUI_CHAT_FIXTURE"] = "1"
         browser = driver.chromium.launch(executable_path=str(chromium), headless=True)

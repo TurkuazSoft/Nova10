@@ -13,7 +13,7 @@ from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
 APP_ID = 0x4E313057
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 class SQLiteWorkspace:
     def __init__(self, database: Path):
@@ -38,7 +38,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -47,6 +47,10 @@ class SQLiteWorkspace:
                     self._create_chat_schema(c)
                 else:
                     c.execute("SELECT request_id,conversation_id,fingerprint,answer_id FROM chat_results LIMIT 0")
+                if version < 3:
+                    self._create_job_schema(c)
+                else:
+                    c.execute("SELECT request_id,conversation_id,fingerprint,status,question,answer_id,error FROM chat_jobs LIMIT 0")
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
@@ -65,6 +69,7 @@ class SQLiteWorkspace:
                 CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL)""")
             c.execute(f"PRAGMA application_id={APP_ID}")
             self._create_chat_schema(c)
+            self._create_job_schema(c)
 
     @staticmethod
     def _create_chat_schema(c):
@@ -72,6 +77,16 @@ class SQLiteWorkspace:
             conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
             fingerprint TEXT NOT NULL, answer_id INTEGER NOT NULL UNIQUE
             REFERENCES messages(id) ON DELETE CASCADE)""")
+    @staticmethod
+    def _create_job_schema(c):
+        c.execute("""CREATE TABLE chat_jobs (request_id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            fingerprint TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('running','completed','failed')),
+            question TEXT, answer_id INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+            error TEXT, CHECK((status='running' AND question IS NOT NULL AND answer_id IS NULL AND error IS NULL)
+                OR (status='completed' AND question IS NULL AND answer_id IS NOT NULL AND error IS NULL)
+                OR (status='failed' AND question IS NULL AND answer_id IS NULL AND error IS NOT NULL)))""")
+        c.execute("CREATE UNIQUE INDEX chat_single_running ON chat_jobs(status) WHERE status='running'")
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @staticmethod
@@ -170,6 +185,8 @@ class SQLiteWorkspace:
         # Only a deterministic local test callback may run inside this write transaction.
         # A slow/inference provider must use a separate reservation/finalization protocol.
         with self._connection(write=True) as c:
+            if c.execute("SELECT 1 FROM chat_jobs WHERE request_id=? OR conversation_id=? OR status='running'", (request_id, conversation_id)).fetchone():
+                raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
             existing = self._chat_receipt(c, request_id)
             if existing is not None:
                 if (existing["conversation_id"], existing["fingerprint"]) != (conversation_id, fingerprint):
@@ -193,6 +210,71 @@ class SQLiteWorkspace:
                       (request_id, conversation_id, fingerprint, cursor.lastrowid))
             c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (updated_at, conversation_id))
             return dict(self._chat_receipt(c, request_id))
+
+    def interrupt_chat_jobs(self):
+        # Runtime owns an exclusive process lock. Never retry an uncertain inference.
+        with self._connection(write=True) as c:
+            c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error='JOB_INTERRUPTED'
+                WHERE status='running'""")
+
+    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question):
+        # Returns only a server-authoritative recent history snapshot to the host.
+        # A replay returns None: no second worker may start.
+        with self._connection(write=True) as c:
+            if self._chat_receipt(c, request_id) is not None:
+                raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
+            existing = c.execute("SELECT conversation_id,fingerprint FROM chat_jobs WHERE request_id=?", (request_id,)).fetchone()
+            if existing is not None:
+                if tuple(existing) != (conversation_id, fingerprint):
+                    raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
+                return None
+            record = self._one(c, "conversations", conversation_id)
+            if record["archived"] or record["mode"] not in ("Ask", "Auto"):
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            if c.execute("SELECT 1 FROM chat_jobs WHERE status='running'").fetchone():
+                raise WorkspaceConflict("CHAT_BUSY")
+            # Test replies must never silently become actual model context.
+            if c.execute("SELECT 1 FROM chat_results WHERE conversation_id=?", (conversation_id,)).fetchone():
+                raise WorkspaceConflict("CHAT_FIXTURE_HISTORY")
+            if c.execute("SELECT count(*) FROM chat_jobs WHERE conversation_id=?", (conversation_id,)).fetchone()[0] >= 300:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            rows = c.execute("""SELECT role,content FROM messages WHERE conversation_id=?
+                ORDER BY id LIMIT 201""", (conversation_id,)).fetchall()
+            if len(rows) > 198 or sum(len(r["content"].encode("utf-8")) for r in rows) + len(question.encode("utf-8")) + 16384 > 256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            if len(rows) % 2 or any(row["role"] != ("user" if i%2==0 else "assistant") for i,row in enumerate(rows)):
+                raise WorkspaceConflict("CHAT_HISTORY_INVALID")
+            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question)
+                VALUES (?,?,?,'running',?)""", (request_id, conversation_id, fingerprint, question))
+            return [dict(row) for row in rows[-14:]] + [{"role":"user","content":question}]
+
+    def fail_chat_job(self, request_id, error):
+        with self._connection(write=True) as c:
+            c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error=?
+                WHERE request_id=? AND status='running'""", (error, request_id))
+
+    def finish_chat_job(self, request_id, answer, updated_at):
+        with self._connection(write=True) as c:
+            job = self._record(c.execute("SELECT * FROM chat_jobs WHERE request_id=?", (request_id,)).fetchone())
+            if job["status"] != "running":
+                raise WorkspaceConflict("CHAT_JOB_NOT_RUNNING")
+            identifier = job["conversation_id"]
+            record = self._one(c, "conversations", identifier)
+            if record["archived"]:
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user',?,?)",
+                      (identifier, job["question"], updated_at))
+            cursor = c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'assistant',?,?)",
+                               (identifier, answer, updated_at))
+            c.execute("""UPDATE chat_jobs SET status='completed',question=NULL,answer_id=?
+                WHERE request_id=?""", (cursor.lastrowid, request_id))
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (updated_at, identifier))
+
+    def read_chat_job(self, request_id):
+        with self._connection() as c:
+            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer FROM chat_jobs j
+                LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=j.conversation_id
+                AND m.role='assistant' WHERE j.request_id=?""", (request_id,)).fetchone())
 
     def search_messages(self, query, project_id):
         with self._connection() as c:

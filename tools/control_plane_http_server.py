@@ -193,6 +193,7 @@ class ControlPlaneHttpServer:
             self._memory_web.review.stop()
         if self._web_workspace is not None:
             self._web_workspace.session.stop()
+            self._web_workspace.stop_chat()
         self.revoke_workspace_memory()
         self._web_origin = None
         server.shutdown()

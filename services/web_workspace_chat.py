@@ -7,6 +7,11 @@
 
 import hashlib
 import json
+from threading import Lock, Thread
+import sqlite3
+
+from repositories.workspace_repository import WorkspaceConflict, WorkspaceMissing
+from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 
 from services.web_workspace_data import identifier, _now, _text
 
@@ -19,6 +24,26 @@ def _fixture_reply(history, question):
             f"Kayıtlı önceki mesaj: {len(history)}.")
 
 
+def _validate_turn(fields, model):
+    if set(fields) != {"model", "mode", "conversation_id", "request_id", "messages"}:
+        raise ValueError("CHAT_FIELDS_INVALID")
+    if fields["model"] != model or fields["mode"] not in ("Auto", "Ask"):
+        raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
+    conversation_id, request_id = identifier(fields["conversation_id"]), identifier(fields["request_id"])
+    messages = fields["messages"]
+    if type(messages) is not list or len(messages) != 1 or type(messages[0]) is not dict:
+        raise ValueError("CHAT_MESSAGES_INVALID")
+    message = messages[0]
+    if set(message) != {"role", "content"} or message["role"] != "user":
+        raise ValueError("CHAT_MESSAGES_INVALID")
+    question = _text(message["content"], 4096)
+    if len(question.encode("utf-8")) > 4096:
+        raise ValueError("CHAT_MESSAGE_TOO_LARGE")
+    fingerprint = hashlib.sha256(json.dumps([fields["model"], fields["mode"], question],
+        ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+    return conversation_id, request_id, fingerprint, question
+
+
 class WorkspaceFixtureChat:
     def __init__(self, repository):
         self._repo = repository
@@ -27,23 +52,7 @@ class WorkspaceFixtureChat:
         return [{"name": FIXTURE_MODEL}]
 
     def submit(self, fields):
-        if set(fields) != {"model", "mode", "conversation_id", "request_id", "messages"}:
-            raise ValueError("CHAT_FIELDS_INVALID")
-        if fields["model"] != FIXTURE_MODEL or fields["mode"] not in ("Auto", "Ask"):
-            raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
-        conversation_id, request_id = identifier(fields["conversation_id"]), identifier(fields["request_id"])
-        messages = fields["messages"]
-        # The client supplies only the new input, never authoritative history.
-        if type(messages) is not list or len(messages) != 1 or type(messages[0]) is not dict:
-            raise ValueError("CHAT_MESSAGES_INVALID")
-        message = messages[0]
-        if set(message) != {"role", "content"} or message["role"] != "user":
-            raise ValueError("CHAT_MESSAGES_INVALID")
-        question = _text(message["content"], 4096)
-        if len(question.encode("utf-8")) > 4096:
-            raise ValueError("CHAT_MESSAGE_TOO_LARGE")
-        fingerprint = hashlib.sha256(json.dumps([fields["model"], fields["mode"], question],
-            ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+        conversation_id, request_id, fingerprint, question = _validate_turn(fields, FIXTURE_MODEL)
         self._repo.record_fixture_turn(conversation_id, request_id, fingerprint, question, _fixture_reply, _now())
         return {"ok": True, "job_id": request_id}
 
@@ -51,3 +60,85 @@ class WorkspaceFixtureChat:
         result = self._repo.read_chat_result(identifier(request_id))
         return {"ok": True, "status": "completed", "answer": result["answer"],
                 "inference_mode": "Ask", "provider": "fixture"}
+
+
+class WorkspaceLocalChat:
+    """One durable in-flight text job, independent of HTTP/session/DB locks."""
+    def __init__(self, repository, provider: LocalOllamaProvider):
+        self._repo = repository
+        self._provider = provider
+        self._lock = Lock()
+        self._worker = None
+        self._stopped = False
+        self._repo.interrupt_chat_jobs()
+
+    def models(self):
+        # This is the explicitly configured model, not an installation claim.
+        # Inventory is checked before every inference, outside the session lock.
+        return [{"name": self._provider.model, "provider": "ollama-local", "configured": True}]
+
+    def submit(self, fields):
+        conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model)
+        with self._lock:
+            if self._stopped:
+                raise PermissionError("CHAT_STOPPED")
+            if self._worker is not None and self._worker.is_alive():
+                # An identical request still returns its receipt; a different
+                # request must not reserve a job while this worker is alive.
+                try:
+                    self._repo.read_chat_job(request_id)
+                except WorkspaceMissing:
+                    raise WorkspaceConflict("CHAT_BUSY") from None
+            history = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question)
+            if history is not None:
+                worker = Thread(target=self._run, args=(request_id, history),
+                                name="nova10-local-chat", daemon=True)
+                self._worker = worker
+                try:
+                    worker.start()
+                except RuntimeError:
+                    self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
+        return {"ok": True, "job_id": request_id}
+
+    def _run(self, request_id, history):
+        try:
+            answer = self._provider.respond(history)
+            # Finalization is transactional. A stopped, deleted, or interrupted
+            # reservation cannot be resurrected by a late provider response.
+            with self._lock:
+                if self._stopped:
+                    self._fail(request_id, "JOB_INTERRUPTED")
+                    return
+                self._repo.finish_chat_job(request_id, answer, _now())
+        except LocalModelError as exc:
+            self._fail(request_id, str(exc))
+        except (sqlite3.Error, WorkspaceConflict, WorkspaceMissing):
+            self._fail(request_id, "PERSISTENCE_UNAVAILABLE")
+        except Exception:
+            self._fail(request_id, "PROVIDER_UNAVAILABLE")
+
+    def _fail(self, request_id, error):
+        try:
+            self._repo.fail_chat_job(request_id, error)
+        except sqlite3.Error:
+            # No fake completion; the persisted running job is interrupted on restart.
+            pass
+
+    def poll(self, request_id):
+        result = self._repo.read_chat_job(identifier(request_id))
+        if result["status"] == "completed" and result["answer"] is not None:
+            return {"ok": True, "status": "completed", "answer": result["answer"],
+                    "inference_mode": "Ask", "provider": "ollama-local"}
+        if result["status"] == "failed":
+            return {"ok": False, "status": "failed", "error": result["error"]}
+        return {"ok": True, "status": "running"}
+
+    def stop(self):
+        with self._lock:
+            self._stopped = True
+            try:
+                self._repo.interrupt_chat_jobs()
+            except sqlite3.Error:
+                # Stop accepting and finalizing even if storage is unavailable.
+                # The next runtime recovers the pending reservation as interrupted.
+                pass

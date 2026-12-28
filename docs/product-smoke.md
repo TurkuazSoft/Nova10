@@ -133,3 +133,59 @@ Next: explicit trusted local provider, asynchronous durable reservation
 and completion outside the session/SQLite write locks, interrupted job
 handling, and real inference acceptance (no automatic provider download
 or external fallback).
+
+## P0.05 — explicit local Ollama transport and durable asynchronous jobs
+
+Baseline dc3b3e71798a411081b14ccfb8a01275541a67f2. SQLite v3 migration
+preserves v1/v2 data, fixture receipts and history. A separately
+configured trusted local Ollama model uses the existing session proof
+and single canonical CLI, not a second server. The host exposes only
+the selected model name, not an unverified installed-model claim.
+Before inference it checks the installed tag/digest and rejects remote
+model metadata and cloud tags. Fixed 127.0.0.1:11434, direct HTTP
+without redirects/proxies, no pull, no fallback, no tool calls.
+Only Ask/Auto text chat is enabled; Work and Reason sending remain
+disabled. The operator must use a trusted local-only Ollama service
+with cloud disabled; Nova10 cannot attest a separate process's network
+configuration. No external model/model data were downloaded or sent.
+
+The durable reservation identifies conversation, request fingerprint
+and job state; only one inference is active. The HTTP request returns
+202 and releases the session and database write locks before inference.
+The worker sends at most the most recent seven stored complete turns
+plus the new user input (32 KiB total, 4 KiB user message, 16 KiB
+answer, 512 predicted tokens, bounded HTTP body and socket deadline).
+Old fixture history is rejected rather than presented as actual AI
+context. Successful user/assistant messages and receipt commit together;
+interrupted/failed questions aren't silently shown as saved. Identical
+request replay never starts new inference; conflicting IDs and busy
+requests fail. On runtime stop/restart, pending jobs become interrupted
+and late results cannot resurrect them. No automatic job retry.
+
+Actual Linux default Rust CLI build (1.85.1), locked Vite/TypeScript
+54-module build, 10 frontend unit tests, static contract PASS. Python
+full suite 547 tests (546 PASS, 1 existing skip, existing ResourceWarning).
+Focused 48/48 workspace/chat/session tests; seven new real HTTP/SQLite
+tests cover model tag checks including remote metadata, unauthorized
+polls, async nonblocking history/read access, request replay/conflict,
+one worker, v2 migration, restart and shutdown, wrong-model/tool calls,
+redirect and socket deadline. Final stop guard also rerun in focused tests.
+Actual canonical CLI + real Chromium with a deliberately synthetic
+Ollama-compatible server at isolated loopback port 11434: two UI turns,
+authoritative persisted history, exactly two provider POSTs and no
+replay on restart PASS. Existing fixture browser and HTTP product
+smokes PASS. A first TypeScript build exposed an unreachable Work
+branch; removed it and rebuilt. A first browser run had an incomplete
+browser archive extraction; re-extracting the verified archive fixed it.
+No actual LLM inference, real Ollama daemon, Windows or full CI tested.
+
+Repeat after building the CLI/UI as above:
+```sh
+python3 -B -m unittest tools.test_workspace_local_chat tools.test_workspace_chat tools.test_workspace_data tools.test_web_workspace
+python3 -B -m tools.verify_local_chat_smoke --binary target/debug/nova10 --chromium /absolute/path/to/chromium
+```
+
+The latter uses isolated state and an exclusive disposable synthetic
+server; ports 11434 and 8766 must be unused. It is not an inference
+benchmark. Actual model acceptance requires an operator-selected installed
+model in a trusted local-only Ollama instance. No main merge or release.

@@ -1,0 +1,69 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_local_chat_smoke.py
+# Amac: Kanonik CLI, React ve gercek loopback model HTTP kontrati
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Izole state; sentetik Ollama sunucusu, gercek AI degil
+# Bagimli Oldugu Katman: CLI | Controller | Provider | Repository
+
+"""Real browser and canonical CLI using a disposable synthetic Ollama HTTP server."""
+import argparse
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+from playwright.sync_api import sync_playwright, expect
+from tools.verify_browser_smoke import pair
+from tools.verify_product_smoke import require, running_runtime
+from tools.test_workspace_local_chat import synthetic_server, MODEL
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--chromium", required=True, type=Path)
+    args=parser.parse_args()
+    require(sys.platform.startswith("linux"), "Linux browser smoke only")
+    binary,chromium=(value.resolve(strict=True) for value in (args.binary,args.chromium))
+    root=Path(__file__).resolve().parents[1]
+    require((root/"webui/dist/index.html").is_file(),"build WebUI first")
+    # Binds exclusively, never touches an installed running Ollama service.
+    with tempfile.TemporaryDirectory(prefix="nova10-local-chat-") as state, synthetic_server(11434) as (provider,_), sync_playwright() as driver:
+        env=dict(os.environ,XDG_DATA_HOME=state,NOVA10_WEBUI_ENABLED="1",NOVA10_WEBUI_OLLAMA_MODEL=MODEL)
+        env.pop("NOVA10_WEBUI_MEMORY_GRANT",None)
+        env.pop("NOVA10_WEBUI_CHAT_FIXTURE",None)
+        browser=driver.chromium.launch(executable_path=str(chromium),headless=True)
+        try:
+            with running_runtime(binary,root,env) as code:
+                context,page=pair(browser,code)
+                try:
+                    page.locator(".ow-new-chat").click()
+                    field=page.get_by_label("Nova10'a soru sor")
+                    for question,count in (("Merhaba Türkiye",1),("İkinci soru",3)):
+                        field.fill(question)
+                        field.press("Enter")
+                        expect(page.get_by_text(f"Sentetik Ollama HTTP: {count} mesaj.",exact=True)).to_be_visible()
+                finally:
+                    context.close()
+            require(len(provider.requests)==2,"exact provider call count")
+            require(provider.requests[1]["messages"]==[
+                {"role":"user","content":"Merhaba Türkiye"},
+                {"role":"assistant","content":"Sentetik Ollama HTTP: 1 mesaj."},
+                {"role":"user","content":"İkinci soru"}],"authoritative server history")
+            with running_runtime(binary,root,env) as code:
+                context,page=pair(browser,code)
+                try:
+                    page.locator(".ow-conversations").get_by_text("Yeni sohbet",exact=True).click()
+                    for text in ("Merhaba Türkiye","İkinci soru","Sentetik Ollama HTTP: 1 mesaj.","Sentetik Ollama HTTP: 3 mesaj."):
+                        expect(page.get_by_text(text,exact=True)).to_have_count(1)
+                finally:
+                    context.close()
+            require(len(provider.requests)==2,"restart must not replay requests")
+        finally:
+            browser.close()
+    print("PASS: real canonical CLI, React browser, two synthetic Ollama HTTP turns and restart; NOT actual model inference")
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

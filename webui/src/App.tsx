@@ -117,8 +117,9 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   landing?: boolean;
 }) {
   const fixture = model === "FIXTURE - AI modeli değil";
+  const textOnly = modelState === "ready" && !!model;
   const canSend = !busy && modelState === "ready" && model !== "" && draft.trim() !== "" &&
-    (!fixture || mode === "Ask" || mode === "Auto");
+    (!textOnly || mode === "Ask" || mode === "Auto");
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
       <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend(); }}>
@@ -151,8 +152,8 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             onChange={(event) => onMode(event.target.value as ConversationMode)}>
             <option value="Auto">Otomatik</option>
             <option value="Ask">Sohbet</option>
-            <option value="Reason" disabled={fixture}>Reason</option>
-            <option value="Work" disabled={fixture}>Çalışma</option>
+            <option value="Reason" disabled={textOnly}>Reason</option>
+            <option value="Work" disabled={textOnly}>Çalışma</option>
           </select>
           {modelState === "ready" && models.length ? <>
             <label className="sr-only" htmlFor="nova-home-model">Yerel model</label>
@@ -173,7 +174,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
                 key={value}
                 type="button"
                 onClick={() => onMode(value)}
-                disabled={busy || (fixture && (value === "Reason" || value === "Work"))}
+                disabled={busy || (textOnly && (value === "Reason" || value === "Work"))}
                 title={value === "Work" ? "Salt okunur, çalıştırılmayan iş planı üretir" :
                   value === "Auto" ? "Soruya göre Sohbet veya Reason; Work otomatik açılmaz" :
                   value === "Reason" ? "Model destekliyorsa akıl yürütme modunu kullanır" : "Yerel soru-cevap"}
@@ -205,7 +206,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
         {modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
           mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
-          mode === "Auto" ? "Otomatik: Soruya göre Sohbet veya Reason; kullanılan mod yanıt üzerinde gösterilir." :
+          mode === "Auto" ? "Otomatik: Şu anda yerel metin sohbeti kullanılır; araç yetkisi yok." :
           mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
           "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
         ) : "Model bağlantısı bekleniyor. Yetkili görev ve dosya işlemleri kapalı."}
@@ -685,7 +686,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !question) return;
     const sendMode = projectStart?.messageMode ?? mode;
-    if (selectedModel === "FIXTURE - AI modeli değil" && sendMode !== "Ask" && sendMode !== "Auto") return;
+    if (sendMode !== "Ask" && sendMode !== "Auto") return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     const initialMessages = projectStart ? [] : messages;
     const model = selectedModel;
@@ -827,10 +828,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             { role: "assistant", content: answer, mode: actualMode, thinking,
               autoSelected: sendMode === "Auto" },
           ]);
-          if (sendMode === "Work") {
-            setLatestWorkPlan(answer);
-            setTab("Plan");
-          }
           try {
             const saved = await readConversationList();
             setConversations(saved);
@@ -843,7 +840,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         }
         if (state.status === "failed") {
           if ("error" in state && state.error === "JOB_INTERRUPTED") {
-            throw new Error("Model servisi yeniden başlatıldı; soru kaydedildi ancak yanıt tamamlanmadı. Sohbet geçmişini kontrol et.");
+            throw new Error("Model servisi yeniden başlatıldı; tamamlanmayan soru ve yanıt sohbet geçmişine eklenmedi.");
           }
           if ("error" in state && state.error === "PERSISTENCE_UNAVAILABLE") {
             throw new Error("Model yanıtı üretildi ancak yerel veritabanına kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
@@ -852,7 +849,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             throw new Error("Seçili model Ollama üzerinde kurulu değil.");
           }
           if ("error" in state && state.error === "MESSAGE_CONTEXT_TOO_LONG") {
-            throw new Error("Mesaj bu modelin güvenli bağlam sınırını aşıyor. Soruyu kısalt veya ayrı mesajlara böl; soru kaydı korunuyor.");
+            throw new Error("Mesaj bu modelin güvenli bağlam sınırını aşıyor. Soruyu kısalt veya yeni sohbet aç.");
           }
           throw new Error("Yerel model yanıt oluşturamadı. Modelin durumunu kontrol et.");
         }

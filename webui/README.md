@@ -203,3 +203,35 @@ polling require the existing session proof. The default still does
 not enable chat or any external provider. No native tool grants,
 automatic memory, Work execution, or PostgreSQL adapter. See the
 [actual product/browser verification receipt](../docs/product-smoke.md).
+
+## P0.05: local text model gateway (opt-in)
+
+In an interactive terminal, start a trusted local-only Ollama instance
+with cloud disabled and an already installed local model. Nova10 uses
+only the explicitly selected tag on `127.0.0.1:11434`; no automatic
+model pull or external fallback. Set the following in the terminal
+that launches the **existing** canonical Nova10 CLI (replace the
+example model tag with the installed local tag):
+
+```powershell
+$env:NOVA10_WEBUI_ENABLED = "1"
+$env:NOVA10_WEBUI_OLLAMA_MODEL = "<installed-model:tag>"
+Remove-Item Env:NOVA10_WEBUI_CHAT_FIXTURE -ErrorAction SilentlyContinue
+.\nova10.exe run --app-root "<Nova10 checkout root>" --python "<Python executable>"
+```
+
+The model appears as the configured tag; installation is checked before
+each request. Use a new conversation rather than mixing fixture
+history with a real model. Only Ask/Auto are enabled. The recent seven
+complete turns and new question form the bounded context; no tools,
+automatic memory capture or Work execution. One job runs at a time;
+a completed response and its user message are saved together. A failed
+or interrupted response is not marked as saved. Existing SQLite
+records survive migration. Default behavior remains disabled unless
+the operator sets the model variable explicitly. Never set the
+fixture and model variables together.
+
+The provider protocol was exercised end-to-end using an isolated
+synthetic HTTP server with real CLI, browser and database. Actual local
+LLM inference and Windows acceptance are still outstanding.
+[Verification receipt](../docs/product-smoke.md).
