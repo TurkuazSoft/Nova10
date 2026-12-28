@@ -180,3 +180,13 @@ a pinned manifest. Read the license link, check the acknowledgement,
 then confirm the download. It is not an official TÜBİTAK chatbot and
 actual real-model acceptance is pending. No model is automatically
 downloaded or selected. Built with Bilge — https://bilge.gov.tr/license/.
+
+### Settings layout (P0.15)
+
+Settings opens a focused workspace. Use **Sohbete dön** to return without
+discarding the current draft. General shows the local engine, model
+inventory and explicit activation; **Arayüz** contains all theme/size
+preferences. **Model Kataloğu** has search and Tümü / İndirilebilir /
+Kurulu / Bilge filters. Expand **Mevcut modelleri içe aktar** to inspect
+a local models folder and explicitly confirm the copy. Permissions and
+model download/activation confirmations are unchanged.

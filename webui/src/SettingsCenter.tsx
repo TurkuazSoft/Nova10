@@ -35,6 +35,7 @@ export function isPreferences(value: unknown): value is UserPreferences {
 type Props = {
   tab: SettingsTab;
   onTab: (value: SettingsTab) => void;
+  onClose: () => void;
   appearance: AppearanceControls;
   username: string;
   csrf: string;
@@ -51,9 +52,9 @@ type Props = {
 };
 
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
-  { tab: "Genel", symbol: "◈", desc: "Varsayılan model, tema ve tercih" },
+  { tab: "Genel", symbol: "◈", desc: "Model motoru ve etkin model" },
   { tab: "Model Kataloğu", symbol: "↓", desc: "Yerel model seç ve indir" },
-  { tab: "Arayüz", symbol: "◫", desc: "Okuma ve görünüm" },
+  { tab: "Arayüz", symbol: "◫", desc: "Tema, yazı boyutu ve sohbet" },
   { tab: "Hesap", symbol: "◉", desc: "Profil ve güvenlik" },
   { tab: "Veriler", symbol: "▤", desc: "Yerel veriler" },
   { tab: "Kişiselleştirme", symbol: "✧", desc: "Hafıza yönetimi" },
@@ -62,11 +63,16 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 ];
 
 export function SettingsCenter({
-  tab, onTab, appearance, username, csrf, canAdmin, preferences, available, models,
+  tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models,
   conversations, onSave, onPasswordChanged, permissions, modelBusy, onModelActivated,
 }: Props) {
   const modelAbort = useRef<AbortController | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => () => modelAbort.current?.abort(), []);
+  useEffect(() => { if (contentRef.current) contentRef.current.scrollTop = 0; }, [tab]);
+  useEffect(() => {
+    if ((tab === "SMTP" && !canAdmin) || (tab === "Model Kataloğu" && !permissions.includes("models.acquire"))) onTab("Genel");
+  }, [tab, canAdmin, permissions, onTab]);
   const [installedModels, setInstalledModels] = useState<string[]>([]);
   const [chosenModel, setChosenModel] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
@@ -192,36 +198,43 @@ export function SettingsCenter({
   return (
     <div className="nova-settings-page">
       <header className="nova-settings-header">
-        <p className="model-overline">NOVA10 · KULLANICI TERCİHLERİ</p>
-        <h2>Ayarlar</h2>
-        <p>Profilini, görünümü ve yerel sohbet tercihlerini tek yerden yönet.</p>
+        <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true">✦</span>
+          <div><h1>Ayarlar</h1><span>Nova10 · Yerel çalışma alanı</span></div></div>
+        <button type="button" className="settings-back" onClick={onClose}><span aria-hidden="true">←</span> Sohbete dön</button>
       </header>
       <div className="nova-settings-layout">
         <nav className="nova-settings-nav" aria-label="Ayar bölümleri">
+          <span className="settings-nav-label">TERCİHLER</span>
           {TABS.filter((item) => (item.tab !== "SMTP" || canAdmin) && (item.tab !== "Model Kataloğu" || permissions.includes("models.acquire"))).map((item) => <button type="button" key={item.tab}
             className={tab === item.tab ? "active" : ""}
             aria-current={tab === item.tab ? "page" : undefined}
             onClick={() => { onTab(item.tab); setNotice(""); }}>
             <span aria-hidden="true">{item.symbol}</span>
-            <span><strong>{item.tab}</strong><small>{item.desc}</small></span>
+            <span><strong>{item.tab}</strong></span>
           </button>)}
         </nav>
-        <div className="nova-settings-content">
+        <div ref={contentRef} className="nova-settings-content" tabIndex={-1}>
+          <div className="settings-content-inner">
           {!available && <p className="nova-settings-warning" role="status">
             Yerel tercihler okunamadı. Kaydetme işlemleri kapalı; görünüm tercihi tarayıcıya özeldir.
           </p>}
           {tab === "Genel" && <div className="nova-settings-panel">
-            <h3>Genel</h3>
-            <p>Günlük çalışma alanının başlangıç seçenekleri.</p>
-            <div className="nova-settings-field">
-              <h4>Model Merkezi</h4>
-              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. Otomatik model indirme, bulut ve araç erişimi yoktur. İstediğin yerel modeli Model Kataloğu üzerinden indir.</span>
-              {permissions.includes("models.portable") && <span>İlk listelemede eksikse resmî portable Ollama motoru (yaklaşık 1,69 GB) Nova10 klasörüne indirilir ve doğrulanır. Docker gerekmez.</span>}
-              <strong>Etkin model: {models[0] || "Yok"}</strong>
+            <div className="settings-panel-heading"><h2>Genel</h2>
+              <p>Yerel motoru, kurulu modelleri ve sohbet bağlantısını yönet.</p></div>
+            <section className="settings-card settings-model-card" aria-label="Model ve Ollama">
+              <div className="settings-card-header"><div><h3>Yerel model</h3>
+                <p>Ollama · Bilgisayarında çalışır</p></div><span className="settings-status-pill" data-ready={!!models[0]}>
+                  <span aria-hidden="true">●</span> {models[0] ? "Etkin" : "Model seçilmedi"}</span></div>
+              <div className="settings-active-model"><span>Etkin model</span><strong>{models[0] || "Yok"}</strong></div>
+              {permissions.includes("models.portable") && <p className="settings-inline-note">Motor eksikse ilk listelemede portable Ollama hazırlanır (yaklaşık 1,69 GB). Docker gerekmez.</p>}
               {permissions.includes("models.select") ? <>
-                <button type="button" className="model-refresh" disabled={loadingModels || modelBusy}
-                  onClick={() => { void modelAction(false); }}>Kurulu modelleri listele</button>
-                <label htmlFor="nova-default-model">Yerel model seç</label>
+                <div className="settings-card-actions">
+                  <button type="button" className="model-refresh" disabled={loadingModels || modelBusy}
+                    onClick={() => { void modelAction(false); }}>Kurulu modelleri listele</button>
+                  {permissions.includes("models.acquire") && <button type="button" className="model-refresh" onClick={() => onTab("Model Kataloğu")}>Model kataloğunu aç</button>}
+                </div>
+                <div className="settings-model-selector"><label htmlFor="nova-default-model">Yerel model seç</label>
+                <div className="settings-model-select-row">
                 <select id="nova-default-model" value={chosenModel}
                   disabled={loadingModels || modelBusy || !installedModels.length}
                   onChange={(event) => setChosenModel(event.target.value)}>
@@ -229,16 +242,20 @@ export function SettingsCenter({
                   {installedModels.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
                 <button type="button" className="model-refresh" disabled={loadingModels || modelBusy || !chosenModel}
-                  onClick={() => { void modelAction(true); }}>Bu oturum için etkinleştir</button>
-                {modelNotice && <span role="status">{modelNotice}</span>}
-              </> : <span>Bu çalışma modunda model seçimi kullanılamaz.</span>}
-            </div>
-            {permissions.includes("models.acquire") && <button type="button" className="model-refresh" onClick={() => onTab("Model Kataloğu")}>Model kataloğunu aç</button>}
-            <AppearanceSettings appearance={appearance} />
+                  onClick={() => { void modelAction(true); }}>Bu oturum için etkinleştir</button></div></div>
+                {modelNotice && <p className="nova-settings-notice" role="status">{modelNotice}</p>}
+              </> : <p>Bu çalışma modunda model seçimi kullanılamaz.</p>}
+              <p className="settings-inline-note">Model otomatik seçilmez veya indirilmez. Bulut ve araç erişimi burada açılmaz.</p>
+            </section>
+            <section className="settings-card settings-quick-card">
+              <div><h3>Görünüm ve sohbet</h3><p>Tema, arayüz ölçeği ve mesaj balonları.</p></div>
+              <button type="button" className="model-refresh" onClick={() => onTab("Arayüz")}>Görünüm ayarları</button>
+            </section>
           </div>}
           {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} />}
           {tab === "Arayüz" && <div className="nova-settings-panel">
-            <h3>Arayüz</h3><p>Sohbet ve metin sunumunu kişiselleştir.</p>
+            <div className="settings-panel-heading"><h2>Arayüz</h2><p>Tema, okuma ve mesaj görünümü.</p></div>
+            <section className="settings-card settings-appearance-card"><AppearanceSettings appearance={appearance} /></section>
             <div className="nova-settings-field">
               <label htmlFor="nova-ui-scale">Arayüz ölçeği</label>
               <span>Metin ve panelleri genişletmek için.</span>
@@ -257,12 +274,12 @@ export function SettingsCenter({
             <p className="nova-settings-muted">Klavye: Enter gönderir, Shift+Enter satır ekler. Ctrl+K sohbetlerde aramayı açar.</p>
           </div>}
           {tab === "Hesap" && <div className="nova-settings-panel">
-            <h3>Profil</h3><p>Yerel Nova10 çalışma alanının görüntülenen adı. Hesap yönetimi ayrı bir yetkilendirme gerektirir.</p>
+            <div className="settings-panel-heading"><h2>Hesap</h2><p>Profilini ve erişim ayarlarını yönet.</p></div>
             <div className="nova-settings-profile">
               <span className="nova-settings-avatar">{(preferences.display_name || username).slice(0,1).toUpperCase()}</span>
               <div><strong>{preferences.display_name || username}</strong><small>Yerel çalışma alanı · OWNER yetkisi değil</small></div>
             </div>
-            <form className="nova-settings-field" onSubmit={(event) => {
+            <form className="nova-settings-field settings-profile-form" onSubmit={(event) => {
               event.preventDefault(); void change({ display_name: displayName });
             }}>
               <label htmlFor="nova-profile-name">Görünen ad</label>
@@ -296,24 +313,27 @@ export function SettingsCenter({
             {permissions.includes("account.recovery") ? <RecoveryEmailSettings csrf={csrf} /> : <p className="nova-settings-muted">E-posta kurtarma henüz bağlı değil.</p>}
           </div>}
           {tab === "Veriler" && <div className="nova-settings-panel">
-            <h3>Veri kontrolleri</h3>
-            <p>Konuşmaların yerel SQLite veritabanında saklanır. Sol menüdeki sohbet seçeneklerinden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Sohbet silme onay gerektirir; içe aktarma henüz sunulmuyor.</p>
+            <div className="settings-panel-heading"><h2>Veriler</h2><p>Yerel çalışma alanının kayıtlarını ve dışa aktarma seçeneklerini gösterir.</p></div>
+            <section className="settings-card"><h3>Sohbet geçmişi</h3>
+            <p>Konuşmaların yerel SQLite veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir; içe aktarma henüz sunulmuyor.</p></section>
             <div className="nova-settings-stat"><strong>{conversations}</strong><span>Arşivdekiler dahil listelenen kayıtlı sohbet</span></div>
             <p className="nova-settings-muted">NOVA10 yedekleme bağlantısı henüz doğrulanmadı. Bu panel verileri silme işlemi yapmaz.</p>
           </div>}
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
-            <h3>Kişiselleştirme ve hafıza</h3>
-            <p>Kalıcı hafızayı proje kapsamına ve açık yerel yetkilendirmeye göre görüntüleyebilir veya yönetebilirsin.</p>
+            <div className="settings-panel-heading"><h2>Kişiselleştirme</h2>
+            <p>Kalıcı proje hafızası ve yerel erişim izinleri.</p></div>
             {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} /> : <p className="nova-settings-muted">Hafıza için ayrı yerel onay gerekir; bu oturumda erişim verilmedi.</p>}
           </div>}
           {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}
           {tab === "Hakkında" && <div className="nova-settings-panel">
-            <h3>Nova10</h3><p>Yerel Nova10 çalışma alanı. Bu sürümde yönetici ve görev yürütme izinleri kapalı.</p>
+            <div className="settings-panel-heading"><h2>Hakkında</h2><p>Nova10 · Yerel çalışma alanı</p></div>
+            <section className="settings-card"><h3>Nova10</h3><p>Bu sürümde yönetici ve görev yürütme izinleri kapalı.</p></section>
             <div className="nova-settings-field"><strong>Veritabanı</strong><span>Yerel SQLite · proje ve sohbet kayıtları</span></div>
             <div className="nova-settings-field"><strong>Model motoru</strong><span>Ollama · yalnız açıkça etkinleştirilmiş yerel model</span></div>
             <div className="nova-settings-field"><strong>Yetkiler</strong><span>Yerel sohbet hesabı; OWNER ve gerçek görev yürütme bağlı değil</span></div>
           </div>}
           {notice && <p className="nova-settings-notice" role="status">{notice}</p>}
+          </div>
         </div>
       </div>
     </div>

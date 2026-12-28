@@ -55,6 +55,8 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
   const [importModel, setImportModel] = useState("");
   const [importConfirm, setImportConfirm] = useState(false);
   const [catalog, setCatalog] = useState<Entry[]>([]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "download" | "installed" | "bilge">("all");
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
@@ -252,20 +254,31 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     } catch { setProblem("Durdurma isteği doğrulanamadı."); }
   };
 
+  const folded = (value: string) => value.toLocaleLowerCase("tr-TR");
+  const visible = catalog.filter(model => {
+    const done = installed.has(model.id.toLowerCase());
+    const matchFilter = filter === "all" || (filter === "download" && model.availability === "download" && !done) ||
+      (filter === "installed" && done) || (filter === "bilge" && !!model.license_url);
+    return matchFilter && folded([model.title, model.id, model.family, model.kind].join(" ")).includes(folded(query.trim()));
+  });
+  const filterChoices = [{id:"all",label:"Tümü"}, {id:"download",label:"İndirilebilir"}, {id:"installed",label:"Kurulu"}, {id:"bilge",label:"Bilge"}] as const;
   return (
     <section className="downloads-page" aria-label="Model indirme ayarları">
       <div className="model-center-head">
         <div>
-          <p className="model-overline">AYARLAR · OLLAMA</p>
           <h2>Model Kataloğu</h2>
-          <p>Önerilen modelleri incele, yalnızca istediğini indir.</p>
+          <p>Yerel modelleri keşfet, indir veya mevcut bilgisayarındaki modelleri kullan.</p>
         </div>
         <button type="button" className="model-refresh" disabled={loading}
           onClick={() => { setConfirmId(""); setVersion((v) => v + 1); }}>Yenile</button>
       </div>
-      <p className="downloads-disclaimer">Dosyalar Nova10'un portable ollama/models klasörüne kaydedilir.
-        Yaklaşık boyutlar disk alanı içindir; GPU belleği ihtiyacı farklı olabilir.
-        İndirme yalnızca açık onayınla başlar. Model silme ve otomatik indirme kapalıdır.</p>
+      <div className="catalog-summary" aria-label="Model özeti">
+        <span><strong>{catalog.length}</strong> Katalog</span>
+        <span><strong>{catalog.filter(m=>installed.has(m.id.toLowerCase())).length}</strong> Kurulu</span>
+        <span><strong>{catalog.filter(m=>m.availability==="gated").length}</strong> Takipte</span>
+      </div>
+      <p className="downloads-disclaimer">Yalnızca onayladığın model indirilir. Dosyalar taşınabilir Ollama klasöründe kalır.
+        Boyutlar disk alanını gösterir; GPU bellek ihtiyacı farklı olabilir.</p>
       {!engineReady && !loading && <p className="model-feedback" role="status">Önce Ayarlar → Genel → Kurulu modelleri listele ile portable motoru başlat; sonra kataloğu yenile.</p>}
       {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin.</p>}
       {problem && <p className="model-feedback model-feedback-warning" role="alert">{problem}</p>}
@@ -280,8 +293,9 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         <small>Bu sayfadan ayrılsan bile Nova10 açıkken işlem devam eder.</small>
         <button type="button" onClick={() => { void cancel(); }}>İşlemi durdur</button>
       </div>}
-      <div className="nova-settings-field">
-        <h3>Mevcut modelleri içe aktar</h3>
+      <details className="catalog-import">
+        <summary>Mevcut modelleri içe aktar <small>Yeniden indirmeden kullan</small></summary>
+        <div className="nova-settings-field">
         <label htmlFor="nova-model-import-source">Eski Ollama models klasörü</label>
         <span>Manifests veya manifests-v2 ile blobs klasörlerini içeren yerel models klasörünü seç. Kaynaklar silinmez; seçtiğin model doğrulanıp portable depoya kopyalanır.</span>
         <input id="nova-model-import-source" value={sourcePath} placeholder="D:\Ollama\models" maxLength={1024}
@@ -299,13 +313,23 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
             onClick={()=>{void beginImport();}}>{importConfirm ? "Kopyalamayı onayla" : "Modeli kopyala"}</button>
           {importConfirm && <span>Mevcut kaynak korunacak. Eksik olan dosyalar portable models klasörüne kopyalanacak.</span>}
         </>}
+        </div>
+      </details>
+      <div className="catalog-toolbar">
+        <label className="catalog-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Model ara" placeholder="Model veya aile ara…" value={query}
+          onChange={event=>{setQuery(event.target.value);setConfirmId("");setLicenseAccepted(false);}}/></label>
+        <div className="catalog-filter" role="group" aria-label="Model filtresi">
+          {filterChoices.map(f=><button key={f.id} type="button" aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setConfirmId("");setLicenseAccepted(false);}}>{f.label}</button>)}
+        </div>
+        <span className="catalog-results" role="status">{visible.length} model</span>
       </div>
       {loading ? <p className="model-feedback" role="status">Katalog yükleniyor…</p>
-        : catalog.length === 0 ? <p className="model-feedback">Önerilen model bulunamadı.</p>
-        : <div className="download-catalog">{catalog.map((model) => {
+        : visible.length === 0 ? <p className="model-feedback">Bu filtreye uygun model bulunamadı.</p>
+        : <div className="download-catalog">{visible.map((model) => {
           const done = model.availability === "download" && installed.has(model.id.toLowerCase());
           const busy = submitting || job?.status === "running";
           return <article className="download-entry" key={model.id}>
+            <div className="download-entry-main">
             <div className="download-entry-heading">
               <div><span className="model-overline">{model.family} · {model.kind}</span>
                 <h3>{model.title}</h3><code>{model.id}</code></div>
@@ -315,6 +339,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
             {model.qualification && <p className="model-feedback">{model.qualification}</p>}
             {model.source_url && <p><a href={model.source_url} target="_blank" rel="noopener noreferrer">Model kaynağı</a>
               {model.license_url && <> · <a href={model.license_url} target="_blank" rel="noopener noreferrer">Built with Bilge · Lisans</a></>}</p>}
+            </div>
             <div className="download-bottom">
               <span>{model.size_gb === null ? "Kaynaktan erişim" : `Yaklaşık ${model.size_gb.toLocaleString("tr-TR")} GB`}</span>
               {model.availability === "gated" ? <span className="model-local-tag">LİSANS ONAYI GEREKİYOR · TAKİPTE</span>

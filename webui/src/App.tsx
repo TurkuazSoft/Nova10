@@ -930,7 +930,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   />;
 
   return (
-    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}`}>
+    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
       <ChatSidebar section={section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
@@ -1107,6 +1107,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
+            onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}
             appearance={appearance}
             username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
             available={preferencesReady} models={models} permissions={permissions}

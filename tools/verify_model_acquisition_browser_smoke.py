@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Controller | Service | View | Test
 
 import argparse
+import re
 from pathlib import Path
 import tempfile
 from unittest.mock import Mock
@@ -54,10 +55,37 @@ def main():
                 try:
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    expect(page.locator(".ow-sidebar")).to_be_hidden()
+                    expect(page.get_by_role("heading",name="Ayarlar",exact=True)).to_have_count(1)
+                    nav=page.get_by_role("navigation",name="Ayar bölümleri")
+                    expect(nav).to_be_visible()
+                    nav.get_by_text("Arayüz",exact=True).click()
+                    expect(page.get_by_role("heading",name="Tema ve Görünüm")).to_be_visible()
+                    for label in ("Açık", "Turkuaz", "Koyu"):
+                        theme_button=page.get_by_role("button",name=re.compile(r"^"+label+r" "))
+                        theme_button.click()
+                        expect(theme_button).to_have_attribute("aria-pressed","true")
+                    nav.get_by_text("Genel",exact=True).click()
                     page.get_by_role("button",name="Model kataloğunu aç").click()
+                    # Actual responsive layout: the settings content has its own
+                    # scroll region and never overflows the page horizontally.
+                    page.set_viewport_size({"width":390,"height":844})
+                    require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),
+                            "mobile settings horizontal overflow")
+                    expect(page.get_by_role("searchbox",name="Model ara")).to_be_visible()
+                    page.set_viewport_size({"width":1440,"height":900})
+                    require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),
+                            "desktop settings horizontal overflow")
                     card=page.locator(".download-entry",has_text=MODEL.id)
                     expect(card).to_be_visible()
                     require(provider.requests==[],"catalog must not download")
+                    expect(page.locator(".download-entry")).to_have_count(10)
+                    page.get_by_role("button",name="Bilge",exact=True).click()
+                    expect(page.locator(".download-entry")).to_have_count(3)
+                    page.get_by_role("button",name="Tümü",exact=True).click()
+                    page.get_by_role("searchbox",name="Model ara").fill("Kıvılcım")
+                    expect(page.locator(".download-entry")).to_have_count(1)
+                    page.get_by_role("searchbox",name="Model ara").fill("")
                     expect(page.locator(".download-entry")).to_have_count(10)
                     for model_id in GATED:
                         tracked=page.locator(".download-entry",has_text=model_id)
@@ -81,6 +109,7 @@ def main():
                     require(provider.entered.wait(3),"synthetic pull not received")
                     provider.release.set()
                     expect(card.get_by_text("Kurulu ✓",exact=True)).to_be_visible()
+                    page.get_by_text("Mevcut modelleri içe aktar",exact=False).click()
                     page.get_by_label("Eski Ollama models klasörü").fill(str(source))
                     page.get_by_role("button",name="Klasörü kontrol et").click()
                     select=page.get_by_label("Kopyalanacak model")
@@ -100,7 +129,9 @@ def main():
                     expect(names).to_have_count(3)
                     page.get_by_label("Yerel model seç").select_option("example:latest")
                     page.get_by_role("button",name="Bu oturum için etkinleştir").click()
-                    expect(page.get_by_text("Etkin model: example:latest",exact=True)).to_be_visible()
+                    expect(page.locator(".settings-active-model strong")).to_have_text("example:latest")
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    expect(page.locator(".ow-sidebar")).to_be_visible()
                 finally:
                     context.close()
             finally:

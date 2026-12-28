@@ -621,3 +621,28 @@ Monitor official model availability, instruct/chat releases, changed
 license/gating and exact supported artifact identity; notify only
 meaningful changes. No automatic upgrading, redistribution or default
 routing. The optional Bilge integration branch remains independent.
+
+## P0.15 — Focused personal settings workspace
+
+Owner feedback (29 Dec): existing settings repeated the application sidebar,
+page and section heading and mixed appearance with model operations. The
+ordinary paired settings page now uses one dedicated settings navigation
+and a clear return-to-chat action that preserves the current draft and
+workspace. No permission changes; admin/SMTP and memory gates still apply.
+General contains compact local-model status/actions; Appearance remains
+the existing component inside Arayüz. The catalogue keeps all ten entries,
+with search and all/downloadable/installed/Bilge filters, compact responsive
+rows, a collapsed explicit import form, and the original per-download
+confirmation/attribution controls. No automatic model operations.
+Existing BURAK theme tokens, palettes and automatic behavior remain unchanged.
+
+Actual browser validation: compare desktop 1440x900 and narrow 390x844
+settings; assert single heading, hidden unrelated sidebar, no page horizontal
+overflow, keyboard accessible controls, all palettes, filter counts, genuine
+paired synthetic HTTP pull/import/activation, and back-to-chat draft
+persistence. Existing theme, personal preferences, portable engine,
+membership/permission, and native Windows gates remain in force. Update
+selectors only where visual markup/explicit back and collapsed import
+interaction changed; no acceptance assertion removed. Actual physical
+Windows browser and large Bilge inference remain separate from the
+native QA package test.

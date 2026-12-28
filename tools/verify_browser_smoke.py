@@ -226,8 +226,12 @@ def verify_appearance(context, page, checkpoint=lambda _:None):
 
 def verify_personal_settings(page, *, persisted=False):
     """Real React navigation and SQLite under ordinary pairing, no admin."""
+    field = page.get_by_label("Nova10'a soru sor")
+    initial_draft = field.input_value()
+    field.fill("Ayarlar arasında korunan taslak")
     page.get_by_title("Hesap menüsünü aç").click()
     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+    expect(page.locator(".ow-sidebar")).to_be_hidden()
     nav = page.get_by_role("navigation",name="Ayar bölümleri")
     expect(nav).to_be_visible()
     if page.get_by_label("Yerel model seç").count():
@@ -261,7 +265,9 @@ def verify_personal_settings(page, *, persisted=False):
             "saved scale not applied")
     nav.get_by_text("Kişiselleştirme",exact=True).click()
     expect(page.get_by_text("Hafıza için ayrı yerel onay gerekir",exact=False)).to_be_visible()
-    page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Sohbetler",exact=True).click()
+    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+    expect(field).to_have_value("Ayarlar arasında korunan taslak")
+    field.fill(initial_draft)
 
 
 def verify_legacy_appearance(browser):
