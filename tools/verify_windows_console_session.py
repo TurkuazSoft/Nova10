@@ -247,8 +247,10 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             if import_source is not None:
                 inspected,_=request("POST","/api/models/import/inspect",200,
                                     {"path":str(import_source),"confirm":True},headers)
-                require(any(m["id"]==item.id and m["digest"]==item.digest for m in inspected["models"]),
-                        "QA_DESKTOP_IMPORT_INSPECT")
+                if not any(m["id"]==item.id and m["digest"]==item.digest for m in inspected["models"]):
+                    print("QA_DESKTOP_IMPORT_SCAN",json.dumps(inspected.get("diagnostics",{}),sort_keys=True),
+                          "candidates",len(inspected["models"]),flush=True)
+                    raise RuntimeError("QA_DESKTOP_IMPORT_INSPECT")
                 job,_=request("POST","/api/models/import",202,{"inspection_id":inspected["inspection_id"],
                               "model":item.id,"confirm":True},headers)
             else:

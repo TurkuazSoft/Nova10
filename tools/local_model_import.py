@@ -126,33 +126,43 @@ def _manifest(source, parts):
     return ImportCandidate(model,parts,hashlib.sha256(raw).hexdigest(),tuple(sorted(blobs.items())),total),raw
 
 
-def inspect_store(raw,destination):
+def inspect_store(raw,destination,*,diagnostics=None):
     source=_local_models_root(raw)
     dst=Path(destination).resolve()
     _need(source!=dst and source not in dst.parents and dst not in source.parents,"MODEL_IMPORT_SAME_STORE")
     count=0
+    rejects={}
+    manifest_count=0
     candidates=[]
     seen=set()
     try:
         def walk(path,parts=()):
-            nonlocal count
+            nonlocal count,manifest_count
             _plain(path)
             for child in path.iterdir():
                 count+=1
                 _need(count<=MAX_ENTRIES,"MODEL_IMPORT_LIMIT")
                 try: _plain(child)
-                except PortableOllamaError: continue
+                except PortableOllamaError:
+                    rejects["MODEL_IMPORT_REDIRECTED_ENTRY"]=rejects.get("MODEL_IMPORT_REDIRECTED_ENTRY",0)+1
+                    continue
                 next_parts=(*parts,child.name)
                 if len(next_parts)<4:
                     if child.is_dir() and (len(parts)>0 or child.name in ("registry.ollama.ai","hf.co")):
                         walk(child,next_parts)
                 elif child.is_file():
+                    manifest_count+=1
                     try:
                         candidate,_=_manifest(source,next_parts)
-                    except (ModelImportError,PortableOllamaError,OSError):
+                    except (ModelImportError,PortableOllamaError,OSError) as exc:
+                        reason=str(exc) if isinstance(exc,(ModelImportError,PortableOllamaError)) else "MODEL_IMPORT_IO"
+                        if not re.fullmatch(r"(?:MODEL_IMPORT|OLLAMA)_[A-Z0-9_]+",reason):
+                            reason="MODEL_IMPORT_MANIFEST_INVALID"
+                        rejects[reason]=rejects.get(reason,0)+1
                         continue
                     identity=model_identity(candidate.id)
                     if identity in seen:
+                        rejects["MODEL_IMPORT_ALIAS_COLLISION"]=rejects.get("MODEL_IMPORT_ALIAS_COLLISION",0)+1
                         candidates[:]=[x for x in candidates if model_identity(x.id)!=identity]
                         continue
                     seen.add(identity)
@@ -161,6 +171,8 @@ def inspect_store(raw,destination):
         walk(source/"manifests")
     except (OSError,PortableOllamaError):
         raise ModelImportError("MODEL_IMPORT_STORE_INVALID") from None
+    if diagnostics is not None:
+        diagnostics.update(entries=count, manifest_count=manifest_count, accepted=len(candidates), rejected=rejects)
     return source,tuple(sorted(candidates,key=lambda x:x.id))
 
 

@@ -170,12 +170,13 @@ class LocalModelAcquisition:
             if self._worker is not None and self._worker.is_alive():
                 raise WorkspaceConflict("CHAT_BUSY")
             try:
-                source,candidates=inspect_store(fields["path"],self._runtime.models_dir)
+                diagnostics={}
+                source,candidates=inspect_store(fields["path"],self._runtime.models_dir,diagnostics=diagnostics)
             except ModelImportError as exc:
                 raise LocalModelError(str(exc)) from None
             token=uuid4().hex
             self._inspection=(binding,token,source,{item.id:item for item in candidates})
-            return {"inspection_id":token,"models":[x.public() for x in candidates]}
+            return {"inspection_id":token,"models":[x.public() for x in candidates],"diagnostics":diagnostics}
 
     def begin_import(self,binding,fields):
         if (binding is None or set(fields)!={"inspection_id","model","confirm"} or

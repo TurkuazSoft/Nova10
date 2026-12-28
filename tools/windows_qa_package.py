@@ -555,6 +555,15 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             source.parent.mkdir()
             (engine_root/"ollama"/"models").rename(source)
             source_hashes=sha_inventory(source)
+            # Diagnose the native filesystem independently before the UI
+            # inspection. All files here are generated official test data.
+            from tools.local_model_import import inspect_store
+            diagnostic={}
+            _,native_candidates=inspect_store(str(source),engine_root/"ollama"/"models",diagnostics=diagnostic)
+            self.receipt["native_import_scan"]=diagnostic
+            print("QA_IMPORT_SOURCE_SCAN",json.dumps(diagnostic,sort_keys=True),
+                  "manifest_paths",sorted(k for k in source_hashes if k.startswith("manifests/"))[:8],
+                  "blob_count",sum(k.startswith("blobs/") for k in source_hashes),flush=True)
             self.receipt["native_windows_model_import"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(import_local)),
                 prepare_engine=True,reuse_engine=True,import_source=source)
