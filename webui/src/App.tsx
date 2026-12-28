@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/App.tsx
 // Amac: Nova10'in ilk gercek React Workspace arayuz kabugu
 // Modul - View TypeScript React
-// Version: 0.2.8-preview
+// Version: 0.2.9-preview
 // Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
@@ -204,7 +204,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
           mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
           mode === "Auto" ? "Otomatik: Soruya göre Sohbet veya Reason; kullanılan mod yanıt üzerinde gösterilir." :
           mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
-          "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel yerel veritabanı'de saklanır."
+          "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
         ) : "Model bağlantısı bekleniyor. Yetkili görev ve dosya işlemleri kapalı."}
       </p>
     </div>

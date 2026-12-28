@@ -44,3 +44,45 @@ browser behavior and model/chat integration through the existing provider
 and authority boundary; preserve memory grant and default deny. Real
 model, AURA effects, full platform matrix, Windows, native full lifecycle
 and full CI/security acceptance remain NOT RUN. No main merge/release.
+
+## Real Chromium acceptance (2026-12-28)
+
+Baseline b6120622e332271b2ddfe7e6d11a224bbb6e7531. Clean checkout,
+fresh default Rust CLI build and locked Vite build. Browser test uses the
+same canonical executable and real HTTP/SQLite server; no mocked routes.
+Playwright 1.62.0 with Chrome for Testing headless-shell 151.0.7922.34
+(official download transport MD5 matched; SHA-256
+3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14).
+The default system Chromium binary was absent; the browser download
+used the official Chrome for Testing artifact instead of a fake browser.
+
+Repeat after building the UI and default CLI as above, using an explicitly
+selected trusted Chromium executable. Playwright is test-only, not a
+runtime dependency:
+
+```sh
+python3 -B -m tools.verify_browser_smoke --binary target/debug/nova10 --chromium /absolute/path/to/chromium
+```
+
+The script runs on Linux, requires an unused loopback port 8766, starts
+two CLI instances sequentially with a disposable data directory, uses
+fresh browser contexts, blocks external requests, and keeps pairing codes
+and cookies out of normal output. Actual browser assertions PASS:
+- Local pairing opens the React workspace; no admin menu.
+- Create a project through its dialog, then create an actual empty
+  conversation through the existing New Chat action.
+- Reload loses the in-memory proof and fails closed despite a cookie.
+- Restart and new pairing preserve the project and conversation; logout
+  revokes access. Existing independent HTTP smoke also passed again.
+- Project dialog now accurately labels the current SQLite store instead
+  of unimplemented PostgreSQL. Duplicate Turkish storage wording fixed.
+
+TypeScript/Vite 54 modules, static contract and 10 unit tests PASS.
+No genuine inference, model access, native task execution, memory
+disclosure, Windows, browser mobile coverage or full CI/security
+acceptance. Next feature: bounded side-effect-free text chat through
+the existing API and provider boundary. Browser-authenticated model
+inventory and polling must include the current session proof; server
+must validate request identity and persist only the authoritative
+conversation history. Test fixture explicitly labelled, no default
+external provider.

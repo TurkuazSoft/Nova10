@@ -1,11 +1,12 @@
 # Dosya Yolu: REPO_ROOT/tools/verify_product_smoke.py
 # Amac: Kanonik Nova10 CLI ve yerel WebUI gercek runtime kabulunu sinamak
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Izole Linux state, gercek loopback HTTP, tekrar baslatma testi
 # Bagimli Oldugu Katman: CLI | Controller | Repository
 """Run an isolated Linux acceptance smoke against a built default nova10 CLI."""
 import argparse
+from contextlib import contextmanager
 import http.client
 import json
 import os
@@ -43,7 +44,8 @@ def request(method, path, expected, body=None, headers=None):
         conn.close()
 
 
-def launch(binary, root, env, action):
+@contextmanager
+def running_runtime(binary, root, env):
     # Pairing codes and cookies remain in test process memory, never logged.
     master, slave = pty.openpty()
     proc = subprocess.Popen(
@@ -69,6 +71,25 @@ def launch(binary, root, env, action):
         errors = sorted(set(re.findall(rb"NOVA10_[A-Z0-9_]+", transcript)))
         require(code is not None and b"OBSERVATION_READY" in transcript,
                 f"runtime readiness/pairing absent: {errors}")
+        yield code
+    finally:
+        try:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=5)
+                    raise RuntimeError("runtime did not stop gracefully")
+            if sys.exc_info()[0] is None:
+                require(proc.returncode == 0, "runtime exited nonzero")
+        finally:
+            os.close(master)
+
+
+def launch(binary, root, env, action):
+    with running_runtime(binary, root, env) as code:
         html, _ = request("GET", "/", 200)
         require(b"/assets/" in html, "built WebUI not served")
         for asset in re.findall(rb'(?:src|href)="(/assets/[^"]+)"', html):
@@ -87,20 +108,6 @@ def launch(binary, root, env, action):
         request("POST", "/api/auth/logout", 200, headers=headers)
         status, _ = request("GET", "/api/auth/me", 200, headers=headers)
         require(not status["authenticated"], "logout did not revoke proof")
-    finally:
-        try:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait(timeout=5)
-                    raise RuntimeError("runtime did not stop gracefully")
-            if sys.exc_info()[0] is None:
-                require(proc.returncode == 0, "runtime exited nonzero")
-        finally:
-            os.close(master)
 
 
 def main():

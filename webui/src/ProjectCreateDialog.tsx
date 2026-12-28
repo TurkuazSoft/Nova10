@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/webui/src/ProjectCreateDialog.tsx
 // Amac: ChatGPT tarzi, gercek proje olusturma penceresi
 // Modul - View React
-// Version: 0.1.0-preview
+// Version: 0.1.1-preview
 import { useEffect, useRef, useState } from "react";
 import { NavIcon } from "./NavIcon";
 
@@ -70,7 +70,7 @@ export function ProjectCreateDialog({ onClose, onCreate }: {
         </div>
         {error && <p className="nova-project-dialog-error" role="alert">{error}</p>}
         <div className="nova-project-dialog-footer">
-          <span>Yerel PostgreSQL</span>
+          <span>Yerel SQLite</span>
           <button type="submit" disabled={busy || !name.trim()}>
             {busy ? "Oluşturuluyor…" : "Proje oluştur"}
           </button>
