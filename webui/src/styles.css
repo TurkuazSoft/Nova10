@@ -703,6 +703,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  border:1px solid var(--nova-border);padding:8px 11px;margin:3px 8px 10px;
  border-radius:8px;text-align:left;font-size:11px;cursor:pointer}
 .ow-archive-filter:hover{color:var(--nova-text);background:var(--nova-hover)}
+.nova-memory-page{flex:1;min-height:0;overflow:auto;padding:clamp(18px,3vw,42px);color:var(--nova-text)}
+.nova-memory-page>h2{font-size:23px;margin:0 0 8px}
+.nova-memory-page>p{font-size:13px;color:var(--nova-muted);line-height:1.65;max-width:760px}
+.nova-memory-page .nova-memory-manager{max-width:800px}
 .nova-memory-manager{margin-top:18px}
 .nova-memory-manager>h3{font-size:15px;color:var(--nova-text);margin:0 0 8px}
 .nova-memory-manager>p{color:var(--nova-muted);font-size:12px;line-height:1.7}

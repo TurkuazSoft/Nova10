@@ -5,7 +5,7 @@
 // Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
 import { ProjectActionDialog } from "./ProjectActionDialog";
@@ -16,6 +16,7 @@ import type { Project } from "./projectApi";
 import { LocalLogin } from "./LocalLogin";
 import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
 import { ChatSidebar } from "./ChatSidebar";
+import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
 import { RichMessage } from "./RichMessage";
 import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
@@ -23,7 +24,7 @@ import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { applyTheme, readTheme } from "./theme";
 import type { NovaTheme } from "./theme";
 
-type Section = "Sohbet" | "Projeler" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
+type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
 type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; thinking?: string; autoSelected?: boolean };
@@ -31,7 +32,7 @@ type LocalModelsState = "loading" | "ready" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
 
-const emptyStates: Record<Exclude<Section, "Sohbet" | "Projeler" | "Ayarlar" | "Admin Paneli">, { heading: string; detail: string; symbol: string }> = {
+const emptyStates: Record<Exclude<Section, "Sohbet" | "Projeler" | "Hafıza" | "Ayarlar" | "Admin Paneli">, { heading: string; detail: string; symbol: string }> = {
   Görevler: {
     heading: "Görev çalışma alanı",
     detail: "Gerçek Run ve Goal durumları burada görünecek. Backend WebSession bağlanmadan görev başlatılamaz.",
@@ -80,7 +81,7 @@ function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selecte
               <h3>BAĞLANTI DURUMU</h3>
               <StatusRow text="OWNER WebSession yetkisi henüz bağlı değil" />
               <StatusRow text={modelReady ? "Yerel Ollama modelleri bağlı" : "Yerel model bekleniyor"} />
-              <StatusRow text="Proje ve sohbet kayıtları bağlı; model işlemleri kapalı" />
+              <StatusRow text="Proje ve sohbet kayıtları bağlı; görev yürütme kapalı" />
             </div>
             <div className="panel-card"><h3>GÖREVLER</h3><p>Henüz etkin bir Run veya Goal yok. Görevler yalnızca doğrulanmış oturum ve operatör yetkisiyle yönetilecek.</p></div>
             <div className="safe-note"><span aria-hidden="true">◇</span> <span>Kontrollü önizleme<br /><small>Bu ekran komut çalıştırmaz.</small></span></div>
@@ -215,8 +216,12 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   );
 }
 
-function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, theme, onThemeChange }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; theme: NovaTheme; onThemeChange: (theme: NovaTheme) => void }) {
+function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, onRefreshPermissions, theme, onThemeChange }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; theme: NovaTheme; onThemeChange: (theme: NovaTheme) => void }) {
   const [section, setSection] = useState<Section>("Sohbet");
+  const memoryGranted = permissions.includes("memory.view");
+  useEffect(() => {
+    if (section === "Hafıza" && !memoryGranted) setSection("Sohbet");
+  }, [section, memoryGranted]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -950,7 +955,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onProjectAction={(project, action) => setProjectDialog({ project, action })}
         onProjectPin={(project) => { void toggleProjectPin(project); }}
         onNavigate={(next) => {
-          const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view",
+          const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view","Hafıza":"memory.view",
             "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview",
             "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
           if (permissions.includes(required[next]) && (next !== "Admin Paneli" || canAdmin)) setSection(next);
@@ -1088,6 +1093,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             onOpenChat={(chat) => { void openConversation(chat); }}
             onProjectAction={(project, action) => setProjectDialog({ project, action })}
             onProjectPin={(project) => { void toggleProjectPin(project); }} />
+        ) : section === "Hafıza" ? (
+          memoryGranted ? <section className="nova-memory-page" aria-label="Proje hafızası">
+            <h2>Proje hafızası</h2>
+            <p>İzinli kayıtları yönet. Bu panel, açık sohbet veya proje klasörü seçimine göre izin genişletmez; kayıtlar modele otomatik gönderilmez.</p>
+            <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} />
+          </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             theme={theme} onThemeChange={onThemeChange}
@@ -1183,6 +1194,7 @@ export function App() {
   }, []);
   const [version, setVersion] = useState(0);
   const [proof, setProof] = useState("");
+  const refreshPermissions = useCallback(() => setVersion(v => v + 1), []);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -1272,5 +1284,6 @@ export function App() {
     permissions={auth.permissions}
     theme={theme} onThemeChange={setTheme}
     onLogout={() => { void logout(); }}
+    onRefreshPermissions={refreshPermissions}
     onReauthRequired={() => { setProof(""); setVersion((v) => v + 1); }} />;
 }

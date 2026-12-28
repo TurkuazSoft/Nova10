@@ -40,6 +40,17 @@ class WorkspaceMemoryReader:
         if self._scope(binding) != scope:
             raise PermissionError("WEB_MEMORY_DENIED")
 
+    def available(self, binding):
+        """UI capability hint only, resolved from the same live opaque grant.
+        Every memory operation still independently validates its exact scope.
+        """
+        try:
+            scope = self._scope(binding)
+            self._recheck(binding, scope)
+            return True
+        except Exception:
+            return False
+
     def list(self, binding, fields):
         if type(fields) is not dict or not set(fields) <= {"after", "kind", "evidence", "record_id"}:
             raise ValueError("WEB_MEMORY_FIELDS_INVALID")

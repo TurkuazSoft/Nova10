@@ -19,6 +19,8 @@ from services.web_workspace_session import WorkspaceSession, PAIR_SECONDS, SESSI
 from tools.control_plane_http_server import ControlPlaneHttpServer
 from tools.webui_assets import load_webui_assets
 from repositories.sqlite_project_memory import SQLiteProjectMemory
+from repositories.sqlite_workspace import SQLiteWorkspace
+from services.web_workspace_data import WorkspaceData
 from services.project_memory import Evidence, Kind, MemoryDraft, ProjectMemory
 from services.project_memory_management import ManagementScope, MemoryManagement, Operation
 from services.web_workspace_memory import WorkspaceMemoryReader
@@ -350,8 +352,11 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
                                                                observe=self.observe))
         self.session = WorkspaceSession()
         native = Mock()
-        self.server = ControlPlaneHttpServer(native, "127.0.0.1", 0, 2, 1024,
-            web_workspace=WebWorkspaceController(self.session, {}, memory=self.access.reader),
+        workspace = SQLiteWorkspace(path / "workspace.db")
+        workspace.initialize()
+        self.server = ControlPlaneHttpServer(native, "127.0.0.1", getattr(self, "browser_port", 0), 2, 1024,
+            web_workspace=WebWorkspaceController(self.session, getattr(self, "browser_assets", {}), WorkspaceData(workspace),
+                                                memory=self.access.reader),
             workspace_memory_access=self.access)
         self.host, self.port = self.server.start()
         self.addCleanup(self.server.stop)
@@ -365,6 +370,23 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
     def query(self, action, fields):
         return self.request("POST", "/api/memories/" + action, fields,
             {"Origin": self.origin, "Cookie": self.cookie, "X-Nova10-CSRF": self.proof})
+
+    def test_live_memory_navigation_hint_is_not_a_write_or_admin_grant(self):
+        def status(proof=True):
+            return json.loads(self.request("GET", "/api/auth/me", headers={"Cookie": self.cookie,
+                **({"X-Nova10-CSRF": self.proof} if proof else {})})[2])
+        self.pair(memory=False)
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view"])
+        self.pair()
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "memory.view"])
+        self.assertNotIn("permissions", status(proof=False))
+        self.assertEqual(self.query("forget", {"record_id": self.a.record_id, "revision":"1","confirm":True})[0],403)
+        self.server.revoke_workspace_memory()
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view"])
+        self.pair()
+        self.principals.set_memory_membership(replace(self.member, revision=2, active=False), 1)
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view"])
+        self.assertEqual(self.query("list", {})[0],403)
 
     def test_explicit_grant_reads_metadata_and_independently_allowed_detail(self):
         self.pair(memory=False)

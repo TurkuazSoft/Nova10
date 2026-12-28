@@ -59,19 +59,21 @@ function parseDetail(value: unknown, project: string, rid: string): Detail {
   return { ...record, text, source, can_correct, can_forget };
 }
 
+class MemoryDenied extends Error {}
+
 async function query(csrf: string, action: "list" | "detail" | "create" | "correct" | "forget" | "search", body: object, signal: AbortSignal) {
   const response = await fetch("/api/memories/" + action, {
     method: "POST", credentials: "same-origin", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
     body: JSON.stringify(body),
   });
-  if (response.status === 403) throw new Error("Bu işlem için hafıza yetkisi bulunmuyor.");
+  if (response.status === 403) throw new MemoryDenied("Bu işlem için hafıza yetkisi bulunmuyor.");
   if (response.status === 409) throw new Error("Kayıt değişmiş veya mevcut. Listeyi yenileyin.");
   if (!response.ok) throw new Error("İşlem doğrulanamadı. Tekrar denemeden önce listeyi yenileyin.");
   return response.json() as Promise<unknown>;
 }
 
-function MemoryReader({ csrf }: { csrf: string }) {
+function MemoryReader({ csrf, onPermissionCheck }: { csrf: string; onPermissionCheck?: () => void }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [page, setPage] = useState<Page | null>(null);
@@ -96,15 +98,15 @@ function MemoryReader({ csrf }: { csrf: string }) {
 
   useEffect(() => {
     const ctl = new AbortController();
-    setPage(null); setSelected(null); setDetail(null); setError(""); setLoading(true);
+    setPage(null); setScope(null); setSelected(null); setDetail(null); setError(""); setLoading(true);
     const searching = searchQuery !== "";
     void query(csrf, searching ? "search" : "list", searching ? { query: searchQuery } :
       { ...filters, ...(cursor === null ? {} : { after: cursor }) }, ctl.signal)
       .then(value => parsePage(value, searching)).then(value => { if (!ctl.signal.aborted) { setPage(value); setScope(value); } })
-      .catch(err => { if (!ctl.signal.aborted) { setScope(null); setError(err instanceof Error ? err.message : "Hafıza alınamadı."); } })
+      .catch(err => { if (!ctl.signal.aborted) { setScope(null); setError(err instanceof Error ? err.message : "Hafıza alınamadı."); if (err instanceof MemoryDenied) onPermissionCheck?.(); } })
       .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
     return () => ctl.abort();
-  }, [csrf, cursor, reload, filters, searchQuery]);
+  }, [csrf, cursor, reload, filters, searchQuery, onPermissionCheck]);
 
   useEffect(() => {
     setDetail(null); setDetailLoading(false); setEditing(false); setEditText("");
@@ -114,10 +116,10 @@ function MemoryReader({ csrf }: { csrf: string }) {
     void query(csrf, "detail", { record_id: selected }, ctl.signal)
       .then(value => parseDetail(value, page.project_id, selected))
       .then(value => { if (!ctl.signal.aborted) setDetail(value); })
-      .catch(err => { if (!ctl.signal.aborted) setError(err instanceof Error ? err.message : "Detay alınamadı."); })
+      .catch(err => { if (!ctl.signal.aborted) { setError(err instanceof Error ? err.message : "Detay alınamadı."); if (err instanceof MemoryDenied) onPermissionCheck?.(); } })
       .finally(() => { if (!ctl.signal.aborted) setDetailLoading(false); });
     return () => ctl.abort();
-  }, [csrf, selected, page]);
+  }, [csrf, selected, page, onPermissionCheck]);
 
   const navigate = (next: string | null) => {
     setPage(null); setSelected(null); setDetail(null); setError(""); setLoading(true);
@@ -138,6 +140,7 @@ function MemoryReader({ csrf }: { csrf: string }) {
       setNotice(action === "forget" ? "Kayıt unutuldu." : "Hafıza kaydedildi.");
       navigate(null);
     } catch (err) {
+      if (err instanceof MemoryDenied) { setDetail(null); setEditing(false); setEditText(""); setPage(null); setScope(null); setNewText(""); onPermissionCheck?.(); }
       setError(err instanceof Error ? err.message : "İşlem sonucu bilinmiyor; listeyi yenileyin.");
     } finally {
       setSaving(false);
@@ -233,6 +236,6 @@ function MemoryReader({ csrf }: { csrf: string }) {
   </div>;
 }
 
-export function MemoryManager({ csrf }: { csrf: string }) {
-  return <MemoryReader key={csrf} csrf={csrf} />;
+export function MemoryManager({ csrf, onPermissionCheck }: { csrf: string; onPermissionCheck?: () => void }) {
+  return <MemoryReader key={csrf} csrf={csrf} onPermissionCheck={onPermissionCheck} />;
 }

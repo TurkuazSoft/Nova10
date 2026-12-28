@@ -235,3 +235,25 @@ The provider protocol was exercised end-to-end using an isolated
 synthetic HTTP server with real CLI, browser and database. Actual local
 LLM inference and Windows acceptance are still outstanding.
 [Verification receipt](../docs/product-smoke.md).
+
+## P0.06: accessible authorized memory
+
+Hafıza is now a separate sidebar entry for the existing local
+host-approved memory scope, not a general settings or admin permission.
+A normal pairing does not show it. List metadata, independently allowed
+detail content, named slot creation, correction and forget remain
+subject to their existing operation-specific grants, fresh revision
+checks and explicit confirmation. If revoked, the menu and page close
+after the next permission check (including a denied request).
+The selected chat folder does not change the granted memory project.
+Stored memories are not automatically shared with the model.
+
+For an already enrolled Windows principal and active memory project
+membership, the existing interactive scope selection can be requested
+with `NOVA10_WEBUI_MEMORY_GRANT=interactive`, in addition to the
+existing WebUI opt-in and explicit memory storage configuration.
+The exact scope still requires terminal EVET confirmation. Onboarding
+of a new Windows principal/project is not yet a supported product
+flow; do not manually insert records or bypass the identity gate.
+See [memory identity and grant contract](../docs/project-memory-integration.md)
+and [actual browser receipt](../docs/product-smoke.md).

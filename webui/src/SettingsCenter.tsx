@@ -194,7 +194,7 @@ export function SettingsCenter({
           </div>}
           {tab === "Veriler" && <div className="nova-settings-panel">
             <h3>Veri kontrolleri</h3>
-            <p>Konuşmaların PostgreSQL'de saklanır. Sol menüdeki sohbet seçeneklerinden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. İçe aktarma ve sohbet silme henüz sunulmuyor.</p>
+            <p>Konuşmaların yerel SQLite veritabanında saklanır. Sol menüdeki sohbet seçeneklerinden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Sohbet silme onay gerektirir; içe aktarma henüz sunulmuyor.</p>
             <div className="nova-settings-stat"><strong>{conversations}</strong><span>Arşivdekiler dahil listelenen kayıtlı sohbet</span></div>
             <p className="nova-settings-muted">NOVA10 yedekleme bağlantısı henüz doğrulanmadı. Bu panel verileri silme işlemi yapmaz.</p>
           </div>}
@@ -206,7 +206,7 @@ export function SettingsCenter({
           {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}
           {tab === "Hakkında" && <div className="nova-settings-panel">
             <h3>Nova10</h3><p>Yerel Docker ve Ollama destekli, özgün Nova10 çalışma alanı.</p>
-            <div className="nova-settings-field"><strong>Veritabanı</strong><span>PostgreSQL · sohbet ve kişisel tercihler</span></div>
+            <div className="nova-settings-field"><strong>Veritabanı</strong><span>Yerel SQLite · proje ve sohbet kayıtları</span></div>
             <div className="nova-settings-field"><strong>Model motoru</strong><span>Ollama · yerel GPU</span></div>
             <div className="nova-settings-field"><strong>Yetkiler</strong><span>Yerel sohbet hesabı; OWNER ve gerçek görev yürütme bağlı değil</span></div>
           </div>}

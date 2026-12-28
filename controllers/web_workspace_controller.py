@@ -85,7 +85,15 @@ class WebWorkspaceController:
         if method == 'GET' and path == ME and not body:
             status = self.session.status(token, headers.get(CSRF_HEADER))
             if status["authenticated"] and self._data is not None:
-                status.update(workspace_ready=True, permissions=["chat.use","projects.view"])
+                permissions = ["chat.use", "projects.view"]
+                if self._memory is not None:
+                    try:
+                        if self.session.run_bound(token, headers.get(CSRF_HEADER), self._memory.available):
+                            permissions.append("memory.view")
+                    except PermissionError:
+                        # Expired during scope inspection: do not report a stale grant.
+                        return _json(200, self.session.status(token, headers.get(CSRF_HEADER)))
+                status.update(workspace_ready=True, permissions=permissions)
             return _json(200, status)
         if method not in ("GET","POST","PATCH") or (
                 method != "GET" and headers.get("Origin") != origin):

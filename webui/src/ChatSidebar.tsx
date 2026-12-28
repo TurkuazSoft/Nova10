@@ -55,7 +55,7 @@ type Props = {
   onNewProjectChat: (id: string) => void;
   onProjectAction: (project: Project, action: ProjectAction) => void;
   onProjectPin: (project: Project) => void;
-  onNavigate: (section: "Sohbet" | "Projeler" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli") => void;
+  onNavigate: (section: "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli") => void;
   section: string;
   username: string;
   onProfile: () => void;
@@ -67,6 +67,7 @@ type Props = {
 const NAV_PERMISSION: Record<string, string> = {
   "Sohbet": "chat.use",
   "Projeler": "projects.view",
+  "Hafıza": "memory.view",
   "Görevler": "work.plan",
   "Dosyalar": "files.preview",
   "Skills": "skills.preview",
@@ -76,6 +77,7 @@ const NAV_PERMISSION: Record<string, string> = {
 const BUCKETS = CHAT_TIME_BUCKETS;
 const MENU = [
   { id: "Sohbet", name: "Sohbetler" },
+  { id: "Hafıza", name: "Hafıza" },
   { id: "Dosyalar", name: "Dosyalar" },
   { id: "Skills", name: "Skills" },
   { id: "Ayarlar", name: "Ayarlar" },
@@ -265,7 +267,7 @@ export function ChatSidebar({
         <div className="ow-sidebar-top">
           <button className="ow-brand" type="button" title="Yeni sohbet" onClick={() => { onNew(); onCloseMobile(); }}>
             <span className="ow-brand-symbol" aria-hidden="true">✦</span>
-            {!collapsed && <strong>nova<span>9</span></strong>}
+            {!collapsed && <strong>nova<span>10</span></strong>}
           </button>
           <div className="ow-sidebar-top-controls">
             <button type="button" className="ow-icon-button ow-header-search"
@@ -316,14 +318,14 @@ export function ChatSidebar({
                     <span>{result.excerpt}</span>
                     <small>{result.role === "user" ? "Kullanıcı mesajı" : "Nova10 yanıtı"}</small>
                   </button>
-                  <button type="button" className="nova-history-memory-add" disabled={memoryBusy || !permissions.includes("memory.write")}
+                  {permissions.includes("memory.write") && <button type="button" className="nova-history-memory-add" disabled={memoryBusy}
                     onClick={() => {
                       setMemoryCandidate({
                         conversation_id: result.conversation_id, message_id: result.message_id,
                       });
                       setMemoryDraft(result.excerpt.slice(0, 400));
                       setMemoryNotice("");
-                    }}>Hafızaya not al</button>
+                    }}>Hafızaya not al</button>}
                 </div>
               ))}
             </div>}

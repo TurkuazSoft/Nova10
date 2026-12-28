@@ -189,3 +189,55 @@ The latter uses isolated state and an exclusive disposable synthetic
 server; ports 11434 and 8766 must be unused. It is not an inference
 benchmark. Actual model acceptance requires an operator-selected installed
 model in a trusted local-only Ollama instance. No main merge or release.
+
+## P0.06 — reachable, individually authorized project memory
+
+Baseline c058bcb31c3cd31555019cbcd147a1e3570969e2. Existing memory
+management was implemented but unreachable by the real non-admin
+workspace: the settings menu required a permission that the local
+pairing deliberately does not grant. The existing memory reader now
+provides only a live navigation hint, `memory.view`, from the same
+opaque session binding, local Windows observation and project
+membership checks. A normal pairing does not receive it. No settings,
+admin, general write, model, tool or principal provisioning permission
+is added. The dedicated sidebar Hafıza page uses the existing
+MemoryManager, APIs, repository and per-record grants; not a parallel
+memory system. Each read/mutation still checks its original scope.
+Denied requests refresh the existing session proof; if the host grant
+has been revoked, the page is unmounted and the navigation item removed.
+The current 30-second auth refresh also rechecks the grant.
+No memory is implicitly added to model context. Hidden chat-derived
+note flow remains ungranted; it is not a route to obtain write access.
+
+Linux full checkout: default Rust CLI build, locked TypeScript/Vite
+54 modules, 10 frontend unit tests and static contract PASS.
+Focused 37/37 workspace/session tests, including new auth status
+checks for ordinary pairing, authorized scope, no proof, revoke
+and membership change. Full Python suite 548 tests, 547 PASS, 1
+existing skip; existing resource warning.
+
+Actual Chromium and real HTTP/SQLite repositories, using only a
+synthetic Windows OS identity and synthetic host approval: normal
+pairing hides memory/admin; explicit grant opens the real Hafıza
+panel; metadata appears without content; independently denied detail
+cannot disclose content; allowed detail, corrected revision, named
+slot creation, search, cancelled forget, confirmed forget and live
+revocation PASS. No mock browser route, no actual user's data.
+Actual canonical CLI product smoke, fixture browser smoke and
+synthetic Ollama HTTP browser smoke also PASS, with no newly granted
+native capabilities. Reproduce:
+
+```sh
+python3 -B -m unittest tools.test_web_workspace tools.test_workspace_data
+python3 -B -m tools.verify_memory_browser_smoke --chromium /absolute/path/to/chromium
+```
+
+Corrected visible Nova9 brand to Nova10 and stale PostgreSQL wording.
+Actual Windows enrollment and project provisioning are still not
+implemented in a user-facing canonical startup path. The existing
+guided terminal grant requires pre-existing enrolled principal,
+membership and enabled memory storage; defaults stay disabled.
+Next: implement explicitly confirmed local account/project onboarding
+with existing identity repository and membership custody, without
+creating admin/native/model authority or auto-enrolling. Then actual
+Windows/model acceptance and packaged test candidate.
