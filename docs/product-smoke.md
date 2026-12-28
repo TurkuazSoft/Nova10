@@ -86,3 +86,50 @@ inventory and polling must include the current session proof; server
 must validate request identity and persist only the authoritative
 conversation history. Test fixture explicitly labelled, no default
 external provider.
+
+## P0.04 — persisted, explicitly opt-in fixture chat (2026-12-28)
+
+Baseline e70214e2db4066f8580fe95d9882778ab782041a. Workspace SQLite
+schema v1 migrates in a transaction to v2; existing projects,
+conversations and messages are retained. Each fixture request UUID
+is linked to its exact conversation, input fingerprint and stored
+assistant message. Replays of the same request return the same receipt;
+conflicting requests fail closed. The user and assistant messages plus
+receipt commit atomically. Archived/Work/Reason conversations are not
+admitted. History comes from the repository, never the browser. Input
+is limited to 4096 UTF-8 bytes; storage remains bounded to 200 messages
+and 256 KiB per conversation. The fixture callback runs synchronously
+inside the transaction and must not be reused for network inference.
+
+Operator-only opt-in: `NOVA10_WEBUI_CHAT_FIXTURE=1` together with the
+existing interactive local WebUI opt-in. Default model and chat routes
+remain denied. The deterministic model is explicitly labelled
+“FIXTURE - AI modeli değil”; no inference, tool action, model download,
+external network, memory capture or authority grant. Model inventory
+and job polling both require the current cookie and memory-only proof.
+Only Ask/Auto are offered for fixture inference; no Work execution.
+
+Real Linux full checkout, Rust 1.85.1 default CLI build, locked
+TypeScript/Vite 54 modules, static contract and 10 unit tests PASS.
+Python suite: 540 tests, 539 PASS, 1 existing skip; existing resource
+warning. Focused workspace/chat/session loopback: 41/41 PASS, including
+v1 migration, idempotent concurrent replay, conflicting UUID rejection,
+synthetic commit failure rollbacks, deleted/archived control, forged
+history, bad mode, size and missing proof denial. Actual canonical
+HTTP smoke and both default and fixture Chromium smoke PASS:
+two successive Turkish question/reply pairs in the real React UI,
+second reply observes two prior persisted messages, both turns
+retrieved after clean runtime restart, no duplicate messages.
+Browser traffic restricted to loopback. Repeat:
+
+```sh
+python3 -B -m unittest tools.test_workspace_chat tools.test_workspace_data tools.test_web_workspace
+python3 -B tools/verify_product_smoke.py --binary target/debug/nova10
+python3 -B -m tools.verify_browser_smoke --binary target/debug/nova10 --chromium /absolute/path/to/chromium --fixture-chat
+```
+
+No actual language model, Windows, final CI or production acceptance.
+Next: explicit trusted local provider, asynchronous durable reservation
+and completion outside the session/SQLite write locks, interrupted job
+handling, and real inference acceptance (no automatic provider download
+or external fallback).

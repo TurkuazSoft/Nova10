@@ -116,7 +116,9 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   onRetryModels: () => void;
   landing?: boolean;
 }) {
-  const canSend = !busy && modelState === "ready" && model !== "" && draft.trim() !== "";
+  const fixture = model === "FIXTURE - AI modeli değil";
+  const canSend = !busy && modelState === "ready" && model !== "" && draft.trim() !== "" &&
+    (!fixture || mode === "Ask" || mode === "Auto");
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
       <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend(); }}>
@@ -149,8 +151,8 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             onChange={(event) => onMode(event.target.value as ConversationMode)}>
             <option value="Auto">Otomatik</option>
             <option value="Ask">Sohbet</option>
-            <option value="Reason">Reason</option>
-            <option value="Work">Çalışma</option>
+            <option value="Reason" disabled={fixture}>Reason</option>
+            <option value="Work" disabled={fixture}>Çalışma</option>
           </select>
           {modelState === "ready" && models.length ? <>
             <label className="sr-only" htmlFor="nova-home-model">Yerel model</label>
@@ -171,7 +173,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
                 key={value}
                 type="button"
                 onClick={() => onMode(value)}
-                disabled={busy}
+                disabled={busy || (fixture && (value === "Reason" || value === "Work"))}
                 title={value === "Work" ? "Salt okunur, çalıştırılmayan iş planı üretir" :
                   value === "Auto" ? "Soruya göre Sohbet veya Reason; Work otomatik açılmaz" :
                   value === "Reason" ? "Model destekliyorsa akıl yürütme modunu kullanır" : "Yerel soru-cevap"}
@@ -201,6 +203,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
       </form>
       <p id="composer-message" className="composer-caption" role="status">
         {modelState === "ready" && model ? (
+          fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
           mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
           mode === "Auto" ? "Otomatik: Soruya göre Sohbet veya Reason; kullanılan mod yanıt üzerinde gösterilir." :
           mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
@@ -626,9 +629,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       try {
         const response = await fetch("/api/models", {
           method: "GET",
-          credentials: "omit",
+          credentials: "same-origin",
           cache: "no-store",
-          headers: { Accept: "application/json" },
+          headers: { Accept: "application/json", "X-Nova10-CSRF": csrf },
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("MODEL_INVENTORY_FAILED");
@@ -662,7 +665,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     };
     void loadModels();
     return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
-  }, [reloadModels]);
+  }, [reloadModels, csrf]);
 
   useEffect(() => {
     if (messages.length > 0) lastMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -682,16 +685,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !question) return;
     const sendMode = projectStart?.messageMode ?? mode;
+    if (selectedModel === "FIXTURE - AI modeli değil" && sendMode !== "Ask" && sendMode !== "Auto") return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     const initialMessages = projectStart ? [] : messages;
-    const previous = initialMessages.filter((message) =>
-      sendMode === "Auto" || message.mode === sendMode).slice(-8).map((message) => ({
-      role: message.role,
-      content: message.content.slice(0, 2000),
-    }));
     const model = selectedModel;
     let conversationId = projectStart ? "" : activeConversationId;
-    let acceptedJobId = "";
     if (projectStart) {
       setActiveProjectId(projectId);
       setSelectedProjectId(projectId);
@@ -729,7 +727,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       // Generate the job ID BEFORE POST: losing its HTTP reply must not
       // make an already persisted question impossible to find.
       const requestId = crypto.randomUUID().replace(/-/g, "");
-      acceptedJobId = requestId;
       let postUncertain = false;
       try {
         const response = await fetch("/api/chat", {
@@ -739,13 +736,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
           body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
             request_id: requestId,
-            messages: [...previous, { role: "user", content: question }] }),
+            messages: [{ role: "user", content: question }] }),
           signal: controller.signal,
         });
         if (!response.ok) {
           if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
           if (response.status === 400) throw new Error("Seçili model bulunamadı veya soru biçimi geçersiz.");
-          throw new Error("Yerel Ollama soru isteğini kabul edemedi.");
+          throw new Error("Yerel sohbet isteği kabul edilmedi.");
         }
         const accepted: unknown = await response.json();
         if (response.status !== 202 || typeof accepted !== "object" || accepted === null ||
@@ -778,7 +775,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             method: "GET",
             credentials: "same-origin",
             cache: "no-store",
-            headers: { "Accept": "application/json" },
+            headers: { "Accept": "application/json", "X-Nova10-CSRF": csrf },
             signal: controller.signal,
           });
           if (!poll.ok) {
@@ -797,7 +794,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         } catch (error) {
           if (controller.signal.aborted) throw new Error("ASK_TIMEOUT");
           if (error instanceof Error && error.message !== "POLL_RETRYABLE") {
-            if (error.message.startsWith("İşlem kaydı")) throw error;
+            if (error.message.startsWith("İşlem kimliği")) throw error;
           }
           transientFailures += 1;
           if (transientFailures === 2) {
@@ -881,7 +878,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           // Identical text may have been asked before. Never mistake an old
           // occurrence for the question whose latest POST failed.
           const questionSaved = lastUser?.content === question &&
-            (acceptedJobId !== "" || (historyChanged && durable.length >= initialMessages.length));
+            historyChanged && durable.length > initialMessages.length;
           setDraft(questionSaved ? "" : question);
           if (questionSaved && last?.role === "assistant") setChatError("");
         } catch {

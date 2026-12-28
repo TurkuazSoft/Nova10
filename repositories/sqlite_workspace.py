@@ -2,18 +2,18 @@
 # Amac: Yerel proje ve sohbet metadata kaliciligi
 # Modul - Python Repository
 # Version: 0.1.0
-# Aciklama: Ayri DB, versioned schema, transactional CRUD, mesaj yazimi yok
+# Aciklama: Ayri DB, versioned schema, transactional CRUD ve atomik test sohbeti
 # Bagimli Oldugu Katman: Repository
 
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
 APP_ID = 0x4E313057
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 class SQLiteWorkspace:
     def __init__(self, database: Path):
@@ -38,11 +38,15 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if (app, version) == (APP_ID, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
                 c.execute("SELECT id,conversation_id,role,content,created_at FROM messages LIMIT 0")
+                if version == 1:
+                    self._create_chat_schema(c)
+                else:
+                    c.execute("SELECT request_id,conversation_id,fingerprint,answer_id FROM chat_results LIMIT 0")
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
@@ -60,7 +64,15 @@ class SQLiteWorkspace:
                 REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL
                 CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL)""")
             c.execute(f"PRAGMA application_id={APP_ID}")
-            c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self._create_chat_schema(c)
+
+    @staticmethod
+    def _create_chat_schema(c):
+        c.execute("""CREATE TABLE chat_results (request_id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+            fingerprint TEXT NOT NULL, answer_id INTEGER NOT NULL UNIQUE
+            REFERENCES messages(id) ON DELETE CASCADE)""")
+        c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @staticmethod
     def _record(row):
@@ -142,6 +154,45 @@ class SQLiteWorkspace:
             if len(rows) > 200 or sum(len(r["content"].encode("utf-8")) for r in rows) > 256*1024:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
             return record, [dict(r) for r in rows]
+
+    @staticmethod
+    def _chat_receipt(c, request_id):
+        return c.execute("""SELECT r.conversation_id,r.fingerprint,m.content AS answer
+            FROM chat_results r JOIN messages m ON m.id=r.answer_id
+            AND m.conversation_id=r.conversation_id AND m.role='assistant'
+            WHERE r.request_id=?""", (request_id,)).fetchone()
+
+    def read_chat_result(self, request_id):
+        with self._connection() as c:
+            return self._record(self._chat_receipt(c, request_id))
+
+    def record_fixture_turn(self, conversation_id, request_id, fingerprint, question, reply, updated_at):
+        # Only a deterministic local test callback may run inside this write transaction.
+        # A slow/inference provider must use a separate reservation/finalization protocol.
+        with self._connection(write=True) as c:
+            existing = self._chat_receipt(c, request_id)
+            if existing is not None:
+                if (existing["conversation_id"], existing["fingerprint"]) != (conversation_id, fingerprint):
+                    raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
+                return dict(existing)
+            record = self._one(c, "conversations", conversation_id)
+            if record["archived"] or record["mode"] not in ("Ask", "Auto"):
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            rows = c.execute("""SELECT role,content FROM messages WHERE conversation_id=?
+                ORDER BY id LIMIT 201""", (conversation_id,)).fetchall()
+            if len(rows) > 198:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            answer = reply([dict(row) for row in rows], question)
+            if sum(len(row["content"].encode("utf-8")) for row in rows) + len(question.encode("utf-8")) + len(answer.encode("utf-8")) > 256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user',?,?)",
+                      (conversation_id, question, updated_at))
+            cursor = c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'assistant',?,?)",
+                               (conversation_id, answer, updated_at))
+            c.execute("INSERT INTO chat_results VALUES (?,?,?,?)",
+                      (request_id, conversation_id, fingerprint, cursor.lastrowid))
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (updated_at, conversation_id))
+            return dict(self._chat_receipt(c, request_id))
 
     def search_messages(self, query, project_id):
         with self._connection() as c:

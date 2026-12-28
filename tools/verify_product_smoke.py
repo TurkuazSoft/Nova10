@@ -121,9 +121,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nova10-product-smoke-") as temp:
         env = dict(os.environ, XDG_DATA_HOME=temp, NOVA10_WEBUI_ENABLED="1")
         env.pop("NOVA10_WEBUI_MEMORY_GRANT", None)
+        env.pop("NOVA10_WEBUI_CHAT_FIXTURE", None)
         state = {}
 
         def create(headers):
+            request("GET", "/api/models", 404, headers=headers)
+            request("POST", "/api/chat", 404, {"prompt": "disabled"}, headers)
             record, _ = request("POST", "/api/projects", 201, {"name": "QA Project"}, headers)
             state["project"] = record["project"]["id"]
             record, _ = request("POST", "/api/conversations", 201,

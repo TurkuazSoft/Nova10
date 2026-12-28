@@ -190,3 +190,16 @@ socket behavior remains unchanged. No real browser, model inference,
 external effect or production security qualification in this checkpoint.
 
 [Full-checkout verification receipt](../docs/product-smoke.md).
+
+## P0.04: explicitly opt-in test chat
+
+The current local workspace accepts test chat only if the interactive
+operator explicitly sets `NOVA10_WEBUI_CHAT_FIXTURE=1` in addition to
+`NOVA10_WEBUI_ENABLED=1`. It is not an AI model. Ask/Auto test messages
+and response receipts are stored atomically in the existing local
+SQLite database; repeat request IDs do not duplicate messages and the
+stored conversation is authoritative. Model inventory and result
+polling require the existing session proof. The default still does
+not enable chat or any external provider. No native tool grants,
+automatic memory, Work execution, or PostgreSQL adapter. See the
+[actual product/browser verification receipt](../docs/product-smoke.md).
