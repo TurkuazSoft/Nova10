@@ -11,7 +11,31 @@ import re
 import socket
 from threading import Timer
 
-MODEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+# Ollama short tags, namespaced models and already-installed HF GGUF tags.
+# Identifiers are data only; HTTP always targets the fixed loopback server.
+MODEL_NAME_MAX = 256
+MODEL_PATTERN = re.compile(
+    r"(?:(?P<registry>hf\.co|registry\.ollama\.ai)/)?"
+    r"(?:(?P<namespace>[A-Za-z0-9][A-Za-z0-9_-]{0,63})/)?"
+    r"(?P<model>[A-Za-z0-9][A-Za-z0-9_.-]{0,127})"
+    r"(?::(?P<tag>[A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?",
+    re.IGNORECASE,
+)
+
+
+def model_identity(value):
+    """Validate and normalize aliases solely for identity comparisons."""
+    if type(value) is not str or len(value) > MODEL_NAME_MAX or "cloud" in value.lower():
+        return None
+    match = MODEL_PATTERN.fullmatch(value)
+    if match is None:
+        return None
+    registry, namespace, model, tag = match.group("registry", "namespace", "model", "tag")
+    if registry is not None and namespace is None:
+        return None
+    return ((registry or "registry.ollama.ai").lower(), (namespace or "library").lower(),
+            model.lower(), (tag or "latest").lower())
+
 MAX_BODY = 262144
 MAX_CONTEXT = 32768
 MAX_RESPONSE = 16384
@@ -31,7 +55,7 @@ def _unique(pairs):
 class LocalOllamaProvider:
     """Trusted operator-selected installed local model; never auto-selects or downloads."""
     def __init__(self, model=None, *, port=11434, expected_digest=None):
-        if model is not None and (type(model) is not str or not MODEL_PATTERN.fullmatch(model) or "cloud" in model.lower()):
+        if model is not None and model_identity(model) is None:
             raise ValueError("OLLAMA_MODEL_INVALID")
         self.model = model
         self._expected_digest = expected_digest
@@ -86,16 +110,19 @@ class LocalOllamaProvider:
             if type(row) is not dict or type(row.get("name")) is not str:
                 continue
             name = row["name"]
-            if not MODEL_PATTERN.fullmatch(name) or "cloud" in name.lower():
+            identity = model_identity(name)
+            if identity is None:
                 continue
-            counts[name] = counts.get(name, 0) + 1
+            counts[identity] = counts.get(identity, 0) + 1
             digest = row.get("digest")
             if (row.get("remote_host") or row.get("remote_model")
+                    or ("model" in row and model_identity(row["model"]) != identity)
                     or type(digest) is not str
                     or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", digest)):
                 continue
-            valid[name] = digest.removeprefix("sha256:")
-        return {name: digest for name, digest in sorted(valid.items()) if counts[name] == 1}
+            valid[name] = (identity, digest.removeprefix("sha256:"))
+        return {name: digest for name, (identity, digest) in sorted(valid.items())
+                if counts[identity] == 1}
 
     def _installed(self):
         digest = self.inventory().get(self.model)
@@ -119,7 +146,7 @@ class LocalOllamaProvider:
             "model": self.model, "messages": messages, "stream": False,
             "options": {"num_predict": 512}}, timeout=90)
         message = result.get("message")
-        if (result.get("model") != self.model or result.get("done") is not True
+        if (model_identity(result.get("model")) != model_identity(self.model) or result.get("done") is not True
                 or type(message) is not dict or message.get("role") != "assistant"
                 or message.get("tool_calls") or message.get("images")):
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")

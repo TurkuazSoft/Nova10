@@ -93,11 +93,18 @@ export function SettingsCenter({
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
         body: JSON.stringify(activate ? { model: chosenModel, confirm: true } : {}),
       });
-      if (!response.ok) throw new Error(response.status === 429 ? "Yanıt tamamlanmadan model değiştirilemez." : "Yerel Ollama doğrulanamadı. Ollama'nın açık ve modelin kurulu olduğunu kontrol et.");
       const raw = await response.json();
+      if (!response.ok) {
+        if (response.status === 429) throw new Error("Yanıt tamamlanmadan model değiştirilemez.");
+        if (response.status === 403) throw new Error("Oturum veya model seçimi geçersiz. Yeniden eşleştirip modelleri listele.");
+        if (raw.error === "MODEL_NOT_INSTALLED") throw new Error("Model değişmiş veya kaldırılmış. Kurulu modelleri yeniden listele.");
+        if (raw.error === "MODEL_INVENTORY_LIMIT") throw new Error("Model envanteri desteklenen sınırı aşıyor.");
+        if (raw.error === "PROVIDER_RESPONSE_INVALID") throw new Error("Ollama yanıtı geçersiz veya çok büyük.");
+        throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Docker veya Windows Ollama'nın çalıştığını doğrula.");
+      }
       if (raw.ok !== true || !Array.isArray(raw.models) || raw.models.length > 64 ||
           !raw.models.every((m: unknown) => typeof m === "object" && m !== null && "name" in m &&
-            typeof m.name === "string" && m.name.length <= 128)) throw new Error("Model listesi geçersiz.");
+            typeof m.name === "string" && m.name.length <= 256)) throw new Error("Model listesi geçersiz.");
       const names: string[] = raw.models.map((m: {name: string}) => m.name);
       if (activate) {
         if (names.length !== 1 || names[0] !== chosenModel) throw new Error("Model etkinleştirmesi doğrulanamadı.");
@@ -105,7 +112,7 @@ export function SettingsCenter({
         onModelActivated();
       } else {
         setInstalledModels(names); setChosenModel("");
-        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : "Kurulu, desteklenen yerel model bulunamadı.");
+        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : "Ollama yanıt verdi ancak kullanılabilir yerel model bulunamadı. Bulut veya geçersiz modeller gösterilmez.");
       }
     } catch (error) {
       if (!activate) { setInstalledModels([]); setChosenModel(""); }

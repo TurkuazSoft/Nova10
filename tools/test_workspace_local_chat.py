@@ -299,6 +299,40 @@ class LocalModelSelectionTests(unittest.TestCase):
         self.assertEqual(self.wait_result("a"*32)["error"],"MODEL_NOT_INSTALLED")
         self.assertEqual(self.ollama.requests,[])
 
+    def test_ollama_bare_names_and_installed_huggingface_gguf(self):
+        hf="hf.co/example/"+("Model-"*18)+"GGUF:Q4_K_M"
+        self.ollama.tag={"name":"gemma4","model":"gemma4:latest","digest":"a"*64}
+        self.ollama.extra_tags=[
+            {"name":"owner/model:latest","digest":"b"*64},
+            {"name":hf,"model":hf,"digest":"c"*64}]
+        status,result=self.call("POST","/api/models/local/list",{})
+        self.assertEqual(status,200)
+        self.assertEqual([m["name"] for m in result["models"]],["gemma4",hf,"owner/model:latest"])
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":"gemma4","confirm":True})[0],200)
+        self.ollama.model="gemma4:latest"
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"model":"gemma4"})[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.chat._worker.join(3)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":hf,"confirm":True})[0],200)
+        self.ollama.model=hf
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"model":hf})[0],202)
+        self.assertEqual(self.wait_result("b"*32)["status"],"completed")
+        self.assertEqual([req["model"] for req in self.ollama.requests],["gemma4",hf])
+
+    def test_alias_collisions_and_remote_names_are_not_admitted(self):
+        self.ollama.extra_tags=[
+            {"name":"alias","digest":"a"*64},{"name":"ALIAS:latest","digest":"b"*64},
+            {"name":"other:latest","model":"mismatch:latest","digest":"c"*64},
+            {"name":"hf.co/owner/model:cloud","digest":"c"*64},
+            {"name":"hf.co/owner/../model:latest","digest":"c"*64},
+            {"name":"https://evil.invalid/model:latest","digest":"c"*64},
+            {"name":"evil.invalid/owner/model:latest","digest":"c"*64},
+            {"name":"hf.co/owner/remote:latest","digest":"c"*64,"remote_model":"remote:cloud"}]
+        result=self.call("POST","/api/models/local/list",{})[1]
+        self.assertEqual([m["name"] for m in result["models"]],[MODEL])
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":"alias","confirm":True})[0],403)
+        self.assertEqual(self.ollama.requests,[])
+
     def test_empty_inventory_distinct_from_unavailable_provider(self):
         self.ollama.tag={"name":"remote:cloud","digest":"b"*64}
         self.assertEqual(self.call("POST","/api/models/local/list",{}),(200,{"ok":True,"models":[]}))

@@ -23,7 +23,10 @@ def main():
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--chromium", required=True, type=Path)
     parser.add_argument("--selection", action="store_true", help="Explicit paired-session model selection")
+    parser.add_argument("--qualified-models", action="store_true", help="Exercise bare and long HF GGUF inventory labels")
     args=parser.parse_args()
+    if args.qualified_models and not args.selection:
+        parser.error("--qualified-models requires --selection")
     require(sys.platform.startswith("linux"), "Linux browser smoke only")
     binary,chromium=(value.resolve(strict=True) for value in (args.binary,args.chromium))
     root=Path(__file__).resolve().parents[1]
@@ -35,6 +38,13 @@ def main():
         env.pop("NOVA10_WEBUI_MEMORY_STORAGE",None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE",None)
         provider.extra_tags=[{"name":"other:latest","digest":"b"*64}]
+        chosen=MODEL
+        if args.qualified_models:
+            chosen="hf.co/example/"+("Model-"*18)+"GGUF:Q4_K_M"
+            require(len(chosen)>128,"long qualified tag fixture")
+            provider.extra_tags=[{"name":chosen,"model":chosen,"digest":"b"*64}]
+            provider.tag={"name":"gemma4","model":"gemma4:latest","digest":"a"*64}
+            provider.model=chosen
         if args.selection:
             env.pop("NOVA10_WEBUI_OLLAMA_MODEL",None)
         browser=driver.chromium.launch(executable_path=str(chromium),headless=True)
@@ -50,9 +60,11 @@ def main():
                         page.get_by_role("button",name="Kurulu modelleri listele").click()
                         select=page.get_by_label("Yerel model seç")
                         expect(select.locator("option")).to_have_count(3)
-                        select.select_option(MODEL)
+                        if args.qualified_models:
+                            expect(select.locator("option",has_text="gemma4")).to_have_count(1)
+                        select.select_option(chosen)
                         page.get_by_role("button",name="Bu oturum için etkinleştir").click()
-                        expect(page.get_by_text("Etkin model: "+MODEL,exact=True)).to_be_visible()
+                        expect(page.get_by_text("Etkin model: "+chosen,exact=True)).to_be_visible()
                         require(provider.requests == [], "activation must not infer")
                     page.locator(".ow-new-chat").click()
                     field=page.get_by_label("Nova10'a soru sor")
@@ -62,7 +74,7 @@ def main():
                         expect(page.get_by_text(f"Sentetik Ollama HTTP: {count} mesaj.",exact=True)).to_be_visible()
                 finally:
                     context.close()
-            require(len(provider.requests)==2,"exact provider call count")
+            require(len(provider.requests)==2 and all(req["model"]==chosen for req in provider.requests),"exact provider call count and model identity")
             require(provider.requests[1]["messages"]==[
                 {"role":"user","content":"Merhaba Türkiye"},
                 {"role":"assistant","content":"Sentetik Ollama HTTP: 1 mesaj."},

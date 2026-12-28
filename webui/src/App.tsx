@@ -647,7 +647,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         const names: string[] = [];
         for (const item of data.models) {
           if (typeof item !== "object" || item === null || !("name" in item) ||
-              typeof item.name !== "string" || item.name.length > 128) {
+              typeof item.name !== "string" || item.name.length > 256) {
             throw new Error("INVALID_MODEL_NAME");
           }
           names.push(item.name);

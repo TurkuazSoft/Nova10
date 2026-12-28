@@ -58,10 +58,25 @@ share the pairing code or raw credentials in logs. Ctrl+C stops the
 application. The shell environment override does not change global
 Windows settings; close that isolated PowerShell when finished.
 
-If the user wants to qualify actual local inference, start only a
-trusted existing local-only Ollama service (cloud disabled), inspect
-its installed tag, and set `NOVA10_WEBUI_OLLAMA_MODEL` explicitly before
-the same canonical launch. No model is included or implicitly selected.
+For actual local inference, use a trusted existing local-only Ollama
+service (cloud disabled) on 127.0.0.1:11434. From the ordinary paired UI,
+open **Ayarlar → Genel → Model Merkezi**, list installed models, select
+the desired local tag and explicitly activate it for this session. No
+model is included or implicitly selected, and existing model files are
+not moved. If using the earlier Nova9 Docker deployment, its published
+loopback port must be available; an unstarted container or a separate
+Windows Ollama instance can expose an empty inventory. Diagnose without
+modifying the service, model store or Docker volumes:
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:11434/api/tags).models | Select-Object name,digest
+```
+
+An empty result is distinct from failure to connect. Only installed
+verified tags are usable; local HF GGUF and namespaced tags are supported,
+but remote/cloud models, external endpoints and automatic downloads are
+not. For advanced explicit process configuration, the existing
+`NOVA10_WEBUI_OLLAMA_MODEL` option remains available.
 A true generation is a separate acceptance gate from synthetic provider
 tests. Windows physical-console memory enrollment is likewise separate:
 set `NOVA10_WEBUI_MEMORY_STORAGE=1` and

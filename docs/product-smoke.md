@@ -472,3 +472,21 @@ canonical browser test; a synthetic Ollama HTTP service binds exclusively
 to loopback and records exact requests. The default configured-model test
 remains required. Actual installed LLM, physical Windows browser and native
 package verification are separate; synthetic responses are not AI inference.
+
+## P0.11c — Actual owner model inventory report
+
+Nova9's approved historical Docker UI used the existing published
+loopback Ollama service (127.0.0.1:11434). Nova10 used the same address but
+the prior model identifier filter accepted only single-component tagged
+names. Ollama's documented bare-name response and installed Hugging Face
+GGUF naming are valid:
+https://docs.ollama.com/api/tags
+https://huggingface.co/docs/hub/ollama
+The actual owner's inventory output is still needed to distinguish an
+offline Docker container, an empty wrong-instance inventory and the
+confirmed name-filter bug. No container, model store or user state is
+modified. New test checks the historical failure, explicit selection and
+long (over 128 characters) installed GGUF tag through real synthetic
+loopback HTTP/Chromium. Canonical alias collision checks, contradictory
+model metadata denial, digest and local-only/cloud guards remain in force.
+Run the existing browser gate with --selection --qualified-models.
