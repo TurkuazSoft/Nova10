@@ -264,7 +264,11 @@ fn portable_desktop(tray: bool) -> ExitCode {
             return Some(ExitCode::from(2));
         }
         let python = root.join("python").join("python.exe");
-        let mode = if tray { "--portable-tray" } else { "--portable-qa" };
+        let mode = if tray {
+            "--portable-tray"
+        } else {
+            "--portable-qa"
+        };
         Some(launch(root, &python, "nova9.py", &[mode], true))
     })()
     .unwrap_or_else(|| {

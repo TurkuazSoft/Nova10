@@ -681,3 +681,12 @@ navigation (existing tab); a hashchange handler now drives the same
 single bounded exchange. Native QA distinguishes actual tray/console
 visibility and graceful exit from physical browser acceptance; developer
 Chromium exercises both manual and tray handoff modes.
+
+Native P0.17 first exact run 52391219850: native Windows portable QA
+passed the actual shell tray registration, owned console hidden, default
+launch without visible code, local handoff scope, Exit and port/window
+cleanup, and existing real small model pull/import. The independent
+Linux and Windows foundation jobs rejected formatting only in the Rust
+portable mode selector at main.rs:264. Applied their exact rustfmt diff;
+the subsequent exact commit must pass all four jobs, with no prior
+artifact promoted.
