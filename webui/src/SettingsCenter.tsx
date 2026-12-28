@@ -41,6 +41,7 @@ type Props = {
   preferences: UserPreferences;
   available: boolean;
   models: string[];
+  permissions: string[];
   conversations: number;
   onSave: (patch: Partial<UserPreferences>) => Promise<boolean>;
   onPasswordChanged: () => void;
@@ -58,7 +59,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 
 export function SettingsCenter({
   tab, onTab, appearance, username, csrf, canAdmin, preferences, available, models,
-  conversations, onSave, onPasswordChanged,
+  conversations, onSave, onPasswordChanged, permissions,
 }: Props) {
   const [displayName, setDisplayName] = useState(preferences.display_name);
   const [saving, setSaving] = useState(false);
@@ -73,7 +74,7 @@ export function SettingsCenter({
     setSaving(true); setNotice("");
     try {
       const saved = await onSave(patch);
-      setNotice(saved ? "Tercih hesabına kaydedildi." : "Tercih kaydedilemedi; bağlantıyı kontrol et.");
+      setNotice(saved ? "Tercih yerel çalışma alanına kaydedildi." : "Tercih kaydedilemedi; bağlantıyı kontrol et.");
     } finally { setSaving(false); }
   };
 
@@ -115,7 +116,7 @@ export function SettingsCenter({
         </nav>
         <div className="nova-settings-content">
           {!available && <p className="nova-settings-warning" role="status">
-            Hesap tercihleri okunamadı. Hesap kaydetme işlemleri kapalı; görünüm tercihi yereldir.
+            Yerel tercihler okunamadı. Kaydetme işlemleri kapalı; görünüm tercihi tarayıcıya özeldir.
           </p>}
           {tab === "Genel" && <div className="nova-settings-panel">
             <h3>Genel</h3>
@@ -124,12 +125,12 @@ export function SettingsCenter({
               <label htmlFor="nova-default-model">Varsayılan Ollama modeli</label>
               <span>Yeni oturum açıldığında öncelikle bu model seçilir. Yalnızca kurulu modeller.</span>
               <select id="nova-default-model" value={models.includes(preferences.default_model) ? preferences.default_model : ""}
-                disabled={!available || saving || !models.length}
+                disabled={!available || saving || !models.length || !permissions.includes("models.select")}
                 onChange={(event) => { void change({ default_model: event.target.value }); }}>
                 <option value="">Otomatik seç</option>
                 {models.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
-              <span>Yeni model indirme ve sistem genelindeki model yönetimi Admin Paneli yetkisi gerektirir.</span>
+              <span>{permissions.includes("models.select") ? "Yalnızca doğrulanmış yerel modeller seçilebilir." : "Model seçimi henüz bağlı değil; otomatik indirme veya etkinleştirme yapılmaz."}</span>
             </div>
             <AppearanceSettings appearance={appearance} />
           </div>}
@@ -153,10 +154,10 @@ export function SettingsCenter({
             <p className="nova-settings-muted">Klavye: Enter gönderir, Shift+Enter satır ekler. Ctrl+K sohbetlerde aramayı açar.</p>
           </div>}
           {tab === "Hesap" && <div className="nova-settings-panel">
-            <h3>Profil</h3><p>Yerel Nova10 hesabının kimliği ve parolası.</p>
+            <h3>Profil</h3><p>Yerel Nova10 çalışma alanının görüntülenen adı. Hesap yönetimi ayrı bir yetkilendirme gerektirir.</p>
             <div className="nova-settings-profile">
               <span className="nova-settings-avatar">{(preferences.display_name || username).slice(0,1).toUpperCase()}</span>
-              <div><strong>{preferences.display_name || username}</strong><small>Yerel sohbet kullanıcısı · OWNER yetkisi değil</small></div>
+              <div><strong>{preferences.display_name || username}</strong><small>Yerel çalışma alanı · OWNER yetkisi değil</small></div>
             </div>
             <form className="nova-settings-field" onSubmit={(event) => {
               event.preventDefault(); void change({ display_name: displayName });
@@ -168,10 +169,10 @@ export function SettingsCenter({
                 disabled={!available || saving || displayName === preferences.display_name}>Adı kaydet</button>
             </form>
             <div className="nova-settings-field">
-              <label>Kullanıcı adı</label><strong>{username}</strong>
-              <span>Giriş kullanıcı adı değişmez; görünen ad ayrı saklanır.</span>
+              <label>Oturum kimliği</label><strong>{username}</strong>
+              <span>Yerel eşleştirme kimliği; görünen ad ayrı saklanır.</span>
             </div>
-            <form className="nova-settings-password" onSubmit={(event) => {
+            {permissions.includes("account.password") ? <form className="nova-settings-password" onSubmit={(event) => {
               event.preventDefault(); void updatePassword();
             }}>
               <h4>Parolayı değiştir</h4>
@@ -188,8 +189,8 @@ export function SettingsCenter({
                 onChange={(event) => setConfirm(event.target.value)} required />
               <button type="submit" className="nova-settings-primary" disabled={saving}>Parolayı güncelle</button>
               <small>Başarılı değişiklik bütün yerel oturumları kapatır; tekrar giriş yapılır.</small>
-            </form>
-            <RecoveryEmailSettings csrf={csrf} />
+            </form> : <p className="nova-settings-muted">Parola yönetimi bu yerel eşleştirme sürümünde henüz bağlı değil.</p>}
+            {permissions.includes("account.recovery") ? <RecoveryEmailSettings csrf={csrf} /> : <p className="nova-settings-muted">E-posta kurtarma henüz bağlı değil.</p>}
           </div>}
           {tab === "Veriler" && <div className="nova-settings-panel">
             <h3>Veri kontrolleri</h3>
@@ -200,13 +201,13 @@ export function SettingsCenter({
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <h3>Kişiselleştirme ve hafıza</h3>
             <p>Kalıcı hafızayı proje kapsamına ve açık yerel yetkilendirmeye göre görüntüleyebilir veya yönetebilirsin.</p>
-            <MemoryManager csrf={csrf} />
+            {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} /> : <p className="nova-settings-muted">Hafıza için ayrı yerel onay gerekir; bu oturumda erişim verilmedi.</p>}
           </div>}
           {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}
           {tab === "Hakkında" && <div className="nova-settings-panel">
-            <h3>Nova10</h3><p>Yerel Docker ve Ollama destekli, özgün Nova10 çalışma alanı.</p>
+            <h3>Nova10</h3><p>Yerel Nova10 çalışma alanı. Bu sürümde yönetici ve görev yürütme izinleri kapalı.</p>
             <div className="nova-settings-field"><strong>Veritabanı</strong><span>Yerel SQLite · proje ve sohbet kayıtları</span></div>
-            <div className="nova-settings-field"><strong>Model motoru</strong><span>Ollama · yerel GPU</span></div>
+            <div className="nova-settings-field"><strong>Model motoru</strong><span>Ollama · yalnız açıkça etkinleştirilmiş yerel model</span></div>
             <div className="nova-settings-field"><strong>Yetkiler</strong><span>Yerel sohbet hesabı; OWNER ve gerçek görev yürütme bağlı değil</span></div>
           </div>}
           {notice && <p className="nova-settings-notice" role="status">{notice}</p>}

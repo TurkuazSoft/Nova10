@@ -88,7 +88,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie})[0],403)
         self.assertEqual(self.request("GET","/api/conversations/"+c["id"],headers={"X-Nova10-CSRF":self.proof})[0],403)
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
-        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view"])
+        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal"])
 
     def test_validation_and_other_capability_denied(self):
         self.assertEqual(self.call("POST","/api/projects",{"name":"x","owner":"fake"})[0],400)
@@ -107,6 +107,43 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.call("GET","/api/projects")[0],403)
         self.assertEqual(self.call("POST","/api/projects",{"name":"no"})[0],403)
         self.assertEqual(len(self.repo.list_projects()),1)
+
+    def test_personal_settings_real_http_and_persistence(self):
+        self.assertIn("settings.personal", self.call("GET","/api/auth/me")[1]["permissions"])
+        expected = {"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":False}
+        self.assertEqual(self.call("GET","/api/settings"), (200, {"ok":True,"settings":expected}))
+        for key,value in (("display_name","Deneme Kullanıcı"),("ui_scale",125),("chat_bubbles",True)):
+            expected[key] = value
+            self.assertEqual(self.call("PATCH","/api/settings",{key:value}), (200, {"ok":True,"settings":expected}))
+        reopened=SQLiteWorkspace(self.path)
+        reopened.initialize()
+        self.assertEqual(reopened.read_settings(),expected)
+        for payload in ({"default_model":"unverified:latest"},{"ui_scale":101},{"ui_scale":True},
+                        {"chat_bubbles":1},{"display_name":"a"*65},{"display_name":"x\n y"},
+                        {"role":"admin"},{"display_name":"x","chat_bubbles":False},{}):
+            self.assertEqual(self.call("PATCH","/api/settings",payload)[0],400)
+        self.assertEqual(self.call("GET","/api/settings")[1]["settings"],expected)
+        self.assertNotIn("admin.panel.view",self.call("GET","/api/auth/me")[1]["permissions"])
+        self.assertEqual(self.call("GET","/api/admin/users")[0],404)
+        self.assertEqual(self.call("POST","/api/auth/password",{"current_password":"test","new_password":"test"})[0],404)
+
+    def test_settings_csrf_and_logout_denial(self):
+        self.assertEqual(self.request("GET","/api/settings",headers={"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.request("PATCH","/api/settings",{"ui_scale":125},headers={"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        self.assertEqual(self.request("PATCH","/api/settings",{"ui_scale":125},headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
+        self.assertEqual(self.call("POST","/api/auth/logout",b"")[0],200)
+        self.assertEqual(self.call("PATCH","/api/settings",{"ui_scale":125})[0],403)
+
+    def test_settings_migration_v3_preserves_project_and_conversation(self):
+        p,c=self.create()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE workspace_settings")
+            connection.execute("PRAGMA user_version=3")
+        self.repo.initialize()
+        self.repo.initialize()
+        self.assertEqual(self.call("GET","/api/settings")[1]["settings"]["ui_scale"],100)
+        self.assertEqual(self.repo.list_projects()[0]["id"],p["id"])
+        self.assertEqual(self.repo.read_conversation(c["id"])[0]["id"],c["id"])
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

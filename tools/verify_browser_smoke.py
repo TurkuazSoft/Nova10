@@ -112,7 +112,7 @@ def verify_appearance(context, page, checkpoint=lambda _:None):
     checkpoint("appearance.ordinary-account")
     account = page.get_by_title("Hesap menüsünü aç")
     account.click()
-    expect(page.get_by_role("menuitem",name="Ayarlar",exact=True)).to_be_disabled()
+    expect(page.get_by_role("menuitem",name="Ayarlar",exact=True)).to_be_enabled()
     menuitem=page.get_by_role("menuitem",name="Tema ve Görünüm",exact=True)
     menuitem.focus()
     menuitem.press("Enter")
@@ -224,6 +224,42 @@ def verify_appearance(context, page, checkpoint=lambda _:None):
     field.fill("")
 
 
+def verify_personal_settings(page, *, persisted=False):
+    """Real React navigation and SQLite under ordinary pairing, no admin."""
+    page.get_by_title("Hesap menüsünü aç").click()
+    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+    nav = page.get_by_role("navigation",name="Ayar bölümleri")
+    expect(nav).to_be_visible()
+    expect(page.get_by_label("Varsayılan Ollama modeli")).to_be_disabled()
+    expect(nav.get_by_text("SMTP",exact=True)).to_have_count(0)
+    expect(page.get_by_text("Admin Paneli",exact=True)).to_have_count(0)
+    nav.get_by_text("Hesap",exact=True).click()
+    display = page.get_by_label("Görünen ad")
+    expect(display).to_have_value("QA Yerel" if persisted else "")
+    expect(page.get_by_label("Mevcut parola")).to_have_count(0)
+    expect(page.get_by_text("E-posta kurtarma henüz bağlı değil.")).to_be_visible()
+    if not persisted:
+        display.fill("QA Yerel")
+        page.get_by_role("button",name="Adı kaydet").click()
+        expect(page.get_by_text("Tercih yerel çalışma alanına kaydedildi.")).to_be_visible()
+    nav.get_by_text("Arayüz",exact=True).click()
+    scale = page.get_by_label("Arayüz ölçeği")
+    bubbles = page.get_by_label("Mesaj balonlarını aç")
+    expect(scale).to_have_value("125" if persisted else "100")
+    if not persisted:
+        scale.select_option("125")
+        expect(page.get_by_text("Tercih yerel çalışma alanına kaydedildi.")).to_be_visible()
+        bubbles.click()
+        expect(page.get_by_text("Tercih yerel çalışma alanına kaydedildi.")).to_be_visible()
+    expect(bubbles).to_be_checked()
+    expect(page.locator(".app-shell")).to_have_class(re.compile(r"ow-chat-bubbles"))
+    require(page.locator("html").evaluate("(el)=>el.style.getPropertyValue('--nova-ui-scale')")=="1.25",
+            "saved scale not applied")
+    nav.get_by_text("Kişiselleştirme",exact=True).click()
+    expect(page.get_by_text("Hafıza için ayrı yerel onay gerekir",exact=False)).to_be_visible()
+    page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Sohbetler",exact=True).click()
+
+
 def verify_legacy_appearance(browser):
     """Real browser cookie migration without issuing an extra pairing grant."""
     context=browser.new_context(timezone_id="Europe/Istanbul")
@@ -305,6 +341,7 @@ def main():
                     before_goto=(lambda p:p.clock.install(time=local_time(6,58))) if args.theme else None)
                 try:
                     expect(page.get_by_text("Admin Paneli", exact=True)).to_have_count(0)
+                    verify_personal_settings(page)
                     page.get_by_role("button", name="Yeni proje oluştur", exact=True).click()
                     dialog = page.get_by_role("dialog", name="Proje oluştur")
                     expect(dialog).to_be_visible()
@@ -342,6 +379,7 @@ def main():
             with running_runtime(binary, root, env) as code:
                 context, page = pair(browser, code)
                 try:
+                    verify_personal_settings(page,persisted=True)
                     expect(page.get_by_text("Tarayıcı QA Projesi", exact=True).first).to_be_visible()
                     expect(page.locator(".ow-conversations").get_by_text("Yeni sohbet", exact=True)).to_be_visible()
                     if args.fixture_chat:
@@ -356,7 +394,7 @@ def main():
                     context.close()
         finally:
             browser.close()
-    print("PASS: real Chromium login, projects, saved conversation, restart persistence, reload denial and logout")
+    print("PASS: real Chromium login, personal settings save/restart/permissions, projects, saved conversation, restart persistence, reload denial and logout")
     if args.fixture_chat:
         print("PASS: explicitly enabled fixture (not AI), two browser turns, authoritative history, durable messages")
     if args.theme:

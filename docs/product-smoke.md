@@ -413,3 +413,42 @@ assertions. This tests ordinary native console startup rather than a
 pseudoterminal. No physical desktop activation is claimed.
 
 Second failed receipt artifact 18074177578 SHA-256 2dd00879134766b5372e3e0841b4c09b71d01992507312111bb28c59ef607ca2. Native console references: https://learn.microsoft.com/en-us/windows/console/creation-of-a-console and https://learn.microsoft.com/en-us/windows/console/readconsoleoutputcharacter.
+
+## P0.11a - ordinary personal settings and scaled bounds (28 December)
+
+Parent 19106bdec62630b6ec1ecd1503a276bff07d501c: user confirmed native EXE
+launch but missing old settings. Correct Nova10 repo and draft branch verified.
+Existing React SettingsCenter was present in compiled package, but the server
+granted only chat.use/projects.view and GET/PATCH settings returned 404.
+Reproduced with actual local HTTP/temporary SQLite before modification.
+Permanent regression nova10.integration.personal-settings against parent:
+one new test ran, failed as expected with absent settings.personal.
+The candidate implements one transactional v4 settings row on the existing
+WorkspaceRepository, explicit single-field validation, existing CSRF/session,
+no admin/identity/model/native authority. New selected-default-model value
+remains denied until verified local model inventory/activation is implemented.
+Account/password/recovery and memory UI truthfully indicate unavailable access.
+No private source copy, new branch, real data, dependency or workflow change.
+
+Candidate-local evidence (Linux x86_64, Python 3.12.16, PyYAML 6.0.3,
+psutil 7.2.2, Node 24.24.0, Rust 1.85.1, actual Chromium 151.0.7922.34
+official archive SHA256 3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14):
+52 focused real HTTP/repository/legacy regression tests passed;
+592 discovered Python tests, 591 passed, 1 preexisting skip. Locked npm
+install, typecheck, static contract, 41 Node tests, 55-module build; pinned
+BURAK-TEST-002 schema 89 IDs validated. Rust default CLI actually built.
+Actual Chromium normal workspace and restart passed; first fixture/theme
+gate initial failures on asynchronous checkbox check (click then await
+confirmed persisted state) and nonexistent expected nav label (Sohbetler,
+not Sohbet). Focused actual browser settings persisted; corrected test uses
+real route/label. A further distinct actual product failure on mobile bounds
+at 125% zoom reproduced in focused runtime: viewport 390x740, dialog width
+390 height 905 y=-82.5. Root zoom multiplied viewport-unit dimensions;
+viewport dimensions in CSS now compensate for current zoom. Full actual
+Chromium fixture/theme suite passed including mobile bounds, keyboard,
+palette, settings persistence, reload denial, restart and logout. The model
+response in the fixture is explicitly not AI. No same-failure blind retries.
+Native Windows packaged test extends actual authenticated console HTTP with
+settings defaults, write/readback, cookie-only denial and role escalation
+denial; actual native CI remains pending. Physical browser and real local
+Ollama inference distinct open gates.

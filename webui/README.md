@@ -351,3 +351,29 @@ python -B -m tools.verify_browser_smoke --binary target/debug/nova10 \
 
 No new application entry point. Windows portable packaging and real
 Windows/model acceptance remain separate.
+
+## P0.11a — Local personal settings
+
+The imported SettingsCenter is now connected to the existing paired workspace
+and SQLite repository (workspace schema v4). Ordinary pairing exposes only
+`settings.personal` in addition to existing workspace grants. The persisted
+display name, UI scale (100/110/125/150) and chat-bubble preference are scoped
+to this single local workspace, not an provisioned account or native
+principal. The existing browser appearance controls remain browser-local.
+GET/PATCH /api/settings require the same cookie + in-memory CSRF proof and
+same-origin request boundary as other workspace routes. PATCH accepts exactly
+one validated field, and the stored default-model field cannot be set to an
+unverified model. Schema v1/v2/v3 upgrades are transactional and preserve
+existing projects, conversations and chat receipts. Old binaries reject
+schema v4; do not downgrade by editing the database version.
+
+The original Genel, Arayüz, Hesap, Veriler, Kişiselleştirme and Hakkında
+sections are visible. Password, recovery, model selection, SMTP/admin and
+memory access are explicitly unavailable unless their separate capabilities
+are supported; no admin or native grant is created. The default double-click
+profile still has no active model. Model inventory/explicit local activation
+is the next product milestone, not a fake or preselected model.
+
+Regression: browser viewport-relative sizes are divided by the saved UI zoom
+to avoid the scaled workspace/dialog extending beyond the viewport. Existing
+theme settings and palette policy are unchanged.

@@ -64,8 +64,8 @@ Bagimli Oldugu Katman: View
 */
 :root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-synthesis:none;color:var(--nova-text);background:var(--nova-recessed);line-height:1.5}
 *{box-sizing:border-box}html,body,#root{min-height:100%;margin:0}button,textarea{font:inherit}button{cursor:pointer}button:focus-visible,textarea:focus-visible{outline:2px solid var(--nova-focus);outline-offset:3px}
-.app-shell{display:grid;grid-template-columns:256px minmax(0,1fr) 322px;min-height:100vh;background:var(--nova-recessed)}
-.sidebar{display:flex;flex-direction:column;min-height:100vh;padding:28px 16px 20px;background:var(--nova-sidebar);border-right:1px solid var(--nova-border)}
+.app-shell{display:grid;grid-template-columns:256px minmax(0,1fr) 322px;min-height:calc(100vh / var(--nova-ui-scale,1));background:var(--nova-recessed)}
+.sidebar{display:flex;flex-direction:column;min-height:calc(100vh / var(--nova-ui-scale,1));padding:28px 16px 20px;background:var(--nova-sidebar);border-right:1px solid var(--nova-border)}
 .brand{display:flex;align-items:center;gap:11px;padding:0 12px 27px;font-size:22px;font-weight:800;letter-spacing:1.2px;color:var(--nova-text)}
 .brand-logo{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:linear-gradient(140deg,var(--nova-gradient-start),var(--nova-gradient-end));color:var(--nova-on-accent-icon);font-size:27px;box-shadow:0 7px 22px var(--nova-shadow)}
 .brand-accent{color:var(--nova-accent-text)}
@@ -84,7 +84,7 @@ Bagimli Oldugu Katman: View
 .sidebar-bottom p{color:var(--nova-muted);font-size:11px;margin-top:15px}
 .connection-indicator{display:flex;gap:9px;align-items:center;color:var(--nova-warn);font-size:12px}
 .status-dot{width:7px;height:7px;flex:none;border-radius:50%;background:var(--nova-raised);box-shadow:0 0 10px var(--nova-shadow)}
-.main-area{display:flex;flex-direction:column;min-width:0;min-height:100vh;background:radial-gradient(ellipse 600px 400px at 50% -100px,var(--nova-glow) 0,transparent 76%),var(--nova-main)}
+.main-area{display:flex;flex-direction:column;min-width:0;min-height:calc(100vh / var(--nova-ui-scale,1));background:radial-gradient(ellipse 600px 400px at 50% -100px,var(--nova-glow) 0,transparent 76%),var(--nova-main)}
 .top-bar{display:flex;justify-content:space-between;align-items:center;min-height:87px;border-bottom:1px solid var(--nova-border);padding:16px 32px}
 .breadcrumb{font-size:10px;font-weight:700;letter-spacing:1.45px;color:var(--nova-text-2);margin:0 0 6px}
 .breadcrumb span{color:var(--nova-muted);margin:0 6px}
@@ -285,7 +285,7 @@ textarea:disabled{opacity:.7;cursor:wait}
 
 
 /* Local operator login is an actual Docker session, not a UI-only state. */
-.login-shell{display:flex;min-height:100vh;min-width:100%;align-items:center;justify-content:center;padding:24px;background:radial-gradient(ellipse at 25% 10%,var(--nova-glow),var(--nova-main) 55%,var(--nova-main));color:var(--nova-text)}
+.login-shell{display:flex;min-height:calc(100vh / var(--nova-ui-scale,1));min-width:100%;align-items:center;justify-content:center;padding:24px;background:radial-gradient(ellipse at 25% 10%,var(--nova-glow),var(--nova-main) 55%,var(--nova-main));color:var(--nova-text)}
 .login-card{width:min(100%,450px);display:flex;flex-direction:column;gap:14px;padding:32px;background:var(--nova-surface);border:1px solid var(--nova-border-strong);box-shadow:0 25px 65px var(--nova-shadow);border-radius:18px}
 .login-brand{display:flex;align-items:center;gap:14px;color:var(--nova-text);font-size:25px;font-weight:800;margin-bottom:10px}
 .login-brand span{color:var(--nova-accent-text)}
@@ -413,11 +413,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .app-shell.ow-shell{
  --ow-sidebar-width:262px;
  display:grid;grid-template-columns:var(--ow-sidebar-width) minmax(0,1fr);
- height:100dvh;min-height:0;overflow:hidden;background:var(--nova-main);
+ height:calc(100dvh / var(--nova-ui-scale,1));min-height:0;overflow:hidden;background:var(--nova-main);
 }
 .ow-shell.ow-collapsed{--ow-sidebar-width:69px}
 .ow-shell.ow-with-work{grid-template-columns:var(--ow-sidebar-width) minmax(0,1fr) 310px}
-.ow-sidebar{min-width:0;min-height:0;height:100dvh;display:flex;flex-direction:column;
+.ow-sidebar{min-width:0;min-height:0;height:calc(100dvh / var(--nova-ui-scale,1));display:flex;flex-direction:column;
  background:var(--nova-sidebar);border-right:1px solid var(--nova-border);color:var(--nova-text)}
 .ow-sidebar-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:19px 14px 17px}
 .ow-brand{display:flex;align-items:center;gap:8px;background:transparent;border:0;color:var(--nova-text);font-size:18px;letter-spacing:-.5px;text-align:left;padding:2px}
@@ -479,7 +479,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .ow-sidebar.is-collapsed .ow-nav-link{justify-content:center;padding:10px}
 .ow-sidebar.is-collapsed .ow-sidebar-scroll{padding:10px 8px}
 .ow-sidebar.is-collapsed .ow-sidebar-account{justify-content:center;padding:17px 8px}
-.ow-main.main-area{min-height:0;height:100dvh;overflow:hidden;background:var(--nova-main)}
+.ow-main.main-area{min-height:0;height:calc(100dvh / var(--nova-ui-scale,1));overflow:hidden;background:var(--nova-main)}
 .ow-top-bar.top-bar{height:69px;min-height:69px;padding:11px clamp(18px,3.4vw,36px);
  border-bottom:1px solid var(--nova-border);gap:18px;background:var(--nova-main)}
 .ow-top-left{display:flex;align-items:center;gap:12px;min-width:0}
@@ -544,20 +544,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .ow-main .send-button span{font-size:17px;margin:0}
 .ow-main .composer-caption{text-align:center;color:var(--nova-subtle);font-size:10px;
  margin:9px 5px 3px;line-height:1.5}
-.ow-shell .work-panel{height:100dvh;min-height:0;overflow-y:auto;border-left:1px solid var(--nova-border)}
+.ow-shell .work-panel{height:calc(100dvh / var(--nova-ui-scale,1));min-height:0;overflow-y:auto;border-left:1px solid var(--nova-border)}
 .ow-sidebar-scrim{display:none}
 @media(max-width:1200px){
  .ow-shell.ow-with-work{grid-template-columns:var(--ow-sidebar-width) minmax(0,1fr)}
  .ow-shell.ow-with-work .work-panel{display:none}
 }
 @media(max-width:700px){
- .app-shell.ow-shell,.app-shell.ow-shell.ow-with-work{display:block;height:100dvh;min-height:0}
- .ow-shell .ow-sidebar{width:min(86vw,310px);position:fixed;z-index:35;top:0;bottom:0;left:0;
+ .app-shell.ow-shell,.app-shell.ow-shell.ow-with-work{display:block;height:calc(100dvh / var(--nova-ui-scale,1));min-height:0}
+ .ow-shell .ow-sidebar{width:min(calc(86vw / var(--nova-ui-scale,1)),310px);position:fixed;z-index:35;top:0;bottom:0;left:0;
  transform:translateX(-105%);transition:transform .18s ease;box-shadow:9px 0 32px var(--nova-shadow)}
  .ow-shell .ow-sidebar.mobile-open{transform:translateX(0)}
  .ow-sidebar-scrim{display:block;position:fixed;z-index:34;inset:0;background:rgba(0,0,0,.5);
- border:0;width:100vw;height:100vh}
- .ow-shell .ow-sidebar.is-collapsed.mobile-open{width:min(86vw,310px)}
+ border:0;width:calc(100vw / var(--nova-ui-scale,1));height:calc(100vh / var(--nova-ui-scale,1))}
+ .ow-shell .ow-sidebar.is-collapsed.mobile-open{width:min(calc(86vw / var(--nova-ui-scale,1)),310px)}
  .ow-shell .ow-sidebar.is-collapsed.mobile-open .ow-conversations{display:none}
  .ow-mobile-menu{display:inline-flex}
  .ow-top-bar.top-bar{height:61px;min-height:61px;padding:8px 13px;gap:7px}
@@ -626,7 +626,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 
 /* Nova9 user settings v0.4: profile, personal model and appearance controls. */
-:root{zoom:var(--nova-ui-scale,1)}
+:root{--nova-ui-scale:1;zoom:var(--nova-ui-scale,1)}
 .ow-sidebar-profile{width:100%;text-align:left;border:0;background:transparent;color:var(--nova-text);cursor:pointer}
 .ow-sidebar-profile:hover{background:var(--nova-hover)}
 .ow-sidebar-profile-arrow{margin-left:auto;color:var(--nova-muted)}
@@ -1135,7 +1135,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 
 /* Shared local appearance dialog and automatic resolver controls. */
-.appearance-dialog{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border-strong);border-radius:16px;width:min(760px,calc(100vw - 32px));max-width:100%;max-height:calc(100dvh - 32px);padding:0;overflow:auto}
+.appearance-dialog{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border-strong);border-radius:16px;width:min(760px,calc((100vw - 32px) / var(--nova-ui-scale,1)));max-width:100%;max-height:calc((100dvh - 32px) / var(--nova-ui-scale,1));padding:0;overflow:auto}
 .appearance-dialog::backdrop{background:var(--nova-overlay)}
 .appearance-dialog-header{display:flex;justify-content:flex-end;padding:12px 18px 0}
 .appearance-dialog .appearance-settings{padding:8px clamp(16px,4vw,32px) 24px}
@@ -1154,4 +1154,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .appearance-action.primary:hover{background:var(--nova-accent-hover)}
 .appearance-action:focus-visible,.appearance-option:focus-visible,.appearance-auto input:focus-visible,.appearance-auto select:focus-visible{outline:2px solid var(--nova-focus);outline-offset:2px}
 .appearance-warning{color:var(--nova-warn);background:var(--nova-warn-bg);border:1px solid var(--nova-warn-border);border-radius:8px;padding:8px;margin:10px 0;font-size:12px;line-height:1.5}
-@media(max-width:540px){.appearance-dialog .appearance-options,.appearance-times{grid-template-columns:1fr}.appearance-dialog{max-height:calc(100dvh - 16px);width:calc(100vw - 16px)}}
+@media(max-width:540px){.appearance-dialog .appearance-options,.appearance-times{grid-template-columns:1fr}.appearance-dialog{max-height:calc((100dvh - 16px) / var(--nova-ui-scale,1));width:calc((100vw - 16px) / var(--nova-ui-scale,1))}}

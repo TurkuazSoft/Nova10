@@ -224,9 +224,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const appearanceReturnFocus = useRef<HTMLButtonElement | null>(null);
   const [section, setSection] = useState<Section>("Sohbet");
   const memoryGranted = permissions.includes("memory.view");
+  const settingsGranted = permissions.includes("settings.personal");
   useEffect(() => {
-    if (section === "Hafıza" && !memoryGranted) setSection("Sohbet");
-  }, [section, memoryGranted]);
+    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted)) setSection("Sohbet");
+  }, [section, memoryGranted, settingsGranted]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -268,10 +269,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   useEffect(() => {
     let active = true;
     const load = async () => {
+      if (!settingsGranted) { setPreferencesReady(false); return; }
       try {
         const res = await fetch("/api/settings", {
           method: "GET", credentials: "same-origin", cache: "no-store",
-          headers: { Accept: "application/json" },
+          headers: { Accept: "application/json", "X-Nova10-CSRF": csrf },
         });
         if (!res.ok) throw new Error("PREFERENCES_UNAVAILABLE");
         const raw: unknown = await res.json();
@@ -283,7 +285,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     };
     void load();
     return () => { active = false; };
-  }, []);
+  }, [csrf, settingsGranted]);
 
   useEffect(() => {
     const pct = preferencesReady ? preferences.ui_scale : 100;
@@ -1113,7 +1115,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             appearance={appearance}
             username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
-            available={preferencesReady} models={models}
+            available={preferencesReady} models={models} permissions={permissions}
             conversations={conversations.length}
             onSave={savePreferences}
             onPasswordChanged={onReauthRequired} />

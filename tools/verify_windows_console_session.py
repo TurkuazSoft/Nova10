@@ -176,6 +176,18 @@ def verify_native_desktop(exe, cwd, env):
         require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
         request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
         request("GET", "/api/models", 404, headers=headers)
+        require("settings.personal" in status["permissions"] and "admin.panel.view" not in status["permissions"],
+                "QA_DESKTOP_SETTINGS_SCOPE")
+        request("GET", "/api/settings", 403, headers={"Cookie":headers["Cookie"]})
+        prefs, _ = request("GET", "/api/settings", 200, headers=headers)
+        require(prefs["settings"]["ui_scale"]==100, "QA_DESKTOP_SETTINGS_DEFAULT")
+        prefs, _ = request("PATCH", "/api/settings", 200, {"ui_scale":125}, headers)
+        require(prefs["settings"]["ui_scale"]==125, "QA_DESKTOP_SETTINGS_SAVE")
+        request("PATCH", "/api/settings", 400, {"role":"admin"}, headers)
+        request("GET", "/api/admin/users", 404, headers=headers)
+        prefs, _ = request("GET", "/api/settings", 200, headers=headers)
+        require(prefs["settings"]["ui_scale"]==125, "QA_DESKTOP_SETTINGS_READBACK")
+
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
@@ -192,7 +204,7 @@ def verify_native_desktop(exe, cwd, env):
             raise RuntimeError("QA_DESKTOP_PORT_STILL_OPEN")
         return {"console":"Windows CREATE_NEW_CONSOLE", "no_argument_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
-                "qa_state_isolated":"PASS", "local_model_disabled":"PASS",
+                "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN"}
     finally:
         terminate_exact_tree(proc)

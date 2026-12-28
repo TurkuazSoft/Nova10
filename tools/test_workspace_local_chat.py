@@ -235,6 +235,7 @@ class LocalChatTests(unittest.TestCase):
         with self.assertRaises(WorkspaceConflict):
             self.chat.submit(self.fields("b"*32))
         with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("DROP TABLE workspace_settings")
             c.execute("DROP TABLE chat_jobs")
             c.execute("PRAGMA user_version=2")
         self.repo.initialize()

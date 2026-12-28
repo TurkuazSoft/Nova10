@@ -85,7 +85,7 @@ class WebWorkspaceController:
         if method == 'GET' and path == ME and not body:
             status = self.session.status(token, headers.get(CSRF_HEADER))
             if status["authenticated"] and self._data is not None:
-                permissions = ["chat.use", "projects.view"]
+                permissions = ["chat.use", "projects.view", "settings.personal"]
                 if self._memory is not None:
                     try:
                         if self.session.run_bound(token, headers.get(CSRF_HEADER), self._memory.available):
@@ -180,6 +180,8 @@ class WebWorkspaceController:
     def _route_data(self, method, path, headers, body):
         data = self._data
         if method == "GET" and not body:
+            if path == "/api/settings":
+                return _json(200, {"ok":True,"settings":data.read_settings()})
             if self._chat is not None:
                 if path == "/api/models":
                     return _json(200, {"ok": True, "models": self._chat.models()})
@@ -212,6 +214,8 @@ class WebWorkspaceController:
             if path == "/api/conversations/search":
                 return _json(200,{"ok":True,"results":data.search(self._body(headers,body))})
         if method == "PATCH":
+            if path == "/api/settings":
+                return _json(200, {"ok":True,"settings":data.patch_settings(self._body(headers,body))})
             match = re.fullmatch(r"/api/(projects|conversations)/([A-Za-z0-9_-]{32})",path)
             if match:
                 values=self._body(headers,body)

@@ -39,6 +39,28 @@ class WorkspaceData:
     def __init__(self, repository: WorkspaceRepository):
         self.repo = repository
 
+    def read_settings(self):
+        return self.repo.read_settings()
+
+    def patch_settings(self, data):
+        if len(data) != 1 or not set(data) <= {"display_name","default_model","ui_scale","chat_bubbles"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        key,value = next(iter(data.items()))
+        if key == "display_name":
+            if type(value) is not str or any(ord(ch)<32 or 127<=ord(ch)<=159 for ch in value):
+                raise ValueError("WORKSPACE_TEXT_INVALID")
+            value = _text(value,64,empty=True)
+        elif key == "ui_scale":
+            if type(value) is not int or value not in (100,110,125,150):
+                raise ValueError("WORKSPACE_SCALE_INVALID")
+        elif key == "chat_bubbles":
+            value = _boolean(value)
+        elif type(value) is not str or value != "":
+            # Until the same-session installed-model selection contract is
+            # qualified, only clearing the preference is permitted.
+            raise ValueError("WORKSPACE_DEFAULT_MODEL_UNAVAILABLE")
+        return self.repo.patch_settings({key:value})
+
     def create_project(self, data):
         if set(data) != {"name"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")

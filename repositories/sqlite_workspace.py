@@ -13,7 +13,7 @@ from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
 APP_ID = 0x4E313057
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 class SQLiteWorkspace:
     def __init__(self, database: Path):
@@ -38,7 +38,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -51,6 +51,9 @@ class SQLiteWorkspace:
                     self._create_job_schema(c)
                 else:
                     c.execute("SELECT request_id,conversation_id,fingerprint,status,question,answer_id,error FROM chat_jobs LIMIT 0")
+                if version < 4:
+                    self._create_settings_schema(c)
+                self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
@@ -70,6 +73,7 @@ class SQLiteWorkspace:
             c.execute(f"PRAGMA application_id={APP_ID}")
             self._create_chat_schema(c)
             self._create_job_schema(c)
+            self._create_settings_schema(c)
 
     @staticmethod
     def _create_chat_schema(c):
@@ -87,7 +91,44 @@ class SQLiteWorkspace:
                 OR (status='completed' AND question IS NULL AND answer_id IS NOT NULL AND error IS NULL)
                 OR (status='failed' AND question IS NULL AND answer_id IS NULL AND error IS NOT NULL)))""")
         c.execute("CREATE UNIQUE INDEX chat_single_running ON chat_jobs(status) WHERE status='running'")
+        c.execute("PRAGMA user_version=3")
+
+    @staticmethod
+    def _create_settings_schema(c):
+        # One local workspace operator, not an account/principal grant.
+        c.execute("""CREATE TABLE workspace_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            display_name TEXT NOT NULL DEFAULT '' CHECK(length(display_name)<=64),
+            default_model TEXT NOT NULL DEFAULT '' CHECK(length(default_model)<=128),
+            ui_scale INTEGER NOT NULL DEFAULT 100 CHECK(ui_scale IN (100,110,125,150)),
+            chat_bubbles INTEGER NOT NULL DEFAULT 0 CHECK(chat_bubbles IN (0,1)))""")
+        c.execute("INSERT INTO workspace_settings(id) VALUES (1)")
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @staticmethod
+    def _settings(c):
+        row = c.execute("SELECT display_name,default_model,ui_scale,chat_bubbles FROM workspace_settings WHERE id=1").fetchone()
+        if row is None:
+            raise ValueError("WORKSPACE_SETTINGS_MISSING")
+        record = dict(row)
+        record["chat_bubbles"] = bool(record["chat_bubbles"])
+        return record
+
+    def read_settings(self):
+        with self._connection() as c:
+            return self._settings(c)
+
+    def patch_settings(self, patch):
+        # Fixed allowlist repeated at persistence boundary; no identity or
+        # authority attributes can be written through the preferences route.
+        if len(patch) != 1 or not set(patch) <= {"display_name","default_model","ui_scale","chat_bubbles"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        key, value = next(iter(patch.items()))
+        with self._connection(write=True) as c:
+            self._settings(c)
+            c.execute(f"UPDATE workspace_settings SET {key}=? WHERE id=1", (value,))
+            return self._settings(c)
+
 
     @staticmethod
     def _record(row):
