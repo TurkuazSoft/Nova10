@@ -646,3 +646,15 @@ selectors only where visual markup/explicit back and collapsed import
 interaction changed; no acceptance assertion removed. Actual physical
 Windows browser and large Bilge inference remain separate from the
 native QA package test.
+
+## P0.16 — Standard download confirmation for public Bilge derivative
+
+Owner feedback: the standalone license acknowledgement introduced in P0.14
+was unnecessary for the ungated Kıvılcım model. Remove that extra checkbox
+and POST field. The normal explicit download confirmation remains mandatory,
+and exact registry hash, fixed catalog, owned loopback and no auto-activation
+remain unchanged. Keep the original source and Built with Bilge license link;
+do not claim acceptance of terms on the operator's behalf. The two official
+gated models still link to their upstream sources and cannot be pulled by
+Nova10. Native QA tests source access denial and strict normal confirmation
+without downloading the large model; real Kıvılcım inference remains NOT_RUN.

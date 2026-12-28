@@ -61,7 +61,6 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
   const [confirmId, setConfirmId] = useState("");
-  const [licenseAccepted, setLicenseAccepted] = useState(false);
   const [job, setJob] = useState<Pull | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -156,22 +155,18 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     if (model.availability !== "download" || loading || submitting || !engineReady ||
       job?.status === "running" || installed.has(model.id.toLowerCase())) return;
     if (confirmId !== model.id) {
-      setLicenseAccepted(false);
       setConfirmId(model.id);
       setProblem("");
       return;
     }
-    if (model.license_url && !licenseAccepted) return;
     setConfirmId("");
-    setLicenseAccepted(false);
     setProblem("");
     setSubmitting(true);
     try {
       const response = await fetch("/api/models/pulls", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
-        body: JSON.stringify({ model: model.id, confirm: true,
-          ...(model.license_url ? {license_accepted: true} : {}) }),
+        body: JSON.stringify({ model: model.id, confirm: true }),
       });
       if (response.status === 409) { setVersion((v) => v + 1); return; }
       if (!response.ok) {
@@ -317,9 +312,9 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
       </details>
       <div className="catalog-toolbar">
         <label className="catalog-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Model ara" placeholder="Model veya aile ara…" value={query}
-          onChange={event=>{setQuery(event.target.value);setConfirmId("");setLicenseAccepted(false);}}/></label>
+          onChange={event=>{setQuery(event.target.value);setConfirmId("");}}/></label>
         <div className="catalog-filter" role="group" aria-label="Model filtresi">
-          {filterChoices.map(f=><button key={f.id} type="button" aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setConfirmId("");setLicenseAccepted(false);}}>{f.label}</button>)}
+          {filterChoices.map(f=><button key={f.id} type="button" aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setConfirmId("");}}>{f.label}</button>)}
         </div>
         <span className="catalog-results" role="status">{visible.length} model</span>
       </div>
@@ -342,24 +337,20 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
             </div>
             <div className="download-bottom">
               <span>{model.size_gb === null ? "Kaynaktan erişim" : `Yaklaşık ${model.size_gb.toLocaleString("tr-TR")} GB`}</span>
-              {model.availability === "gated" ? <span className="model-local-tag">LİSANS ONAYI GEREKİYOR · TAKİPTE</span>
+              {model.availability === "gated" ? <span className="model-local-tag">RESMÎ KAYNAK · TAKİPTE</span>
                 : done ? <span className="download-installed">Kurulu ✓</span> :
-                <button type="button" className="model-refresh" disabled={busy || !engineReady ||
-                  (confirmId === model.id && !!model.license_url && !licenseAccepted)}
+                <button type="button" className="model-refresh" disabled={busy || !engineReady}
                   onClick={() => { void begin(model); }}>
                   {busy ? "İndirme sürüyor" : confirmId === model.id ? "İndirmeyi onayla" : "İndir"}
                 </button>}
             </div>
             {confirmId === model.id && !done && !busy && <div className="download-confirm">
               <span>İnternetten indirilecek ve disk alanı kullanacak.</span>
-              {model.license_url && <label><input type="checkbox" checked={licenseAccepted}
-                onChange={event => setLicenseAccepted(event.target.checked)} />
-                Bilge lisans ve kullanım koşullarını okudum, kabul ediyorum.</label>}
-              <button type="button" onClick={() => {setConfirmId(""); setLicenseAccepted(false);}}>Vazgeç</button>
+              <button type="button" onClick={() => {setConfirmId("");}}>Vazgeç</button>
             </div>}
           </article>;
         })}</div>}
-      <p className="model-restriction">Yalnızca indirmeye açık, kimliği doğrulanmış katalog kayıtları indirilebilir. Takip edilen resmî modellerin lisansı kendi sitesinde onaylanır.
+      <p className="model-restriction">Yalnızca indirmeye açık, kimliği doğrulanmış katalog kayıtları indirilebilir. Resmî takip kayıtları kaynak sayfasına yönlendirir; Nova10 ayrı bir lisans onayı istemez.
         OWNER, Work ve Goal izinleri bu sayfadan açılmaz.</p>
     </section>
   );

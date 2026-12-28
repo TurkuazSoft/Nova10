@@ -144,7 +144,7 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(self.call("GET","/api/models/local/installed")[1]["models"],[{"name":MODEL.id}])
         self.assertEqual(self.call("POST","/api/models/pulls",{"model":MODEL.id,"confirm":True})[0],409)
 
-    def test_bilge_tracked_official_and_explicit_community_license(self):
+    def test_bilge_tracked_official_and_normal_community_confirmation(self):
         models=self.call("GET","/api/models/catalog")[1]["models"]
         self.assertEqual(len(models),10)
         self.assertEqual(GATED,{"BILGEM-AI/Bilge-9B-base","BILGEM-AI/Bilge-gemma3-27b-translate"})
@@ -154,19 +154,19 @@ class AcquisitionTests(unittest.TestCase):
                 self.assertIsNone(item["digest"])
                 self.assertIsNone(item["size_bytes"])
                 self.assertEqual(self.call("POST","/api/models/pulls",
-                    {"model":item["id"],"confirm":True,"license_accepted":True})[0],403)
-        self.assertEqual(self.call("POST","/api/models/pulls",{"model":BILGE.id,"confirm":True})[0],400)
+                    {"model":item["id"],"confirm":True})[0],403)
+        self.assertEqual(self.call("POST","/api/models/pulls",{"model":BILGE.id})[0],400)
         self.assertEqual(self.call("POST","/api/models/pulls",
-                    {"model":BILGE.id,"confirm":True,"license_accepted":False})[0],400)
+                    {"model":BILGE.id,"confirm":True,"license_accepted":True})[0],400)
         self.assertEqual(self.provider.requests,[])
         status,result=self.call("POST","/api/models/pulls",
-                    {"model":BILGE.id,"confirm":True,"license_accepted":True})
+                    {"model":BILGE.id,"confirm":True})
         self.assertEqual(status,202)
         self.assertEqual(self.wait_job(result["job_id"])["status"],"completed")
         self.assertEqual(self.provider.requests,[{"model":BILGE.id,"stream":True,"insecure":False}])
         self.assertEqual(self.call("GET","/api/models")[0],404)
         self.assertEqual(self.call("POST","/api/models/pulls",
-                    {"model":BILGE.id,"confirm":True,"license_accepted":True})[0],409)
+                    {"model":BILGE.id,"confirm":True})[0],409)
 
     def test_single_pull_and_cancel(self):
         self.provider.release.clear()

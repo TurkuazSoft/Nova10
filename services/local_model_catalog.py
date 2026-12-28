@@ -60,7 +60,7 @@ CATALOG = (
     # 2026-12-29: official HF model cards are public but gated; never
     # treat their repository IDs as runnable or allow a direct pull.
     CatalogModel("BILGEM-AI/Bilge-9B-base","Bilge 9B Base","TÜBİTAK BİLGEM · Resmî","Metin tamamlama",
-                 "Temel model; doğrudan sohbet için değil. Ağırlıklara erişim Hugging Face lisans onayı gerektirir.",
+                 "Temel model; doğrudan sohbet için değil. Ağırlıklara erişim Hugging Face'in kendi koşullarına bağlı; doğrudan Ollama paketi yok.",
                  None,None,availability="gated",source_url="https://huggingface.co/BILGEM-AI/Bilge-9B-base",
                  license_url="https://bilge.gov.tr/license/",
                  source_revision="e7579703dd60b6ad3b97630560cc4840f7ba755b",qualification="Resmî kaynak · yerel çalışma doğrulanmadı"),
@@ -73,7 +73,7 @@ CATALOG = (
                  source_revision="21a69a59855d967dc92580abfdb4516a1f202cc3",
                  qualification="Manifest doğrulandı · gerçek model testi bekliyor"),
     CatalogModel("BILGEM-AI/Bilge-gemma3-27b-translate","Bilge 27B Translate","TÜBİTAK BİLGEM · Resmî",
-                 "Türkçe–İngilizce çeviri","Çeviriye özel model. Genel sohbet için değil; erişim ve Gemma/Bilge koşulları kaynağında.",
+                 "Türkçe–İngilizce çeviri","Çeviriye özel model. Genel sohbet için değil; doğrudan Ollama paketi yok; model ve koşulları resmî kaynağında.",
                  None,None,availability="gated",
                  source_url="https://huggingface.co/BILGEM-AI/Bilge-gemma3-27b-translate",
                  license_url="https://bilge.gov.tr/license/",
