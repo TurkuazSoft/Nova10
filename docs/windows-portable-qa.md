@@ -149,3 +149,23 @@ delivered as successful. Separate existing Foundation CI, dependency
 review, interactive Windows browser/physical-console, genuine model,
 full security, clean install/rollback and owner release approval remain
 separate gates; this test ZIP is not an installer or a production claim.
+
+## Model catalog and existing models (P0.13)
+
+An empty list after the portable engine is ready means there are no
+installed model weights. In **Ayarlar → Model Kataloğu**, select an
+official model and confirm **Indirmeyi onayla**. No weights are downloaded
+by merely browsing. The displayed approximate download sizes are not GPU
+RAM requirements. When a model is verified, return to Genel, list
+installed models and explicitly activate one for the current pairing.
+The small test model is for checking the connection, not recommended for
+quality. Each new pairing requires new model activation.
+
+To reuse existing models without a fresh download, give the old local
+Ollama models folder (containing manifests and blobs) in Model Kataloğu,
+click Klasörü kontrol et, then select and confirm copying a model.
+The source is read-only and only the verified model files are copied to
+the portable store; existing verified shared blobs are reused. No automatic
+copy, deletion, overwrite or activation. The original store must not be
+changed during copying. Network paths, remote/cloud entries and invalid
+manifests are rejected. If disk space is insufficient, the operation stops.

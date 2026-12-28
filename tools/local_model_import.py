@@ -1,0 +1,254 @@
+# Dosya Yolu: REPO_ROOT/tools/local_model_import.py
+# Amac: Secilen mevcut Ollama modelini dogrulayip portable depoya kopyalama
+# Modul - Python Tool
+# Version: 0.1.0
+# Aciklama: Salt okunur kaynak, SHA-256 blob, atomik manifest, secim onayi
+# Bagimli Oldugu Katman: Tool | Service
+
+"""Copy one explicitly selected local Ollama manifest and its verified blobs."""
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+from uuid import uuid4
+
+from services.web_workspace_ollama import model_identity, _unique, LocalModelError
+from tools.portable_ollama import _plain, _mkdir, PortableOllamaError
+
+MAX_MANIFEST = 131072
+MAX_MODEL_BYTES = 128 * 1024**3
+MAX_ENTRIES = 4096
+MAX_MODELS = 256
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+MEDIA = {"application/vnd.ollama.image."+suffix for suffix in
+         ("model","projector","adapter","template","system","license","params","messages")}
+
+
+class ModelImportError(ValueError):
+    pass
+
+
+def _need(condition, code):
+    if not condition:
+        raise ModelImportError(code)
+
+
+def _local_models_root(raw):
+    _need(type(raw) is str and 0<len(raw)<=1024 and not raw.startswith(("\\\\","//"))
+          and "\0" not in raw, "MODEL_IMPORT_PATH_INVALID")
+    root=Path(raw)
+    _need(root.is_absolute() and root.name.casefold()=="models"
+          and ".." not in root.parts, "MODEL_IMPORT_PATH_INVALID")
+    if sys.platform=="win32":
+        import ctypes
+        from ctypes import wintypes
+        get_drive_type=ctypes.windll.kernel32.GetDriveTypeW
+        get_drive_type.argtypes=[wintypes.LPCWSTR]
+        get_drive_type.restype=wintypes.UINT
+        # Reject network mapped drives, device paths and UNC.
+        _need(bool(re.fullmatch(r"[A-Za-z]:",root.drive)) and
+              get_drive_type(root.anchor) in (2,3),"MODEL_IMPORT_PATH_INVALID")
+    try:
+        for path in reversed(root.parents):
+            _plain(path)
+        _plain(root)
+        _need(root.is_dir() and root.resolve()==root,"MODEL_IMPORT_PATH_INVALID")
+        for name in ("manifests","blobs"):
+            folder=root/name
+            _plain(folder)
+            _need(folder.is_dir(),"MODEL_IMPORT_STORE_INVALID")
+    except (OSError,PortableOllamaError):
+        raise ModelImportError("MODEL_IMPORT_PATH_INVALID") from None
+    return root
+
+
+def _parse_descriptor(value, config=False):
+    media = "application/vnd.docker.container.image.v1+json"
+    _need(type(value) is dict and type(value.get("mediaType")) is str and (value.get("mediaType")==media if config else value.get("mediaType") in MEDIA)
+          and "urls" not in value
+          and type(value.get("digest")) is str and DIGEST.fullmatch(value["digest"])
+          and type(value.get("size")) is int and 0<=value["size"]<=MAX_MODEL_BYTES,
+          "MODEL_IMPORT_MANIFEST_INVALID")
+    return value["digest"],value["size"]
+
+
+@dataclass(frozen=True)
+class ImportCandidate:
+    id: str
+    relative_manifest: tuple[str,...]
+    digest: str
+    blobs: tuple[tuple[str,int],...]
+    size_bytes: int
+
+    def public(self):
+        return {"id":self.id,"size_bytes":self.size_bytes,"digest":self.digest}
+
+
+def _manifest(source, parts):
+    _need(len(parts)==4,"MODEL_IMPORT_MANIFEST_INVALID")
+    registry,namespace,name,tag=parts
+    _need(registry in ("registry.ollama.ai","hf.co"),"MODEL_IMPORT_MANIFEST_INVALID")
+    model=(name if namespace=="library" and registry=="registry.ollama.ai"
+           else namespace+"/"+name if registry=="registry.ollama.ai"
+           else registry+"/"+namespace+"/"+name)+":"+tag
+    identity=model_identity(model)
+    _need(identity is not None and identity==tuple(x.lower() for x in parts),"MODEL_IMPORT_MANIFEST_INVALID")
+    path=source/"manifests"
+    for part in parts:
+        path=path/part
+        _plain(path)
+    _need(path.is_file() and path.stat().st_size<=MAX_MANIFEST,"MODEL_IMPORT_MANIFEST_INVALID")
+    raw=path.read_bytes()
+    _need(len(raw)<=MAX_MANIFEST,"MODEL_IMPORT_MANIFEST_INVALID")
+    try:
+        doc=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
+    except (ValueError,LocalModelError,UnicodeError,RecursionError):
+        raise ModelImportError("MODEL_IMPORT_MANIFEST_INVALID") from None
+    _need(type(doc) is dict and doc.get("schemaVersion")==2
+          and doc.get("mediaType")=="application/vnd.docker.distribution.manifest.v2+json"
+          and type(doc.get("layers")) is list and 1<=len(doc["layers"])<=128
+          and any(type(x) is dict and x.get("mediaType")=="application/vnd.ollama.image.model" for x in doc["layers"]),
+          "MODEL_IMPORT_MANIFEST_INVALID")
+    blobs={}
+    for layer,is_config in [(doc.get("config"),True),*((layer,False) for layer in doc["layers"])]:
+        digest,size=_parse_descriptor(layer,is_config)
+        _need(digest not in blobs or blobs[digest]==size,"MODEL_IMPORT_MANIFEST_INVALID")
+        blobs[digest]=size
+        blob=source/"blobs"/digest.replace(":","-")
+        _plain(blob)
+        _need(blob.is_file() and blob.stat().st_size==size,"MODEL_IMPORT_BLOB_MISSING")
+    total=sum(blobs.values())
+    _need(0<total<=MAX_MODEL_BYTES,"MODEL_IMPORT_LIMIT")
+    return ImportCandidate(model,parts,hashlib.sha256(raw).hexdigest(),tuple(sorted(blobs.items())),total),raw
+
+
+def inspect_store(raw,destination):
+    source=_local_models_root(raw)
+    dst=Path(destination).resolve()
+    _need(source!=dst and source not in dst.parents and dst not in source.parents,"MODEL_IMPORT_SAME_STORE")
+    count=0
+    candidates=[]
+    seen=set()
+    try:
+        def walk(path,parts=()):
+            nonlocal count
+            _plain(path)
+            for child in path.iterdir():
+                count+=1
+                _need(count<=MAX_ENTRIES,"MODEL_IMPORT_LIMIT")
+                try: _plain(child)
+                except PortableOllamaError: continue
+                next_parts=(*parts,child.name)
+                if len(next_parts)<4:
+                    if child.is_dir() and (len(parts)>0 or child.name in ("registry.ollama.ai","hf.co")):
+                        walk(child,next_parts)
+                elif child.is_file():
+                    try:
+                        candidate,_=_manifest(source,next_parts)
+                    except (ModelImportError,PortableOllamaError,OSError):
+                        continue
+                    identity=model_identity(candidate.id)
+                    if identity in seen:
+                        candidates[:]=[x for x in candidates if model_identity(x.id)!=identity]
+                        continue
+                    seen.add(identity)
+                    candidates.append(candidate)
+                    _need(len(candidates)<=MAX_MODELS,"MODEL_IMPORT_LIMIT")
+        walk(source/"manifests")
+    except (OSError,PortableOllamaError):
+        raise ModelImportError("MODEL_IMPORT_STORE_INVALID") from None
+    return source,tuple(sorted(candidates,key=lambda x:x.id))
+
+
+def _cancel(cancel):
+    if cancel.is_set():
+        raise ModelImportError("MODEL_IMPORT_CANCELLED")
+
+
+def _publish_missing(temp,target):
+    # Windows non-replacing rename, POSIX hardlink with O_EXCL semantics.
+    if sys.platform=="win32":
+        os.rename(temp,target)
+    else:
+        os.link(temp,target)
+        temp.unlink()
+
+
+def copy_model(source,destination,candidate,progress,cancel):
+    """Source is rechecked, old store stays read-only; publish manifest last."""
+    source=_local_models_root(str(source))
+    dst=Path(destination).absolute()
+    _plain(dst)
+    _need(dst.is_dir() and dst.resolve()==dst and source!=dst
+          and source not in dst.parents and dst not in source.parents,"MODEL_IMPORT_SAME_STORE")
+    found,raw=_manifest(source,candidate.relative_manifest)
+    _need(found==candidate,"MODEL_IMPORT_SOURCE_CHANGED")
+    blobs=dst/"blobs"
+    _mkdir(blobs)
+    manifest_root=dst/"manifests"
+    _mkdir(manifest_root)
+    target=manifest_root
+    for name in candidate.relative_manifest[:-1]:
+        target=target/name
+        _mkdir(target)
+    target=target/candidate.relative_manifest[-1]
+    _plain(target)
+    if target.exists():
+        _need(target.is_file() and target.stat().st_size<=MAX_MANIFEST and
+              hashlib.sha256(target.read_bytes()).hexdigest()==candidate.digest,"MODEL_IMPORT_EXISTS")
+    pending=sum(size for digest,size in candidate.blobs if not (blobs/digest.replace(":","-")).exists())
+    _need(shutil.disk_usage(dst).free>=pending+16*1024**2,"MODEL_IMPORT_DISK_SPACE")
+    completed=0
+    for digest,size in candidate.blobs:
+        _cancel(cancel)
+        filename=digest.replace(":","-")
+        src=source/"blobs"/filename
+        dest=blobs/filename
+        _plain(src);_plain(dest)
+        existing=dest.exists()
+        item=dest if existing else src
+        _need(item.is_file() and item.stat().st_size==size,"MODEL_IMPORT_BLOB_MISSING")
+        tmp=None
+        h=hashlib.sha256()
+        counted=0
+        try:
+            if not existing:
+                tmp=blobs/(".nova10-import-"+uuid4().hex)
+            with item.open("rb") as reader:
+                writer=tmp.open("xb") if tmp is not None else None
+                try:
+                    while chunk:=reader.read(1024*1024):
+                        _cancel(cancel);counted+=len(chunk)
+                        _need(counted<=size,"MODEL_IMPORT_BLOB_CHANGED")
+                        h.update(chunk)
+                        if writer is not None: writer.write(chunk)
+                        progress("Mevcut dosyalar doğrulanıyor",completed+counted,candidate.size_bytes)
+                    if writer is not None: writer.flush();os.fsync(writer.fileno())
+                finally:
+                    if writer is not None:writer.close()
+            _need(counted==size and h.hexdigest()==digest[7:],"MODEL_IMPORT_BLOB_HASH")
+            _cancel(cancel)
+            if tmp is not None:
+                _publish_missing(tmp,dest)
+        except FileExistsError:
+            raise ModelImportError("MODEL_IMPORT_BLOB_COLLISION") from None
+        finally:
+            if tmp is not None and tmp.exists():
+                tmp.unlink()
+        completed+=size
+    _cancel(cancel)
+    # No incomplete model inventory entry can be observed before all blobs.
+    if not target.exists():
+        tmp=target.parent/(".nova10-import-"+uuid4().hex)
+        try:
+            with tmp.open("xb") as f:
+                f.write(raw);f.flush();os.fsync(f.fileno())
+            _cancel(cancel)
+            _publish_missing(tmp,target)
+        finally:
+            if tmp.exists():tmp.unlink()
+    progress("Model doğrulanıyor",completed,candidate.size_bytes)

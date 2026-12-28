@@ -628,18 +628,21 @@ class RuntimeCompositionRoot:
                 raise ValueError("CHAT_PROVIDER_CONFLICT")
             workspace_data.repo.interrupt_chat_jobs()
             portable_runtime = None
+            model_acquisition = None
             if portable_ollama:
                 if fixture_enabled or local_model is not None:
                     raise PermissionError("NOVA10_PORTABLE_OLLAMA_DENIED")
                 from services.portable_ollama_runtime import PortableOllamaRuntime
                 portable_runtime = PortableOllamaRuntime(Path(__file__).resolve().parents[1])
+                from services.local_model_acquisition import LocalModelAcquisition
+                model_acquisition = LocalModelAcquisition(portable_runtime)
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
                 workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None,
                 selection_guard=portable_runtime.require_ready if portable_runtime is not None else None)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
-                if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime)
+                if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

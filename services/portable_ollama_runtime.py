@@ -38,6 +38,10 @@ class PortableOllamaRuntime:
                        "version": self._installer.asset.version,
                        "download_bytes": self._installer.asset.size}
 
+    @property
+    def models_dir(self):
+        return self._installer.base / "models"
+
     def _progress(self, phase, done=0, total=0):
         with self._lock:
             if not self._stopped:

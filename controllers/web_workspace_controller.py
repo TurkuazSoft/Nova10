@@ -60,7 +60,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None):
+                 portable_runtime=None, model_acquisition=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -72,8 +72,13 @@ class WebWorkspaceController:
         if portable_runtime is not None and (local_chat is None or not local_chat.selectable):
             raise ValueError("PORTABLE_OLLAMA_REQUIRES_SELECTION")
         self._portable = portable_runtime
+        if model_acquisition is not None and portable_runtime is None:
+            raise ValueError("MODEL_ACQUISITION_REQUIRES_OWNED_ENGINE")
+        self._acquire = model_acquisition
 
     def stop_chat(self):
+        if self._acquire is not None:
+            self._acquire.stop()
         if self._local_chat is not None:
             self._local_chat.stop()
         if self._portable is not None:
@@ -97,6 +102,8 @@ class WebWorkspaceController:
                     permissions.append("models.select")
                 if self._portable is not None:
                     permissions.append("models.portable")
+                if self._acquire is not None:
+                    permissions.append("models.acquire")
                 if self._memory is not None:
                     try:
                         if self.session.run_bound(token, headers.get(CSRF_HEADER), self._memory.available):
@@ -194,6 +201,16 @@ class WebWorkspaceController:
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
         if method == "GET" and not body:
+            if self._acquire is not None:
+                if path == "/api/models/catalog":
+                    return _json(200, {"ok":True,"models":self._acquire.catalog()})
+                if path == "/api/models/local/installed":
+                    return _json(200, {"ok":True,**self._acquire.installed()})
+                if path == "/api/models/pulls/active":
+                    return _json(200, {"ok":True,"job":self._acquire.active()})
+                pull = re.fullmatch(r"/api/models/pulls/([A-Za-z0-9_-]{32})",path)
+                if pull:
+                    return _json(200,self._acquire.get(pull[1]))
             if path == "/api/models/local/portable" and self._portable is not None:
                 return _json(200, {"ok":True,"runtime":self._portable.status()})
             if path == "/api/settings":
@@ -216,6 +233,23 @@ class WebWorkspaceController:
                 return _json(200, {"ok":True,"export":result} if match[2] else {"ok":True,**result})
             return denied(404)
         if method == "POST":
+            if self._acquire is not None:
+                if path == "/api/models/import/inspect":
+                    return _json(200,{"ok":True,**self._acquire.inspect(binding,self._body(headers,body))})
+                if path == "/api/models/import":
+                    if self._local_chat.busy():
+                        raise WorkspaceConflict("CHAT_BUSY")
+                    return _json(202,{"ok":True,**self._acquire.begin_import(binding,self._body(headers,body))})
+                if path == "/api/models/pulls":
+                    if self._local_chat.busy():
+                        raise WorkspaceConflict("CHAT_BUSY")
+                    return _json(202,{"ok":True,**self._acquire.begin(self._body(headers,body))})
+                cancel = re.fullmatch(r"/api/models/pulls/([A-Za-z0-9_-]{32})/cancel",path)
+                if cancel:
+                    fields=self._body(headers,body)
+                    if set(fields)!={"confirm"} or fields["confirm"] is not True:
+                        raise ValueError("MODEL_CANCEL_CONFIRM_REQUIRED")
+                    return _json(200,self._acquire.cancel(cancel[1]))
             if path == "/api/models/local/prepare" and self._portable is not None:
                 fields = self._body(headers,body)
                 if set(fields) != {"confirm"} or fields["confirm"] is not True:
@@ -226,8 +260,12 @@ class WebWorkspaceController:
                     raise ValueError("MODEL_FIELDS_INVALID")
                 return _json(200, {"ok":True,"models":self._local_chat.list_installed(binding)})
             if path == "/api/models/local/activate" and self._local_chat is not None:
+                if self._acquire is not None and self._acquire.busy():
+                    raise WorkspaceConflict("CHAT_BUSY")
                 return _json(200, {"ok":True,"models":self._local_chat.activate(binding,self._body(headers,body))})
             if path == "/api/chat" and self._chat is not None:
+                if self._acquire is not None and self._acquire.busy():
+                    raise WorkspaceConflict("CHAT_BUSY")
                 fields = self._body(headers,body)
                 return _json(202, self._local_chat.submit(fields,binding) if self._local_chat is not None else self._chat.submit(fields))
             if path == "/api/projects":

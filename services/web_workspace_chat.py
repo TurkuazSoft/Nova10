@@ -78,6 +78,10 @@ class WorkspaceLocalChat:
         self._stopped = False
         self._repo.interrupt_chat_jobs()
 
+    def busy(self):
+        with self._lock:
+            return self._worker is not None and self._worker.is_alive()
+
     def list_installed(self, binding):
         if not self.selectable or binding is None:
             raise PermissionError("MODEL_SELECTION_DENIED")

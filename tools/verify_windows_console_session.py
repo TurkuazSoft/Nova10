@@ -129,7 +129,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -184,7 +184,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
         request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
         request("GET", "/api/models", 404, headers=headers)
-        require({"settings.personal","models.select","models.portable"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
+        require({"settings.personal","models.select","models.portable","models.acquire"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
         request("POST", "/api/models/local/activate", 403, {"model":"fake:latest","confirm":True}, headers)
         request("POST", "/api/chat", 403, {"prompt":"disabled"}, headers)
@@ -235,6 +235,65 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         else:
             require(not engine_root.exists(),"QA_DESKTOP_OLLAMA_IMPLICIT_WRITE")
 
+        model_result={"actual_model":"NOT_RUN"}
+        if download_model or import_source is not None:
+            from services.local_model_catalog import BY_ID
+            item=BY_ID["smollm2:135m"]
+            catalog,_=request("GET","/api/models/catalog",200,headers=headers)
+            require(any(m["id"]==item.id and m["digest"]==item.digest for m in catalog["models"]),
+                    "QA_DESKTOP_MODEL_CATALOG")
+            request("POST","/api/models/pulls",400,{"model":item.id},headers)
+            request("POST","/api/models/pulls",403,{"model":"https://example.invalid/x","confirm":True},headers)
+            if import_source is not None:
+                inspected,_=request("POST","/api/models/import/inspect",200,
+                                    {"path":str(import_source),"confirm":True},headers)
+                require(any(m["id"]==item.id and m["digest"]==item.digest for m in inspected["models"]),
+                        "QA_DESKTOP_IMPORT_INSPECT")
+                job,_=request("POST","/api/models/import",202,{"inspection_id":inspected["inspection_id"],
+                              "model":item.id,"confirm":True},headers)
+            else:
+                job,_=request("POST","/api/models/pulls",202,{"model":item.id,"confirm":True},headers)
+            jid=job["job_id"]
+            deadline=time.monotonic()+300
+            while time.monotonic()<deadline:
+                result,_=request("GET","/api/models/pulls/"+jid,200,headers=headers)
+                if result["status"]=="completed":
+                    break
+                if result["status"]=="failed":
+                    code=result.get("error","")
+                    raise RuntimeError("QA_DESKTOP_"+(code if re.fullmatch(r"MODEL_[A-Z0-9_]+|PORTABLE_OLLAMA_NOT_READY",str(code)) else "MODEL_PULL_FAILED"))
+                time.sleep(.7)
+            else:
+                raise RuntimeError("QA_DESKTOP_MODEL_ACQUISITION_TIMEOUT")
+            require(result["completed_bytes"]==result["total_bytes"] and result["error"] is None,
+                    "QA_DESKTOP_MODEL_ACQUISITION_INTEGRITY")
+            request("GET","/api/models",404,headers=headers)  # no implicit activation
+            installed,_=request("POST","/api/models/local/list",200,{},headers)
+            require(any(m["name"]==item.id for m in installed["models"]),"QA_DESKTOP_MODEL_NOT_INSTALLED")
+            request("POST","/api/models/local/activate",200,{"model":item.id,"confirm":True},headers)
+            record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+            conversation=record["conversation"]["id"]
+            import uuid
+            rid=uuid.uuid4().hex
+            request("POST","/api/chat",202,{"model":item.id,"mode":"Ask","conversation_id":conversation,
+                "request_id":rid,"messages":[{"role":"user","content":"Say hello in one short sentence."}]},headers)
+            deadline=time.monotonic()+95
+            while time.monotonic()<deadline:
+                answer,_=request("GET","/api/chat/"+rid,200,headers=headers)
+                if answer["status"]=="completed":
+                    break
+                if answer["status"]=="failed":
+                    raise RuntimeError("QA_DESKTOP_ACTUAL_MODEL_RESPONSE_FAILED")
+                time.sleep(.5)
+            else:
+                raise RuntimeError("QA_DESKTOP_ACTUAL_MODEL_RESPONSE_TIMEOUT")
+            require(answer.get("provider")=="ollama-local" and isinstance(answer.get("answer"),str)
+                    and bool(answer["answer"].strip()),"QA_DESKTOP_ACTUAL_MODEL_RESPONSE_EMPTY")
+            saved,_=request("GET","/api/conversations/"+conversation,200,headers=headers)
+            require(len(saved["messages"])==2,"QA_DESKTOP_ACTUAL_MODEL_PERSISTENCE")
+            model_result={"actual_model":"PASS","id":item.id,"catalog_digest":item.digest,
+                          "acquisition":"import" if import_source is not None else "official_pull",
+                          "explicit_activation":"PASS","persisted_turn":"PASS"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
@@ -264,7 +323,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result}
     finally:
         terminate_exact_tree(proc)
 

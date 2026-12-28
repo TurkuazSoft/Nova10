@@ -1,0 +1,100 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_model_acquisition_browser_smoke.py
+# Amac: Gercek React model katalogu, secim onayi, indirme ve kaynak kopyalama
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Sentetik Ollama, yerel dosya fixture; Windows/model ayri
+# Bagimli Oldugu Katman: Controller | Service | View | Test
+
+import argparse
+from pathlib import Path
+import tempfile
+from unittest.mock import Mock
+from types import SimpleNamespace
+
+from playwright.sync_api import sync_playwright, expect
+from controllers.web_workspace_controller import WebWorkspaceController
+from repositories.sqlite_workspace import SQLiteWorkspace
+from services.local_model_acquisition import LocalModelAcquisition
+from services.web_workspace_chat import WorkspaceLocalChat
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.test_local_model_acquisition import pull_server, MODEL
+from tools.test_local_model_import import source_fixture
+from tools.verify_browser_smoke import pair
+from tools.verify_product_smoke import require
+from tools.webui_assets import load_webui_assets
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chromium",type=Path,required=True)
+    args=parser.parse_args()
+    app_root=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="nova10-acquire-") as temp,pull_server() as (provider,port),sync_playwright() as driver:
+        root=Path(temp).resolve()
+        source,manifest=source_fixture(root)
+        dest=root/"portable"/"models"; dest.mkdir(parents=True)
+        provider.import_manifest=dest/"manifests"/"registry.ollama.ai"/"library"/"example"/"latest"
+        runtime=Mock(models_dir=dest)
+        runtime.status.return_value={"phase":"ready"}; runtime.prepare.return_value={"phase":"ready"}
+        acq=LocalModelAcquisition(runtime,port=port,free_space=lambda:10**10)
+        repo=SQLiteWorkspace(root/"workspace.db");repo.initialize()
+        chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
+        controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(app_root/"webui/dist"),WorkspaceData(repo),
+            local_chat=chat,portable_runtime=runtime,model_acquisition=acq)
+        native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
+        server.start()
+        try:
+            _,code=server.issue_workspace_pairing()
+            browser=driver.chromium.launch(executable_path=str(args.chromium.resolve(strict=True)),headless=True)
+            try:
+                context,page=pair(browser,code)
+                try:
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("button",name="Model kataloğunu aç").click()
+                    card=page.locator(".download-entry",has_text=MODEL.id)
+                    expect(card).to_be_visible()
+                    require(provider.requests==[],"catalog must not download")
+                    provider.release.clear()
+                    card.get_by_role("button",name="İndir",exact=True).click()
+                    require(provider.requests==[],"first action is confirmation only")
+                    card.get_by_role("button",name="İndirmeyi onayla").click()
+                    expect(page.get_by_text("İndiriliyor: "+MODEL.id,exact=True)).to_be_visible()
+                    require(provider.entered.wait(3),"synthetic pull not received")
+                    provider.release.set()
+                    expect(card.get_by_text("Kurulu ✓",exact=True)).to_be_visible()
+                    page.get_by_label("Eski Ollama models klasörü").fill(str(source))
+                    page.get_by_role("button",name="Klasörü kontrol et").click()
+                    select=page.get_by_label("Kopyalanacak model")
+                    expect(select.locator("option")).to_have_count(2)
+                    require(not provider.import_manifest.exists(),"inspect is read-only")
+                    select.select_option("example:latest")
+                    page.get_by_role("button",name="Modeli kopyala").click()
+                    require(not provider.import_manifest.exists(),"copy requires confirmation")
+                    page.get_by_role("button",name="Kopyalamayı onayla").click()
+                    expect(page.get_by_text("example:latest doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin.")).to_be_visible()
+                    require(provider.import_manifest.is_file() and provider.import_manifest.read_bytes()==manifest.read_bytes(),"import manifest and source intact")
+                    require(len(provider.requests)==1,"import never pulls")
+                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Genel",exact=True).click()
+                    page.get_by_role("button",name="Kurulu modelleri listele").click()
+                    # No actual engine work on this injected runtime; it is already ready.
+                    names=page.get_by_label("Yerel model seç").locator("option")
+                    expect(names).to_have_count(3)
+                    page.get_by_label("Yerel model seç").select_option("example:latest")
+                    page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.get_by_text("Etkin model: example:latest",exact=True)).to_be_visible()
+                finally:
+                    context.close()
+            finally:
+                browser.close()
+        finally:
+            provider.release.set();server.stop()
+    print("PASS: actual React catalog, explicit pull, source inspection/confirmed local copy and explicit imported-model activation (synthetic HTTP)")
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

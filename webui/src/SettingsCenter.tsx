@@ -6,13 +6,14 @@
 // Bagimli Oldugu Katman: App | AppearanceSettings | local-auth
 
 import { useEffect, useRef, useState } from "react";
+import { ModelDownloads } from "./ModelDownloads";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
 import { SmtpSettings } from "./SmtpSettings";
 import type { AppearanceControls } from "./useAppearance";
 
-export type SettingsTab = "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
+export type SettingsTab = "Model Kataloğu" | "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
 export type UserPreferences = {
   display_name: string;
   default_model: string;
@@ -51,6 +52,7 @@ type Props = {
 
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
   { tab: "Genel", symbol: "◈", desc: "Varsayılan model, tema ve tercih" },
+  { tab: "Model Kataloğu", symbol: "↓", desc: "Yerel model seç ve indir" },
   { tab: "Arayüz", symbol: "◫", desc: "Okuma ve görünüm" },
   { tab: "Hesap", symbol: "◉", desc: "Profil ve güvenlik" },
   { tab: "Veriler", symbol: "▤", desc: "Yerel veriler" },
@@ -196,7 +198,7 @@ export function SettingsCenter({
       </header>
       <div className="nova-settings-layout">
         <nav className="nova-settings-nav" aria-label="Ayar bölümleri">
-          {TABS.filter((item) => item.tab !== "SMTP" || canAdmin).map((item) => <button type="button" key={item.tab}
+          {TABS.filter((item) => (item.tab !== "SMTP" || canAdmin) && (item.tab !== "Model Kataloğu" || permissions.includes("models.acquire"))).map((item) => <button type="button" key={item.tab}
             className={tab === item.tab ? "active" : ""}
             aria-current={tab === item.tab ? "page" : undefined}
             onClick={() => { onTab(item.tab); setNotice(""); }}>
@@ -213,7 +215,7 @@ export function SettingsCenter({
             <p>Günlük çalışma alanının başlangıç seçenekleri.</p>
             <div className="nova-settings-field">
               <h4>Model Merkezi</h4>
-              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. Otomatik model indirme, bulut ve araç erişimi yoktur.</span>
+              <span>Yalnızca bilgisayarındaki Ollama modelleri. Yeni oturumda model kendiliğinden etkinleşmez. Otomatik model indirme, bulut ve araç erişimi yoktur. İstediğin yerel modeli Model Kataloğu üzerinden indir.</span>
               {permissions.includes("models.portable") && <span>İlk listelemede eksikse resmî portable Ollama motoru (yaklaşık 1,69 GB) Nova10 klasörüne indirilir ve doğrulanır. Docker gerekmez.</span>}
               <strong>Etkin model: {models[0] || "Yok"}</strong>
               {permissions.includes("models.select") ? <>
@@ -231,8 +233,10 @@ export function SettingsCenter({
                 {modelNotice && <span role="status">{modelNotice}</span>}
               </> : <span>Bu çalışma modunda model seçimi kullanılamaz.</span>}
             </div>
+            {permissions.includes("models.acquire") && <button type="button" className="model-refresh" onClick={() => onTab("Model Kataloğu")}>Model kataloğunu aç</button>}
             <AppearanceSettings appearance={appearance} />
           </div>}
+          {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} />}
           {tab === "Arayüz" && <div className="nova-settings-panel">
             <h3>Arayüz</h3><p>Sohbet ve metin sunumunu kişiselleştir.</p>
             <div className="nova-settings-field">

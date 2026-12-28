@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 type Entry = { id: string; title: string; family: string; kind: string;
   note: string; size_gb: number; recommended: boolean };
 type Pull = { job_id: string; model: string; status: "running" | "completed" | "failed";
-  phase: string; completed_bytes: number; total_bytes: number; error: string | null };
+  phase: string; completed_bytes: number; total_bytes: number; error: string | null; operation?: "pull" | "import" };
 const JOB_ID = /^[A-Za-z0-9_-]{32}$/;
 function objectOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -35,6 +35,12 @@ function isEntry(value: unknown): value is Entry {
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
 
 export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void; csrf: string }) {
+  const [engineReady, setEngineReady] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [sourcePath, setSourcePath] = useState("");
+  const [inspection, setInspection] = useState<{id: string; models: {id:string;size_bytes:number}[]}|null>(null);
+  const [importModel, setImportModel] = useState("");
+  const [importConfirm, setImportConfirm] = useState(false);
   const [catalog, setCatalog] = useState<Entry[]>([]);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -51,9 +57,9 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
       setLoading(true);
       try {
         const [c, m, a] = await Promise.all([
-          fetch("/api/models/catalog", { credentials: "omit", cache: "no-store", signal: controller.signal }),
-          fetch("/api/models", { credentials: "omit", cache: "no-store", signal: controller.signal }),
-          fetch("/api/models/pulls/active", { credentials: "same-origin", cache: "no-store", signal: controller.signal }),
+          fetch("/api/models/catalog", { credentials: "same-origin", cache: "no-store", headers: {"X-Nova10-CSRF": csrf}, signal: controller.signal }),
+          fetch("/api/models/local/installed", { credentials: "same-origin", cache: "no-store", headers: {"X-Nova10-CSRF": csrf}, signal: controller.signal }),
+          fetch("/api/models/pulls/active", { credentials: "same-origin", cache: "no-store", headers: {"X-Nova10-CSRF": csrf}, signal: controller.signal }),
         ]);
         if (!c.ok || !m.ok || !a.ok) throw new Error("NETWORK");
         const catalogData = objectOf(await c.json() as unknown);
@@ -62,7 +68,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         if (!catalogData || catalogData.ok !== true ||
           !Array.isArray(catalogData.models) || catalogData.models.length > 16 ||
           !catalogData.models.every(isEntry) || !modelsData || modelsData.ok !== true ||
-          !Array.isArray(modelsData.models) || !activeData || activeData.ok !== true)
+          !Array.isArray(modelsData.models) || typeof modelsData.engine_ready !== "boolean" || !activeData || activeData.ok !== true)
           throw new Error("INVALID_DATA");
         const names = new Set<string>();
         for (const item of modelsData.models) {
@@ -73,11 +79,12 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         if (active) {
           setCatalog(catalogData.models);
           setInstalled(names);
-          setJob((prev) => prev?.status === "completed" ? prev : asPull(activeData.job));
+          setEngineReady(modelsData.engine_ready);
+          setJob(asPull(activeData.job));
           setProblem("");
         }
       } catch {
-        if (active) setProblem("Model listesi alınamadı. Docker ve Ollama bağlantısını kontrol edin.");
+        if (active) setProblem("Model kataloğu alınamadı. Yerel oturum bağlantısını kontrol et.");
       } finally {
         window.clearTimeout(deadline);
         if (active) setLoading(false);
@@ -85,7 +92,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     };
     void load();
     return () => { active = false; controller.abort(); window.clearTimeout(deadline); };
-  }, [version]);
+  }, [version, csrf]);
 
   useEffect(() => {
     if (!job || job.status !== "running") return;
@@ -97,7 +104,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     const poll = async () => {
       try {
         const response = await fetch("/api/models/pulls/" + currentId, {
-          credentials: "same-origin", cache: "no-store", signal: controller.signal,
+          credentials: "same-origin", cache: "no-store", headers: {"X-Nova10-CSRF": csrf}, signal: controller.signal,
         });
         if (!response.ok) throw new Error("STATUS_UNAVAILABLE");
         const update = asPull(await response.json() as unknown);
@@ -112,7 +119,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
           return;
         }
         if (update.status === "failed") {
-          setProblem("Model indirilemedi. İnternet bağlantısını ve disk alanını kontrol edin.");
+          setProblem(update.error === "MODEL_PULL_DIGEST_MISMATCH" || update.error === "MODEL_IMPORT_DIGEST_MISMATCH" ? "İndirilen model katalogdaki sürümle eşleşmedi. Doğrulanmış olarak işaretlenmedi." : update.error === "MODEL_PULL_CANCELLED" || update.error === "MODEL_IMPORT_CANCELLED" ? "İndirme durduruldu; mevcut dosyalar silinmedi." : "Model indirilemedi. İnternet bağlantısını ve disk alanını kontrol edin.");
           return;
         }
       } catch {
@@ -127,10 +134,10 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     };
     void poll();
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [job?.job_id, job?.status]);
+  }, [job?.job_id, job?.status, csrf]);
 
   const begin = async (model: Entry) => {
-    if (loading || job?.status === "running" || installed.has(model.id)) return;
+    if (loading || submitting || !engineReady || job?.status === "running" || installed.has(model.id)) return;
     if (confirmId !== model.id) {
       setConfirmId(model.id);
       setProblem("");
@@ -138,16 +145,20 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
     }
     setConfirmId("");
     setProblem("");
+    setSubmitting(true);
     try {
       const response = await fetch("/api/models/pulls", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
-        body: JSON.stringify({ model: model.id }),
+        body: JSON.stringify({ model: model.id, confirm: true }),
       });
       if (response.status === 409) { setVersion((v) => v + 1); return; }
       if (!response.ok) {
+        const result = objectOf(await response.json() as unknown);
         setProblem(response.status === 429
-          ? "Başka bir model indiriliyor; tamamlandığında yeniden deneyin."
+          ? "Bir sohbet veya model işlemi sürüyor; tamamlandığında yeniden dene."
+          : result?.error === "MODEL_PULL_DISK_SPACE" ? "Bu model için yeterli boş disk alanı yok."
+          : result?.error === "PORTABLE_OLLAMA_NOT_READY" ? "Önce Genel bölümünden portable Ollama'yı hazırla."
           : "Model indirme başlatılamadı.");
         return;
       }
@@ -156,10 +167,70 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         typeof result.job_id !== "string" || !JOB_ID.test(result.job_id))
         throw new Error("INVALID_JOB");
       setJob({ job_id: result.job_id, model: model.id, status: "running",
-        phase: "İndirme hazırlanıyor", completed_bytes: 0, total_bytes: 0, error: null });
+        phase: "İndirme hazırlanıyor", completed_bytes: 0, total_bytes: 0, error: null, operation:"pull" });
     } catch {
       setProblem("İndirme servisine ulaşılamıyor.");
-    }
+    } finally { setSubmitting(false); }
+  };
+
+  const inspectModels = async () => {
+    if (submitting || !engineReady || job?.status === "running" || !sourcePath.trim()) return;
+    setSubmitting(true); setInspection(null); setImportModel(""); setImportConfirm(false); setProblem("");
+    try {
+      const response=await fetch("/api/models/import/inspect", {
+        method:"POST",credentials:"same-origin",cache:"no-store",
+        headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},
+        body:JSON.stringify({path:sourcePath.trim(),confirm:true}),
+      });
+      if (!response.ok) throw new Error("Seçtiğin yerel models klasörü okunamadı veya geçerli bir Ollama deposu değil.");
+      const raw=objectOf(await response.json() as unknown);
+      if (!raw || raw.ok!==true || typeof raw.inspection_id!=="string" || !JOB_ID.test(raw.inspection_id) ||
+          !Array.isArray(raw.models) || raw.models.length>256 ||
+          !raw.models.every(m => typeof m==="object" && m!==null && typeof m.id==="string" &&
+            typeof m.size_bytes==="number" && m.size_bytes>0)) throw new Error("Kaynak model listesi geçersiz.");
+      setInspection({id:raw.inspection_id,models:raw.models});
+      if (!raw.models.length) setProblem("Bu klasörde doğrulanabilir yerel model bulunamadı.");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Mevcut model klasörü okunamadı.");
+    } finally { setSubmitting(false); }
+  };
+
+  const beginImport = async () => {
+    if (submitting || !engineReady || job?.status==="running" || !inspection ||
+        !inspection.models.some(m=>m.id===importModel)) return;
+    if (!importConfirm) { setImportConfirm(true); return; }
+    setSubmitting(true);setProblem("");setImportConfirm(false);
+    try {
+      const response=await fetch("/api/models/import", {
+        method:"POST",credentials:"same-origin",cache:"no-store",
+        headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},
+        body:JSON.stringify({inspection_id:inspection.id,model:importModel,confirm:true}),
+      });
+      if (!response.ok) {
+        if (response.status===409) throw new Error("Bu model zaten kurulu veya başka bir model işlemi sürüyor.");
+        throw new Error("Model kopyalanamadı. Kaynak klasörü tekrar kontrol et.");
+      }
+      const result=asPull(await response.json() as unknown);
+      if (!result || response.status!==202) throw new Error("İçe aktarma işi doğrulanamadı.");
+      setJob(result);setInspection(null);setImportModel("");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Model içe aktarımı başlatılamadı.");
+    } finally { setSubmitting(false); }
+  };
+
+  const cancel = async () => {
+    if (!job || job.status !== "running") return;
+    try {
+      const response = await fetch("/api/models/pulls/" + job.job_id + "/cancel", {
+        method:"POST",credentials:"same-origin",cache:"no-store",
+        headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},
+        body:JSON.stringify({confirm:true}),
+      });
+      if (!response.ok) throw new Error("CANCEL_UNAVAILABLE");
+      const update=asPull(await response.json() as unknown);
+      if (!update) throw new Error("INVALID_STATUS");
+      setJob(update);
+    } catch { setProblem("Durdurma isteği doğrulanamadı."); }
   };
 
   return (
@@ -173,25 +244,48 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
         <button type="button" className="model-refresh" disabled={loading}
           onClick={() => { setConfirmId(""); setVersion((v) => v + 1); }}>Yenile</button>
       </div>
-      <p className="downloads-disclaimer">Dosyalar Docker'daki mevcut Ollama model klasörüne kaydedilir.
+      <p className="downloads-disclaimer">Dosyalar Nova10'un portable ollama/models klasörüne kaydedilir.
         Yaklaşık boyutlar disk alanı içindir; GPU belleği ihtiyacı farklı olabilir.
         İndirme yalnızca açık onayınla başlar. Model silme ve otomatik indirme kapalıdır.</p>
+      {!engineReady && !loading && <p className="model-feedback" role="status">Önce Ayarlar → Genel → Kurulu modelleri listele ile portable motoru başlat; sonra kataloğu yenile.</p>}
+      {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin.</p>}
       {problem && <p className="model-feedback model-feedback-warning" role="alert">{problem}</p>}
       {job?.status === "running" && <div className="download-progress" role="status">
-        <strong>İndiriliyor: {job.model}</strong>
+        <strong>{job.operation === "import" ? "İçe aktarılıyor:" : "İndiriliyor:"} {job.model}</strong>
         <p>{job.phase}</p>
         {job.total_bytes > 0 ? <>
           <progress max={job.total_bytes} value={Math.min(job.completed_bytes, job.total_bytes)} />
           <small>{sizeText(job.completed_bytes)} / {sizeText(job.total_bytes)}
             {" — %" + Math.round(100 * job.completed_bytes / job.total_bytes)}</small>
         </> : <small>Model deposuna bağlanılıyor…</small>}
-        <small>Bu sayfadan ayrılsan bile Docker'daki indirme devam eder.</small>
+        <small>Bu sayfadan ayrılsan bile Nova10 açıkken işlem devam eder.</small>
+        <button type="button" onClick={() => { void cancel(); }}>İşlemi durdur</button>
       </div>}
+      <div className="nova-settings-field">
+        <h3>Mevcut modelleri içe aktar</h3>
+        <label htmlFor="nova-model-import-source">Eski Ollama models klasörü</label>
+        <span>Manifests ve blobs klasörlerini içeren yerel models klasörünü seç. Kaynaklar silinmez; seçtiğin model doğrulanıp portable depoya kopyalanır.</span>
+        <input id="nova-model-import-source" value={sourcePath} placeholder="D:\Ollama\models" maxLength={1024}
+          disabled={submitting || job?.status==="running"} onChange={event=>{setSourcePath(event.target.value);setInspection(null);setImportModel("");setImportConfirm(false);}}/>
+        <button type="button" className="model-refresh" disabled={submitting || !engineReady || job?.status==="running" || !sourcePath.trim()}
+          onClick={()=>{void inspectModels();}}>Klasörü kontrol et</button>
+        {inspection && inspection.models.length>0 && <>
+          <label htmlFor="nova-model-import-choice">Kopyalanacak model</label>
+          <select id="nova-model-import-choice" value={importModel} disabled={submitting || job?.status==="running"}
+            onChange={e=>{setImportModel(e.target.value);setImportConfirm(false);}}>
+            <option value="">Model seç</option>
+            {inspection.models.map(m=><option key={m.id} value={m.id}>{m.id} ({sizeText(m.size_bytes)})</option>)}
+          </select>
+          <button type="button" className="model-refresh" disabled={submitting || !importModel || job?.status==="running"}
+            onClick={()=>{void beginImport();}}>{importConfirm ? "Kopyalamayı onayla" : "Modeli kopyala"}</button>
+          {importConfirm && <span>Mevcut kaynak korunacak. Eksik olan dosyalar portable models klasörüne kopyalanacak.</span>}
+        </>}
+      </div>
       {loading ? <p className="model-feedback" role="status">Katalog yükleniyor…</p>
         : catalog.length === 0 ? <p className="model-feedback">Önerilen model bulunamadı.</p>
         : <div className="download-catalog">{catalog.map((model) => {
           const done = installed.has(model.id);
-          const busy = job?.status === "running";
+          const busy = submitting || job?.status === "running";
           return <article className="download-entry" key={model.id}>
             <div className="download-entry-heading">
               <div><span className="model-overline">{model.family} · {model.kind}</span>
@@ -202,7 +296,7 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
             <div className="download-bottom">
               <span>Yaklaşık {model.size_gb.toLocaleString("tr-TR")} GB</span>
               {done ? <span className="download-installed">Kurulu ✓</span> :
-                <button type="button" className="model-refresh" disabled={busy}
+                <button type="button" className="model-refresh" disabled={busy || !engineReady}
                   onClick={() => { void begin(model); }}>
                   {busy ? "İndirme sürüyor" : confirmId === model.id ? "İndirmeyi onayla" : "İndir"}
                 </button>}

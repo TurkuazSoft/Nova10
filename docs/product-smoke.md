@@ -524,3 +524,43 @@ empty model store and owned stop, then a new isolated QA profile reuses
 the same verified engine without downloading. The published test ZIP is
 not inflated or mutated. Real installed models and GPU inference are
 separate.
+
+## P0.13 — Actual local model acquisition
+
+The owner confirmed the P0.12 portable engine was ready but its deliberately
+empty model store had no weights. The previously imported ModelDownloads
+view is now connected to the ordinary paired portable-only operator's
+Model Katalogu (no admin grant). A static, seven-model official Ollama
+catalog is resolved from exact registry.ollama.ai manifests checked
+2026-12-28, including approximate bytes and full manifest SHA256;
+see services/local_model_catalog.py. Refresh/catalog/inspection never
+pulls models. Only a selected ID with explicit confirmation may use the
+owned local Ollama /api/pull stream, bounded line/byte/deadline and one
+acquisition at a time. Progress reflects bounded provider layer counts.
+New chat/activation is blocked while acquisition is running. Completion
+requires the expected installed tag/digest; no overwrite of an existing
+tag, cloud, URL, automatic pull or activation. A canceled pull is not
+reported successful; existing/partial model bytes are preserved.
+Official API: https://docs.ollama.com/api/pull and exact pinned
+https://github.com/ollama/ollama/blob/v0.40.26/api/types.go progress response
+(zero fields may be omitted).
+
+Existing local-store import is explicit: user identifies a local
+Ollama models folder and requests inspection; only manifests and relevant
+blob metadata are examined. Source and destination must be distinct
+regular local stores; no UNC/network drive, redirected path, remote model
+layer, unlisted filesystem content, path traversal or overwrite. Paired
+session binding and opaque inspection ID scope subsequent copy confirmation
+to an inspected candidate. Revalidate manifest/size, verify SHA-256 of
+all copied or reused blobs, publish the new manifest last, preserve
+source/other models, and verify the resulting installed tag/digest.
+Canceled import never publishes an incomplete manifest. The user can
+import old models without registry download.
+
+Native QA preserves the P0.12 empty-store and verified re-use gates, then
+separately pulls the small official SmolLM2 135M test model, checks manifest
+digest and explicit activation, obtains a real nonempty answer to an
+isolated harmless prompt and verifies two persisted messages. A disposable
+QA-only source model store is used for a fresh explicit local copy/import
+and another real local turn; the original source remains intact. No real
+user data/weights, GPU, physical browser or production deployment.

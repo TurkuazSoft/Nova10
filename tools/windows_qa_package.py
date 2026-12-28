@@ -541,6 +541,32 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                                else "QA_PORTABLE_OLLAMA_RUNTIME_ERROR") from None
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
+        self.stage="native-windows-model-acquisition"
+        model_local=state/"ModelLocal";model_local.mkdir()
+        import_local=state/"ImportLocal";import_local.mkdir()
+        try:
+            self.receipt["native_windows_model_pull"]=verify_native_desktop(
+                engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(model_local)),
+                prepare_engine=True,reuse_engine=True,download_model=True)
+            # Isolated QA only: move the test model store to a separate source
+            # within our run, preserving it; exercise actual imported model.
+            source=self.work/"import-source"/"models"
+            source.parent.mkdir()
+            (engine_root/"ollama"/"models").rename(source)
+            source_hashes=sha_inventory(source)
+            self.receipt["native_windows_model_import"]=verify_native_desktop(
+                engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(import_local)),
+                prepare_engine=True,reuse_engine=True,import_source=source)
+            need((source/"blobs").is_dir() and (source/"manifests").is_dir()
+                 and sha_inventory(source)==source_hashes,"QA_MODEL_IMPORT_SOURCE_PRESERVED")
+            self.receipt["real_model"]="PASS"
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
+                               else "QA_LOCAL_MODEL_RUNTIME_ERROR") from None
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         (self.out/"SHA256SUMS.txt").write_text(f"{package_sha}  {package.name}\n",encoding="ascii")
         self.finish_stage()
         return package

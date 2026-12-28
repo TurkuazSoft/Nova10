@@ -1,0 +1,96 @@
+# Dosya Yolu: REPO_ROOT/tools/test_local_model_import.py
+# Amac: Yerel Ollama model kopyalama, blob/manifest butunlugu ve guvenli yol
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Sentetik model dosyalari; gercek agirlik veya inference degil
+# Bagimli Oldugu Katman: Tool | Test
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+from threading import Event
+import unittest
+
+from tools.local_model_import import inspect_store,copy_model,ModelImportError
+from tools.portable_ollama import PortableOllamaError
+
+
+def source_fixture(root, *, name="example", tag="latest"):
+    source=Path(root)/"old"/"models"
+    blobs=source/"blobs";blobs.mkdir(parents=True,exist_ok=True)
+    path=source/"manifests"/"registry.ollama.ai"/"library"/name/tag
+    path.parent.mkdir(parents=True,exist_ok=True)
+    def descriptor(media,raw):
+        digest=hashlib.sha256(raw).hexdigest()
+        (blobs/("sha256-"+digest)).write_bytes(raw)
+        return {"mediaType":media,"digest":"sha256:"+digest,"size":len(raw)}
+    doc={"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json",
+         "config":descriptor("application/vnd.docker.container.image.v1+json",b"{}"),
+         "layers":[descriptor("application/vnd.ollama.image.model",b"synthetic weights")]}
+    path.write_text(json.dumps(doc,separators=(",",":")),"utf-8")
+    return source,path
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name).resolve()
+        self.source,self.manifest=source_fixture(self.root)
+        self.dest=self.root/"app"/"ollama"/"models"
+        self.dest.mkdir(parents=True)
+
+    def candidate(self):
+        source,models=inspect_store(str(self.source),self.dest)
+        self.assertEqual(len(models),1)
+        return source,models[0]
+
+    def test_copy_preserves_read_only_source_and_reuses_verified_blob(self):
+        source,model=self.candidate()
+        source_hash={p.relative_to(source).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in source.rglob("*") if p.is_file()}
+        copy_model(source,self.dest,model,lambda *a:None,Event())
+        copied=self.dest/"manifests"/"registry.ollama.ai"/"library"/"example"/"latest"
+        self.assertEqual(copied.read_bytes(),self.manifest.read_bytes())
+        self.assertEqual(source_hash,{p.relative_to(source).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in source.rglob("*") if p.is_file()})
+        blob=next((self.dest/"blobs").iterdir())
+        before=blob.stat().st_mtime_ns
+        copy_model(source,self.dest,model,lambda *a:None,Event())
+        self.assertEqual(blob.stat().st_mtime_ns,before)
+
+    def test_changed_manifest_blocks_copy_and_never_overwrites(self):
+        source,model=self.candidate()
+        self.manifest.write_bytes(self.manifest.read_bytes()+b" ")
+        with self.assertRaisesRegex(ModelImportError,"MODEL_IMPORT_SOURCE_CHANGED"):
+            copy_model(source,self.dest,model,lambda *a:None,Event())
+        self.assertFalse((self.dest/"manifests").exists())
+
+    def test_corrupt_blob_no_published_manifest(self):
+        source,model=self.candidate()
+        digest,size=model.blobs[-1]
+        (source/"blobs"/digest.replace(":","-")).write_bytes(b"x"*size)
+        with self.assertRaisesRegex(ModelImportError,"MODEL_IMPORT_BLOB_HASH"):
+            copy_model(source,self.dest,model,lambda *a:None,Event())
+        self.assertFalse((self.dest/"manifests"/"registry.ollama.ai"/"library"/"example"/"latest").exists())
+
+    def test_remote_layer_and_nonstore_denied(self):
+        data=json.loads(self.manifest.read_text())
+        data["layers"][0]["mediaType"]="application/vnd.ollama.image.remote"
+        self.manifest.write_text(json.dumps(data))
+        self.assertEqual(inspect_store(str(self.source),self.dest)[1],())
+        with self.assertRaises(ModelImportError):
+            inspect_store(str(self.root),self.dest)
+        with self.assertRaises(ModelImportError):
+            inspect_store("relative/models",self.dest)
+        with self.assertRaises(ModelImportError):
+            inspect_store(str(self.source),self.source)
+
+    def test_cancel_before_publish(self):
+        source,model=self.candidate()
+        cancel=Event();cancel.set()
+        with self.assertRaisesRegex(ModelImportError,"MODEL_IMPORT_CANCELLED"):
+            copy_model(source,self.dest,model,lambda *a:None,cancel)
+        self.assertFalse((self.dest/"manifests"/"registry.ollama.ai"/"library"/"example"/"latest").exists())
+
+
+if __name__=="__main__":
+    unittest.main()
