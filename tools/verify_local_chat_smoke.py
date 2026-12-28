@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/verify_local_chat_smoke.py
 # Amac: Kanonik CLI, React ve gercek loopback model HTTP kontrati
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Izole state; sentetik Ollama sunucusu, gercek AI degil
 # Bagimli Oldugu Katman: CLI | Controller | Provider | Repository
 
@@ -31,6 +31,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nova10-local-chat-") as state, synthetic_server(11434) as (provider,_), sync_playwright() as driver:
         env=dict(os.environ,XDG_DATA_HOME=state,NOVA10_WEBUI_ENABLED="1",NOVA10_WEBUI_OLLAMA_MODEL=MODEL)
         env.pop("NOVA10_WEBUI_MEMORY_GRANT",None)
+        env.pop("NOVA10_WEBUI_MEMORY_STORAGE",None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE",None)
         browser=driver.chromium.launch(executable_path=str(chromium),headless=True)
         try:

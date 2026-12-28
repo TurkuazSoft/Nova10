@@ -1,16 +1,50 @@
 # Dosya Yolu: REPO_ROOT/tools/workspace_memory_handoff.py
 # Amac: Kanonik yerel web esleme oncesi acik hafiza onayi
 # Modul - Python Tool
-# Version: 0.4.0
+# Version: 0.5.0
 # Aciklama: Sureli scope istegi; terminal onayi olmadan hafiza yetkisi yok
 # Bagimli Oldugu Katman: Service | Host
 
 import json
-from typing import TextIO
+from typing import Callable, TextIO
 
 from services.web_workspace_memory_access import WorkspaceMemoryGrant
+from services.local_memory_enrollment import EnrollmentPreview
 
 MAX_GRANT_BYTES = 160_000
+
+
+def confirm_memory_enrollment(preview: EnrollmentPreview, *, source: TextIO, output: TextIO) -> bool:
+    """Separate durable enrollment confirmation; this is not a browser grant."""
+    if not source.isatty() or not output.isatty() or not isinstance(preview, EnrollmentPreview):
+        return False
+    print("NOVA10 — İlk yerel hafıza kurulumu", file=output)
+    print(f"Yeni hafıza kimliği: {preview.principal_id}\nYeni boş proje: {preview.project_id}",
+          file=output)
+    print("Yalnızca şu anki Windows konsol hesabı için hafıza kaydı. "
+          "Yönetici, çalışma, model veya tarayıcı izni vermez.", file=output)
+    print("Kalıcı kaydı oluşturmak için EVET yaz: ", end="", file=output, flush=True)
+    return source.readline(16).rstrip("\r\n") == "EVET"
+
+
+def prepare_memory_scope(composition, mode: str, *, source: TextIO, output: TextIO,
+                         is_stopping: Callable[[], bool]) -> WorkspaceMemoryGrant:
+    """Canonical foreground handoff: enrollment never itself authorizes a pairing."""
+    if not source.isatty() or not output.isatty() or is_stopping():
+        raise PermissionError("WEB_MEMORY_CATALOG_DENIED")
+    if mode == "enroll":
+        if composition.workspace_memory_enrollment is None:
+            raise PermissionError("PROJECT_MEMORY_ENROLLMENT_STORAGE_REQUIRED")
+        result = composition.workspace_memory_enrollment.enroll(
+            lambda preview: confirm_memory_enrollment(preview, source=source, output=output)
+            and not is_stopping())
+        print("Yerel hafıza kaydı oluşturuldu." if result == "created"
+              else "Mevcut yerel hafıza kaydı korundu.", file=output, flush=True)
+    if is_stopping():
+        raise PermissionError("WEB_MEMORY_CATALOG_DENIED")
+    return (select_memory_grant(composition.workspace_memory_catalog,
+                                source=source, output=output)
+            if mode in ("interactive", "enroll") else parse_memory_grant(mode))
 
 
 def parse_memory_grant(raw: str) -> WorkspaceMemoryGrant:
@@ -108,10 +142,14 @@ def select_memory_grant(catalog, *, source: TextIO, output: TextIO) -> Workspace
         except ValueError:
             raise PermissionError("WEB_MEMORY_SELECTION_INVALID") from None
 
-    listed = select("Listeleme kayıt numaraları (virgülle, *: tümü, boş: yok): ", frozenset(r.record_id for r in records))
-    detail = select("Detay kayıt numaraları (liste kapsamından, *: tümü, boş: yok): ", listed)
-    correct = select("Düzenleme kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
-    forget = select("Unutturma kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
+    if records:
+        listed = select("Listeleme kayıt numaraları (virgülle, *: tümü, boş: yok): ", frozenset(r.record_id for r in records))
+        detail = select("Detay kayıt numaraları (liste kapsamından, *: tümü, boş: yok): ", listed)
+        correct = select("Düzenleme kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
+        forget = select("Unutturma kayıt numaraları (detay kapsamından, *: tümü, boş: yok): ", detail)
+    else:
+        print("Proje henüz boş. Mevcut kayıt izinleri yok.", file=output)
+        listed = detail = correct = forget = frozenset()
     raw_slots = ask("Yeni yuvalar (ör. user/tema,project/hedef; boş: yok): ")
     slots = frozenset(part.strip() for part in raw_slots.split(",")) if raw_slots else frozenset()
     semantic = ask("Yerel anlamsal arama izni (EVET veya boş: hayır): ", 16)

@@ -1,14 +1,14 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_principal_repository.py
 # Amac: Principal, presence ve proje uyeligi kalici storage adaptoru
 # Modul - Python Repository
-# Version: 1.21.0
+# Version: 1.22.0
 # Aciklama: WAL/FULL SQLite, uyelik CAS ve iptal revizyonu
 # Bagimli Oldugu Katman: Repository | Domain
 
 from contextlib import closing
 import sqlite3
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -18,11 +18,17 @@ from services.project_memory_membership import MAX_MEMBERSHIP_REVISION, MemoryPr
 from services.project_memory_consent import MemoryConsentReceipt
 from services.project_memory_session import MAX_ACCOUNT_REVISION, WindowsMemoryAccount
 from services.contracts import (
+    MEMORY_ONLY_AUTHORITY_PROFILE,
     PresenceLease,
     PresenceState,
     Principal,
     PrincipalStatus,
 )
+
+
+def _memory_active(status: str, profile: str) -> bool:
+    return (status == PrincipalStatus.ACTIVE.value and profile != MEMORY_ONLY_AUTHORITY_PROFILE
+            or status == PrincipalStatus.MEMORY_ONLY.value and profile == MEMORY_ONLY_AUTHORITY_PROFILE)
 
 
 class SqlitePrincipalRepository(PrincipalRepository):
@@ -95,6 +101,20 @@ class SqlitePrincipalRepository(PrincipalRepository):
 
     def upsert_principal(self, principal: Principal) -> None:
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT authority_profile_id FROM principals WHERE principal_id=?",
+                (principal.principal_id,)).fetchone()
+            # Only the dedicated transaction can create memory-only identities.
+            # Suspension/revocation is possible; promotion/reactivation is not.
+            reserved = (principal.authority_profile_id == MEMORY_ONLY_AUTHORITY_PROFILE
+                        or principal.status is PrincipalStatus.MEMORY_ONLY
+                        or (existing is not None and
+                            existing[0] == MEMORY_ONLY_AUTHORITY_PROFILE))
+            if reserved and (existing is None or existing[0] != MEMORY_ONLY_AUTHORITY_PROFILE
+                    or principal.authority_profile_id != MEMORY_ONLY_AUTHORITY_PROFILE
+                    or principal.status not in (PrincipalStatus.SUSPENDED, PrincipalStatus.REVOKED)):
+                raise PermissionError("PROJECT_MEMORY_ONLY_PRINCIPAL_DENIED")
             connection.execute(
                 """
                 INSERT INTO principals (
@@ -133,6 +153,35 @@ class SqlitePrincipalRepository(PrincipalRepository):
                     """, (MAX_ACCOUNT_REVISION, principal.principal_id),
                 )
 
+    # @dev-id NOVA10-PROJECTMEM-363
+    # @purpose Create a dedicated memory identity and its fresh project atomically.
+    # @contract Host confirmation and OS observation checked by caller; no
+    # overwrite, resurrection, general identity, or arbitrary project membership.
+    def enroll_local_memory(self, principal_id: str, project_id: str, sid_sha256: str) -> None:
+        if (type(principal_id) is not str or re.fullmatch(r"mem-local-[0-9a-f]{32}", principal_id) is None
+                or type(project_id) is not str or re.fullmatch(r"mem-project-[0-9a-f]{32}", project_id) is None):
+            raise ValueError("PROJECT_MEMORY_ENROLLMENT_INVALID")
+        account = WindowsMemoryAccount(principal_id, sid_sha256, 1, True)
+        member = MemoryProjectMembership(project_id, principal_id, 1, True)
+        try:
+            with closing(self._connect()) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if (connection.execute("SELECT 1 FROM principals WHERE principal_id=?", (principal_id,)).fetchone()
+                        or connection.execute("SELECT 1 FROM memory_windows_accounts WHERE sid_sha256=?",
+                                              (sid_sha256,)).fetchone()
+                        or connection.execute("SELECT 1 FROM memory_project_memberships WHERE project_id=?",
+                                              (project_id,)).fetchone()):
+                    raise MemoryConflict("PROJECT_MEMORY_ENROLLMENT_CONFLICT")
+                connection.execute("INSERT INTO principals VALUES (?,?,?,?)", (
+                    principal_id, PrincipalStatus.MEMORY_ONLY.value, MEMORY_ONLY_AUTHORITY_PROFILE,
+                    datetime.now(timezone.utc).isoformat()))
+                connection.execute("INSERT INTO memory_windows_accounts VALUES (?,?,?,?)",
+                                   (account.principal_id, account.sid_sha256, account.revision, 1))
+                connection.execute("INSERT INTO memory_project_memberships VALUES (?,?,?,?)",
+                                   (member.project_id, member.principal_id, member.revision, 1))
+        except sqlite3.IntegrityError:
+            raise MemoryConflict("PROJECT_MEMORY_ENROLLMENT_CONFLICT") from None
+
     def get_principal(
         self,
         principal_id: str,
@@ -165,7 +214,7 @@ class SqlitePrincipalRepository(PrincipalRepository):
             with closing(self._connect()) as connection, connection:
                 row = connection.execute(
                     """
-                    SELECT m.revision, m.active, p.status
+                    SELECT m.revision, m.active, p.status, p.authority_profile_id
                     FROM memory_project_memberships AS m
                     JOIN principals AS p ON p.principal_id = m.principal_id
                     WHERE m.project_id = ? AND m.principal_id = ?
@@ -177,7 +226,7 @@ class SqlitePrincipalRepository(PrincipalRepository):
                     raise ValueError("PROJECT_MEMORY_MEMBERSHIP_INVALID")
                 return MemoryProjectMembership(
                     project_id, principal_id, row["revision"],
-                    row["active"] == 1 and PrincipalStatus(row["status"]) is PrincipalStatus.ACTIVE,
+                    row["active"] == 1 and _memory_active(row["status"], row["authority_profile_id"]),
                 )
         except sqlite3.Error:
             raise ValueError("PROJECT_MEMORY_MEMBERSHIP_UNAVAILABLE") from None
@@ -197,11 +246,12 @@ class SqlitePrincipalRepository(PrincipalRepository):
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             principal = connection.execute(
-                "SELECT status FROM principals WHERE principal_id = ?",
+                "SELECT status, authority_profile_id FROM principals WHERE principal_id = ?",
                 (membership.principal_id,),
             ).fetchone()
             if (principal is None or (membership.active and
-                    PrincipalStatus(principal["status"]) is not PrincipalStatus.ACTIVE)):
+                    (not _memory_active(principal["status"], principal["authority_profile_id"])
+                     or principal["authority_profile_id"] == MEMORY_ONLY_AUTHORITY_PROFILE))):
                 raise PermissionError("PROJECT_MEMORY_MEMBERSHIP_PRINCIPAL_DENIED")
             if expected_revision is None:
                 cursor = connection.execute(
@@ -232,7 +282,7 @@ class SqlitePrincipalRepository(PrincipalRepository):
         with closing(self._connect()) as connection, connection:
             row = connection.execute(
                 """
-                SELECT a.sid_sha256, a.revision, a.active, p.status
+                SELECT a.sid_sha256, a.revision, a.active, p.status, p.authority_profile_id
                 FROM memory_windows_accounts a
                 JOIN principals p ON p.principal_id = a.principal_id
                 WHERE a.principal_id = ?
@@ -243,7 +293,7 @@ class SqlitePrincipalRepository(PrincipalRepository):
         if row['active'] not in (0, 1):
             raise ValueError('PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID')
         return WindowsMemoryAccount(principal_id, row['sid_sha256'], row['revision'],
-            row['active'] == 1 and PrincipalStatus(row['status']) is PrincipalStatus.ACTIVE)
+            row['active'] == 1 and _memory_active(row['status'], row['authority_profile_id']))
 
     def find_active_memory_account(self, sid_sha256: str) -> WindowsMemoryAccount | None:
         """Host-only lookup of the exact observed SID, never an account directory."""
@@ -252,9 +302,21 @@ class SqlitePrincipalRepository(PrincipalRepository):
         with closing(self._connect()) as connection, connection:
             row = connection.execute("""SELECT a.principal_id, a.revision
                 FROM memory_windows_accounts a JOIN principals p ON p.principal_id=a.principal_id
-                WHERE a.sid_sha256=? AND a.active=1 AND p.status=?""",
-                (sid_sha256, PrincipalStatus.ACTIVE.value)).fetchone()
+                WHERE a.sid_sha256=? AND a.active=1 AND
+                  ((p.status=? AND p.authority_profile_id<>?) OR
+                   (p.status=? AND p.authority_profile_id=?))""",
+                (sid_sha256, PrincipalStatus.ACTIVE.value, MEMORY_ONLY_AUTHORITY_PROFILE,
+                 PrincipalStatus.MEMORY_ONLY.value, MEMORY_ONLY_AUTHORITY_PROFILE)).fetchone()
         return WindowsMemoryAccount(row[0], sid_sha256, row[1], True) if row else None
+
+    def has_memory_account_sid(self, sid_sha256: str) -> bool:
+        """Host preflight: revoked and inactive enrollment also reserve the SID."""
+        if type(sid_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", sid_sha256) is None:
+            raise ValueError("PROJECT_MEMORY_WINDOWS_ACCOUNT_INVALID")
+        with closing(self._connect()) as connection, connection:
+            return connection.execute(
+                "SELECT 1 FROM memory_windows_accounts WHERE sid_sha256=?", (sid_sha256,)
+            ).fetchone() is not None
 
     def list_active_memory_memberships(self, principal_id: str, limit: int):
         validate_id(principal_id)
@@ -263,9 +325,12 @@ class SqlitePrincipalRepository(PrincipalRepository):
         with closing(self._connect()) as connection, connection:
             rows = connection.execute("""SELECT m.project_id, m.revision
                 FROM memory_project_memberships m JOIN principals p ON p.principal_id=m.principal_id
-                WHERE m.principal_id=? AND m.active=1 AND p.status=?
+                WHERE m.principal_id=? AND m.active=1 AND
+                  ((p.status=? AND p.authority_profile_id<>?) OR
+                   (p.status=? AND p.authority_profile_id=?))
                 ORDER BY m.project_id LIMIT ?""",
-                (principal_id, PrincipalStatus.ACTIVE.value, limit)).fetchall()
+                (principal_id, PrincipalStatus.ACTIVE.value, MEMORY_ONLY_AUTHORITY_PROFILE,
+                 PrincipalStatus.MEMORY_ONLY.value, MEMORY_ONLY_AUTHORITY_PROFILE, limit)).fetchall()
         return tuple(MemoryProjectMembership(row[0], principal_id, row[1], True) for row in rows)
 
     def set_memory_windows_account(self, account: WindowsMemoryAccount,
@@ -280,10 +345,11 @@ class SqlitePrincipalRepository(PrincipalRepository):
         try:
             with closing(self._connect()) as connection, connection:
                 connection.execute('BEGIN IMMEDIATE')
-                principal = connection.execute('SELECT status FROM principals WHERE principal_id = ?',
+                principal = connection.execute('SELECT status, authority_profile_id FROM principals WHERE principal_id = ?',
                                                (account.principal_id,)).fetchone()
                 if (principal is None or (account.active and
-                        PrincipalStatus(principal['status']) is not PrincipalStatus.ACTIVE)):
+                        (not _memory_active(principal['status'], principal['authority_profile_id'])
+                         or principal['authority_profile_id'] == MEMORY_ONLY_AUTHORITY_PROFILE))):
                     raise PermissionError('PROJECT_MEMORY_WINDOWS_ACCOUNT_DENIED')
                 if expected_revision is None:
                     cursor = connection.execute(
@@ -370,10 +436,11 @@ class SqlitePrincipalRepository(PrincipalRepository):
         with closing(self._connect()) as connection, connection:
             row = connection.execute(
                 """
-                SELECT * FROM principal_presence
-                WHERE principal_id = ?
+                SELECT pp.* FROM principal_presence pp
+                JOIN principals p ON p.principal_id = pp.principal_id
+                WHERE pp.principal_id = ? AND p.authority_profile_id <> ?
                 """,
-                (principal_id,),
+                (principal_id, MEMORY_ONLY_AUTHORITY_PROFILE),
             ).fetchone()
         if row is None:
             return None
@@ -386,6 +453,11 @@ class SqlitePrincipalRepository(PrincipalRepository):
 
     def save_presence(self, lease: PresenceLease) -> None:
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT authority_profile_id FROM principals WHERE principal_id=?",
+                                     (lease.principal_id,)).fetchone()
+            if row is not None and row[0] == MEMORY_ONLY_AUTHORITY_PROFILE:
+                raise PermissionError("PROJECT_MEMORY_ONLY_PRINCIPAL_DENIED")
             connection.execute(
                 """
                 INSERT INTO principal_presence (

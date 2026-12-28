@@ -82,9 +82,9 @@ MPL policy is not a license change for this repository.
 This is the initial registry/schema/negative-test adoption and project
 policy pin. It does not certify complete BURAK-TEST-001/002 runtime
 compliance. The active product smoke harnesses already use disposable
-state and do not print pairing secrets, but common preflight, immutable
-per-run receipts, failure classification/retry tracking and native Windows
-handoff evidence require further implementation in the existing test tools.
+state and do not print pairing secrets, but common preflight and immutable per-run receipts now have an initial implementation
+in the existing memory browser harness (P0.07, below). Wider harness rollout,
+validated prior-run retry tracking and native Windows handoff evidence remain.
 Do not build a new parallel product pipeline. Existing CI matrix is
 unchanged during the approved draft-development phase. The next
 product package continues the original safe first-use memory onboarding;
@@ -114,3 +114,33 @@ parent `5743fd8f45cf54f13a64b09fedb51cd9ea14de39` with the adoption diff
   warning was not suppressed; no observed test failure.
 - Rust/Node/Chromium/Windows/model/full CI for this changed candidate:
   NOT RUN. These historical checks must be repeated for final acceptance.
+
+
+## P0.07 memory-browser receipt (application harness)
+
+Use the existing smoke runner with an absolute trusted Chromium path.
+On a clean checkout, pass the exact expected source commit and trusted
+Chromium executable SHA-256 (obtained from the verified pinned download).
+The runner checks repository, commit/dirty state, locks, fixture hashes,
+browser executable, WebUI loaded assets, dependencies, platform, disk and
+exclusive loopback preconditions; it then executes the existing two
+memory gates. Each invocation writes a unique immutable receipt under
+`data/qa-receipts/<run-id>/receipt.json` (ignored test-only files; override
+with an absolute isolated `--receipt-dir`). Reports contain hashes and
+safe stage results, not terminal codes, raw exceptions or user data.
+A missing prerequisite is NOT_RUN; incomplete/failed gate is not PASS;
+a repeated gate in the same run is rejected. External reruns still must
+follow the two-identical-failures circuit breaker and new evidence rule.
+A dirty or unpinned run can be useful diagnostic evidence, never a clean
+candidate result. Build provenance still requires the locked build
+evidence; matching assets alone are not a production attestation.
+No separate product CLI or required CI change.
+
+```sh
+python -B -m tools.verify_memory_browser_smoke --chromium /trusted/chromium \
+  --expected-head <verified-commit> --expected-chromium-sha256 <verified-executable-sha256>
+```
+
+The native Windows account API is simulated only in test code. The
+browser smoke actually exercises SQLite, controller, loopback HTTP and
+runtime composition. Real Windows and real local model remain NOT RUN.

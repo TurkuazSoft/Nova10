@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/verify_product_smoke.py
 # Amac: Kanonik Nova10 CLI ve yerel WebUI gercek runtime kabulunu sinamak
 # Modul - Python Test
-# Version: 0.1.1
+# Version: 0.1.2
 # Aciklama: Izole Linux state, gercek loopback HTTP, tekrar baslatma testi
 # Bagimli Oldugu Katman: CLI | Controller | Repository
 """Run an isolated Linux acceptance smoke against a built default nova10 CLI."""
@@ -110,6 +110,34 @@ def launch(binary, root, env, action):
         require(not status["authenticated"], "logout did not revoke proof")
 
 
+def verify_linux_memory_enrollment_denial(binary, root):
+    """Actual canonical CLI must reject the local-Windows storage override."""
+    with tempfile.TemporaryDirectory(prefix="nova10-linux-enroll-denied-") as temp:
+        env = dict(os.environ, XDG_DATA_HOME=temp, NOVA10_WEBUI_ENABLED="1",
+                   NOVA10_WEBUI_MEMORY_STORAGE="1", NOVA10_WEBUI_MEMORY_GRANT="enroll")
+        env.pop("NOVA10_WEBUI_CHAT_FIXTURE", None)
+        env.pop("NOVA10_WEBUI_OLLAMA_MODEL", None)
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.Popen([str(binary), "run", "--app-root", str(root), "--python", sys.executable],
+                                    env=env, stdin=slave, stderr=slave, stdout=subprocess.PIPE,
+                                    start_new_session=True)
+            try:
+                payload, _ = proc.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate(timeout=5)
+                raise RuntimeError("non-Windows memory enrollment failed to exit") from None
+        finally:
+            os.close(slave)
+            os.close(master)
+        require(proc.returncode != 0 and
+                b"PROJECT_MEMORY_ENROLLMENT_LOCAL_WINDOWS_REQUIRED" in payload,
+                "non-Windows memory enrollment denial missing")
+        require(not (Path(temp) / "Nova10/memory").exists(),
+                "denied memory enrollment initialized storage")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
@@ -118,9 +146,12 @@ def main():
     binary = args.binary.resolve(strict=True)
     root = Path(__file__).resolve().parents[1]
     require((root / "webui/dist/index.html").is_file(), "build WebUI first")
+    verify_linux_memory_enrollment_denial(binary, root)
+    print("PASS: canonical CLI denies Windows-only memory enrollment on Linux before memory storage")
     with tempfile.TemporaryDirectory(prefix="nova10-product-smoke-") as temp:
         env = dict(os.environ, XDG_DATA_HOME=temp, NOVA10_WEBUI_ENABLED="1")
         env.pop("NOVA10_WEBUI_MEMORY_GRANT", None)
+        env.pop("NOVA10_WEBUI_MEMORY_STORAGE", None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE", None)
         env.pop("NOVA10_WEBUI_OLLAMA_MODEL", None)
         state = {}

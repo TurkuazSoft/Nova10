@@ -241,3 +241,44 @@ Next: implement explicitly confirmed local account/project onboarding
 with existing identity repository and membership custody, without
 creating admin/native/model authority or auto-enrolling. Then actual
 Windows/model acceptance and packaged test candidate.
+
+
+## P0.07: confirmed local first-use memory (2026-12-28)
+
+Baseline `5332ec2bc5a98148314fe089b42113e569b89a29`, isolated actual
+checkout with P0.07 working-tree diff. Product goal remains the default
+canonical Nova10 CLI and local WebUI. New dedicated MEMORY_ONLY status
+and reserved authority profile; actual Windows-console observation
+plus terminal confirmation creates only fresh principal/account/project
+membership in one transaction. No overwrite, no existing account
+reactivation, no new project if already enrolled, no presence or native
+authority; existing scoped memory pairing stays separately confirmed.
+Process-only storage opt-in does not edit bundled default false.
+
+- P0.07 working-tree full Python discovery: 575 tests, 574 PASS / 1
+  existing SKIP, 41.503s. 13 new enrollment regressions (transaction
+  rollback, duplicate SID, revocation, separate approval, legacy
+  compatibility, no general privilege); 6 new receipt/preflight checks.
+  New test registry: 81 suite groups validated against pinned central
+  PR #43 schema (not individual assertion count).
+- Fresh default locked Rust 1.85.1 CLI build and locked Node 24.24.0
+  TypeScript/Vite (54 modules), static contract, 10/10 WebUI unit tests.
+- Real default CLI denies explicit Windows-only memory storage request
+  on Linux before memory storage; normal loopback auth/CRUD/restart
+  persistence and fixture browser regression PASS. Actual canonical
+  browser with synthetic Ollama server PASS (not model inference).
+- Initial actual Chromium memory gate and actual full composition
+  first-use browser gate both PASS with synthetic Windows observation.
+  Separate combined receipt run
+  `20261228T124745Z-c31d79e556214d198d2172f685e70b65` reported a
+  TimeoutError in the existing memory gate; enrollment gate NOT_RUN
+  in that run. A focused legacy gate rerun, without changing product
+  assertions or browser/digest, PASS. Timeout root cause UNKNOWN;
+  do not claim that failed run was a PASS. Added stable substage/trace
+  location evidence to the existing receipt harness before final clean
+  candidate attempt. No repeated expensive blind retry.
+- Actual test evidence from this dirty run is not final commit proof.
+  Clean source and pinned executable checks are required for the
+  subsequent memory-browser receipt. Native Windows API, actual local
+  model, full security/CI and delivery package remain NOT RUN.
+  See [test policy](test-policy.md) and [first-use](../webui/README.md).

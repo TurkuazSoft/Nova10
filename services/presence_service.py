@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/presence_service.py
+# 📄 Dosya Yolu: REPO_ROOT/services/presence_service.py
 # 📌 Amac: Face verification sonucundan presence lease uretmek ve privileged action kilidini yonetmek
 # 📌 Service - Python
-# Version: 1.33.0
+# Version: 1.33.1
 # Aciklama: FACE_IDENTITY driver sonucunu liveness ve local-processing policy ile fail-closed presence lease kararina cevirir.
 
 # Bagimli Oldugu Katman: Service
@@ -14,6 +14,7 @@ from services.biometric_contracts import (
 )
 from services.contracts import (
     AuthorizationDecision,
+    MEMORY_ONLY_AUTHORITY_PROFILE,
     PresenceLease,
     PresenceState,
     PrincipalStatus,
@@ -157,6 +158,10 @@ class PresenceService:
         principal_id: str,
         action: PrivilegedAction,
     ) -> AuthorizationDecision:
+        principal = self._principal_repository.get_principal(principal_id)
+        if principal is not None and (principal.status is PrincipalStatus.MEMORY_ONLY
+                or principal.authority_profile_id == MEMORY_ONLY_AUTHORITY_PROFILE):
+            return AuthorizationDecision(False, self.REASON_PRINCIPAL_NOT_ACTIVE)
         if action is PrivilegedAction.EXISTING_GOAL_EXECUTION:
             return AuthorizationDecision(True, self.REASON_ALLOWED)
 

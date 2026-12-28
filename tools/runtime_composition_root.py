@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/runtime_composition_root.py
 # Amac: Nova9 executable runtime icin repository, tool, service, controller ve view dependency graph'ini kurmak
 # Tool - Python
-# Version: 1.35.12
+# Version: 1.35.13
 # Aciklama: Typed config ile SQLite semalarini initialize eder; allowlisted driver provider loading, fail-closed presence boundary, trusted driver registry ve orchestration composition uygular.
 
 # Bagimli Oldugu Katman: Tool
@@ -19,7 +19,7 @@ from services.project_memory_consent import MemoryConsentPolicy, MemoryConsentSe
 from services.project_memory_membership import MemoryMembershipGuard
 from services.project_memory_host import MemoryContextBridge, MemoryContextPolicy
 from services.project_memory_hybrid import SemanticSearch
-from services.project_memory_session import WindowsMemoryOperator, WindowsMemorySession
+from services.project_memory_session import WindowsAccountObservation, WindowsMemoryOperator, WindowsMemorySession
 from tools.windows_memory_account import read_windows_account
 from services.project_memory_web_review import WebMemoryReview
 from controllers.memory_web_controller import MemoryWebController
@@ -28,6 +28,7 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
 from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
+from services.local_memory_enrollment import LocalMemoryEnrollment
 from tools.webui_assets import load_webui_assets
 from tools.workspace_storage import initialize_workspace
 from services.web_workspace_data import WorkspaceData
@@ -290,6 +291,7 @@ class RuntimeComposition:
     memory_context: MemoryContextBridge | None = None
     memory_windows_session: WindowsMemorySession | None = None
     workspace_memory_catalog: WorkspaceMemoryCatalog | None = None
+    workspace_memory_enrollment: LocalMemoryEnrollment | None = None
 
 
 class RuntimeCompositionRoot:
@@ -304,6 +306,7 @@ class RuntimeCompositionRoot:
         memory_context_policy: MemoryContextPolicy | None = None,
         windows_memory_operator: WindowsMemoryOperator | None = None,
         enable_webui: bool = False,
+        workspace_memory_storage: bool = False,
         workspace_memory_semantic: SemanticSearch | None = None,
     ) -> RuntimeComposition:
         if native_worker_host is not None and (
@@ -314,6 +317,11 @@ class RuntimeCompositionRoot:
         web_workspace = None
         workspace_memory_access = None
         workspace_memory_catalog = None
+        workspace_memory_enrollment = None
+        if workspace_memory_storage and (
+                not enable_webui or not observation_only or native_worker_host is not None
+                or not isinstance(read_windows_account(), WindowsAccountObservation)):
+            raise PermissionError("PROJECT_MEMORY_ENROLLMENT_LOCAL_WINDOWS_REQUIRED")
         if enable_webui:
             if (native_worker_host is not None or not observation_only
                     or Path(config_directory).resolve() != Path(default_config_directory())):
@@ -326,6 +334,10 @@ class RuntimeCompositionRoot:
             config_loader
         )
         config = config_service.load(config_directory)
+        if workspace_memory_storage:
+            # A foreground local WebUI request can enable only the existing
+            # storage for this process; it never grants access or edits YAML.
+            config = replace(config, host=replace(config.host, project_memory_storage_enabled=True))
         if memory_goal_capture_policy is not None and (
             observation_only or not config.host.project_memory_storage_enabled
             or not isinstance(memory_goal_capture_policy, GoalCapturePolicy)
@@ -598,6 +610,8 @@ class RuntimeCompositionRoot:
         if enable_webui:
             if project_memory_repository is not None:
                 workspace_memory_catalog = WorkspaceMemoryCatalog(
+                    principal_repository, project_memory_repository, observe=read_windows_account)
+                workspace_memory_enrollment = LocalMemoryEnrollment(
                     principal_repository, project_memory_repository, observe=read_windows_account)
                 workspace_memory_access = WorkspaceMemoryAccess(
                     project_memory_repository, memory_membership_guard,
@@ -1322,6 +1336,7 @@ class RuntimeCompositionRoot:
             authority_snapshots=SqliteActionAuthorityRepository(database_path, timeout),
             project_memory_repository=project_memory_repository,
             workspace_memory_catalog=workspace_memory_catalog,
+            workspace_memory_enrollment=workspace_memory_enrollment,
             memory_consent_review=memory_consent_review,
             memory_context=memory_context,
             memory_windows_session=memory_windows_session,

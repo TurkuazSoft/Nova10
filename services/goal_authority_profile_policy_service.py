@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/goal_authority_profile_policy_service.py
+# 📄 Dosya Yolu: REPO_ROOT/services/goal_authority_profile_policy_service.py
 # 📌 Amac: Principal authority profile kapsaminda yeni goal grant taleplerini fail-closed yetkilendirmek
 # 📌 Service - Python
-# Version: 1.14.4
+# Version: 1.14.5
 # Aciklama: Capability/resource glob patternleri ve profile risk ceiling ile GoalAdmissionRequest kapsam genisletmesini engeller.
 
 # Bagimli Oldugu Katman: Service
@@ -10,7 +10,9 @@ from fnmatch import fnmatchcase
 
 from services.contracts import (
     AuthorizationDecision,
+    MEMORY_ONLY_AUTHORITY_PROFILE,
     Principal,
+    PrincipalStatus,
 )
 from services.goal_admission_contracts import (
     GoalAdmissionConfig,
@@ -44,6 +46,9 @@ class GoalAuthorityProfilePolicyService:
         principal: Principal,
         request: GoalAdmissionRequest,
     ) -> AuthorizationDecision:
+        if (principal.status is PrincipalStatus.MEMORY_ONLY
+                or principal.authority_profile_id == MEMORY_ONLY_AUTHORITY_PROFILE):
+            return AuthorizationDecision(False, self.REASON_PROFILE_UNKNOWN)
         profile = self._config.authority_profiles.get(
             principal.authority_profile_id
         )

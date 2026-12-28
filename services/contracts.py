@@ -1,7 +1,7 @@
-# 📄 Dosya Yolu: /nova9/services/contracts.py
+# 📄 Dosya Yolu: REPO_ROOT/services/contracts.py
 # 📌 Amac: Identity ve goal authority domain kontratlarini tanimlamak
 # 📌 Service - Python
-# Version: 1.2.0
+# Version: 1.3.0
 # Aciklama: Controller, Service, Repo ve Tool katmanlarinin ortak typed kontratlarini saglar.
 
 # Bagimli Oldugu Katman: Service
@@ -14,8 +14,13 @@ from typing import FrozenSet
 
 class PrincipalStatus(str, Enum):
     ACTIVE = "ACTIVE"
+    # Local memory identity is not an execution or presence principal.
+    MEMORY_ONLY = "MEMORY_ONLY"
     SUSPENDED = "SUSPENDED"
     REVOKED = "REVOKED"
+
+
+MEMORY_ONLY_AUTHORITY_PROFILE = "nova10-local-memory-only"
 
 
 class PresenceState(str, Enum):

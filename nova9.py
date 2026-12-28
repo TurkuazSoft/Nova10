@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/nova9.py
 # Amac: Nova10 kanonik CLI icin mevcut Python runtime girisi
 # Modul - Python
-# Version: 1.10.14
+# Version: 1.10.15
 # Aciklama: Config kontrolu, gozlem lifecycle ve asama bazli hata raporu
 # Bagimli Oldugu Katman: Controller
 
@@ -26,6 +26,7 @@ ARG_CHECK_CONFIG = "--check-config"
 ARG_NATIVE_HOST_OBSERVATION = "--native-host-observation"
 WEBUI_ENABLE_ENV = "NOVA10_WEBUI_ENABLED"
 WEBUI_MEMORY_GRANT_ENV = "NOVA10_WEBUI_MEMORY_GRANT"
+WEBUI_MEMORY_STORAGE_ENV = "NOVA10_WEBUI_MEMORY_STORAGE"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
 
@@ -116,6 +117,11 @@ def main() -> int:
 
     enable_webui = os.environ.get(WEBUI_ENABLE_ENV) == "1"
     webui_memory_grant = os.environ.get(WEBUI_MEMORY_GRANT_ENV)
+    memory_storage_request = os.environ.get(WEBUI_MEMORY_STORAGE_ENV)
+    if (memory_storage_request not in (None, "1")
+            or (memory_storage_request == "1" and (not enable_webui or webui_memory_grant is None))):
+        failure("webui", "NOVA10_WEBUI_MEMORY_STORAGE_REQUEST_INVALID")
+        return EXIT_STARTUP_FAILED
     if webui_memory_grant is not None and not enable_webui:
         failure("webui", "NOVA10_WEBUI_MEMORY_REQUIRES_WEBUI")
         return EXIT_STARTUP_FAILED
@@ -139,6 +145,7 @@ def main() -> int:
             stop_event=stop_event,
             native_worker_host=native_worker_host, enable_webui=enable_webui,
             webui_memory_grant=webui_memory_grant,
+            workspace_memory_storage=memory_storage_request == "1",
         )
 
 
@@ -146,7 +153,8 @@ def run_observation(composition_root, operator_root, readiness_check,
                     config_directory: str, once: bool,
                     *, stop_event: threading.Event | None = None,
                     native_worker_host: str | None = None, enable_webui: bool = False,
-                    webui_memory_grant: str | None = None) -> int:
+                    webui_memory_grant: str | None = None,
+                    workspace_memory_storage: bool = False) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -167,11 +175,19 @@ def run_observation(composition_root, operator_root, readiness_check,
         )
         if enable_webui:
             native_options["enable_webui"] = True
+        if workspace_memory_storage:
+            native_options["workspace_memory_storage"] = True
         composition = composition_root().build(
             config_directory, observation_only=True, **native_options
         )
     except sqlite3.Error:
         failure("composition", "NOVA10_DATABASE_INITIALIZATION_FAILED")
+        return EXIT_STARTUP_FAILED
+    except PermissionError as exc:
+        code = ("PROJECT_MEMORY_ENROLLMENT_LOCAL_WINDOWS_REQUIRED"
+                if str(exc) == "PROJECT_MEMORY_ENROLLMENT_LOCAL_WINDOWS_REQUIRED"
+                else "NOVA10_RUNTIME_STARTUP_FAILED")
+        failure("composition", code)
         return EXIT_STARTUP_FAILED
     except Exception:
         failure("composition", "NOVA10_RUNTIME_STARTUP_FAILED")
@@ -207,19 +223,29 @@ def run_observation(composition_root, operator_root, readiness_check,
                 if webui_memory_grant is None:
                     url, code = composition.control_plane_server.issue_workspace_pairing()
                 else:
-                    from tools.workspace_memory_handoff import parse_memory_grant, confirm_memory_grant, select_memory_grant
+                    from tools.workspace_memory_handoff import (
+                        confirm_memory_grant, prepare_memory_scope,
+                    )
 
                     stage = "webui_memory_grant"
                     try:
-                        request = (select_memory_grant(composition.workspace_memory_catalog,
-                                    source=sys.stdin, output=sys.stderr)
-                                   if webui_memory_grant == "interactive"
-                                   else parse_memory_grant(webui_memory_grant))
+                        request = prepare_memory_scope(
+                            composition, webui_memory_grant, source=sys.stdin,
+                            output=sys.stderr, is_stopping=stop_event.is_set)
                         url, code = composition.control_plane_server.issue_workspace_pairing(
                             memory_grant=request, approve_memory=lambda scope:
                             confirm_memory_grant(scope, source=sys.stdin, output=sys.stderr)
                             and not stop_event.is_set())
-                    except PermissionError:
+                    except PermissionError as exc:
+                        safe_reason = {
+                            "PROJECT_MEMORY_ENROLLMENT_LOCAL_WINDOWS_REQUIRED": "Yerel Windows konsol hesabı gerekli.",
+                            "PROJECT_MEMORY_ENROLLMENT_STORAGE_REQUIRED": "Hafıza depolaması açık değil.",
+                            "PROJECT_MEMORY_ENROLLMENT_CONFLICT": "Mevcut veya iptal edilmiş kayıt korundu.",
+                            "PROJECT_MEMORY_ENROLLMENT_CANCELLED": "Kalıcı hafıza kurulumu iptal edildi.",
+                            "PROJECT_MEMORY_ENROLLMENT_DENIED": "Hesap veya proje doğrulaması başarısız.",
+                        }.get(str(exc))
+                        if safe_reason is not None:
+                            print(safe_reason, file=sys.stderr, flush=True)
                         print("Hafıza izni verilmedi. Normal web eşleştirmesi kullanılacak.",
                               file=sys.stderr, flush=True)
                         url, code = composition.control_plane_server.issue_workspace_pairing()

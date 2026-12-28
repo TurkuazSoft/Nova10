@@ -252,8 +252,59 @@ For an already enrolled Windows principal and active memory project
 membership, the existing interactive scope selection can be requested
 with `NOVA10_WEBUI_MEMORY_GRANT=interactive`, in addition to the
 existing WebUI opt-in and explicit memory storage configuration.
-The exact scope still requires terminal EVET confirmation. Onboarding
-of a new Windows principal/project is not yet a supported product
-flow; do not manually insert records or bypass the identity gate.
+The exact scope still requires terminal EVET confirmation. See the
+first-use flow below instead of manually inserting records or bypassing the identity gate.
 See [memory identity and grant contract](../docs/project-memory-integration.md)
 and [actual browser receipt](../docs/product-smoke.md).
+
+
+## P0.07: first local Windows memory setup
+
+Use the existing **default** Nova10 CLI on the physical Windows console
+(not RDP, service, non-interactive invocation or experimental native worker).
+Build the WebUI and default CLI with the existing locked commands first.
+From the verified checkout, use the trusted absolute Python executable:
+
+```powershell
+$env:NOVA10_WEBUI_ENABLED = "1"
+$env:NOVA10_WEBUI_MEMORY_STORAGE = "1"
+$env:NOVA10_WEBUI_MEMORY_GRANT = "enroll"
+Remove-Item Env:NOVA10_WEBUI_CHAT_FIXTURE -ErrorAction SilentlyContinue
+Remove-Item Env:NOVA10_WEBUI_OLLAMA_MODEL -ErrorAction SilentlyContinue
+.\target\debug\nova10.exe run --app-root "$PWD" --python "<trusted Python executable>"
+```
+
+The storage flag is a process-only opt-in to the existing database; the
+bundled default remains false and YAML is not modified. No model required.
+The first terminal prompt shows the new random memory-only identity and
+empty project. Type **EVET** only if you want the durable local registration.
+Choose the project number; for the empty project, type a named slot such
+as `user/tema` or `project/hedef` (comma-separated if necessary).
+Leave semantic search blank if not configured. A second, independent
+EVET prompt grants only that displayed browser scope. Pair using the
+one-use code in the terminal; choose Hafıza and the approved slot and
+create the record. A normal pairing does not have memory access.
+The browser never supplies the SID, project membership, or a general
+authority grant. New slots can be edited/forgotten after a new explicit
+scope includes their existing record IDs.
+
+For later launches use `NOVA10_WEBUI_MEMORY_GRANT=interactive` with the
+same storage opt-in; no new identity is created. The enroll mode detects
+an existing active account and does not alter it. Revoked/inactive
+enrollment or conflicts are not automatically recovered. Selecting an
+existing project uses the prior exact membership, not a chat folder.
+Cancellation of the second prompt leaves durable enrollment intact but
+does not grant memory to the browser. Closing/re-pairing requires fresh
+scope. The local Windows account gate also denies remote/other OS use.
+
+After stopping Nova10, remove the process environment opts if no longer
+wanted:
+
+```powershell
+Remove-Item Env:NOVA10_WEBUI_MEMORY_GRANT, Env:NOVA10_WEBUI_MEMORY_STORAGE -ErrorAction SilentlyContinue
+```
+
+Real browser/SQLite and synthetic Windows observation have been tested
+on Linux; physical Windows enrollment and actual installed local model
+remain separate acceptance gates. No unsupported OS fallback, database
+editing instructions, model sharing, admin or Work tool authority.

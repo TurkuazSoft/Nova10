@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/verify_browser_smoke.py
 # Amac: Derlenmis WebUI'nin kanonik Nova10 uzerinden gercek tarayici kabulunu sinamak
 # Modul - Python Test
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Izole Linux Playwright, sadece gercek loopback, sentetik veri
 # Bagimli Oldugu Katman: CLI | View | Controller | Repository
 """Optional Linux browser smoke: requires Playwright, a qualified Chromium and a built CLI."""
@@ -49,6 +49,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nova10-browser-smoke-") as temp, sync_playwright() as driver:
         env = dict(os.environ, XDG_DATA_HOME=temp, NOVA10_WEBUI_ENABLED="1")
         env.pop("NOVA10_WEBUI_MEMORY_GRANT", None)
+        env.pop("NOVA10_WEBUI_MEMORY_STORAGE", None)
         env.pop("NOVA10_WEBUI_CHAT_FIXTURE", None)
         env.pop("NOVA10_WEBUI_OLLAMA_MODEL", None)
         if args.fixture_chat:

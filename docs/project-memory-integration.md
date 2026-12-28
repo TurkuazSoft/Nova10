@@ -929,3 +929,41 @@ and persistent memory end-to-end acceptance without bypassing gates.
   and policy; it cannot attest a dishonest transport implementation.
   External revocation cannot recall already sent bytes. No real user
   data/model call, Windows UAT, production release or BILGE branch change.
+
+
+## MEM-10 P0.07 - First local memory-only identity (2026-12-28)
+
+- Existing default observation CLI/WebUI only. A process-only
+  `NOVA10_WEBUI_MEMORY_STORAGE=1` with explicit grant request enables
+  storage via the existing composition, only for physical local Windows
+  console observation verified before initialization. Bundled default
+  false, no YAML or native worker changes. `NOVA10_WEBUI_MEMORY_GRANT=enroll`
+  reuses the existing terminal handoff; ordinary pairing/interactive
+  scope cannot enroll automatically.
+- New isolated identity uses a distinct `MEMORY_ONLY` principal status
+  and reserved `nova10-local-memory-only` profile, not ACTIVE authority.
+  Fresh random principal/project IDs, exact observed account and logon,
+  explicit EVET, re-observation and project-history check (even tombstones)
+  precede one BEGIN IMMEDIATE transaction inserting principal, Windows
+  SID enrollment and initial membership. Existing active accounts remain
+  unchanged; inactive/revoked SID or identity/project collision rejects
+  before overwrite; failed transaction rolls back all three rows.
+- Generic principal upsert cannot promote/reactivate this identity;
+  generic account/membership setters cannot grant additional active
+  membership or restore it; explicit revocation remains available.
+  General identity, presence, goal authority and goal memory disclosure
+  remain unavailable. Existing ACTIVE principal and historical enrollment
+  behavior are preserved. No memory/model side effect, credentials,
+  browser-managed enrollment, external provider, or new runtime path.
+- SQLite status is TEXT; no table migration is needed for this enum
+  extension. Older binaries do not support MEMORY_ONLY; never migrate
+  back by converting it to ACTIVE. Keep a verified backup before any
+  downgrade and do not overwrite existing Nova10 data.
+- Existing scope selection, one-use pairing and per-record read/write
+  consent come after enrollment, not from it. Empty project skips
+  impossible old-record choices; named slot permission and final
+  approval remain explicit. No auto-create memory contents.
+- Actual application composition and isolated SQLite/HTTP/Chromium first
+  use and restart exercised with synthetic Windows account observation.
+  Real Windows token/API and target local model are NOT RUN. See
+  [first-use command](../webui/README.md) and product smoke receipt.

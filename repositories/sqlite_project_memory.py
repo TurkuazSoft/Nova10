@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/sqlite_project_memory.py
 # Amac: Kalici hafiza portunun SQLite gelistirme adaptoru
 # Modul - Python Repository
-# Version: 0.8.0
+# Version: 0.8.1
 # Aciklama: Atomik CAS, ayri DB kimligi, silme mezar tasi
 # Bagimli Oldugu Katman: Repository | Domain
 
@@ -254,6 +254,14 @@ class SQLiteProjectMemory:
             except sqlite3.IntegrityError as exc:
                 raise MemoryConflict('PROJECT_MEMORY_RESTORE_CONFLICT') from exc
 
+
+    def has_project_history(self, project_id: str) -> bool:
+        """Check for even a tombstone/review/cleanup, without reading contents."""
+        validate_id(project_id)
+        with self._transaction() as db:
+            return any(db.execute(f"SELECT 1 FROM {table} WHERE project_id=? LIMIT 1",
+                                  (project_id,)).fetchone() is not None
+                       for table in ("records", "memory_review", "memory_cleanup"))
 
     def list_active_record_ids(self, project_id: str, limit: int):
         """Bounded trusted host catalog; no text or tombstones returned."""
