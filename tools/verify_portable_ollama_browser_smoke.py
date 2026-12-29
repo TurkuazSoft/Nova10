@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright, expect
 from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.portable_ollama_runtime import PortableOllamaRuntime
+from services.assistant_prompt import chat_system_prompt
 from services.web_workspace_chat import WorkspaceLocalChat
 from services.work_draft import QUALIFIED_MODEL
 from services.web_workspace_data import WorkspaceData
@@ -108,13 +109,25 @@ def main():
                     option.select_option(MODEL)
                     page.get_by_role("button",name="Bu oturum için etkinleştir").click()
                     expect(page.locator(".settings-active-model strong")).to_have_text(MODEL)
+                    prefs=page.get_by_role("navigation",name="Ayar bölümleri")
+                    prefs.get_by_text("Kişiselleştirme",exact=True).click()
+                    prompt=page.get_by_label("Ek sohbet talimatları (prompt)")
+                    expect(prompt).to_have_value("")
+                    prompt.fill("Kısa Türkçe cevap.")
+                    page.get_by_role("button",name="Talimatları kaydet").click()
+                    expect(page.get_by_role("status")).to_contain_text("Tercih yerel çalışma alanına kaydedildi.")
+                    prefs.get_by_text("Genel",exact=True).click()
+                    prefs.get_by_text("Kişiselleştirme",exact=True).click()
+                    expect(prompt).to_have_value("Kısa Türkçe cevap.")
+                    prefs.get_by_text("Genel",exact=True).click()
                     page.get_by_role("button",name="Sohbete dön",exact=False).click()
                     page.locator(".ow-new-chat").click()
                     field=page.get_by_label("Nova10'a soru sor")
                     field.fill("Portable QA")
                     field.press("Enter")
-                    expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
                     require(installer.prepare.call_count==1 and len(provider.requests)==1,"one preparation, one synthetic turn")
+                    require(provider.requests[0]["messages"][0]=={"role":"system","content":chat_system_prompt("Kısa Türkçe cevap.")},"saved prompt in actual paired inference")
                     expect(page.get_by_role("button",name="Reason",exact=True)).to_be_disabled()
                     # Changing the digest after activation is not a replacement model
                     # authorization. Refuse without inference, retain the draft and
@@ -142,8 +155,9 @@ def main():
                     page.get_by_label("Nova10'a soru sor").fill("Reason QA")
                     page.get_by_label("Nova10'a soru sor").press("Enter")
                     expect(page.get_by_text("Reason · yalnızca modelin son yanıtı kaydedilir.",exact=True)).to_be_visible()
-                    expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
                     require(provider.requests[-1].get("think") is True and "tools" not in provider.requests[-1],"actual Reason UI request")
+                    require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt("Kısa Türkçe cevap."),"Reason prompt")
                     expect(page.get_by_text("Synthetic internal scratchpad never serialized",exact=False)).to_have_count(0)
                     expect(page.get_by_role("button",name="Work",exact=True)).to_be_disabled()
                     # Paired real browser, synthetic pinned model identity and output.
@@ -200,6 +214,14 @@ def main():
                                                      approve_tasks=lambda _:True)
                 context,page=pair(browser,code)
                 try:
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()
+                    expect(page.get_by_label("Ek sohbet talimatları (prompt)")).to_have_value("Kısa Türkçe cevap.")
+                    page.get_by_role("button",name="Varsayılana dön").click()
+                    expect(page.get_by_role("status")).to_contain_text("Tercih yerel çalışma alanına kaydedildi.")
+                    expect(page.get_by_label("Ek sohbet talimatları (prompt)")).to_have_value("")
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
                     page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Görevler",exact=True).click()
                     page.get_by_role("button",name="QA motor görevi · READY").click()
                     expect(page.locator("article.task-detail")).to_contain_text("Kayıtlı başarılı işlem: 0/0")

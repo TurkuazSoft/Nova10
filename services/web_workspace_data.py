@@ -12,6 +12,7 @@ import base64
 from services.workspace_files import decode_upload
 from services.work_draft import canonical_draft
 from uuid import uuid4
+from services.assistant_prompt import validate_custom_prompt
 from repositories.workspace_repository import WorkspaceRepository
 
 ID = re.compile(r"[A-Za-z0-9_-]{32}")
@@ -95,13 +96,15 @@ class WorkspaceData:
         return self.repo.read_settings()
 
     def patch_settings(self, data):
-        if len(data) != 1 or not set(data) <= {"display_name","default_model","ui_scale","chat_bubbles"}:
+        if len(data) != 1 or not set(data) <= {"display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         key,value = next(iter(data.items()))
         if key == "display_name":
             if type(value) is not str or any(ord(ch)<32 or 127<=ord(ch)<=159 for ch in value):
                 raise ValueError("WORKSPACE_TEXT_INVALID")
             value = _text(value,64,empty=True)
+        elif key == "assistant_prompt":
+            value = validate_custom_prompt(value)
         elif key == "ui_scale":
             if type(value) is not int or value not in (100,110,125,150):
                 raise ValueError("WORKSPACE_SCALE_INVALID")

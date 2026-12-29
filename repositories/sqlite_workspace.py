@@ -11,11 +11,12 @@ from pathlib import Path
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
+from services.assistant_prompt import validate_custom_prompt
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
 APP_ID = 0x4E313057
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = WORKSPACE_SCHEMA
 
 class SQLiteWorkspace:
     def __init__(self, database: Path):
@@ -40,7 +41,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -55,11 +56,13 @@ class SQLiteWorkspace:
                     c.execute("SELECT request_id,conversation_id,fingerprint,status,question,answer_id,error FROM chat_jobs LIMIT 0")
                 if version < 4:
                     self._create_settings_schema(c)
-                self._settings(c)
                 if version < 5:
                     self._create_file_schema(c)
                 else:
                     c.execute("SELECT id,project_id,name,name_key,size,sha256,created_at,content FROM project_files LIMIT 0")
+                if version < 6:
+                    self._create_prompt_schema(c)
+                self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
@@ -84,6 +87,7 @@ class SQLiteWorkspace:
         self._create_job_schema(c)
         self._create_settings_schema(c)
         self._create_file_schema(c)
+        self._create_prompt_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -106,7 +110,7 @@ class SQLiteWorkspace:
             if table!="workspace_settings" and c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
         current=dict(c.execute("SELECT * FROM workspace_settings WHERE id=1").fetchone())
-        defaults={"id":1,"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":0}
+        defaults={"id":1,"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":0,"assistant_prompt":""}
         if current!=defaults and current!=rows["workspace_settings"][0]:
             raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
 
@@ -114,7 +118,7 @@ class SQLiteWorkspace:
     def _insert_backup(c, rows):
         # Tables and columns are compile-time allowlists, never backup-provided SQL.
         settings=rows["workspace_settings"][0]
-        c.execute("UPDATE workspace_settings SET display_name=?,default_model=?,ui_scale=?,chat_bubbles=? WHERE id=1",
+        c.execute("UPDATE workspace_settings SET display_name=?,default_model=?,ui_scale=?,chat_bubbles=?,assistant_prompt=? WHERE id=1",
                   tuple(settings[k] for k in TABLES["workspace_settings"][1:]))
         for table,columns in TABLES.items():
             if table=="workspace_settings":
@@ -187,6 +191,11 @@ class SQLiteWorkspace:
             CHECK(size>0 AND size<=262144), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
             created_at TEXT NOT NULL, content BLOB NOT NULL CHECK(length(content)=size),
             UNIQUE(project_id,name_key))""")
+        c.execute("PRAGMA user_version=5")
+
+    @staticmethod
+    def _create_prompt_schema(c):
+        c.execute("ALTER TABLE workspace_settings ADD COLUMN assistant_prompt TEXT NOT NULL DEFAULT '' CHECK(length(CAST(assistant_prompt AS BLOB))<=2048)")
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     _FILE_META = "id,project_id,name,size,sha256,created_at"
@@ -227,11 +236,13 @@ class SQLiteWorkspace:
 
     @staticmethod
     def _settings(c):
-        row = c.execute("SELECT display_name,default_model,ui_scale,chat_bubbles FROM workspace_settings WHERE id=1").fetchone()
+        row = c.execute("SELECT display_name,default_model,ui_scale,chat_bubbles,assistant_prompt FROM workspace_settings WHERE id=1").fetchone()
         if row is None:
             raise ValueError("WORKSPACE_SETTINGS_MISSING")
         record = dict(row)
         record["chat_bubbles"] = bool(record["chat_bubbles"])
+        if validate_custom_prompt(record["assistant_prompt"]) != record["assistant_prompt"]:
+            raise ValueError("WORKSPACE_PROMPT_INVALID")
         return record
 
     def read_settings(self):
@@ -241,9 +252,11 @@ class SQLiteWorkspace:
     def patch_settings(self, patch):
         # Fixed allowlist repeated at persistence boundary; no identity or
         # authority attributes can be written through the preferences route.
-        if len(patch) != 1 or not set(patch) <= {"display_name","default_model","ui_scale","chat_bubbles"}:
+        if len(patch) != 1 or not set(patch) <= {"display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         key, value = next(iter(patch.items()))
+        if key=="assistant_prompt":
+            value=validate_custom_prompt(value)
         with self._connection(write=True) as c:
             self._settings(c)
             c.execute(f"UPDATE workspace_settings SET {key}=? WHERE id=1", (value,))

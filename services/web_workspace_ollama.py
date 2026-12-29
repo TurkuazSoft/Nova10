@@ -11,6 +11,7 @@ import re
 import socket
 from threading import Timer
 
+from services.assistant_prompt import chat_system_prompt
 from services.work_draft import QUALIFIED_MODEL, SYSTEM_PROMPT, draft_schema, canonical_draft
 
 # Ollama short tags, namespaced models and already-installed HF GGUF tags.
@@ -183,10 +184,13 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False, work=False):
+    def respond(self, messages, *, reason=False, work=False, custom_prompt=""):
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
-        total = 0
+        # Work has its own fixed structured planner contract. User prompt
+        # preferences never enter it or native decision/authority flows.
+        system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(custom_prompt)
+        total = len(system_prompt.encode("utf-8"))
         for i, message in enumerate(messages):
             role = "user" if i%2==0 else "assistant"
             content = message["content"]
@@ -196,7 +200,7 @@ class LocalOllamaProvider:
                     or size > (4096 if role == "user" else MAX_RESPONSE) or total > MAX_CONTEXT):
                 raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         selected_digest = self._installed()
-        payload = {"model": self.model, "messages": messages, "stream": False,
+        payload = {"model": self.model, "messages": [{"role":"system","content":system_prompt}, *messages], "stream": False,
                    "options": {"num_predict": 2048 if reason or work else 512}}
         if reason:
             # Re-qualify with current digest and current descriptor before any inference.
@@ -204,7 +208,6 @@ class LocalOllamaProvider:
         if work:
             if not self.work_supported():
                 raise LocalModelError("MODEL_WORK_UNSUPPORTED")
-            payload["messages"] = [{"role":"system","content":SYSTEM_PROMPT}, *messages]
             payload["format"] = draft_schema()
             payload["think"] = False
             payload["truncate"] = False

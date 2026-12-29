@@ -20,9 +20,10 @@ export type UserPreferences = {
   default_model: string;
   ui_scale: 100 | 110 | 125 | 150;
   chat_bubbles: boolean;
+  assistant_prompt: string;
 };
 export const DEFAULT_PREFERENCES: UserPreferences = {
-  display_name: "", default_model: "", ui_scale: 100, chat_bubbles: false,
+  display_name: "", default_model: "", ui_scale: 100, chat_bubbles: false, assistant_prompt: "",
 };
 export function isPreferences(value: unknown): value is UserPreferences {
   if (typeof value !== "object" || value === null) return false;
@@ -30,7 +31,8 @@ export function isPreferences(value: unknown): value is UserPreferences {
   return typeof obj.display_name === "string" && obj.display_name.length <= 64 &&
     typeof obj.default_model === "string" && obj.default_model.length <= 128 &&
     [100, 110, 125, 150].includes(Number(obj.ui_scale)) &&
-    typeof obj.ui_scale === "number" && typeof obj.chat_bubbles === "boolean";
+    typeof obj.ui_scale === "number" && typeof obj.chat_bubbles === "boolean" &&
+    typeof obj.assistant_prompt === "string" && new TextEncoder().encode(obj.assistant_prompt).length <= 2048;
 }
 
 type Props = {
@@ -62,7 +64,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
   { tab: "Arayüz", symbol: "◫", desc: "Tema, yazı boyutu ve sohbet" },
   { tab: "Hesap", symbol: "◉", desc: "Profil ve güvenlik" },
   { tab: "Veriler", symbol: "▤", desc: "Yerel veriler" },
-  { tab: "Kişiselleştirme", symbol: "✧", desc: "Hafıza yönetimi" },
+  { tab: "Kişiselleştirme", symbol: "✧", desc: "Sohbet talimatları ve hafıza" },
   { tab: "SMTP", symbol: "✉", desc: "Yönetici · kurtarma e-postaları" },
   { tab: "Hakkında", symbol: "ⓘ", desc: "Nova10 bilgileri" },
 ];
@@ -83,12 +85,15 @@ export function SettingsCenter({
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
   const [displayName, setDisplayName] = useState(preferences.display_name);
+  const [assistantPrompt, setAssistantPrompt] = useState(preferences.assistant_prompt);
+  const promptBytes = new TextEncoder().encode(assistantPrompt.trim()).length;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   useEffect(() => setDisplayName(preferences.display_name), [preferences.display_name]);
+  useEffect(() => setAssistantPrompt(preferences.assistant_prompt), [preferences.assistant_prompt]);
 
   const change = async (patch: Partial<UserPreferences>) => {
     if (saving || !available) return;
@@ -329,7 +334,30 @@ export function SettingsCenter({
           </div>}
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Kişiselleştirme</h2>
-            <p>Kalıcı proje hafızası ve yerel erişim izinleri.</p></div>
+            <p>Nova10'un sohbet davranışını ve kalıcı proje hafızasını yönet.</p></div>
+            <section className="settings-card">
+              <h3>Asistan kimliği</h3>
+              <p>Nova10 · yerel yapay zekâ asistanı. Seçilen model değişse bile temel kimlik talimatı korunur.</p>
+              <form className="nova-settings-field settings-profile-form" onSubmit={(event) => {
+                event.preventDefault();
+                if (promptBytes <= 2048) void change({assistant_prompt: assistantPrompt.trim()});
+              }}>
+                <label htmlFor="nova-assistant-prompt">Ek sohbet talimatları (prompt)</label>
+                <textarea id="nova-assistant-prompt" className="nova-assistant-prompt"
+                  rows={5} maxLength={2048} value={assistantPrompt}
+                  placeholder="Örnek: Türkçe yanıt ver, kısa ve anlaşılır konuş."
+                  disabled={!available || saving}
+                  onChange={(event) => setAssistantPrompt(event.target.value)} />
+                <span>{promptBytes} / 2048 bayt · yerel olarak kaydedilir · Auto, Ask ve Reason</span>
+                {promptBytes > 2048 && <p role="alert">Talimat çok uzun. Metni kısalt.</p>}
+                <div className="nova-prompt-actions">
+                  <button type="submit" className="nova-settings-primary" disabled={!available || saving || promptBytes > 2048 || assistantPrompt.trim() === preferences.assistant_prompt}>Talimatları kaydet</button>
+                  <button type="button" disabled={!available || saving || (!assistantPrompt && !preferences.assistant_prompt)}
+                    onClick={() => { setAssistantPrompt(""); if (preferences.assistant_prompt) void change({assistant_prompt:""}); }}>Varsayılana dön</button>
+                </div>
+                <small>Sonraki sohbet yanıtlarından itibaren uygulanır. Hafıza veya bilgisayar erişim izni vermez; Work görev planlama kurallarını değiştirmez. Parola veya gizli anahtar yazma.</small>
+              </form>
+            </section>
             {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} /> :
               <section className="settings-card">
                 <h3>Hafıza erişimi kapalı</h3>

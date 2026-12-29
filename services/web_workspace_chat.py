@@ -11,6 +11,7 @@ from threading import Lock, Thread
 import sqlite3
 
 from repositories.workspace_repository import WorkspaceConflict, WorkspaceMissing
+from services.assistant_prompt import validate_custom_prompt
 from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 
 from services.web_workspace_data import identifier, _now, _text
@@ -167,9 +168,11 @@ class WorkspaceLocalChat:
                     self._repo.read_chat_job(request_id)
                 except WorkspaceMissing:
                     raise WorkspaceConflict("CHAT_BUSY") from None
+            custom_prompt = ("" if requested_mode=="Work" else
+                             validate_custom_prompt(self._repo.read_settings()["assistant_prompt"]))
             history = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode)
             if history is not None:
-                worker = Thread(target=self._run, args=(request_id, history, requested_mode),
+                worker = Thread(target=self._run, args=(request_id, history, requested_mode, custom_prompt),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -178,10 +181,10 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, history, requested_mode):
+    def _run(self, request_id, history, requested_mode, custom_prompt):
         provider = self._provider
         try:
-            answer = provider.respond(history, reason=requested_mode == "Reason", work=requested_mode == "Work")
+            answer = provider.respond(history, reason=requested_mode == "Reason", work=requested_mode == "Work", custom_prompt=custom_prompt)
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:

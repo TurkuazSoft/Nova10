@@ -10,15 +10,16 @@ import json
 import re
 
 from repositories.workspace_repository import WorkspaceLimit
+from services.assistant_prompt import validate_custom_prompt
 from services.workspace_files import (validate_file, decode_upload, PROJECT_FILE_COUNT,
                                       PROJECT_BYTES, TOTAL_BYTES)
 
 BACKUP_MAX = 128 * 1024 * 1024
 BACKUP_FORMAT = "nova10-workspace-backup"
 BACKUP_VERSION = 1
-WORKSPACE_SCHEMA = 5
+WORKSPACE_SCHEMA = 6
 TABLES = {
-    "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles"),
+    "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"),
     "projects": ("id","name","pinned","description","summary","updated_at"),
     "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at"),
     "messages": ("id","conversation_id","role","content","created_at"),
@@ -66,12 +67,14 @@ def _json(value):
 def _counts(data):
     return {name:len(rows) for name,rows in data.items()}
 
-def validate_data(data):
+def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     # Validate and reconstruct only the fixed schema's typed data. Returns rows
     # with decoded BLOBs; never initializes a schema from imported content.
-    _check(type(data) is dict and set(data)==set(TABLES))
+    _check(schema in (5,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==set(TABLES))
     valid={}
     for table,columns in TABLES.items():
+        if schema==5 and table=="workspace_settings":
+            columns=columns[:-1]
         rows=data[table]
         _check(type(rows) is list and len(rows)<=LIMITS[table])
         for row in rows:
@@ -85,6 +88,11 @@ def validate_data(data):
     _check(all(ord(c)>=32 and not 127<=ord(c)<=159 for c in settings["display_name"]))
     # Only the empty default-model preference is qualified in the workspace.
     _check(settings["default_model"]=="")
+    if schema==5:
+        # The old bytes/checksum remain unchanged, only the validated restore
+        # rows receive the new empty preference.
+        settings["assistant_prompt"]=""
+    _check(validate_custom_prompt(settings["assistant_prompt"])==settings["assistant_prompt"])
     projects=set()
     for row in valid["projects"]:
         key=_id(row["id"]);_check(key not in projects);projects.add(key)
@@ -168,9 +176,9 @@ def parse_bundle(raw):
         _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
         _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
                and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
-               and manifest["schema"]==WORKSPACE_SCHEMA)
+               and manifest["schema"] in (5,WORKSPACE_SCHEMA))
         # Validate before indexing or canonicalizing the untrusted document.
-        rows=validate_data(data)
+        rows=validate_data(data,schema=manifest["schema"])
         counts=manifest["counts"]
         _check(type(counts) is dict and all(type(v) is int for v in counts.values()) and counts==_counts(data))
         _check(_digest(manifest["payload_sha256"])==hashlib.sha256(_json(data)).hexdigest())

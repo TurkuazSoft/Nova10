@@ -15,6 +15,7 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 from tools.verify_browser_smoke import pair
 from tools.verify_product_smoke import require, running_runtime
+from services.assistant_prompt import BASE_PROMPT
 from tools.test_workspace_local_chat import synthetic_server, MODEL
 
 
@@ -68,7 +69,7 @@ def main():
                         require(provider.requests == [], "activation must not infer")
                     page.locator(".ow-new-chat").click()
                     field=page.get_by_label("Nova10'a soru sor")
-                    for question,count in (("Merhaba Türkiye",1),("İkinci soru",3)):
+                    for question,count in (("Merhaba Türkiye",2),("İkinci soru",4)):
                         field.fill(question)
                         field.press("Enter")
                         expect(page.get_by_text(f"Sentetik Ollama HTTP: {count} mesaj.",exact=True)).to_be_visible()
@@ -76,8 +77,9 @@ def main():
                     context.close()
             require(len(provider.requests)==2 and all(req["model"]==chosen for req in provider.requests),"exact provider call count and model identity")
             require(provider.requests[1]["messages"]==[
+                {"role":"system","content":BASE_PROMPT},
                 {"role":"user","content":"Merhaba Türkiye"},
-                {"role":"assistant","content":"Sentetik Ollama HTTP: 1 mesaj."},
+                {"role":"assistant","content":"Sentetik Ollama HTTP: 2 mesaj."},
                 {"role":"user","content":"İkinci soru"}],"authoritative server history")
             with running_runtime(binary,root,env) as code:
                 context,page=pair(browser,code)
@@ -89,7 +91,7 @@ def main():
                         expect(page.get_by_text("Etkin model: Yok",exact=True)).to_be_visible()
                         require(provider.tag_reads==reads,"restart must not read inventory")
                     page.locator(".ow-conversations").get_by_text("Yeni sohbet",exact=True).click()
-                    for text in ("Merhaba Türkiye","İkinci soru","Sentetik Ollama HTTP: 1 mesaj.","Sentetik Ollama HTTP: 3 mesaj."):
+                    for text in ("Merhaba Türkiye","İkinci soru","Sentetik Ollama HTTP: 2 mesaj.","Sentetik Ollama HTTP: 4 mesaj."):
                         expect(page.get_by_text(text,exact=True)).to_have_count(1)
                 finally:
                     context.close()

@@ -132,9 +132,9 @@ class WorkspaceDataTests(unittest.TestCase):
 
     def test_personal_settings_real_http_and_persistence(self):
         self.assertIn("settings.personal", self.call("GET","/api/auth/me")[1]["permissions"])
-        expected = {"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":False}
+        expected = {"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":False,"assistant_prompt":""}
         self.assertEqual(self.call("GET","/api/settings"), (200, {"ok":True,"settings":expected}))
-        for key,value in (("display_name","Deneme Kullanıcı"),("ui_scale",125),("chat_bubbles",True)):
+        for key,value in (("display_name","Deneme Kullanıcı"),("ui_scale",125),("chat_bubbles",True),("assistant_prompt","Türkçe yanıt ver.\nKısa konuş.")):
             expected[key] = value
             self.assertEqual(self.call("PATCH","/api/settings",{key:value}), (200, {"ok":True,"settings":expected}))
         reopened=SQLiteWorkspace(self.path)
@@ -142,7 +142,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(reopened.read_settings(),expected)
         for payload in ({"default_model":"unverified:latest"},{"ui_scale":101},{"ui_scale":True},
                         {"chat_bubbles":1},{"display_name":"a"*65},{"display_name":"x\n y"},
-                        {"role":"admin"},{"display_name":"x","chat_bubbles":False},{}):
+                        {"role":"admin"},{"display_name":"x","chat_bubbles":False},{"assistant_prompt":123},{"assistant_prompt":"x\x00y"},{"assistant_prompt":"ş"*1025},{}):
             self.assertEqual(self.call("PATCH","/api/settings",payload)[0],400)
         self.assertEqual(self.call("GET","/api/settings")[1]["settings"],expected)
         self.assertNotIn("admin.panel.view",self.call("GET","/api/auth/me")[1]["permissions"])
@@ -236,6 +236,7 @@ class WorkspaceDataTests(unittest.TestCase):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection,connection:
             connection.execute("DROP TABLE project_files")
+            connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             connection.execute("PRAGMA user_version=4")
             connection.execute("UPDATE workspace_settings SET display_name='Existing'")
             connection.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','old','old')",(c["id"],))
@@ -243,6 +244,20 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_conversation(c["id"])[1][0]["content"],"old")
         self.assertEqual(self.repo.list_files(p["id"]),[])
+
+    def test_prompt_v5_migration_keeps_settings_and_files(self):
+        p,_=self.create()
+        self.repo.create_file("f"*32,p["id"],"note.txt",b"old bytes","now")
+        self.repo.patch_settings({"display_name":"Existing"})
+        with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
+            c.execute("PRAGMA user_version=5")
+        self.repo.initialize();self.repo.initialize()
+        self.assertEqual(self.repo.read_settings()["assistant_prompt"],"")
+        self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
+        self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
+        with closing(sqlite3.connect(self.path)) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],6)
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

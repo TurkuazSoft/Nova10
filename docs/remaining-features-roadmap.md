@@ -402,3 +402,24 @@ isolation; private AURA CI must be able to execute before genuine hosted
 denial evidence. Existing default deny and disabled Nemotron decision config
 unchanged. Do not repeat unchanged scheduled build/model tests without new
 evidence or user-facing defect. Bilge daily tracking remains independent.
+
+### P0.35 — Nova10 identity and persistent conversation instructions
+Owner request 29 Dec 14:56 TRT: an assistant prompt system so the model knows
+itself as Nova10, e.g. "Adın ne?". Keep a versioned code-owned base identity,
+explicitly distinguish application name from the selected underlying model.
+Use exactly one server-composed system message before stored user/assistant
+history in Auto/Ask/Reason. A normal paired local operator can edit a bounded
+2,048 UTF-8-byte additional instruction in Settings > Personalization, save or
+reset it. SQLite schema6 adds an empty default field transactionally, preserving
+previous v1–v5 workspace records; logical schema5 backups remain accepted only
+after exact original checksum/schema validation, then receive the empty
+preference. System text is not added to conversation transcripts; settings and
+local workspace backups intentionally retain the user preference. No external
+model calls or memory disclosure are added. A job snapshots the preference
+when its accepted turn starts; repeats retain their existing receipt, changed
+preference only affects future turns. Work retains its separate exact JSON
+planner prompt, and no preference may confer identity/account, memory, OS,
+model, plugin or execution privileges. Prompt text is not a security boundary.
+No guarantee that every arbitrary installed model obeys the prompt; require
+actual pinned Qwen model name-answer acceptance, real paired browser editing,
+reset, provider payload and durable migration/backup tests. No merge/release.

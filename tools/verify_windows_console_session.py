@@ -485,6 +485,35 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         "QA_DESKTOP_REASON_ACTUAL_PERSISTENCE")
                 model_result["reason_model"]={"actual_reason":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "unsupported_denied":"PASS","final_only_persisted":"PASS","capability":"PASS"}
+                # Real Qwen under the immutable Nova10 identity + saved local
+                # preference. Validate actual model output, never hardcode it.
+                prompt_setting,_=request("PATCH","/api/settings",200,
+                    {"assistant_prompt":"Türkçe ve kısa yanıt ver."},headers)
+                require(prompt_setting["settings"]["assistant_prompt"]=="Türkçe ve kısa yanıt ver.","QA_DESKTOP_PROMPT_SAVE")
+                record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+                identity_cid=record["conversation"]["id"];identity_rid=uuid.uuid4().hex
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":identity_cid,
+                    "request_id":identity_rid,"messages":[{"role":"user","content":"Adın ne? Yalnızca adını yaz."}]},headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    identity_answer,_=request("GET","/api/chat/"+identity_rid,200,headers=headers)
+                    if identity_answer["status"]=="completed":break
+                    if identity_answer["status"]=="failed":
+                        print("QA_DESKTOP_IDENTITY_FAILURE",identity_answer.get("error"),flush=True)
+                        raise RuntimeError("QA_DESKTOP_IDENTITY_RESPONSE_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_IDENTITY_RESPONSE_TIMEOUT")
+                require(identity_answer.get("provider")=="ollama-local" and
+                        "nova10" in identity_answer.get("answer","").casefold().replace(" ",""),
+                        "QA_DESKTOP_IDENTITY_MODEL_RESPONSE")
+                saved_identity,_=request("GET","/api/conversations/"+identity_cid,200,headers=headers)
+                require(len(saved_identity["messages"])==2 and
+                        [m["role"] for m in saved_identity["messages"]]==["user","assistant"],
+                        "QA_DESKTOP_IDENTITY_PERSISTENCE")
+                cleared,_=request("PATCH","/api/settings",200,{"assistant_prompt":""},headers)
+                require(cleared["settings"]["assistant_prompt"]=="","QA_DESKTOP_PROMPT_RESET")
+                model_result["assistant_identity"]={"actual_model_response":"PASS","model":reasoning.id,
+                    "settings_save":"PASS","reset":"PASS","system_not_persisted":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

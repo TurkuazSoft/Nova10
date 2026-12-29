@@ -2,7 +2,7 @@
 # Amac: Eski gercek portable paket ile yeni surum arasinda izole QA
 # Modul - Python Test
 # Version: 0.1.0
-# Aciklama: P0.22 schema4 -> schema5, salt okunur snapshot ve geri donus
+# Aciklama: P0.22 schema4 -> schema6, salt okunur snapshot ve geri donus
 # Bagimli Oldugu Katman: Tool | CLI | Repository
 """Native cross-version acceptance, using only generated hosted QA profiles."""
 import http.client
@@ -69,7 +69,7 @@ def snapshot(db, version):
                 "QA_UPGRADE_SCHEMA")
         require(conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 and not conn.execute("PRAGMA foreign_key_check").fetchall(), "QA_UPGRADE_DB_INTEGRITY")
-        tables = OLD_TABLES + (("project_files",) if version == 5 else ())
+        tables = OLD_TABLES + (("project_files",) if version >= 5 else ())
         actual = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         require(actual == set(tables), "QA_UPGRADE_TABLES")
         return {name: conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() for name in tables}
@@ -238,11 +238,12 @@ def actual_chat(headers, project, prompt):
     return cid, saved
 
 
-def preserved(headers, projects, settings, cid, conversation):
+def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
     got,_=request("GET","/api/projects",200,headers=headers)
     require(got==projects,"QA_UPGRADE_PROJECTS")
     got,_=request("GET","/api/settings",200,headers=headers)
-    require(got==settings,"QA_UPGRADE_SETTINGS")
+    expected={**settings,"settings":{**settings["settings"],"assistant_prompt":""}} if upgraded else settings
+    require(got==expected,"QA_UPGRADE_SETTINGS")
     got,_=request("GET","/api/conversations/"+cid,200,headers=headers)
     require(got==conversation,"QA_UPGRADE_MESSAGES")
 
@@ -326,14 +327,15 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
             "QA_UPGRADE_CLONE_BYTES")
     print("CHECK: upgrade-new-native-migration",flush=True)
     with paired_console(candidate_root/"nova10.exe",cwd,env,upgraded) as headers:
-        preserved(headers,projects,settings,cid,conversation)
+        preserved(headers,projects,settings,cid,conversation,upgraded=True)
         files,_=request("GET",f"/api/projects/{pid}/files",200,headers=headers)
         require(files["files"]==[],"QA_UPGRADE_FILES_SCHEMA")
         new_phases=prepare_reused(headers)
         actual_chat(headers,pid,"Say goodbye in one short sentence.")
-    new_rows=snapshot(workspace(upgraded),5)
+    new_rows=snapshot(workspace(upgraded),6)
     for table,rows in old_rows.items():
-        require(all(row in new_rows[table] for row in rows),"QA_UPGRADE_DATA_LOSS")
+        expected=[(*row,"") for row in rows] if table=="workspace_settings" else rows
+        require(all(row in new_rows[table] for row in expected),"QA_UPGRADE_DATA_LOSS")
     require(new_rows["project_files"]==[] and len(new_rows["messages"])==4,
             "QA_UPGRADE_NEW_DATA")
     require({part:sha_inventory(current_engine/part) for part in pieces}==expected
@@ -353,7 +355,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     require(verify_original_payload(candidate_root,candidate_manifest_sha)==candidate_manifest,
             "QA_UPGRADE_CANDIDATE_PAYLOAD_CHANGED")
     return {"baseline_commit":OLD_COMMIT,"baseline_artifact":OLD_ARTIFACT,"baseline_archive_sha256":OLD_OUTER_SHA,
-            "source_schema":4,"target_schema":5,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
+            "source_schema":4,"target_schema":6,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
             "old_rows_preserved":"PASS","new_data":"PASS","rollback_old_schema":"PASS",
             "untouched_snapshot":"PASS","snapshot_scope":"WORKSPACE_SQLITE_ONLY",
             "native_credentials_copied":False,"reused_engine_model_bytes":"PASS","model_download":"NOT_RUN",

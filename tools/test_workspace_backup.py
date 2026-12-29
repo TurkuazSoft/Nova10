@@ -29,6 +29,7 @@ def source_fixture(path):
     src.fail_chat_job("k"*32,"JOB_INTERRUPTED")
     src.create_file("x"*32,data["id"],"örnek.txt",("çığış\n"+"x"*20000).encode(),data["updated_at"])
     src.patch_settings({"display_name":"QA"})
+    src.patch_settings({"assistant_prompt":"Kısa Türkçe cevap."})
     return src
 
 class WorkspaceBackupTests(unittest.TestCase):
@@ -113,7 +114,7 @@ class WorkspaceBackupTests(unittest.TestCase):
             if rehash:
                 data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
             variants.append(_json(data))
-        mutate(lambda d:d["manifest"].update(schema=6))
+        mutate(lambda d:d["manifest"].update(schema=7))
         mutate(lambda d:d["manifest"].update(version=True))
         mutate(lambda d:d["data"]["projects"][0].update(name="Changed"),rehash=False)
         mutate(lambda d:d["data"]["projects"][0].update(sql="DROP TABLE projects"))
@@ -123,12 +124,28 @@ class WorkspaceBackupTests(unittest.TestCase):
         mutate(lambda d:d["data"]["project_files"][0].update(name="../escape.txt"))
         mutate(lambda d:d["data"]["project_files"][0].update(content="YQ=="))
         mutate(lambda d:d["data"]["workspace_settings"][0].update(default_model="remote:latest"))
+        mutate(lambda d:d["data"]["workspace_settings"][0].update(assistant_prompt="ş"*1025))
+        mutate(lambda d:d["manifest"].update(schema=5))
         mutate(lambda d:d["manifest"]["counts"].update(projects=True))
         variants += [b'{"manifest":{},"manifest":{},"data":{}}',b"SQLite format 3\x00",b'{"x":NaN}']
         for raw in variants:
             with self.subTest(raw=raw[:50]):
                 self.assertEqual(self.upload("inspect",raw)[0],400)
         self.assertEqual(self.repo.list_projects(),[])
+
+    def test_schema5_backup_defaults_prompt_without_rewriting_source(self):
+        bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
+        bundle["manifest"]["schema"]=5
+        del bundle["data"]["workspace_settings"][0]["assistant_prompt"]
+        bundle["manifest"]["payload_sha256"]=hashlib.sha256(_json(bundle["data"])).hexdigest()
+        raw=_json(bundle)
+        rows,_,_=parse_bundle(raw)
+        self.assertEqual(rows["workspace_settings"][0]["assistant_prompt"],"")
+        self.assertNotIn("assistant_prompt",json.loads(raw)["data"]["workspace_settings"][0])
+        self.assertTrue(self.repo.inspect_backup(rows))
+        self.repo.restore_backup(rows)
+        self.assertEqual(self.repo.read_settings()["assistant_prompt"],"")
+        self.assertEqual(self.repo.read_settings()["display_name"],"QA")
 
     def test_export_busy_and_atomic_rollback(self):
         src=self.sample();raw=export_bundle(src.backup_snapshot());rows,_,_=parse_bundle(raw)

@@ -1338,3 +1338,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-skill-card ul { padding-left:1.2rem; }
 .nova-skill-card li { margin:.4rem 0; }
 .nova-skill-card small { color:var(--nova-muted); }
+
+/* Persistent local assistant preferences; reuse existing neutral theme tokens. */
+.nova-assistant-prompt{width:100%;min-height:112px;resize:vertical;padding:10px 12px;border:1px solid var(--nova-border);border-radius:8px;background:var(--nova-card);color:var(--nova-text);font:inherit;box-sizing:border-box}
+.nova-prompt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}

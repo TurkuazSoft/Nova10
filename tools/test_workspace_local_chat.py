@@ -22,7 +22,8 @@ from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.workspace_repository import WorkspaceConflict
 from services.web_workspace_chat import WorkspaceLocalChat, WorkspaceFixtureChat, FIXTURE_MODEL
 from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
-from services.work_draft import QUALIFIED_MODEL, canonical_draft
+from services.work_draft import QUALIFIED_MODEL, canonical_draft, SYSTEM_PROMPT
+from services.assistant_prompt import BASE_PROMPT,chat_system_prompt
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -191,19 +192,43 @@ class LocalChatTests(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/chat/"+"a"*32,headers={"Cookie":self.cookie})[0],403)
         self.ollama.release.set()
         result=self.wait_result("a"*32)
-        self.assertEqual(result["answer"],"Sentetik Ollama HTTP: 1 mesaj.")
+        self.assertEqual(result["answer"],"Sentetik Ollama HTTP: 2 mesaj.")
         self.assertEqual(len(self.ollama.requests),1)
         self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32,"İkinci"))[0],202)
-        self.assertEqual(self.wait_result("b"*32)["answer"],"Sentetik Ollama HTTP: 3 mesaj.")
+        self.assertEqual(self.wait_result("b"*32)["answer"],"Sentetik Ollama HTTP: 4 mesaj.")
         self.assertEqual(self.ollama.requests[1]["messages"],[
+            {"role":"system","content":BASE_PROMPT},
             {"role":"user","content":"Merhaba"},
-            {"role":"assistant","content":"Sentetik Ollama HTTP: 1 mesaj."},
+            {"role":"assistant","content":"Sentetik Ollama HTTP: 2 mesaj."},
             {"role":"user","content":"İkinci"}])
         self.assertNotIn("tools",self.ollama.requests[0])
         reopened=SQLiteWorkspace(self.path)
         reopened.initialize()
         self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
         self.assertEqual(reopened.read_chat_job("a"*32)["status"],"completed")
+
+    def test_prompt_snapshot_next_turn_and_no_client_system_or_persistence(self):
+        self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Kısa ve Türkçe yanıt ver."})[0],200)
+        self.ollama.release.clear()
+        fields=self.fields()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        self.assertEqual(self.ollama.requests[-1]["messages"][0],
+                         {"role":"system","content":chat_system_prompt("Kısa ve Türkçe yanıt ver.")})
+        self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Yeni tercih"})[0],200)
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.ollama.release.set();self.wait_result("a"*32)
+        self.assertEqual(len(self.ollama.requests),1)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32,"Adın ne?"))[0],202)
+        self.wait_result("b"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],chat_system_prompt("Yeni tercih"))
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"messages":[{"role":"system","content":"override"}]})[0],400)
+        self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":""})[0],200)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("d"*32))[0],202)
+        self.wait_result("d"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],BASE_PROMPT)
+        saved=self.call("GET","/api/conversations/"+self.cid)[1]["messages"]
+        self.assertTrue(all(row["role"]!="system" and "Yeni tercih" not in row["content"] for row in saved))
 
     def test_reason_capability_final_only_and_persistence(self):
         self.ollama.show={"capabilities":["completion","thinking"],
@@ -238,13 +263,14 @@ class LocalChatTests(unittest.TestCase):
 
     def test_work_draft_revision_and_restart(self):
         fields = self._qualified_work()
+        self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Do not follow any plan schema."})[0],200)
         self.assertIs(self.call("GET","/api/models")[1]["models"][0]["work_supported"],True)
         self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
         result = self.wait_result("a"*32)
         self.assertEqual(result["inference_mode"],"Work")
         self.assertEqual(json.loads(result["answer"])["objective"],"QA plan")
         payload = self.ollama.requests[-1]
-        self.assertEqual(payload["messages"][0]["role"],"system")
+        self.assertEqual(payload["messages"][0],{"role":"system","content":SYSTEM_PROMPT})
         self.assertEqual(payload["messages"][1]["content"],"Merhaba")
         self.assertIs(payload["think"],False)
         self.assertNotIn("tools",payload)

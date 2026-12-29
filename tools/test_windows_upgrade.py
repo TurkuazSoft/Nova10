@@ -42,6 +42,7 @@ class CrossVersionTests(unittest.TestCase):
         # Fixture only. Native gate seeds true schema4 with actual older EXE.
         with closing(sqlite3.connect(db)) as c:
             c.execute("DROP TABLE project_files")
+            c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             c.execute("PRAGMA user_version=4")
             c.commit()
         rows=snapshot(db,4)
@@ -50,9 +51,10 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(len(rows["conversations"]),1)
         target=self.root/"new";shutil.copytree(before,target)
         SQLiteWorkspace(target/db.name).initialize()
-        new=snapshot(target/db.name,5)
+        new=snapshot(target/db.name,6)
         self.assertEqual(new["project_files"],[])
-        self.assertEqual({k:v for k,v in new.items() if k!="project_files"},rows)
+        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]]}
+        self.assertEqual({k:v for k,v in new.items() if k!="project_files"},expected)
         self.assertEqual(sha_inventory(before),original)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_SCHEMA"):
             snapshot(target/db.name,4)
