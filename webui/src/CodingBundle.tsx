@@ -3,6 +3,7 @@
 // Modul - React View | Version: 0.1.0
 // Bagimli Oldugu Katman: Workspace API
 import {useState} from "react";
+import {CodingRun} from "./CodingRun";
 
 type FileMeta={path:string;size:number;sha256:string;check:{kind:string;status:string}};
 type Change={path:string;change:"added"|"modified"|"unchanged"|"removed";diff:string;diff_truncated:boolean};
@@ -12,7 +13,7 @@ type Saved={revision:string;relative_path:string;manifest_sha256:string;executio
 const HEX64=/^[a-f0-9]{64}$/;
 const HEX32=/^[a-f0-9]{32}$/;
 const labels={added:"Yeni",modified:"Değişti",unchanged:"Aynı",removed:"Bu revizyonda yok"};
-export function CodingBundle({csrf,conversation,source}:{csrf:string;conversation:string;source:string}){
+export function CodingBundle({csrf,conversation,source,runQa=false}:{csrf:string;conversation:string;source:string;runQa?:boolean}){
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const [base,setBase]=useState(""),[revisions,setRevisions]=useState<Revision[]>([]),[unavailable,setUnavailable]=useState(0);
   const [preview,setPreview]=useState<Preview|null>(null),[saved,setSaved]=useState<Saved|null>(null);
@@ -74,6 +75,7 @@ export function CodingBundle({csrf,conversation,source}:{csrf:string;conversatio
         <button type="button" disabled={busy} onClick={()=>void save()}>Yeni revizyonu kaydet</button>
       </div>}
       {saved&&<div role="status"><strong>Dosya paketi kaydedildi</strong><p>Nova10 klasörüne göre: <code>{saved.relative_path}/files</code></p><p>Manifest SHA-256: <code>{saved.manifest_sha256}</code></p><p>Çalıştırma: yapılmadı</p></div>}
+      {runQa&&revisions.length>0&&<CodingRun csrf={csrf} conversation={conversation} revisions={revisions}/>}
     </div>}
     {error&&<p role="alert">{error}</p>}
   </div>;

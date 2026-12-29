@@ -637,3 +637,22 @@ pozitif ve negatif CLI testleri her iki platformda doğru davranmış,
 ancak Actions pwsh son beklenen negatif exit kodunu adımın sonucu
 olarak taşımıştır. P0.67 açık negatif kontrolün ardından exit 0
 verir; farklı negatif durum başarısız kalır.
+
+### P0.68 — kaydedilmiş kaynak için yerel kullanıcı onaylı test
+
+Gerçek WebUI adayı, kaydedilmiş değişmez revizyonu ve Python
+giriş dosyasını seçtirir, çalışacak kaynak ve SHA-256 değerini gösterir.
+Yerel operatörün CSRF doğrulanmış oturumu, önizlemenin tek kullanımlık
+120 saniyelik belirteci ve tam revizyon/çalışma planı özetiyle bağlanır.
+Onaydan sonra dosya yeniden okunup eşleştirilir; Rust köprüsü yalnız
+stdin içinden sınırlandırılmış kaynak snapshot'ını alır, tekrar
+bağlayıp doğrulanmış native runner'a verir. Doğrudan host komutları,
+ağ erişimi, dış dosyalar ve otomatik dosya kaydetme yoktur. Kaynak
+değişmez; çıktı ve gerçek çıkış kodu kullanıcıya görünür.
+
+Ayrı `coding-wasi-app-qa` adayında gerçek HTTP ve React yolu
+kullanılır. Normal kurulum kompozisyonu bu kontrollü aday hizmetini
+henüz açmaz; üretim yetkisi, dağıtım ve lisans bildirimi tamamlanmadan
+çalıştırma düğmesi normal pakette görünmez. Testler gerçek native
+çıktıyı ve oturum/CSRF/onay/replay sınırını doğrular; kullanıcı
+bilgisayarındaki fiziksel Windows kabulü ayrıca gereklidir.

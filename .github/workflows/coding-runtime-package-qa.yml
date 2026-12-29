@@ -52,9 +52,13 @@ jobs:
           $env:NOVA10_CODING_RUNTIME_INVENTORY_SHA256 = (Get-FileHash "$candidate/runtime-inventory.tsv" -Algorithm SHA256).Hash.ToLowerInvariant()
           cargo test --locked -p nova10-runtime --features coding-wasi coding_runtime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy --locked -p nova10-runtime -p nova10-cli --features coding-wasi-qa --all-targets -- -D warnings
+          cargo clippy --locked -p nova10-runtime -p nova10-cli --features coding-wasi-app-qa --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --locked -p nova10-cli --features coding-wasi-qa
+          cargo build --locked -p nova10-cli --features coding-wasi-app-qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-cli --features coding-wasi-app-qa coding_stdio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest tools.test_coding_run_owner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $package = "$env:RUNNER_TEMP/coding-runtime-package-qa/installed"
           $runtime = New-Item -ItemType Directory -Path "$package/runtime"
@@ -65,6 +69,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "CODING_RUNTIME_CANONICAL_CLI_REJECTED" }
           & "$package/$exe" --coding-runtime-fixed-qa
           if ($LASTEXITCODE -ne 0) { throw "CODING_RUNTIME_INSTALLED_FIXED_RUN_REJECTED" }
+          python -B -m tools.verify_coding_owner_bridge --package "$package"
+          if ($LASTEXITCODE -ne 0) { throw "CODING_RUNTIME_OWNER_BRIDGE_FAILED" }
+          # Exact built React UI, dedicated disposable browser; no external
+          # resource request from the UI or user data.
+          Push-Location webui
+          try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          python -m pip install --disable-pip-version-check "playwright==1.62.0"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Prefer the runner's installed real browser; the local development
+          # container's wrapper lacked its binary and CDN access returned 403.
+          $browserPaths = if ($IsWindows) {
+            @("$env:ProgramFiles/Google/Chrome/Application/chrome.exe",
+              "${env:ProgramFiles(x86)}/Google/Chrome/Application/chrome.exe",
+              "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe")
+          } else { @('/opt/google/chrome/chrome','/usr/lib/chromium/chromium') }
+          $browser = $browserPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $browser) {
+            $env:PLAYWRIGHT_BROWSERS_PATH = "$env:RUNNER_TEMP/coding-runtime-package-qa/browser"
+            python -m playwright install chromium --only-shell
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $browserName = if ($IsWindows) { 'chrome-headless-shell.exe' } else { 'chrome-headless-shell' }
+            $browsers = @(Get-ChildItem -LiteralPath $env:PLAYWRIGHT_BROWSERS_PATH -Recurse -File -Filter $browserName)
+            if ($browsers.Count -ne 1) { throw "CODING_RUNTIME_BROWSER_NOT_FOUND" }
+            $browser = $browsers[0].FullName
+          }
+          python -B -m tools.verify_coding_owner_browser --package "$package" --chromium "$browser"
+          if ($LASTEXITCODE -ne 0) { throw "CODING_RUNTIME_OWNER_BROWSER_FAILED" }
           $payload = "$package/runtime/coding-wasi/licenses/LICENSE.cpython"
           [IO.File]::AppendAllText($payload, "tampered")
           & "$package/$exe" --coding-runtime-status

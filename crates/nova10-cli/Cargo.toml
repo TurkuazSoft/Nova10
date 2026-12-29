@@ -19,6 +19,7 @@ path = "src/main.rs"
 default = []
 coding-wasi = ["nova10-runtime/coding-wasi"]
 coding-wasi-qa = ["coding-wasi"]
+coding-wasi-app-qa = ["coding-wasi-qa"]
 experimental-auth = ["nova10-runtime/experimental-auth"]
 
 [dependencies]

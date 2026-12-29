@@ -6,6 +6,8 @@
 // Bagimli Oldugu Katman: Core
 
 mod authority_query;
+#[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
+mod coding_stdio;
 
 use std::{
     env,
@@ -374,6 +376,8 @@ fn main() -> ExitCode {
         [arg] if arg == "--coding-runtime-status" => coding_runtime_status(),
         #[cfg(all(feature = "coding-wasi-qa", any(windows, target_os = "linux")))]
         [arg] if arg == "--coding-runtime-fixed-qa" => coding_runtime_fixed_qa(),
+        #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
+        [arg] if arg == "--coding-run-stdio-qa" => coding_stdio::run(),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
         [] => portable_desktop(true, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]

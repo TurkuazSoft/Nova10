@@ -84,7 +84,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -94,6 +94,9 @@ class WebWorkspaceController:
         self._skills_access=skills_access
         self._research=research_access
         self._coding_workspace=coding_workspace
+        self._coding_runner=coding_runner
+        if coding_runner is not None and coding_workspace is None:
+            raise ValueError("CODING_RUN_REQUIRES_WORKSPACE")
         self._time_context=time_context
         if time_context is not None and (local_chat is None or fixture_chat is not None):
             raise ValueError("TIME_CONTEXT_REQUIRES_LOCAL_CHAT")
@@ -114,6 +117,7 @@ class WebWorkspaceController:
         self._desktop_handoff = desktop_handoff is True
 
     def stop_chat(self):
+        if self._coding_runner is not None: self._coding_runner.revoke()
         if self._research is not None: self._research.revoke()
         if self._time_context is not None: self._time_context.revoke()
         if self._acquire is not None:
@@ -157,6 +161,8 @@ class WebWorkspaceController:
                     permissions.append("research.configure")
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
+                if self._coding_runner is not None:
+                    permissions.append("coding.run.qa")
                 if self._time_context is not None:
                     permissions.append("time.context")
                 if self._local_chat is not None and self._local_chat.selectable:
@@ -192,6 +198,7 @@ class WebWorkspaceController:
             if new_token is None:
                 return denied()
             cookie, proof = new_token
+            if self._coding_runner is not None: self._coding_runner.revoke()
             if self._research is not None: self._research.revoke()
             if self._time_context is not None: self._time_context.revoke()
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
@@ -200,6 +207,7 @@ class WebWorkspaceController:
             if self.session.logout(token, headers.get(CSRF_HEADER),
                                    revoke=self._memory.revoke_binding if self._memory else None):
                 self._backup_preview=None
+                if self._coding_runner is not None: self._coding_runner.revoke()
                 if self._skills_access is not None: self._skills_access.revoke()
                 if self._research is not None: self._research.revoke()
                 if self._time_context is not None: self._time_context.revoke()
@@ -299,6 +307,15 @@ class WebWorkspaceController:
                     self._time_context.forget()
                     return _json(200,{"ok":True,**self._time_context.snapshot(binding)})
             return denied()
+        run=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/run/(inspect|preview|confirm)",path)
+        if run:
+            if self._coding_runner is None or method!="POST":return denied()
+            fields=self._body(headers,body)
+            if run[2]=="inspect":
+                return _json(200,{"ok":True,**self._coding_runner.inspect(run[1],fields)})
+            if run[2]=="preview":
+                return _json(200,{"ok":True,"preview":self._coding_runner.preview(binding,run[1],fields)})
+            return _json(200,{"ok":True,"result":self._coding_runner.confirm(binding,run[1],fields)})
         bundle=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/bundle/(list|preview|save)",path)
         if bundle:
             if self._coding_workspace is None:return denied()

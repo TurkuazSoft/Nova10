@@ -77,7 +77,7 @@ function readBlocks(content: string): Block[] {
   return blocks;
 }
 
-export function RichMessage({ content, coding }: { content: string; coding?: {csrf:string;conversation:string} }) {
+export function RichMessage({ content, coding }: { content: string; coding?: {csrf:string;conversation:string;runQa?:boolean} }) {
   const [copied, setCopied] = useState<number | null>(null);
   return <div className="ow-rich-message">
     {readBlocks(content).map((block, index) => {
@@ -90,7 +90,7 @@ export function RichMessage({ content, coding }: { content: string; coding?: {cs
             }}>{copied === index ? "Kopyalandı" : "Kodu kopyala"}</button>
           </div>
           <pre><code>{block.text}</code></pre>
-          {coding&&(block.label==="nova10-files"?<CodingBundle key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text}/>:<CodingArtifact key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} label={block.label||""}/>)}
+          {coding&&(block.label==="nova10-files"?<CodingBundle key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} runQa={coding.runQa}/>:<CodingArtifact key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} label={block.label||""}/>)}
         </div>
       );
       if (block.kind === "heading") return <h3 key={index}>{tokenize(block.text)}</h3>;

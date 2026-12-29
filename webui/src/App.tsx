@@ -1217,7 +1217,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     {!!message.fileRefs?.length&&<div className="nova-chat-file-labels" aria-label="Bu mesajın dosya kaynakları">{message.fileRefs.map(f=><span key={f.id}>{f.name} · {f.excerpt_bytes} bayt{f.truncated?" (kısmi referans)":""}</span>)}</div>}
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
-                    {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} coding={message.role==="assistant" && activeConversationId && !sending && permissions.includes("coding.save") ? {csrf,conversation:activeConversationId} : undefined} />}
+                    {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} coding={message.role==="assistant" && activeConversationId && !sending && permissions.includes("coding.save") ? {csrf,conversation:activeConversationId,runQa:permissions.includes("coding.run.qa")} : undefined} />}
                     <button type="button" className="ow-copy" title="Mesajı kopyala"
                       aria-label={message.role === "user" ? "Soruyu kopyala" : "Yanıtı kopyala"}
                       onClick={() => {
