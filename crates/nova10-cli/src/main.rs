@@ -268,7 +268,9 @@ fn portable_desktop(tray: bool) -> ExitCode {
         if app.canonicalize().ok().as_ref() != Some(&app)
             || python.canonicalize().ok().as_ref() != Some(&python)
         {
-            eprintln!("NOVA10_PORTABLE_PACKAGE_MISSING: Extract the complete QA ZIP before starting.");
+            eprintln!(
+                "NOVA10_PORTABLE_PACKAGE_MISSING: Extract the complete QA ZIP before starting."
+            );
             return Some(ExitCode::from(2));
         }
         let mode = if tray {
