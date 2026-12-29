@@ -118,7 +118,7 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
         rows={8} maxLength={1600} disabled={loading || loadFailed || busy}
         onChange={(event) => { setSummary(event.target.value); setError(""); }}
         placeholder="Önemli kararlar, yapılacaklar, kısıtlar ve bağlam…" />
-      <p>Otomatik özetleme yok. Kaydettiğin metin sonraki mesajlarda sınırlı bağlam olarak kullanılır; yetki veya sistem talimatı değildir.</p>
+      <p>Otomatik özetleme yok. Bu sohbetin Auto, Sohbet ve Reason mesajlarına referans olarak eklenir; Work planlarına veya başka sohbetlere aktarılmaz. Yetki veya sistem talimatı değildir.</p>
       {loading && <p role="status">Özet yükleniyor…</p>}
       {error && <p role="alert" className="nova-project-dialog-error">{error}</p>}
       <div className="nova-confirm-actions">

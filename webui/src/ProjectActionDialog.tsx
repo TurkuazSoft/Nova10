@@ -112,7 +112,7 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
             value={summary} maxLength={1600} disabled={busy} rows={6}
             onChange={(event) => setSummary(event.target.value)}
             placeholder="Önemli kararlar, teknoloji seçimleri ve sonraki adımlar. Yalnızca sen kaydedersin." />
-          <p className="nova-project-settings-notice">Bu özeti sen düzenlersin. Projede konuşurken sınırlı bilgi bağlamı olarak kullanılır; otomatik üretilmez ve sistem talimatı değildir.</p>
+          <p className="nova-project-settings-notice">Bu özeti sen düzenlersin. Bu projeye bağlı Auto, Sohbet ve Reason mesajlarına referans olarak eklenir. Work planları, başka projeler ve ayrı hafıza kayıtları etkilenmez. Alanı boşaltıp kaydetmek sonraki yanıtlardan kaldırır.</p>
         </>}
         <div className="nova-project-dialog-footer">
           <button type="button" className="nova-project-secondary" disabled={busy} onClick={onClose}>Vazgeç</button>

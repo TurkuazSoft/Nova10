@@ -184,12 +184,14 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False, work=False, custom_prompt=""):
+    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary=""):
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         # Work has its own fixed structured planner contract. User prompt
         # preferences never enter it or native decision/authority flows.
-        system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(custom_prompt, model=self.model)
+        system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(
+            custom_prompt, model=self.model, project_summary=project_summary,
+            conversation_summary=conversation_summary)
         # Validate every input before dropping history; never hide malformed rows.
         sizes = []
         for i, message in enumerate(messages):

@@ -208,6 +208,22 @@ def main():
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
 
 
+                    # Existing project settings must supply only the approved
+                    # current project's reference context to the selected model.
+                    from tools.verify_menu_browser_smoke import create_project, project_action
+                    create_project(page,"Context QA")
+                    project_action(page,"Proje ayarları")
+                    dialog=page.get_by_role("dialog",name="Proje ayarları")
+                    dialog.get_by_label("Onaylı proje özeti").fill("Project Context QA: turquoise")
+                    dialog.get_by_role("button",name="Kaydet",exact=True).click()
+                    expect(dialog).not_to_be_visible()
+                    page.get_by_role("button",name="Sohbet",exact=True).click()
+                    page.locator("#nova-project-quick-prompt").fill("Project context QA")
+                    page.get_by_role("button",name="Projeye mesaj gönder").click()
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
+                    require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt(
+                        "Kısa Türkçe cevap.",model=QUALIFIED_MODEL.id,project_summary="Project Context QA: turquoise"),
+                        "approved project summary via actual UI and synthetic local transport")
                 finally:
                     context.close()
                 _,code=server.issue_workspace_pairing(task_grant=TaskReadGrant("owner",frozenset({"qa-native"})),

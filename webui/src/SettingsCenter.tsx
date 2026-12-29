@@ -356,7 +356,7 @@ export function SettingsCenter({
                     onClick={() => { setAssistantPrompt(""); if (preferences.assistant_prompt) void change({assistant_prompt:""}); }}>Varsayılana dön</button>
                 </div>
                 <small>Sonraki sohbet yanıtlarından itibaren uygulanır. Hafıza veya bilgisayar erişim izni vermez; Work görev planlama kurallarını değiştirmez. Parola veya gizli anahtar yazma.
-                </small><small>Uzun sohbetlerde modele yalnız yakın konuşma geçmişi gönderilir; eski kayıtlar silinmez. Proje hafızası ve dosyalar sohbete otomatik aktarılmaz.</small>
+                </small><small>Uzun sohbetlerde modele yalnız yakın konuşma geçmişi gönderilir; eski kayıtlar silinmez. Kaydettiğin proje ve sohbet özetleri ilgili sohbetin referans bağlamıdır. Ayrı proje hafızası ve dosyalar otomatik aktarılmaz.</small>
               </form>
             </section>
             {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} /> :

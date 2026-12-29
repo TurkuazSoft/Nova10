@@ -281,6 +281,65 @@ class LocalChatTests(unittest.TestCase):
             {"role":"assistant","content":"2"*16000},
             {"role":"user","content":"new question"}])
 
+    def test_owner_approved_context_is_scoped_snapshotted_and_clearable(self):
+        p=self.data.create_project({"name":"A"})["id"]
+        other=self.data.create_project({"name":"B"})["id"]
+        self.data.patch_project(p,{"summary":"Project A reference"})
+        self.data.patch_project(other,{"summary":"SECRET OTHER PROJECT"})
+        self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
+        self.data.patch_conversation(self.cid,{"summary":"Chat A reference"})
+        self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Türkçe"})[0],200)
+        self.ollama.release.clear()
+        fields=self.fields()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        prompt=self.ollama.requests[-1]["messages"][0]["content"]
+        self.assertEqual(prompt,chat_system_prompt("Türkçe",model=MODEL,project_summary="Project A reference",
+                                                 conversation_summary="Chat A reference"))
+        self.assertNotIn("SECRET OTHER PROJECT",prompt)
+        self.data.patch_project(p,{"summary":"New project A"})
+        self.data.patch_conversation(self.cid,{"summary":"New chat A"})
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.ollama.release.set();self.wait_result("a"*32)
+        self.assertEqual(len(self.ollama.requests),1)
+        self.chat._worker.join(3)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],202)
+        self.wait_result("b"*32)
+        self.assertIn("New project A",self.ollama.requests[-1]["messages"][0]["content"])
+        self.assertIn("New chat A",self.ollama.requests[-1]["messages"][0]["content"])
+        self.assertNotIn("Project A reference",self.ollama.requests[-1]["messages"][0]["content"])
+        self.chat._worker.join(3)
+        self.data.patch_project(p,{"summary":""})
+        self.data.patch_conversation(self.cid,{"summary":""})
+        self.assertEqual(self.call("POST","/api/chat",self.fields("c"*32))[0],202)
+        self.wait_result("c"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],chat_system_prompt("Türkçe",model=MODEL))
+        self.assertNotIn("SECRET OTHER PROJECT",json.dumps(self.repo.read_conversation(self.cid)))
+        self.chat._worker.join(3)
+        # Moving a conversation changes only its subsequent project reference;
+        # client-supplied context cannot select a different project.
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("d"*32),"project_summary":"forged"})[0],400)
+        self.data.patch_conversation(self.cid,{"project_id":other})
+        self.assertEqual(self.call("POST","/api/chat",self.fields("d"*32))[0],202)
+        self.wait_result("d"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],
+            chat_system_prompt("Türkçe",model=MODEL,project_summary="SECRET OTHER PROJECT"))
+        self.chat._worker.join(3)
+        self.cid=self.data.create_conversation({"mode":"Ask"})["id"]
+        self.assertEqual(self.call("POST","/api/chat",self.fields("e"*32))[0],202)
+        self.wait_result("e"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],chat_system_prompt("Türkçe",model=MODEL))
+
+    def test_work_summary_excluded_even_in_project(self):
+        fields=self._qualified_work()
+        p=self.data.create_project({"name":"Work project"})["id"]
+        self.data.patch_project(p,{"summary":"Never send project summary to planner"})
+        self.data.patch_conversation(self.cid,{"project_id":p})
+        self.data.patch_conversation(self.cid,{"summary":"Never send chat summary to planner"})
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.wait_result("a"*32)
+        self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],SYSTEM_PROMPT)
+
     def test_reason_capability_final_only_and_persistence(self):
         self.ollama.show={"capabilities":["completion","thinking"],
                           "thinking":{"values":[False,True],"default":True}}

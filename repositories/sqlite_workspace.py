@@ -8,10 +8,10 @@
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
-from services.assistant_prompt import validate_custom_prompt
+from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -423,9 +423,22 @@ class SQLiteWorkspace:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
             if len(rows) % 2 or any(row["role"] != ("user" if i%2==0 else "assistant") for i,row in enumerate(rows)):
                 raise WorkspaceConflict("CHAT_HISTORY_INVALID")
+            # @dev-id NOVA10-CHAT-CONTEXT-002
+            # Read only the selected conversation and its actual linked project
+            # inside the same reservation transaction. No client-selected context,
+            # unrelated projects, file/memory repository or Work planner data.
+            custom = project = summary = ""
+            if requested_mode != "Work":
+                custom = self._settings(c)["assistant_prompt"]
+                summary = validate_summary_context(record["summary"])
+                if record["project_id"] is not None:
+                    project = validate_summary_context(self._one(c,"projects",record["project_id"])["summary"])
+            snapshot = ChatContextSnapshot(
+                tuple(dict(row) for row in rows[-14:]) + ({"role":"user","content":question},),
+                custom, project, summary)
             c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question)
                 VALUES (?,?,?,'running',?)""", (request_id, conversation_id, fingerprint, question))
-            return [dict(row) for row in rows[-14:]] + [{"role":"user","content":question}]
+            return snapshot
 
     def fail_chat_job(self, request_id, error):
         with self._connection(write=True) as c:

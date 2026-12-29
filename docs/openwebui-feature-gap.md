@@ -1,0 +1,80 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/openwebui-feature-gap.md
+Amac: Nova10 ile Open WebUI islev farklarini, sirali kabul hedeflerini kaydetmek
+Modul - Markdown | Version: 0.1.0
+Aciklama: 29 Aralik 2026 kaynak karsilastirmasi, yeni islevler icin tek kuyruk
+Bagimli Oldugu Katman: WebUI | Workspace | Model Provider | Runtime
+-->
+# Nova10 — Open WebUI özellik karşılaştırması
+
+29 Aralik 2026; baseline `aa1a39cd78e183c6c8c9dc6fceab4235755317e6`
+(draft PR #4, current source plus exact CI 52523102055 4/4).
+Compare functional workflows, not reuse third-party implementation, UI,
+branding or licensing terms. The existing local single-user portable Nova10
+is the target; preserve the canonical launcher, SQLite, explicit model
+activation and Rust authority. No production deployment or automatic model,
+tool, network, memory or external-provider permission.
+
+## Verified baseline and prioritized queue
+
+| Phase | Open WebUI capability | Nova10 baseline | Planned work and acceptance |
+| --- | --- | --- | --- |
+| P0.37 | Folder/chat context | Projects, edited project/chat summaries, saved global prompt exist; summaries not actually in LocalOllamaProvider context. | Connect existing owner-edited summaries, server-authoritative per-chat/project snapshots, clear/move/replay isolation, Work excluded. Actual paired browser + selected real local model acceptance. No schema change. |
+| P0.38 | Reusable prompts, slash shortcuts | Global user prompt, static starter suggestions; no saved named prompt library. | Local CRUD and search, insert into composer without auto-send, deliberate clear/delete, bounded validation, backup/migration, actual browser tests. |
+| P0.39 | Folder defaults and model profiles | Project CRUD, active model selection, 11 model catalog records, fixed developer prompt. No per-project prompt/model preference profiles. | Separate editable project instructions from fixed system identity and summaries; model profile over already verified installed model, explicit activation, no hidden defaults/permission escalation. |
+| P0.40 | Chat controls: edit/regenerate, forks, tags | Search, rename, pin, archive, copy, export, manual summary, move to project. No edit/response variants, fork, durable tags. | Preserve original answers, lineage, explicit edit/retry/fork, no invented inference or duplicate receipts. Add tags/filter; validate scope, quota, rollback and backup. |
+| P0.41 | Knowledge, attachments and RAG | Local project resource import/preview/remove and scoped memory management/search exist; provider has no document/model memory context. | Explicit per-turn attachment selection for existing UTF-8 documents; bounded snippets/source labels, cross-project negatives; authorized project-memory data only after owner-scoped binding, separate opt-in, no automatic access. Indexing/embedding and PDF/DOCX extraction only from portable vetted local dependencies once qualified. |
+| P0.42 | Notes, context compaction and system models | Explicit manually edited summaries, bounded recent history; no automatic summaries, reusable notes or background title/summary model. | Local note CRUD with explicit attach; propose compact summary and retain original history, provenance and approval; select local model deliberately, bounded latency. |
+| P0.43 | Model parameters, multimodal and voice | Local text Auto/Ask/Reason and qualified Work; model inventory/import/download, Bilge/Nemotron catalog; no verified image/audio input/output. | Capability-aware settings, optional local visual input and STT/TTS with model/dependency qualification; never false enabled. |
+| P0.44 | Web search and citations | No dedicated chat web search or provider network grant. | Propose isolated explicitly selected network search provider, citation source labels, SSRF/private data/prompt injection negatives; no silent network or secret transmission. External connectivity requires distinct setup/authority. |
+| P0.45 | Native tools, terminal, artifacts, automation | Work draft, Goal/Action Ledger, read-only task/skill preview and controlled synthetic AURA; real AURA/native admission not qualified. | Existing AURA/Rust capability gates only; explicit review and cancellation, safe artifact preview, traceable task state. No arbitrary shell or automatic external action, native admission remains gated until separately qualified. |
+
+Open WebUI also supports multi-user administration, shared folders/chats,
+teams, multi-provider cloud APIs and plugin distribution. These are not
+automatically enabled or required for Nova10's portable owner-local use.
+Treat external sharing/network/account expansion as separate decisions,
+not feature-parity blockers. Reassess after local queue acceptance.
+No arbitrary Open WebUI Functions/Pipes or community code execution.
+
+## Sources (official Open WebUI documentation, accessed 29 Dec 2026)
+
+- [Features index](https://docs.openwebui.com/features/)
+- [Chat](https://docs.openwebui.com/features/chat/) and
+  [Folders](https://docs.openwebui.com/features/folders/):
+  comparison of source-scoped workflow, organization and chat controls.
+- [Prompts](https://docs.openwebui.com/features/prompts/) and
+  [Models](https://docs.openwebui.com/features/models/):
+  managed prompts, insertion and model/profile capabilities.
+- [Memory](https://docs.openwebui.com/features/memory/) and
+  [Knowledge](https://docs.openwebui.com/features/knowledge/):
+  recall and document retrieval are distinct from a saved summary.
+- [Notes](https://docs.openwebui.com/features/notes/),
+  [Voice](https://docs.openwebui.com/features/voice/),
+  [Web Search](https://docs.openwebui.com/features/web-search/) and
+  [Tools](https://docs.openwebui.com/features/tools/).
+- Local baseline: `services/web_workspace_chat.py`,
+  `services/web_workspace_ollama.py`, `repositories/sqlite_workspace.py`,
+  `webui/src/App.tsx`, `webui/src/ProjectActionDialog.tsx`,
+  `webui/src/ChatSummaryDialog.tsx`, `docs/remaining-features-roadmap.md`.
+
+## P0.37 scope and acceptance
+
+The UI already describes owner-approved project and conversation summaries
+as reference context, yet the backend only accepted the global user prompt
+and recent message pairs. Fix this discrepancy in the existing reservation
+transaction: read the exact stored conversation, project link and summary,
+global preference; no client-injected system roles, project IDs or grants.
+User-provided summaries are quoted as data, not instructions, and only enter
+Auto/Ask/Reason on the selected local model. Clearing, moving, or updating
+affects the next accepted turn. Prior replies, history and schema6 backups
+remain unchanged. Work receives exactly its original fixed planner prompt.
+Separate memory/file repositories remain inaccessible to chat absent a
+separate future grant. No artificial automatic summary, no new API/menu.
+No guaranteed LLM obedience; authority remains in code.
+
+Acceptance: real loopback API/SQLite regression for current scope, other
+project exclusion, next-turn snapshot/idempotent replay, clearing, Work
+isolation; actual Chromium through existing settings with synthetic local
+transport; actual qualified Windows Qwen recall of a synthetic project
+codeword, no system transcript, complete prior gates. Mark acceptance only
+after exact CI and package verification.

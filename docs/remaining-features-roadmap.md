@@ -519,3 +519,25 @@ grant, runner or authority change. Add synthetic cross-view negative
 fixtures and a real packaged Windows metadata-change probe reporting
 only equal/different timestamps and pin acceptance (no path, raw times
 or credentials); actual qualification requires the fresh CI.
+
+### P0.36 accepted — 29 Aralık 15:57 TRT
+
+Corrected exact product [aa1a39c](https://github.com/TurkuazSoft/Nova10/commit/aa1a39cd78e183c6c8c9dc6fceab4235755317e6),
+tree fe3c91354ccef8191dae0d74e870b5bc472fc0c9,
+[CI 52523102055](https://github.com/TurkuazSoft/Nova10/actions/runs/52523102055) 4/4.
+692 Python discovered, 691 pass and one existing skip; 48 Node, static,
+TypeScript/Vite and actual paired Chromium synthetic transport pass.
+Windows metadata probe PASS and path/descriptor ctime observed EQUAL on
+this runner (the failed earlier runner's actual differing field is not
+proven); seven controlled fixture cases and real native model and
+identity/upgrade/rollback PASS. Actual model Qwen3:1.7b identity, save/reset
+and no system transcript verified. Artifact 18146640244 outer digest
+8f2ad2a7ed79878e30a02055cc2158772ddfbd9bce5c0344ef88a1293daca9b7;
+ZIP SHA256 d6b51b59d79f4e31883de3aaad3c876d86ae4a4e169995c9ba22e2e273e5188d,
+441 payloads verified; manifest 650b930218797ed42ba4307dc831b8c3195fb28d36f702a8388e1df816647677,
+receipt e756f0b41710a28429dde6e1c70962f652947057dc603680cc1da511866936f7.
+Delivered QA package; physical PC and actual AURA admission not verified.
+
+Next owner request 29 Aralik 15:56 TRT: [Open WebUI feature gap and staged
+development plan](openwebui-feature-gap.md). P0.37–45 extend existing
+canonical product only; no new authority, release or parallel pipeline.
