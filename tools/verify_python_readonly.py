@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import socket
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -107,7 +108,7 @@ def mediated_save(service,cid,package,base,base_root,original,raw):
     return network
 
 
-def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False):
+def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
     system = platform.system()
@@ -115,6 +116,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
     native.checked_pin(system)
     check(not linux_cage or system=="Linux","READONLY_QA_CAGE_PLATFORM")
     check(not landlock or linux_cage,"READONLY_QA_LANDLOCK_MODE")
+    check(not windows_cage or system=="Windows","READONLY_QA_WINDOWS_CAGE_PLATFORM")
     with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
         root = Path(temporary).resolve()
         fixture = root / "fixture"
@@ -133,7 +135,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
         pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
         sdk = root/"sdk"
         native.extract_sdk(pinned_sdk,system,sdk)
-        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage)
         # Harmless same-process loopback listener: affirmative host control
         # before guest execution, never a real user service or external host.
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
@@ -167,15 +169,36 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                                               capture_output=True,timeout=30)
                     finally:
                         os.close(fd)
+            elif windows_cage:
+                launcher=runpy.run_path(str(Path(__file__).resolve().parents[1]/
+                    "crates/nova10-runtime/tests/fixtures/windows_token_probe.py"))
+                # Only this synthetic marker, and restore the previous environment.
+                old=os.environ.get("NOVA10_TEST_HOST_SECRET")
+                os.environ["NOVA10_TEST_HOST_SECRET"]="synthetic-host-only"
+                try:
+                    outer=launcher["qualify_suspended_appcontainer"](
+                        run_fixture=True,file_fixture=True,wasi_fixture=root)
+                finally:
+                    if old is None:
+                        os.environ.pop("NOVA10_TEST_HOST_SECRET",None)
+                    else:
+                        os.environ["NOVA10_TEST_HOST_SECRET"]=old
+                result=subprocess.CompletedProcess(args,0,outer["stdout"],outer["stderr"])
             else:
                 result=subprocess.run(args,cwd=root,env=child_env,close_fds=True,
                                       capture_output=True,timeout=30)
             if result.returncode:
                 categories=sorted(set(re.findall(rb"\b(?:PYTHON_WASI_QA|CAGE_QA)_[A-Z_]+(?: [0-9]{1,3})?\b",result.stderr)))
                 print("READONLY_QA_NATIVE_DIAGNOSTIC",[v.decode("ascii") for v in categories],flush=True)
-            check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+128,
+            check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+256,
                   "READONLY_QA_NATIVE_FAILED")
             stdout=result.stdout
+            native_network=None
+            if windows_cage:
+                line,sep,stdout=stdout.partition(b"\n")
+                match=re.fullmatch(rb"OUTER_APPCONTAINER_FIXED_PASS network=(SOCKET_CREATION_DENIED|LOOPBACK_CONNECT_DENIED|TIMEOUT_OBSERVED)\r?",line)
+                check(sep and match,"READONLY_QA_WINDOWS_CAGE_RECEIPT")
+                native_network=match[1].decode("ascii")
             landlock_abi=None
             if landlock:
                 line,sep,stdout=stdout.partition(b"\n")
@@ -231,6 +254,15 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_cpu_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN",
                        native_landlock_fixed_paths="PASS" if landlock else "NOT_RUN",
                        native_landlock_abi=landlock_abi)
+    if windows_cage:
+        receipt.update(native_appcontainer_token="PASS",creation_time_job="PASS",
+                       native_handle_inheritance="PASS",native_environment_exclusion="PASS",
+                       native_readonly_source="PASS",native_synthetic_outside="PASS",
+                       native_descendant_denial="PASS",native_memory_denial="PASS",
+                       native_memory_limit_bytes=outer["job_limit_bytes"],native_peak_memory_bytes=outer["peak_bytes"],
+                       native_job_zero_active="PASS",native_loopback=native_network,
+                       native_loopback_exemption_absent="PASS",native_loopback_positive="PASS",
+                       native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
     return receipt
 
 

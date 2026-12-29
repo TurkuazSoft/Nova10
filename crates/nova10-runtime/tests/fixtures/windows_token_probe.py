@@ -38,6 +38,8 @@ JOB_LIMIT_ACTIVE_PROCESS = 0x00000008
 JOB_LIMIT_KILL_ON_CLOSE = 0x00002000
 JOB_LIMIT_PROCESS_MEMORY = 0x00000100
 PYTHON_MEMORY_LIMIT = 128 * 1024 * 1024
+WASI_MEMORY_LIMIT = 512 * 1024 * 1024
+WASI_TIMEOUT_MS = 45000
 JOB_TERMINATION_CODE = 74
 LIVE_ACCESS_SUCCESS_CODE = 76
 LIVE_ACCESS_TIMEOUT_CODE = 77
@@ -350,8 +352,10 @@ def require_no_pending_connection(listener):
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
 # @contract Fixed system executable, verified creation-time job; test only.
 def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
-                                   capability_control=False, python_runtime=None, python_timeout=False):
+                                   capability_control=False, python_runtime=None, python_timeout=False, wasi_fixture=None):
     require(not python_timeout or python_runtime is not None, "invalid timeout mode")
+    require(wasi_fixture is None or (file_fixture and run_fixture and not capability_control
+            and python_runtime is None and not python_timeout), "invalid fixed WASI mode")
     require(python_runtime is None or (file_fixture and run_fixture and not capability_control),
             "invalid fixed Python mode")
     require(not file_fixture or run_fixture, "invalid fixture mode")
@@ -455,12 +459,12 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
     sid = pointer()
     with ExitStack() as cleanup:
         synthetic_event = None
-        if python_runtime is not None and not python_timeout:
+        if (python_runtime is not None and not python_timeout) or wasi_fixture is not None:
             # Verify identical bounded commitment succeeds outside our test job.
             # Do not touch pages; release immediately, before starting a child.
             allocate = bind(kernel, "VirtualAlloc", pointer, pointer, size, dword, dword)
             release = bind(kernel, "VirtualFree", boolean, pointer, size, dword)
-            host_memory = checked(allocate(None, 160 * 1024 * 1024, 0x3000, 4))
+            host_memory = checked(allocate(None, (WASI_MEMORY_LIMIT+32*1024*1024) if wasi_fixture is not None else 160*1024*1024, 0x3000, 4))
             checked(release(host_memory, 0, 0x8000))
             print("WINDOWS_HOST_MEMORY_POSITIVE_CONTROL_PASS", flush=True)
             create_event = bind(kernel, "CreateEventW", handle, ctypes.POINTER(SecurityAttributes),
@@ -558,9 +562,9 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
         cleanup.callback(lambda: checked(close(job)))
         requested = JobExtendedLimitInformation()
         flags = JOB_LIMIT_ACTIVE_PROCESS | JOB_LIMIT_KILL_ON_CLOSE
-        if python_runtime is not None:
+        if python_runtime is not None or wasi_fixture is not None:
             flags |= JOB_LIMIT_PROCESS_MEMORY
-            requested.ProcessMemoryLimit = PYTHON_MEMORY_LIMIT
+            requested.ProcessMemoryLimit = WASI_MEMORY_LIMIT if wasi_fixture is not None else PYTHON_MEMORY_LIMIT
         requested.BasicLimitInformation.LimitFlags = flags
         requested.BasicLimitInformation.ActiveProcessLimit = 1
         checked(set_job(job, JOB_EXTENDED_LIMIT_INFORMATION,
@@ -575,8 +579,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
                 "unexpected job limit flags")
         require(actual.BasicLimitInformation.ActiveProcessLimit == 1,
                 "unexpected job process limit")
-        if python_runtime is not None:
-            require(actual.ProcessMemoryLimit == PYTHON_MEMORY_LIMIT, "unexpected Python memory limit")
+        if python_runtime is not None or wasi_fixture is not None:
+            require(actual.ProcessMemoryLimit == (WASI_MEMORY_LIMIT if wasi_fixture is not None else PYTHON_MEMORY_LIMIT), "unexpected fixed memory limit")
         job_handles = (handle * 1)(job)
 
         length = size()
@@ -604,7 +608,13 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
         arguments = [str(executable), "/?"]
         if file_fixture:
             probe = runpy.run_path(str(Path(__file__).with_name("windows_file_access.py")))
-            if python_runtime is None:
+            if wasi_fixture is not None:
+                require(os.environ.get("NOVA10_TEST_HOST_SECRET") == "synthetic-host-only", "missing host environment positive control")
+                root, _ = cleanup.enter_context(probe["synthetic_file_case"](sid, wasi_fixture=wasi_fixture))
+                executable = root/"fixed-wasi-probe.exe"
+                working_directory = str(root)
+                arguments = [str(executable)]
+            elif python_runtime is None:
                 source = os.environ.get("NOVA10_TEST_WINDOWS_FIXTURE")
                 require(source is not None, "missing trusted Rust test executable")
                 root, _ = cleanup.enter_context(probe["synthetic_file_case"](sid, source))
@@ -627,6 +637,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
             loopback_port = listener.getsockname()[1]
             require_no_loopback_exemption(sid)
             loopback_positive_control(listener)
+            if wasi_fixture is not None:
+                arguments.append(str(loopback_port))
         environment = minimal_appcontainer_environment(file_fixture, loopback_port)
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(arguments))
         checked(create_process(
@@ -710,12 +722,33 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
                 zero_active_job(job)
                 print("WINDOWS_FIXED_PYTHON_TIMEOUT_TERMINATION_PASS", flush=True)
             else:
-                require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0,
-                        "fixed AppContainer fixture did not exit")
+                observed = wait(process.hProcess, WASI_TIMEOUT_MS if wasi_fixture is not None else TEST_TIMEOUT_MS)
+                if wasi_fixture is not None and observed == WAIT_TIMEOUT:
+                    checked(terminate_job(job, TIMEOUT_TERMINATION_CODE))
+                    require(wait(process.hProcess, TEST_TIMEOUT_MS) == WAIT_OBJECT_0, "WASI timeout cleanup failed")
+                    zero_active_job(job)
+                require(observed == WAIT_OBJECT_0, "fixed AppContainer fixture did not exit")
             exit_code = dword()
             checked(get_exit_code(process.hProcess, ctypes.byref(exit_code)))
             if python_timeout:
                 require(exit_code.value == TIMEOUT_TERMINATION_CODE, "unexpected timeout exit code")
+            elif wasi_fixture is not None:
+                paths = [root/"host-result"/name for name in ("stdout.txt", "stderr.txt")]
+                require(all(p.is_file() and p.stat().st_size <= 8192 for p in paths), "missing or oversized WASI receipt")
+                wasi_stdout, wasi_stderr = (p.read_bytes() for p in paths)
+                if exit_code.value:
+                    import re
+                    print("WINDOWS_WASI_NATIVE_DIAGNOSTIC", sorted(set(re.findall(rb"(?:WINDOWS_CAGE_QA|PYTHON_WASI_QA)_[A-Z_]+",wasi_stderr))), flush=True)
+                require(exit_code.value == 0 and not wasi_stderr, "fixed AppContainer WASI execution failed")
+                require_no_pending_connection(listener)
+                loopback_positive_control(listener)
+                require_no_loopback_exemption(sid)
+                zero_active_job(job)
+                usage = JobExtendedLimitInformation()
+                size_read = dword()
+                checked(query_job(job, JOB_EXTENDED_LIMIT_INFORMATION, ctypes.byref(usage), ctypes.sizeof(usage), ctypes.byref(size_read)))
+                require(size_read.value == ctypes.sizeof(usage) and 0 < usage.PeakProcessMemoryUsed <= WASI_MEMORY_LIMIT, "invalid WASI memory receipt")
+                wasi_peak = usage.PeakProcessMemoryUsed
             elif file_fixture:
                 require(exit_code.value in (LIVE_ACCESS_SUCCESS_CODE, LIVE_ACCESS_TIMEOUT_CODE),
                         "fixed AppContainer access fixture failed")
@@ -740,6 +773,9 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
         require(not root.exists(), "timeout scratch cleanup incomplete")
         return {"timeout_termination_probe":"PASS","job_zero_active":"PASS",
                 "scratch_cleanup":"PASS","fixed_start_marker":"PASS","authority_granted":False}
+    elif wasi_fixture is not None:
+        require(not root.exists(), "WASI scratch cleanup incomplete")
+        return {"stdout":wasi_stdout, "stderr":wasi_stderr, "peak_bytes":wasi_peak, "job_limit_bytes":WASI_MEMORY_LIMIT}
     elif python_runtime is not None:
         print("WINDOWS_APPCONTAINER_FIXED_PYTHON_PASS", flush=True)
         return {"fixed_python":"PASS", "scratch_roundtrip":"PASS", "synthetic_outside_denial":"PASS",

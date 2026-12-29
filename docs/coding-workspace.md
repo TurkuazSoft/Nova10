@@ -336,3 +336,25 @@ P0.59 yalnız aynı pinli QA runtime ile Linux native katmanını sınar.
   tam QA artefaktı ile sabit test workflow'udur. Model kodu,
   Windows outer AppContainer+WASI bileşimi, disk kotası ve tam OS
   sandbox yetkisi henüz NOT_RUN; ürün adapter'i kapalı kalır.
+
+## P0.60: Windows native + WASI savunma katmanı (sabit QA)
+
+Linux P0.59 hosted native kanıtı Landlock ABI 8 ve seccomp
+([QA 52612057396](https://github.com/TurkuazSoft/Nova10/actions/runs/52612057396),
+[Foundation 52612065834](https://github.com/TurkuazSoft/Nova10/actions/runs/52612065834)).
+Windows adayı aynı doğrulanmış P0.57 guest arşivi, yalnız sabit
+C fixture ve sentetik kaynak üzerinden birleşik AppContainer/Job
+testidir. Ayrı SID ve boş capability set, askıdayken gerçek job
+üyeliği, handle mirası negatif/pozitif kontrolü; mevcut 128 MiB
+native Python test sınırı değişmez. WASI JIT fixture için ayrı
+512 MiB job sınırı vardır, pozitif host alloc, küçük child alloc ve
+limit üstü child alloc ret kontrolü, ölçülen peak dahil. Yeni sentetik
+ağaçta runtime ve input salt okunur, dış kontrol dosyası host'a açık
+child'a kapalı; host-only düşük integrity receipt dizini guest'e
+preopen edilmez. Sabit kendi executable'ının askıda alt işlem
+deneyi, loopback pozitif host ve child native denial/timeout ayrımı,
+guest socket ve bounded proposal; job sıfır active process ile
+kapanır. Gerçek CI kanıtı olmadan PASS verilmez. Full filesystem,
+external network, arbitrary code, disk quota, gerçek kullanıcı PC
+ve WASI native timeout provası ayrı NOT_RUN. Ürün adapter yetkisi
+kapalıdır; workflow yalnız mevcut dalda [windows-wasi-cage-qa].

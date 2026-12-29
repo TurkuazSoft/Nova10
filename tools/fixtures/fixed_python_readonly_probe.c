@@ -9,6 +9,10 @@
 #include <string.h>
 #include <errno.h>
 #include <stddef.h>
+#ifdef NOVA10_QA_WINDOWS_CAGE
+#include <winsock2.h>
+#include <windows.h>
+#endif
 #include "wasmtime.h"
 #include "wasi.h"
 
@@ -16,6 +20,9 @@
 #define FUEL_LIMIT UINT64_C(1500000000)
 #ifdef NOVA10_QA_LINUX_CAGE
 #include "linux_readonly_cage.h"
+#endif
+#ifdef NOVA10_QA_WINDOWS_CAGE
+#include "windows_readonly_cage.h"
 #endif
 
 static const char code[] =
@@ -78,6 +85,10 @@ static bool has_text(const struct out *o, const char *needle) {
 
 int main(int argc, char **argv) {
     /* Fixed loopback fixture port only, no executable/source/path input. */
+#ifdef NOVA10_QA_WINDOWS_CAGE
+    qa_native_receipt();
+    qa_native_paths();
+#endif
 #ifdef NOVA10_QA_LINUX_CAGE
     Q(argc == 3, "CAGE_QA_ARGS");
     char *fd_end = NULL;
@@ -90,6 +101,9 @@ int main(int argc, char **argv) {
     char *end = NULL;
     long port = strtol(argv[1], &end, 10);
     Q(end && !*end && port >= 1024 && port <= 65535, "PYTHON_WASI_QA_PORT");
+#ifdef NOVA10_QA_WINDOWS_CAGE
+    printf("OUTER_APPCONTAINER_FIXED_PASS network=%s\n",qa_native_loopback(port));
+#endif
     /* Only the verified runtime and synthetic input in harness-owned temp cwd.
      * Numeric loopback port is fixture data, never a user path or program.
      * No writable preopen: disk output is a host-mediated proposal. */

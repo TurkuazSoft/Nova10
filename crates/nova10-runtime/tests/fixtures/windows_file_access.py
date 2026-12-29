@@ -60,9 +60,9 @@ def bind(dll, name, result, *args):
 # @reason Token ve calisan fixture ayni ACL kosullarini kullanmali.
 # @contract Only newly created synthetic objects; no production authority.
 @contextmanager
-def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_timeout=False):
+def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_timeout=False, wasi_fixture=None):
     require(not python_timeout or python_runtime is not None, "invalid fixed timeout case")
-    require(source is None or python_runtime is None, "one fixture only")
+    require(sum(value is not None for value in (source, python_runtime, wasi_fixture)) <= 1, "one fixture only")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
     ptr = ctypes.c_void_p
@@ -222,10 +222,49 @@ def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_t
             scratch.mkdir()
             protect(scratch, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + host +
                     ")(A;OICI;FA;;;" + app + ")S:(ML;OICI;NW;;;LW)", low_integrity=True)
+        if wasi_fixture is not None:
+            # Only the pinned, freshly built fixed QA fixture. No user input.
+            fixture_root = Path(wasi_fixture)
+            require(fixture_root.is_absolute() and fixture_root.is_dir(), "invalid WASI fixture root")
+            require((fixture_root / "fixture/runtime/python.wasm").is_file()
+                    and (fixture_root / "fixture/input/source.py").is_file(), "missing fixed WASI payload")
+            paths = [fixture_root/"fixture", fixture_root/"fixed-wasi-probe.exe", fixture_root/"wasmtime.dll",
+                     *sorted((fixture_root/"fixture").rglob("*"))]
+            for item in paths:
+                require(not item.is_symlink() and
+                        not getattr(item.stat(), "st_file_attributes", 0) & 0x400,
+                        "unexpected WASI reparse point")
+                target = root/item.relative_to(fixture_root)
+                if item.is_dir():
+                    require(item == fixture_root/"fixture" or item.is_relative_to(fixture_root/"fixture/runtime")
+                            or item == fixture_root/"fixture/input", "unexpected fixed WASI directory")
+                    target.mkdir(parents=True, exist_ok=True)
+                    protect(target, base + "(A;;GRGX;;;" + app + ")")
+                else:
+                    require(item.is_file(), "unexpected fixed WASI payload type")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(item,target)
+                    protect(target, base if item == fixture_root/"fixture/outside.txt"
+                            else base + "(A;;GRGX;;;" + app + ")")
+                    runtime_inventory[target] = hashlib.sha256(target.read_bytes()).digest()
+            output = root/"host-result"
+            output.mkdir()
+            protect(output, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + host +
+                    ")(A;OICI;FA;;;" + app + ")S:(ML;OICI;NW;;;LW)", low_integrity=True)
+            # Host positive read/write before the restricted executable runs.
+            for target, data in ((root/"fixture/outside.txt", b"OUTSIDE"),
+                                 (root/"fixture/input/source.py", b"result = sum(i*i for i in range(10))\n")):
+                require(target.read_bytes() == data, "fixed WASI positive read")
+                with target.open("r+b") as stream:
+                    stream.write(data)
         yield root, expect_access
         for path, expected in runtime_inventory.items():
             require(path.is_file() and hashlib.sha256(path.read_bytes()).digest() == expected,
                     "isolated interpreter or fixed input changed")
+        if wasi_fixture is not None:
+            actual = {p for p in (root/"fixture").rglob("*") if p.is_file()}
+            require(actual == {p for p in runtime_inventory if p.is_relative_to(root/"fixture")}, "fixed WASI tree changed")
+            require(set(p.name for p in output.iterdir()) == {"stdout.txt", "stderr.txt"}, "unexpected WASI receipt files")
         if python_runtime is not None:
             require(not (root / "unexpected.txt").exists() and
                     not (runtime / "unexpected.txt").exists(),

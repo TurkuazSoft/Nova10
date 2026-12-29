@@ -202,11 +202,12 @@ def windows_compiler():
     return msvc_layout(Path(location),installed/"Windows Kits/10",os.environ)
 
 
-def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False, linux_cage=False, landlock=False):
+def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False, linux_cage=False, landlock=False, windows_cage=False):
     # Only the three checked-in static QA fixtures. No caller-selected C source.
     require(not (python_guest and readonly_guest) and
             (not linux_cage or (readonly_guest and system=="Linux")) and
-            (not landlock or linux_cage), "WASI_QA_C_FIXTURE_MODE")
+            (not landlock or linux_cage) and
+            (not windows_cage or (readonly_guest and system=="Windows" and not linux_cage)), "WASI_QA_C_FIXTURE_MODE")
     if readonly_guest:
         fixture = ROOT / "fixtures" / "fixed_python_readonly_probe.c"
     else:
@@ -226,9 +227,11 @@ def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False
         compiler, env = windows_compiler()
         exe = root / "fixed-wasi-probe.exe"
         shutil.copyfile(sdk / "lib/wasmtime.dll", root / "wasmtime.dll")
-        command = [compiler, "/nologo", "/std:c11", "/W4", "/WX",
+        flags = ["/DNOVA10_QA_WINDOWS_CAGE"] if windows_cage else []
+        libs = ["Ws2_32.lib"] if windows_cage else []
+        command = [compiler, "/nologo", "/std:c11", "/W4", "/WX", *flags,
                    "/I" + str(sdk / "include"), str(fixture), str(sdk / "lib/wasmtime.dll.lib"),
-                   "/Fe:" + str(exe)]
+                   "/Fe:" + str(exe), *libs]
     result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=90)
     if result.returncode != 0:
         # Sanitize build diagnostics: stage and line/error code only, no host env/paths.
