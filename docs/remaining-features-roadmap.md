@@ -295,3 +295,50 @@ host action, automatic download or default configuration change.
 Existing model catalog, paired loopback, registry digest, browser and native
 Windows acceptance gates extend to the metadata and explicit pull boundary;
 real Nemotron inference and decision proposal acceptance are separate.
+
+### P0.33 local model evidence — 29 Aralık 14:10 TRT
+Exact catalog product [44c37e0](https://github.com/TurkuazSoft/Nova10/commit/44c37e07d096f5de33ecd9bed1bf3ea5c59b6a81),
+tree `b862e91666eda0f856f0cfe9ce88e9b4223114ac`,
+[CI 52506840177](https://github.com/TurkuazSoft/Nova10/actions/runs/52506840177)
+all four successful. 678 Python discovered (677 PASS, one existing skip), 48
+Node, static/TypeScript/Vite. Actual Chromium manual and desktop paired model
+catalog browser groups passed with synthetic provider. The current native
+Windows standard QA uses a real small model, not Nemotron.
+Separate isolated Linux CPU test: official Ollama 0.40.26 Linux x64 archive
+SHA256 `af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d`;
+cloud disabled, new isolated store, exact real 2.84 GB model pull PASS through
+existing pull_stream and /api/tags. First QA hash assertion incorrectly treated
+the 1063-byte legacy downgrade anchor as the 745-byte selected manifest.
+This is a genuine format distinction, not a changed model: the actual index
+SHA256 `28e2e9e36b77f48c4862b7293b6e4b984906e54ded4fac2163641cde93fe625c`,
+legacy anchor `0f08538f4a107095718324abf183c9c15a979807b6df8138b8fc8eb90779d3cc`,
+exact selected GGUF manifest, every referenced blob and size verified.
+Reopened owned engine with same bytes, no new download. Actual Ask (61.7 s
+including cold load) and Reason (53.72 s) through LocalOllamaProvider PASS
+on the two harmless arithmetic probes; descriptor valid, Work not qualified.
+The actual existing NemotronGoalProvider /v1/chat/completions proposal
+failed at its unchanged 30-second transport deadline (30.05 s, no plan
+or action); no deadline bypass, no retry with weaker settings. No Windows
+Nemotron, GPU performance, actual decision admission or AURA claim.
+Private AURA branch still exact 2eecd3d; CI 52494584244 remains failed
+before work. No further unchanged retry, private transfer or authority grant.
+
+### P0.34 — exact local GGUF from Ollama multi-runner store
+The real downloaded Nemotron tag exposed a reproducible import problem:
+the Linux V2 named manifest is a vendor-relative content-addressed symlink
+to a manifest list, with a legacy downgrade anchor; previous inspection
+reported zero candidates. Ollama 0.40.26
+[official manifest source](https://github.com/ollama/ollama/blob/v0.40.26/manifest/manifest.go)
+documents selected child identity and legacy anchors. Recognize only the
+exact POSIX named V2 leaf link shape to its own store; do not follow it,
+verify the separately checked plain blob and SHA. Windows reparse paths
+remain refused; regular V2 index must match its content-addressed blob.
+Select exactly one explicit llama.cpp GGUF child with strict schema, no
+remote URL, no duplicate runner, no implicit MLX sibling pull. Verify the
+selected child bytes and all payload digests, copy only that child plus its
+local blobs, publish exact regular V2 name last; source index identity is
+part of inspection and revalidation, previously installed names not
+overwritten. No fallback to downgrade anchors even for corrupt or dangling
+V2 entries. Real isolated Linux copy/read-back through the owned engine,
+paired API synthetic regular-index and negative path/hash tests required;
+native Windows actual index runtime inference remains separate.

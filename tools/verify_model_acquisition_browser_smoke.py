@@ -139,7 +139,7 @@ def main():
                     require(provider.requests==[],"first action is confirmation only")
                     bilge.get_by_role("button",name="Vazgeç").click()
                     nemotron=page.locator(".download-entry",has_text=NEMOTRON.id)
-                    expect(nemotron.get_by_text("Manifest doğrulandı · karar motoru testi bekliyor")).to_be_visible()
+                    expect(nemotron.get_by_text("Linux sohbet/Reason doğrulandı · karar motoru doğrulanmadı")).to_be_visible()
                     expect(nemotron.get_by_role("link",name="NVIDIA · Lisans")).to_have_attribute("href",NEMOTRON.license_url)
                     expect(nemotron.get_by_role("link",name="Model kaynağı")).to_have_attribute("href",NEMOTRON.source_url)
                     page.get_by_role("button",name="Bilge",exact=True).click()

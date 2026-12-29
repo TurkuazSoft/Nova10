@@ -232,6 +232,38 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(self.provider.requests,[])
         self.assertEqual(self.call("GET","/api/models")[0],404)
 
+    def test_index_import_selected_child_digest_no_pull_or_activation(self):
+        source,legacy=source_fixture(self.root)
+        doc=json.loads(legacy.read_bytes())
+        doc.update(runner="llamacpp",format="gguf")
+        child=json.dumps(doc,separators=(",",":")).encode()
+        digest=hashlib.sha256(child).hexdigest()
+        (source/"blobs"/("sha256-"+digest)).write_bytes(child)
+        index={"schemaVersion":2,"mediaType":"application/vnd.ollama.manifest.list.v2+json",
+               "manifests":[{"mediaType":doc["mediaType"],"digest":"sha256:"+digest,"runner":"llamacpp","format":"gguf"},
+                            {"mediaType":doc["mediaType"],"digest":"sha256:"+"b"*64,"runner":"mlx","format":"safetensors"}]}
+        raw=json.dumps(index,separators=(",",":")).encode()
+        index_digest=hashlib.sha256(raw).hexdigest()
+        (source/"blobs"/("sha256-"+index_digest)).write_bytes(raw)
+        v2=source/"manifests-v2"/"ollama.com"/"library"/"example"/"latest"
+        v2.parent.mkdir(parents=True);v2.write_bytes(raw)
+        dest=self.root/"portable"/"models"
+        dest.mkdir(parents=True);self.runtime.models_dir=dest
+        self.provider.import_manifest=dest/v2.relative_to(source)
+        status,inspection=self.call("POST","/api/models/import/inspect",{"path":str(source),"confirm":True})
+        self.assertEqual(status,200)
+        self.assertEqual([m["digest"] for m in inspection["models"]],[digest])
+        self.assertFalse(self.provider.import_manifest.exists())
+        fields={"inspection_id":inspection["inspection_id"],"model":"example:latest","confirm":True}
+        self.assertEqual(self.call("POST","/api/models/import",{**fields,"confirm":False})[0],400)
+        status,job=self.call("POST","/api/models/import",fields)
+        self.assertEqual(status,202)
+        self.assertEqual(self.wait_job(job["job_id"])["status"],"completed")
+        self.assertEqual(self.provider.import_manifest.read_bytes(),child)
+        self.assertEqual(v2.read_bytes(),raw)
+        self.assertEqual(self.provider.requests,[])
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+
     def test_insufficient_disk_no_pull(self):
         self.acquire._free=lambda:1
         self.assertEqual(self.call("POST","/api/models/pulls",{"model":MODEL.id,"confirm":True})[1]["error"],"MODEL_PULL_DISK_SPACE")

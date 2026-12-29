@@ -64,7 +64,7 @@ CATALOG = (
                  2837597147,"d94b6dfae26d340fd16599d8cd5301945bb42b6bd7a7c70f2078559562f60cbe",
                  source_url="https://ollama.com/library/nemotron-3-nano:4b",
                  license_url="https://ollama.com/library/nemotron-3-nano:4b/blobs/355e036064fa",
-                 qualification="Manifest doğrulandı · karar motoru testi bekliyor"),
+                 qualification="Linux sohbet/Reason doğrulandı · karar motoru doğrulanmadı"),
     # 2026-12-29: official HF model cards are public but gated; never
     # treat their repository IDs as runnable or allow a direct pull.
     CatalogModel("BILGEM-AI/Bilge-9B-base","Bilge 9B Base","TÜBİTAK BİLGEM · Resmî","Metin tamamlama",

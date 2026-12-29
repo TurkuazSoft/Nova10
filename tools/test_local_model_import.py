@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import sys
 from threading import Event
 import unittest
 
@@ -37,6 +38,7 @@ class ImportTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name).resolve()
         self.source,self.manifest=source_fixture(self.root)
+        self.plain_manifest=self.manifest.read_bytes()
         self.dest=self.root/"app"/"runtime"/"ollama"/"models"
         self.dest.mkdir(parents=True)
 
@@ -119,7 +121,7 @@ class ImportTests(unittest.TestCase):
         raw=self.manifest.read_bytes()
         digest=hashlib.sha256(raw).hexdigest()
         v2=self.source/"manifests-v2"/"ollama.com"/"library"/"example"/"latest"
-        v2.parent.mkdir(parents=True)
+        v2.parent.mkdir(parents=True,exist_ok=True)
         v2.write_bytes(raw)
         (self.source/"blobs"/("sha256-"+digest)).write_bytes(raw)
         doc=json.loads(raw)
@@ -159,6 +161,90 @@ class ImportTests(unittest.TestCase):
         shutil.rmtree(self.source/"manifests")
         _,models=inspect_store(str(self.source),self.dest)
         self.assertEqual([m.digest for m in models],[digest])
+
+    def v2_index_fixture(self, *, symlink=False, mutate=None):
+        self.manifest.write_bytes(self.plain_manifest)
+        v2,_=self.v2_fixture()
+        doc=json.loads(v2.read_bytes())
+        doc.update(runner="llamacpp",format="gguf")
+        child=json.dumps(doc,separators=(",",":")).encode()
+        digest=hashlib.sha256(child).hexdigest()
+        blobs=self.source/"blobs"
+        (blobs/("sha256-"+digest)).write_bytes(child)
+        ref={"mediaType":doc["mediaType"],"digest":"sha256:"+digest,
+             "runner":"llamacpp","format":"gguf"}
+        index={"schemaVersion":2,"mediaType":"application/vnd.ollama.manifest.list.v2+json",
+               "manifests":[ref,{"mediaType":doc["mediaType"],"digest":"sha256:"+"b"*64,
+                                  "runner":"mlx","format":"safetensors"}]}
+        if mutate: mutate(index)
+        raw=json.dumps(index,separators=(",",":")).encode()
+        index_digest=hashlib.sha256(raw).hexdigest()
+        (blobs/("sha256-"+index_digest)).write_bytes(raw)
+        if symlink:
+            v2.unlink()
+            v2.symlink_to("../../../../blobs/sha256-"+index_digest)
+        else:
+            v2.write_bytes(raw)
+        return v2,digest,index_digest,child
+
+    def test_v2_index_imports_only_exact_local_gguf(self):
+        v2,digest,index_digest,child=self.v2_index_fixture()
+        source,model=self.candidate()
+        self.assertEqual(model.digest,digest)
+        self.assertEqual(model.source_manifest_digest,index_digest)
+        self.assertNotIn("sha256:"+"b"*64,dict(model.blobs))
+        old_index=v2.read_bytes()
+        copy_model(source,self.dest,model,lambda *a:None,Event())
+        self.assertEqual(v2.read_bytes(),old_index)
+        self.assertEqual((self.dest/v2.relative_to(source)).read_bytes(),child)
+        self.assertEqual((self.dest/"blobs"/("sha256-"+digest)).read_bytes(),child)
+        self.assertFalse((self.dest/"blobs"/("sha256-"+index_digest)).exists())
+        _,reimport=inspect_store(str(self.dest),self.root/"other")
+        self.assertEqual([m.digest for m in reimport],[digest])
+
+    @unittest.skipIf(sys.platform=="win32","POSIX vendor manifest symlink")
+    def test_v2_exact_posix_manifest_link_without_dereference(self):
+        v2,digest,index_digest,child=self.v2_index_fixture(symlink=True)
+        source,model=self.candidate()
+        self.assertEqual(model.digest,digest)
+        copy_model(source,self.dest,model,lambda *a:None,Event())
+        self.assertTrue(v2.is_symlink())
+        self.assertEqual((self.dest/v2.relative_to(source)).read_bytes(),child)
+        self.assertFalse((self.dest/v2.relative_to(source)).is_symlink())
+        # No fallback even for a plausible but external blob target.
+        v2.unlink()
+        v2.symlink_to(str(self.source/"blobs"/("sha256-"+index_digest)))
+        self.assertEqual(inspect_store(str(self.source),self.dest)[1],())
+        # Even an exactly shaped named link may not lead via a redirected blob.
+        v2.unlink();v2.symlink_to("../../../../blobs/sha256-"+index_digest)
+        index_blob=self.source/"blobs"/("sha256-"+index_digest)
+        external=self.root/"external-manifest.json"
+        external.write_bytes(index_blob.read_bytes())
+        index_blob.unlink();index_blob.symlink_to(external)
+        self.assertEqual(inspect_store(str(self.source),self.dest)[1],())
+
+    def test_v2_index_rejects_duplicate_missing_and_remote_variants(self):
+        for mutate in (lambda d:d["manifests"].append(d["manifests"][0]),
+                       lambda d:d["manifests"].pop(0),
+                       lambda d:d["manifests"][0].update(urls=["https://example.invalid/model"]),
+                       lambda d:d["manifests"][0].update(digest="sha256:"+"c"*64)):
+            with self.subTest(mutate=mutate):
+                self.v2_index_fixture(mutate=mutate)
+                self.assertEqual(inspect_store(str(self.source),self.dest)[1],())
+
+    def test_v2_index_changed_or_corrupt_child_fail_closed(self):
+        v2,digest,index_digest,child=self.v2_index_fixture()
+        source,model=self.candidate()
+        # New, otherwise valid index referencing exact same GGUF but changed sibling.
+        old=json.loads(v2.read_bytes())
+        old["manifests"][1]["digest"]="sha256:"+"d"*64
+        raw=json.dumps(old,separators=(",",":")).encode()
+        (source/"blobs"/("sha256-"+hashlib.sha256(raw).hexdigest())).write_bytes(raw)
+        v2.write_bytes(raw)
+        with self.assertRaisesRegex(ModelImportError,"MODEL_IMPORT_SOURCE_CHANGED"):
+            copy_model(source,self.dest,model,lambda *a:None,Event())
+        (source/"blobs"/("sha256-"+digest)).write_bytes(b"x"*len(child))
+        self.assertEqual(inspect_store(str(source),self.dest)[1],())
 
     def test_cancel_before_publish(self):
         source,model=self.candidate()
