@@ -219,6 +219,18 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         require(revoked==search_status,"QA_DESKTOP_RESEARCH_REVOKE")
         request("POST","/api/research/search",403,{"query":"Native QA probe","confirm":True},headers)
         research_result={"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"}
+        require("time.context" in status["permissions"],"QA_DESKTOP_TIME_CONTEXT_PERMISSION")
+        time_status,_=request("GET","/api/time-context/status",200,headers=headers)
+        require(time_status=={"ok":True,"configured":False,"source":"unavailable"},"QA_DESKTOP_TIME_CONTEXT_DEFAULT")
+        request("POST","/api/time-context/sync",403,{"confirm":True},headers)
+        request("POST","/api/time-context/configure",400,{"location":"QA","offset_minutes":180,"confirm":False},headers)
+        timed,_=request("POST","/api/time-context/configure",200,{"location":"QA Istanbul","offset_minutes":180,"confirm":True},headers)
+        require(timed["source"]=="unavailable" and not timed["network_enabled"] and timed["offset_minutes"]==180,
+                "QA_DESKTOP_TIME_CONTEXT_LOCAL_ONLY")
+        revoke_time,_=request("POST","/api/time-context/revoke",200,{"confirm":True},headers)
+        require(revoke_time==time_status,"QA_DESKTOP_TIME_CONTEXT_REVOKE")
+        time_context_result={"default_denied":"PASS","explicit_local_config":"PASS","revoke":"PASS","live_network":"NOT_RUN"}
+
         from services.web_workspace_skills import REFERENCES
         require("skills.preview" in status["permissions"],"QA_DESKTOP_SKILLS_PERMISSION")
         catalog,_=request("GET","/api/skills",200,headers=headers)
@@ -892,7 +904,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 "memory":{"default_denied":"PASS","noninteractive_denied":"PASS" if not any((prepare_engine,download_model,import_source,backup_export,backup_restore)) else "NOT_RUN",
                           "physical_account":"NOT_RUN"},
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result,"research":research_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result,"research":research_result,"time_context":time_context_result}
     finally:
         terminate_exact_tree(proc)
 

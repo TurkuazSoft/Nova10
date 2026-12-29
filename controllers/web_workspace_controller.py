@@ -81,7 +81,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -91,6 +91,9 @@ class WebWorkspaceController:
         self._skills_access=skills_access
         self._research=research_access
         self._coding_workspace=coding_workspace
+        self._time_context=time_context
+        if time_context is not None and (local_chat is None or fixture_chat is not None):
+            raise ValueError("TIME_CONTEXT_REQUIRES_LOCAL_CHAT")
         if coding_workspace is not None and (local_chat is None or fixture_chat is not None):
             raise ValueError("CODING_REQUIRES_LOCAL_CHAT")
         if self._research is not None and (local_chat is None or fixture_chat is not None):
@@ -109,6 +112,7 @@ class WebWorkspaceController:
 
     def stop_chat(self):
         if self._research is not None: self._research.revoke()
+        if self._time_context is not None: self._time_context.revoke()
         if self._acquire is not None:
             self._acquire.stop()
         if self._local_chat is not None:
@@ -150,6 +154,8 @@ class WebWorkspaceController:
                     permissions.append("research.configure")
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
+                if self._time_context is not None:
+                    permissions.append("time.context")
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -184,6 +190,7 @@ class WebWorkspaceController:
                 return denied()
             cookie, proof = new_token
             if self._research is not None: self._research.revoke()
+            if self._time_context is not None: self._time_context.revoke()
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
                          _cookie(cookie, SESSION_SECONDS))
         if method == 'POST' and path == LOGOUT and not body:
@@ -192,6 +199,7 @@ class WebWorkspaceController:
                 self._backup_preview=None
                 if self._skills_access is not None: self._skills_access.revoke()
                 if self._research is not None: self._research.revoke()
+                if self._time_context is not None: self._time_context.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
         if path == "/api/memories/revoke":
@@ -274,6 +282,20 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        if path in ("/api/time-context/status","/api/time-context/configure","/api/time-context/sync","/api/time-context/revoke"):
+            if self._time_context is None:return denied()
+            if method=="GET" and path.endswith("/status") and not body:
+                return _json(200,{"ok":True,**self._time_context.snapshot(binding)})
+            if method=="POST":
+                fields=self._body(headers,body)
+                if path.endswith("/configure"):
+                    return _json(200,{"ok":True,**self._time_context.configure(binding,fields)})
+                if path.endswith("/sync"):
+                    return _json(200,{"ok":True,**self._time_context.sync(binding,fields)})
+                if path.endswith("/revoke") and fields=={"confirm":True} and fields["confirm"] is True:
+                    self._time_context.revoke()
+                    return _json(200,{"ok":True,**self._time_context.snapshot(binding)})
+            return denied()
         coding=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/save",path)
         if coding:
             if self._coding_workspace is None or method!="POST":return denied()

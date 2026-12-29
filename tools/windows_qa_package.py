@@ -583,6 +583,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         need(self.receipt["native_windows_desktop_console"]["research"]==
              {"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"},
              "QA_DESKTOP_RESEARCH_SCOPE")
+        need(self.receipt["native_windows_desktop_console"]["time_context"]==
+             {"default_denied":"PASS","explicit_local_config":"PASS","revoke":"PASS","live_network":"NOT_RUN"},
+             "QA_DESKTOP_TIME_CONTEXT")
         self.receipt["real_memory_default_deny"]="PASS"
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")

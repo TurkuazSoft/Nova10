@@ -28,6 +28,7 @@ from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_research import WorkspaceResearch
 from services.coding_workspace import CodingWorkspace
+from services.time_context import TimeContext
 from services.web_workspace_tasks import WorkspaceTaskAccess, TaskReadGrant
 from services.project_memory_session import WindowsMemoryAccount, WindowsAccountObservation, WindowsMemorySession
 from services.contracts import PrincipalStatus, Principal
@@ -73,7 +74,9 @@ def main():
             port_free=lambda:True,version_probe=lambda:"0.0.0-test",env_factory=lambda *a:{})
         repo=SQLiteWorkspace(app/"workspace.db")
         repo.initialize()
-        chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
+        time_sample=Mock(return_value=(1798561800.0,100.0))
+        time_context=TimeContext(time_sample,lambda:100.0)
+        chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready,time_context=time_context)
         # Synthetic OS enrollment, real native SQLite repositories; no active goal execution.
         native_db=str(app/"native.db")
         principals,goals,actions,assignments,scheduler=(cls(native_db,1000) for cls in (
@@ -92,7 +95,7 @@ def main():
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(root/"webui/dist"),
             WorkspaceData(repo), local_chat=chat, portable_runtime=runtime, task_access=task_access,
             research_access=WorkspaceResearch(research_transport),
-            coding_workspace=CodingWorkspace(app,repo))
+            coding_workspace=CodingWorkspace(app,repo),time_context=time_context)
         native=Mock()
         native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller,workspace_task_access=task_access)
@@ -410,6 +413,25 @@ def main():
                     require(len(generated)==1 and generated[0].read_bytes()==b"print(2 + 2)" and not (app/"runtime/workspace").exists(),"exact saved model code outside runtime")
                     expect(page.get_by_text("Sözdizimi: PASS · Çalıştırma: yapılmadı",exact=True)).to_be_visible()
                     provider.behavior="good"
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()
+                    tc=page.get_by_role("region",name="Konum ve zaman bağlamı")
+                    tc.get_by_label("Şehir/ülke (isteğe bağlı)").fill("İstanbul")
+                    tc.get_by_role("button",name="Bu oturum için kaydet").click()
+                    expect(tc.get_by_text("Saat doğrulanamadı",exact=False)).to_be_visible()
+                    require(time_sample.call_count==0,"context does not imply network")
+                    tc.get_by_role("button",name="Ağ saatini bu oturumda aç").click()
+                    expect(tc.get_by_text("Ağ saati (son durum)",exact=False)).to_be_visible()
+                    require(time_sample.call_count==2,"two explicit time samples")
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    field.fill("Saat kaç?")
+                    field.press("Enter")
+                    expect(page.get_by_text("Kaynak: iki ağ saati sunucusunun karşılaştırması",exact=False)).to_be_visible(timeout=20000)
+                    require("crosschecked_unauthenticated_ntp" in provider.requests[-1]["messages"][0]["content"]
+                            and "İstanbul" in provider.requests[-1]["messages"][0]["content"]
+                            and provider.requests[-1]["messages"][-1]["content"]=="Saat kaç?" and time_sample.call_count==2,
+                            "context in system and clock response deterministic")
 
 
 

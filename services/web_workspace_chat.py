@@ -79,12 +79,13 @@ class WorkspaceFixtureChat:
 
 class WorkspaceLocalChat:
     """One durable in-flight text job, independent of HTTP/session/DB locks."""
-    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None):
+    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None, time_context=None):
         self._repo = repository
         self._provider = provider
         self.selectable = provider is None
         self._selection_port = selection_port
         self._selection_guard = selection_guard
+        self._time_context = time_context
         self._binding = None
         self._inventory_binding = None
         self._inventory = {}
@@ -185,7 +186,7 @@ class WorkspaceLocalChat:
                     raise WorkspaceConflict("CHAT_BUSY") from None
             snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]))
             if snapshot is not None:
-                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation),
+                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -194,12 +195,14 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, snapshot, requested_mode, generation):
+    def _run(self, request_id, snapshot, requested_mode, generation, binding):
         provider = self._provider
         try:
+            context = self._time_context.context_for_turn(binding) if self._time_context is not None and requested_mode != "Work" else None
+            if context is not None and not context.get("configured"):context=None
             answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
-                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation)
+                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation,**({"time_context":context} if context is not None else {}))
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:

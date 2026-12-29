@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { ModelDownloads } from "./ModelDownloads";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
+import { TimeContext } from "./TimeContext";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
 import { WorkspaceBackup } from "./WorkspaceBackup";
 import { SmtpSettings } from "./SmtpSettings";
@@ -359,6 +360,7 @@ export function SettingsCenter({
                 </small><small>Uzun sohbetlerde modele yalnız yakın konuşma geçmişi gönderilir; eski kayıtlar silinmez. Kaydettiğin proje ve sohbet özetleri ilgili sohbetin referans bağlamıdır. Ayrı proje hafızası ve dosyalar otomatik aktarılmaz.</small>
               </form>
             </section>
+            {permissions.includes("time.context")&&<TimeContext key={csrf} csrf={csrf}/>}
             {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} /> :
               <section className="settings-card">
                 <h3>Hafıza erişimi kapalı</h3>

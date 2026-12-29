@@ -646,9 +646,11 @@ class RuntimeCompositionRoot:
                 portable_runtime = PortableOllamaRuntime(Path(__file__).resolve().parents[2])
                 from services.local_model_acquisition import LocalModelAcquisition
                 model_acquisition = LocalModelAcquisition(portable_runtime)
+            from services.time_context import TimeContext
+            time_context=TimeContext() if portable_ollama and not fixture_enabled else None
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
                 workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None,
-                selection_guard=portable_runtime.require_ready if portable_runtime is not None else None)
+                selection_guard=portable_runtime.require_ready if portable_runtime is not None else None,time_context=time_context)
             workspace_task_access = WorkspaceTaskAccess(
                 principal_repository, goal_repository, action_repository, goal_assignment_repository,
                 scheduler_repository, open_windows=lambda principal: WindowsMemorySession(
@@ -663,7 +665,7 @@ class RuntimeCompositionRoot:
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
-                coding_workspace=CodingWorkspace(Path(__file__).resolve().parents[2],workspace_data.repo) if portable_ollama and not fixture_enabled else None)
+                coding_workspace=CodingWorkspace(Path(__file__).resolve().parents[2],workspace_data.repo) if portable_ollama and not fixture_enabled else None,time_context=time_context)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)
