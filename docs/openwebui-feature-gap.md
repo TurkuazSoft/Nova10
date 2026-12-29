@@ -78,3 +78,25 @@ isolation; actual Chromium through existing settings with synthetic local
 transport; actual qualified Windows Qwen recall of a synthetic project
 codeword, no system transcript, complete prior gates. Mark acceptance only
 after exact CI and package verification.
+
+### P0.37 accepted — 29 Aralik 2026
+
+Exact product [e0e8c0d](https://github.com/TurkuazSoft/Nova10/commit/e0e8c0d45cc1ec56931dbbe87f716dd59670e54d),
+tree `e5b6def913ac7cb3e62394755be28e5fe4766ec3`,
+[CI 52526379613](https://github.com/TurkuazSoft/Nova10/actions/runs/52526379613)
+4/4 success. 694 Python discovered (693 pass, one existing skip);
+move/isolation regression PASS separately; 48 Node, static/TS/Vite,
+actual rebuilt Chromium project settings -> synthetic local inference
+PASS. Real native Windows Qwen3:1.7b returned the codeword available
+only in the approved project summary; receipt records actual model,
+reference-only context and no system message persistence PASS. Previous
+identity, controlled fixture, real model migration/rollback and package
+gates all passed; native AURA admission and physical owner PC remain
+NOT_RUN. Artifact 18146118094 outer SHA256
+`5129d2952fc15c351c9f23b7eacf1fcdc1317bd43fbc443b44cf9ee97fc4c035`;
+ZIP SHA256 `3ac080ace4bfb7eac955261253c387354414b0a8c941dd89c1e0c4b989b38c95`,
+441 file payloads independently verified; manifest
+`3d2b97b4af29a047b52e1fd8a73b43d070a66b83cbc09a61dcf6211b737202fc`;
+receipt `73e31f56157394b6d93b051c30a6534a2cea6852b54f1290a252bacc8d802d6d`.
+P0.37 complete; next P0.38 reusable local named prompt library. Keep
+the code-owned base and user prompt separate, no new model/tool authority.
