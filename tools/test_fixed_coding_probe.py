@@ -94,6 +94,9 @@ class FixedCodingProbeTests(unittest.TestCase):
     def test_timeout_and_handle_evidence_are_distinct(self):
         root = Path(__file__).resolve().parents[1]
         runner = (root / "crates/nova10-runtime/tests/fixtures/windows_token_probe.py").read_text(encoding="utf-8")
+        self.assertIn('kernelbase = ctypes.WinDLL("KernelBase.dll", use_last_error=True)', runner)
+        self.assertIn('bind(kernelbase, "CompareObjectHandles"', runner)
+        self.assertIn("compare_error == 1656", runner)
         self.assertIn("inherited_synthetic_event(child.hProcess, True)", runner)
         self.assertIn("inherited_synthetic_event(process.hProcess, False)", runner)
         self.assertIn("require(wait(process.hProcess, 500) == WAIT_TIMEOUT", runner)

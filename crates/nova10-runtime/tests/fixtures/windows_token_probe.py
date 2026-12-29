@@ -469,7 +469,13 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
             current_process = bind(kernel, "GetCurrentProcess", handle)
             duplicate_handle = bind(kernel, "DuplicateHandle", boolean, handle, handle, handle,
                                     ctypes.POINTER(handle), dword, boolean, dword)
-            compare_handles = bind(kernel, "CompareObjectHandles", boolean, handle, handle)
+            # Microsoft documents this particular export in KernelBase,
+            # unlike CreateEventW and DuplicateHandle in Kernel32.
+            kernelbase = ctypes.WinDLL("KernelBase.dll", use_last_error=True)
+            try:
+                compare_handles = bind(kernelbase, "CompareObjectHandles", boolean, handle, handle)
+            except AttributeError:
+                raise RuntimeError("fixed CompareObjectHandles export unavailable") from None
             security = SecurityAttributes(ctypes.sizeof(SecurityAttributes), None, True)
             synthetic_event = checked(create_event(ctypes.byref(security), True, False, None))
             cleanup.callback(lambda: checked(close(synthetic_event)))
@@ -487,8 +493,12 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
                     require(error == 6 and not expected, f"unexpected handle observation error: {error}")
                     return
                 try:
+                    ctypes.set_last_error(0)
                     same = bool(compare_handles(synthetic_event, duplicate))
+                    compare_error = ctypes.get_last_error()
                     require(same == expected, "synthetic event inheritance mismatch")
+                    if not same:
+                        require(compare_error == 1656, f"unexpected handle comparison error: {compare_error}")
                 finally:
                     checked(close(duplicate))
 

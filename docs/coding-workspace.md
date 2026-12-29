@@ -146,3 +146,12 @@ Kaynaklar: [Handle inheritance](https://learn.microsoft.com/en-us/windows/win32/
 [CompareObjectHandles](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-compareobjecthandles),
 [Job accounting](https://learn.microsoft.com/en-us/windows/desktop/api/winnt/ns-winnt-jobobject_basic_accounting_information),
 [Job memory limits](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information).
+
+İlk P0.52 adayında `70140b247bdf1c83adf0439e65224ac79bf7fbb9`,
+[CI 52586757884](https://github.com/TurkuazSoft/Nova10/actions/runs/52586757884),
+host sanal bellek olumlu kontrolü geçti; handle sondasında AttributeError
+oluştu (henüz child oluşturulmadı). Microsoft API gereksinimi
+CompareObjectHandles export'unu KernelBase.dll olarak tanımlar, Kernel32
+değil. Doğrudan belgelenmiş DLL binding'i kullanılır; export eksikse
+kesin hata, yanlış obje karşılaştırması yalnız ERROR_NOT_SAME_OBJECT
+(1656), beklenmedik API hatası başarı değildir. Kabul kapısı korunur.
