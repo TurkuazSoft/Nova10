@@ -110,7 +110,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie})[0],403)
         self.assertEqual(self.request("GET","/api/conversations/"+c["id"],headers={"X-Nova10-CSRF":self.proof})[0],403)
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
-        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal", "work.plan", "files.preview"])
+        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal", "work.plan", "files.preview", "workspace.backup"])
 
     def test_validation_and_other_capability_denied(self):
         self.assertEqual(self.call("POST","/api/projects",{"name":"x","owner":"fake"})[0],400)

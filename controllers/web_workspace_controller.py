@@ -6,11 +6,15 @@
 # Bagimli Oldugu Katman: Service | View
 
 import json
+import hashlib
+import secrets
+import time
 import re
 import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
+from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -21,8 +25,12 @@ from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, 
 COOKIE = 'nova10_workspace_session'
 CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
+BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/restore")
+BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 
 def workspace_body_limit(method, path):
+    if method=="POST" and path in BACKUP_UPLOAD_PATHS:
+        return BACKUP_MAX
     return UPLOAD_BODY_LIMIT if method == "POST" and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/files",path) else MAX_BODY
 
 MAX_LOGIN_BODY = 256
@@ -69,6 +77,7 @@ class WebWorkspaceController:
         self.session = session
         self._assets = dict(assets)
         self._data = data
+        self._backup_preview = None
         self._memory = memory
         self._task_access = task_access
         if fixture_chat is not None and local_chat is not None:
@@ -91,6 +100,16 @@ class WebWorkspaceController:
         if self._portable is not None:
             self._portable.stop()
 
+    def backup_upload_admitted(self,headers,origin):
+        # Reject unauthorized large bodies before reading them, with the same
+        # session/origin proof rechecked in the normal dispatch after reading.
+        return (self._data is not None and origin is not None
+                and headers.get("Host")==origin.removeprefix("http://")
+                and headers.get("Origin")==origin
+                and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
+                and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
+                and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
+
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
                 or headers.get('Origin', origin) != origin
@@ -108,7 +127,7 @@ class WebWorkspaceController:
             if self._desktop_handoff:
                 status["desktop_handoff"] = True
             if status["authenticated"] and self._data is not None:
-                permissions = ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview"]
+                permissions = ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"]
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -146,6 +165,7 @@ class WebWorkspaceController:
                          _cookie(cookie, SESSION_SECONDS))
         if method == 'POST' and path == LOGOUT and not body:
             if self.session.logout(token, headers.get(CSRF_HEADER)):
+                self._backup_preview=None
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
         if path in MEMORY_READ_PATHS + MEMORY_WRITE_PATHS:
@@ -166,7 +186,7 @@ class WebWorkspaceController:
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
-            run = self.session.run_bound if method == "GET" or path == "/api/models/local/list" else self.session.run_bound_write
+            run = self.session.run_bound if method == "GET" or path in ("/api/models/local/list","/api/workspace/backup/inspect") else self.session.run_bound_write
             return run(token, headers.get(CSRF_HEADER),
                        lambda binding: self._route_data(method,path,headers,body,binding))
         except PermissionError:
@@ -176,11 +196,11 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
-            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES"}:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY"}:
                 return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
-        except WorkspaceLimit:
-            return denied(409)
+        except WorkspaceLimit as exc:
+            return _json(409,{"ok":False,"error":"BACKUP_SIZE_LIMIT"}) if str(exc)=="BACKUP_SIZE_LIMIT" else denied(409)
         except (ValueError, UnicodeError):
             return denied(400)
         except sqlite3.Error:
@@ -213,6 +233,38 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        if method=="GET" and path=="/api/workspace/backup/export" and not body:
+            if self._local_chat is not None and self._local_chat.busy():
+                raise WorkspaceConflict("BACKUP_CHAT_BUSY")
+            return WorkspaceResponse(200,"application/json; charset=utf-8",export_bundle(data.repo.backup_snapshot()))
+        if method=="POST" and path in BACKUP_UPLOAD_PATHS:
+            if headers.get("Content-Type")!="application/json":
+                return denied(400)
+            if path.endswith("/inspect"):
+                self._backup_preview=None
+                try:
+                    rows,counts,digest=parse_bundle(body)
+                    ready=data.repo.inspect_backup(rows)
+                except (ValueError,sqlite3.IntegrityError):
+                    return _json(400,{"ok":False,"error":"BACKUP_INVALID"})
+                # No uploaded data retained in the session. Revalidate exact bytes
+                # and the empty target under transaction at explicit restore.
+                receipt=secrets.token_urlsafe(32) if ready else None
+                if ready:
+                    self._backup_preview=(binding,receipt,digest,time.monotonic()+300)
+                return _json(200,{"ok":True,"counts":counts,"sha256":digest,"restore_ready":ready,
+                                  "receipt":receipt,"reason":None if ready else "BACKUP_TARGET_NOT_EMPTY"})
+            preview=self._backup_preview
+            self._backup_preview=None
+            receipt=headers.get(BACKUP_RECEIPT_HEADER)
+            if (preview is None or preview[0] is not binding or receipt!=preview[1]
+                    or time.monotonic()>=preview[3] or hashlib.sha256(body).hexdigest()!=preview[2]):
+                return _json(409,{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
+            if self._local_chat is not None and self._local_chat.busy():
+                raise WorkspaceConflict("BACKUP_CHAT_BUSY")
+            rows,counts,_=parse_bundle(body)
+            data.repo.restore_backup(rows)
+            return _json(200,{"ok":True,"restored":counts})
         files = re.fullmatch(r"/api/projects/([A-Za-z0-9_-]{32})/files(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
         if files:
             project,key,remove = files.groups()

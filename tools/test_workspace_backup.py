@@ -1,0 +1,161 @@
+# Dosya Yolu: REPO_ROOT/tools/test_workspace_backup.py
+# Amac: Mantiksal yedek, scope, staging, transaction ve restart.
+# Modul - Python Test | Version: 0.1.0
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import sqlite3
+
+from repositories.sqlite_workspace import SQLiteWorkspace
+from repositories.workspace_repository import WorkspaceConflict
+from services.workspace_backup import export_bundle, parse_bundle, _json
+from services.work_draft import canonical_draft
+from tools.test_workspace_data import WorkspaceDataTests as Harness
+
+def source_fixture(path):
+    src=SQLiteWorkspace(path)
+    src.initialize()
+    data={"id":"p"*32,"name":"QA Türkçe","updated_at":"2026-12-29T07:00:00Z"}
+    src.create_project(data)
+    src.create_conversation({"id":"c"*32,"mode":"Ask","project_id":data["id"],"title":"Sohbet","updated_at":data["updated_at"]})
+    src.record_fixture_turn("c"*32,"r"*32,"f"*64,"fixture user",lambda h,q:"fixture answer",data["updated_at"])
+    src.create_conversation({"id":"w"*32,"mode":"Work","project_id":data["id"],"title":"Taslak","updated_at":data["updated_at"]})
+    src.reserve_chat_job("w"*32,"j"*32,"a"*64,"work prompt",requested_mode="Work")
+    src.finish_chat_job("j"*32,canonical_draft(json.dumps({"objective":"QA","steps":[{"action":"read","proposed_capability":"none"}],"prerequisites":[]})),data["updated_at"])
+    src.reserve_chat_job("w"*32,"k"*32,"b"*64,"failed prompt",requested_mode="Work")
+    src.fail_chat_job("k"*32,"JOB_INTERRUPTED")
+    src.create_file("x"*32,data["id"],"örnek.txt",("çığış\n"+"x"*20000).encode(),data["updated_at"])
+    src.patch_settings({"display_name":"QA"})
+    return src
+
+class WorkspaceBackupTests(unittest.TestCase):
+    setUp=Harness.setUp
+    request=Harness.request
+    login=Harness.login
+    call=Harness.call
+
+    def headers(self):
+        return {"Cookie":self.cookie,"Origin":self.origin,"X-Nova10-CSRF":self.proof,"Content-Type":"application/json"}
+
+    def upload(self,action,raw,receipt=None,headers=None):
+        h=self.headers() if headers is None else dict(headers)
+        if receipt is not None:
+            h["X-Nova10-Backup-Receipt"]=receipt
+        status,_,body=self.request("POST","/api/workspace/backup/"+action,raw,h)
+        return status,json.loads(body)
+
+    def sample(self):
+        return source_fixture(self.path.with_name("source.db"))
+
+    def test_exact_export_staging_restore_reopen_and_data_isolation(self):
+        src=self.sample();before=self.repo.backup_snapshot()
+        raw=export_bundle(src.backup_snapshot())
+        status,info=self.upload("inspect",raw)
+        self.assertEqual(status,200);self.assertTrue(info["restore_ready"])
+        self.assertEqual(info["sha256"],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(info["counts"]["messages"],4)
+        self.assertEqual(self.repo.backup_snapshot(),before)
+        self.assertEqual(self.upload("restore",raw,info["receipt"])[0],200)
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(reopened.backup_snapshot(),src.backup_snapshot())
+        status,_,actual=self.request("GET","/api/workspace/backup/export",headers=self.headers())
+        self.assertEqual(status,200);self.assertEqual(actual,raw)
+        self.assertEqual(self.upload("restore",raw,info["receipt"])[0],409)
+        status,info=self.upload("inspect",raw);self.assertEqual(status,200);self.assertFalse(info["restore_ready"])
+        self.assertIsNone(info["receipt"])
+        self.assertEqual(self.repo.backup_snapshot(),src.backup_snapshot())
+
+    def test_cookie_origin_and_session_bound_receipt(self):
+        raw=export_bundle(self.sample().backup_snapshot())
+        self.assertEqual(self.request("GET","/api/workspace/backup/export",headers={"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.upload("inspect",raw,headers={"Cookie":self.cookie,"Origin":self.origin,"Content-Type":"application/json"})[0],403)
+        self.assertEqual(self.upload("inspect",raw,headers={**self.headers(),"Origin":"http://wrong.test"})[0],403)
+        self.assertEqual(self.upload("restore",raw)[0],409)
+        preview=self.upload("inspect",raw)[1]
+        self.assertEqual(self.call("POST","/api/auth/logout",b"")[0],200)
+        self.origin,self.code=self.server.issue_workspace_pairing();self.origin=self.origin.rstrip("/")
+        self.cookie=self.login()
+        self.assertEqual(self.upload("restore",raw,preview["receipt"])[0],409)
+        self.assertEqual(self.repo.list_projects(),[])
+
+    def test_changed_bytes_and_expired_receipt(self):
+        raw=export_bundle(self.sample().backup_snapshot())
+        preview=self.upload("inspect",raw)[1]
+        # Same payload, different exact bytes: cannot use old preview token.
+        self.assertEqual(self.upload("restore",raw+b" ",preview["receipt"])[0],409)
+        self.assertEqual(self.upload("restore",raw,preview["receipt"])[0],409)
+        preview=self.upload("inspect",raw)[1]
+        with patch("controllers.web_workspace_controller.time.monotonic",return_value=1e20):
+            # Workspace session has its original bound clock; only preview expiry moves.
+            self.assertEqual(self.upload("restore",raw,preview["receipt"])[0],409)
+        self.assertEqual(self.repo.list_projects(),[])
+
+    def test_dry_run_target_race_and_changed_preferences(self):
+        raw=export_bundle(self.sample().backup_snapshot())
+        preview=self.upload("inspect",raw)[1]
+        self.repo.create_project({"id":"z"*32,"name":"Existing","updated_at":"now"})
+        before=self.repo.backup_snapshot()
+        self.assertEqual(self.upload("restore",raw,preview["receipt"])[0],409)
+        self.assertEqual(self.repo.backup_snapshot(),before)
+        self.repo.delete_project("z"*32)
+        self.repo.patch_settings({"ui_scale":125})
+        self.assertFalse(self.upload("inspect",raw)[1]["restore_ready"])
+        self.assertEqual(self.repo.read_settings()["ui_scale"],125)
+
+    def test_untrusted_schema_checksum_relationship_and_file_validation(self):
+        original=export_bundle(self.sample().backup_snapshot())
+        variants=[]
+        def mutate(fn,*,rehash=True):
+            data=json.loads(original);fn(data)
+            if rehash:
+                data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
+            variants.append(_json(data))
+        mutate(lambda d:d["manifest"].update(schema=6))
+        mutate(lambda d:d["manifest"].update(version=True))
+        mutate(lambda d:d["data"]["projects"][0].update(name="Changed"),rehash=False)
+        mutate(lambda d:d["data"]["projects"][0].update(sql="DROP TABLE projects"))
+        mutate(lambda d:d["data"]["conversations"][0].update(project_id="z"*32))
+        mutate(lambda d:d["data"]["chat_jobs"][0].update(answer_id=2))
+        mutate(lambda d:d["data"]["chat_jobs"][0].update(status="running",question="Injected"))
+        mutate(lambda d:d["data"]["project_files"][0].update(name="../escape.txt"))
+        mutate(lambda d:d["data"]["project_files"][0].update(content="YQ=="))
+        mutate(lambda d:d["data"]["workspace_settings"][0].update(default_model="remote:latest"))
+        mutate(lambda d:d["manifest"]["counts"].update(projects=True))
+        variants += [b'{"manifest":{},"manifest":{},"data":{}}',b"SQLite format 3\x00",b'{"x":NaN}']
+        for raw in variants:
+            with self.subTest(raw=raw[:50]):
+                self.assertEqual(self.upload("inspect",raw)[0],400)
+        self.assertEqual(self.repo.list_projects(),[])
+
+    def test_export_busy_and_atomic_rollback(self):
+        src=self.sample();raw=export_bundle(src.backup_snapshot());rows,_,_=parse_bundle(raw)
+        src.reserve_chat_job("w"*32,"n"*32,"b"*64,"pending",requested_mode="Work")
+        with self.assertRaisesRegex(WorkspaceConflict,"BACKUP_CHAT_BUSY"):
+            src.backup_snapshot()
+        # Simulate a late database failure after a valid staging inspection.
+        self.assertTrue(self.repo.inspect_backup(rows))
+        before=self.repo.backup_snapshot()
+        def fail_after_insert(c,values):
+            SQLiteWorkspace._insert_backup(c,values)
+            raise sqlite3.OperationalError("simulated failure")
+        with patch.object(self.repo,"_insert_backup",side_effect=fail_after_insert):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.repo.restore_backup(rows)
+        self.assertEqual(self.repo.backup_snapshot(),before)
+
+    def test_upload_cap_only_on_backup_routes(self):
+        from controllers.web_workspace_controller import workspace_body_limit,MAX_BODY
+        from services.workspace_backup import BACKUP_MAX
+        self.assertEqual(workspace_body_limit("POST","/api/workspace/backup/inspect"),BACKUP_MAX)
+        for method,path in (("GET","/api/workspace/backup/inspect"),("POST","/api/workspace/backup/inspect?x"),("POST","/api/projects")):
+            self.assertEqual(workspace_body_limit(method,path),MAX_BODY)
+        with patch("services.workspace_backup.BACKUP_MAX",10):
+            self.assertEqual(self.upload("inspect",b"x"*11)[0],400) # inspect maps invalid/limit to 400
+
+del Harness
+
+if __name__=="__main__":
+    unittest.main()

@@ -10,6 +10,7 @@ import { ModelDownloads } from "./ModelDownloads";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
+import { WorkspaceBackup } from "./WorkspaceBackup";
 import { SmtpSettings } from "./SmtpSettings";
 import type { AppearanceControls } from "./useAppearance";
 
@@ -51,6 +52,7 @@ type Props = {
   conversations: number;
   onSave: (patch: Partial<UserPreferences>) => Promise<boolean>;
   onPasswordChanged: () => void;
+  onBackupRestored: () => void;
 };
 
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
@@ -66,7 +68,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 
 export function SettingsCenter({
   tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models, reasonSupported, workSupported,
-  conversations, onSave, onPasswordChanged, permissions, modelBusy, onModelActivated,
+  conversations, onSave, onPasswordChanged, onBackupRestored, permissions, modelBusy, onModelActivated,
 }: Props) {
   const modelAbort = useRef<AbortController | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -320,9 +322,9 @@ export function SettingsCenter({
           {tab === "Veriler" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Veriler</h2><p>Yerel çalışma alanının kayıtlarını ve dışa aktarma seçeneklerini gösterir.</p></div>
             <section className="settings-card"><h3>Sohbet geçmişi</h3>
-            <p>Konuşmaların yerel SQLite veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir; içe aktarma henüz sunulmuyor.</p></section>
+            <p>Konuşmaların yerel SQLite veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir.</p></section>
             <div className="nova-settings-stat"><strong>{conversations}</strong><span>Arşivdekiler dahil listelenen kayıtlı sohbet</span></div>
-            <p className="nova-settings-muted">NOVA10 yedekleme bağlantısı henüz doğrulanmadı. Bu panel verileri silme işlemi yapmaz.</p>
+            {permissions.includes("workspace.backup") ? <WorkspaceBackup key={csrf} csrf={csrf} onRestored={onBackupRestored} modelBusy={modelBusy} /> : <p className="nova-settings-muted">Yedekleme bu oturumda kullanılamıyor.</p>}
           </div>}
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Kişiselleştirme</h2>

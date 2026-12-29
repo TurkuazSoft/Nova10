@@ -564,10 +564,11 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         self.stage="native-windows-model-acquisition"
         model_local=state/"ModelLocal";model_local.mkdir()
         import_local=state/"ImportLocal";import_local.mkdir()
+        backup_export=self.work/"native-qa-workspace-backup.json"
         try:
             self.receipt["native_windows_model_pull"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(model_local)),
-                prepare_engine=True,reuse_engine=True,download_model=True)
+                prepare_engine=True,reuse_engine=True,download_model=True,backup_export=backup_export)
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"
@@ -585,7 +586,7 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                   "blob_count",sum(k.startswith("blobs/") for k in source_hashes),flush=True)
             self.receipt["native_windows_model_import"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(import_local)),
-                prepare_engine=True,reuse_engine=True,import_source=source)
+                prepare_engine=True,reuse_engine=True,import_source=source,backup_restore=backup_export)
             need((source/"blobs").is_dir() and (source/"manifests").is_dir()
                  and sha_inventory(source)==source_hashes,"QA_MODEL_IMPORT_SOURCE_PRESERVED")
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["reason_model"]["actual_reason"]=="PASS",
@@ -601,6 +602,15 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                 {"selected_bytes":"PASS","metadata":"PASS","scope_refusal":"PASS","no_overwrite":"PASS",
                  "remove":"PASS","project_preserved":"PASS","reopened_db":"PASS"}, "QA_DESKTOP_FILES")
             self.receipt["real_files"]="PASS"
+            exported=self.receipt["native_windows_model_pull"]["backup"]
+            restored=self.receipt["native_windows_model_import"]["backup"]
+            need(exported["export"]=="PASS" and exported["source_preserved"]=="PASS"
+                 and exported["proof_denied"]=="PASS" and digest(backup_export)==exported["exact_sha256"],
+                 "QA_DESKTOP_BACKUP_EXPORT")
+            need(restored=={"dry_run":"PASS","changed_bytes_denied":"PASS","restore":"PASS",
+                "exact_round_trip":"PASS","nonempty_denied":"PASS","replay_denied":"PASS","reopened_db":"PASS"},
+                 "QA_DESKTOP_BACKUP_RESTORE")
+            self.receipt["real_backup"]="PASS"
             self.receipt["real_model"]="PASS"
         except RuntimeError as exc:
             code=str(exc)

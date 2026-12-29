@@ -376,16 +376,16 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
             return json.loads(self.request("GET", "/api/auth/me", headers={"Cookie": self.cookie,
                 **({"X-Nova10-CSRF": self.proof} if proof else {})})[2])
         self.pair(memory=False)
-        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview"])
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"])
         self.pair()
-        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "memory.view"])
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup", "memory.view"])
         self.assertNotIn("permissions", status(proof=False))
         self.assertEqual(self.query("forget", {"record_id": self.a.record_id, "revision":"1","confirm":True})[0],403)
         self.server.revoke_workspace_memory()
-        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview"])
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"])
         self.pair()
         self.principals.set_memory_membership(replace(self.member, revision=2, active=False), 1)
-        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview"])
+        self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"])
         self.assertEqual(self.query("list", {})[0],403)
 
     def test_explicit_grant_reads_metadata_and_independently_allowed_detail(self):

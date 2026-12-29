@@ -1,0 +1,179 @@
+# Dosya Yolu: REPO_ROOT/services/workspace_backup.py
+# Amac: Sürüm ve hash doğrulamalı yerel mantıksal çalışma alanı yedeği.
+# Modul - Python Service | Version: 0.1.0
+# Bagimli Oldugu Katman: Workspace repository
+# Data only: no SQL, filesystem paths, model state, identity or native authority.
+import base64
+from collections import defaultdict
+import hashlib
+import json
+import re
+
+from repositories.workspace_repository import WorkspaceLimit
+from services.workspace_files import (validate_file, decode_upload, PROJECT_FILE_COUNT,
+                                      PROJECT_BYTES, TOTAL_BYTES)
+
+BACKUP_MAX = 128 * 1024 * 1024
+BACKUP_FORMAT = "nova10-workspace-backup"
+BACKUP_VERSION = 1
+WORKSPACE_SCHEMA = 5
+TABLES = {
+    "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles"),
+    "projects": ("id","name","pinned","description","summary","updated_at"),
+    "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at"),
+    "messages": ("id","conversation_id","role","content","created_at"),
+    "chat_results": ("request_id","conversation_id","fingerprint","answer_id"),
+    "chat_jobs": ("request_id","conversation_id","fingerprint","status","question","answer_id","error"),
+    "project_files": ("id","project_id","name","name_key","size","sha256","created_at","content"),
+}
+LIMITS = {"workspace_settings":1,"projects":100,"conversations":200,
+          "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200}
+
+def _check(ok):
+    if not ok:
+        raise ValueError("BACKUP_INVALID")
+
+def _string(value, maximum, *, required=False):
+    _check(type(value) is str and len(value)<=maximum and (value or not required))
+    value.encode("utf-8",errors="strict")
+    return value
+
+def _field(value, maximum, *, required=False):
+    _string(value,maximum,required=required)
+    _check(value==value.strip() and all(ord(c)>=32 or c in "\n\t" for c in value))
+    return value
+
+def _id(value):
+    _check(type(value) is str and re.fullmatch(r"[A-Za-z0-9_-]{32}",value) is not None)
+    return value
+
+def _digest(value):
+    _check(type(value) is str and re.fullmatch(r"[a-f0-9]{64}",value) is not None)
+    return value
+
+def _integer(value,minimum,maximum):
+    _check(type(value) is int and minimum<=value<=maximum)
+    return value
+
+def _unique(pairs):
+    result=dict(pairs)
+    _check(len(result)==len(pairs))
+    return result
+
+def _json(value):
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")
+
+def _counts(data):
+    return {name:len(rows) for name,rows in data.items()}
+
+def validate_data(data):
+    # Validate and reconstruct only the fixed schema's typed data. Returns rows
+    # with decoded BLOBs; never initializes a schema from imported content.
+    _check(type(data) is dict and set(data)==set(TABLES))
+    valid={}
+    for table,columns in TABLES.items():
+        rows=data[table]
+        _check(type(rows) is list and len(rows)<=LIMITS[table])
+        for row in rows:
+            _check(type(row) is dict and set(row)==set(columns))
+        valid[table]=[dict(row) for row in rows]
+    _check(len(valid["workspace_settings"])==1)
+    settings=valid["workspace_settings"][0]
+    _integer(settings["id"],1,1);_integer(settings["chat_bubbles"],0,1)
+    _check(type(settings["ui_scale"]) is int and settings["ui_scale"] in (100,110,125,150))
+    _field(settings["display_name"],64)
+    _check(all(ord(c)>=32 and not 127<=ord(c)<=159 for c in settings["display_name"]))
+    # Only the empty default-model preference is qualified in the workspace.
+    _check(settings["default_model"]=="")
+    projects=set()
+    for row in valid["projects"]:
+        key=_id(row["id"]);_check(key not in projects);projects.add(key)
+        _field(row["name"],120,required=True);_integer(row["pinned"],0,1)
+        _field(row["description"],500);_field(row["summary"],1600)
+        _string(row["updated_at"],64,required=True)
+    conversations={}
+    for row in valid["conversations"]:
+        key=_id(row["id"]);_check(key not in conversations);conversations[key]=row
+        _check(row["mode"] in ("Auto","Ask","Reason","Work"))
+        _field(row["title"],120,required=True);_field(row["summary"],1600)
+        _integer(row["pinned"],0,1);_integer(row["archived"],0,1)
+        if row["project_id"] is not None:
+            _check(_id(row["project_id"]) in projects)
+        _string(row["updated_at"],64,required=True)
+    messages={};message_counts=defaultdict(int);message_bytes=defaultdict(int)
+    for row in valid["messages"]:
+        key=_integer(row["id"],1,2**63-2)
+        _check(key not in messages);messages[key]=row
+        cid=_id(row["conversation_id"]);_check(cid in conversations)
+        _check(row["role"] in ("user","assistant"))
+        _string(row["content"],256*1024)
+        message_counts[cid]+=1;message_bytes[cid]+=len(row["content"].encode("utf-8"))
+        _check(message_counts[cid]<=200 and message_bytes[cid]<=256*1024)
+        _string(row["created_at"],64,required=True)
+    requests=set();answers=set();job_counts=defaultdict(int);fixtures=set()
+    for table in ("chat_results","chat_jobs"):
+        for row in valid[table]:
+            key=_id(row["request_id"]);_check(key not in requests);requests.add(key)
+            cid=_id(row["conversation_id"]);_check(cid in conversations);_digest(row["fingerprint"])
+            if table=="chat_results":
+                _check(conversations[cid]["mode"] in ("Auto","Ask"))
+                fixtures.add(cid)
+            else:
+                job_counts[cid]+=1;_check(job_counts[cid]<=300 and cid not in fixtures)
+                _check(row["status"] in ("completed","failed") and row["question"] is None)
+                if row["status"]=="failed":
+                    _check(row["answer_id"] is None)
+                    _check(type(row["error"]) is str and re.fullmatch(r"[A-Z0-9_]{1,128}",row["error"]) is not None)
+                    continue
+                _check(row["error"] is None)
+            aid=_integer(row["answer_id"],1,2**63-2)
+            _check(aid not in answers and aid in messages and messages[aid]["conversation_id"]==cid
+                   and messages[aid]["role"]=="assistant")
+            answers.add(aid)
+    file_ids=set();file_names=set();file_counts=defaultdict(int);file_bytes=defaultdict(int);total=0
+    for row in valid["project_files"]:
+        key=_id(row["id"]);_check(key not in file_ids);file_ids.add(key)
+        pid=_id(row["project_id"]);_check(pid in projects)
+        blob=decode_upload(row["content"]);name,name_key,digest=validate_file(row["name"],blob)
+        _check(row["name"]==name and row["name_key"]==name_key and row["sha256"]==digest)
+        _check(_integer(row["size"],1,262144)==len(blob))
+        _check((pid,name_key) not in file_names);file_names.add((pid,name_key))
+        _string(row["created_at"],64,required=True)
+        file_counts[pid]+=1;file_bytes[pid]+=len(blob);total+=len(blob)
+        _check(file_counts[pid]<=PROJECT_FILE_COUNT and file_bytes[pid]<=PROJECT_BYTES and total<=TOTAL_BYTES)
+        row["content"]=blob
+    return valid
+
+def export_bundle(data):
+    # Snapshot is obtained in one repository read transaction; no partial backup.
+    encoded={table:[dict(row) for row in rows] for table,rows in data.items()}
+    for row in encoded["project_files"]:
+        row["content"]=base64.b64encode(row["content"]).decode("ascii")
+    validate_data(encoded)
+    manifest={"format":BACKUP_FORMAT,"version":BACKUP_VERSION,"schema":WORKSPACE_SCHEMA,
+              "counts":_counts(encoded),"payload_sha256":hashlib.sha256(_json(encoded)).hexdigest()}
+    raw=_json({"manifest":manifest,"data":encoded})
+    if len(raw)>BACKUP_MAX:
+        raise WorkspaceLimit("BACKUP_SIZE_LIMIT")
+    return raw
+
+def parse_bundle(raw):
+    if not raw or len(raw)>BACKUP_MAX:
+        raise WorkspaceLimit("BACKUP_SIZE_LIMIT")
+    try:
+        bundle=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,
+                          parse_constant=lambda _: _check(False))
+        _check(type(bundle) is dict and set(bundle)=={"manifest","data"})
+        manifest,data=bundle["manifest"],bundle["data"]
+        _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
+        _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
+               and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
+               and manifest["schema"]==WORKSPACE_SCHEMA)
+        # Validate before indexing or canonicalizing the untrusted document.
+        rows=validate_data(data)
+        counts=manifest["counts"]
+        _check(type(counts) is dict and all(type(v) is int for v in counts.values()) and counts==_counts(data))
+        _check(_digest(manifest["payload_sha256"])==hashlib.sha256(_json(data)).hexdigest())
+        return rows,counts,hashlib.sha256(raw).hexdigest()
+    except (TypeError,KeyError,RecursionError,OverflowError,UnicodeError,ValueError):
+        raise ValueError("BACKUP_INVALID") from None

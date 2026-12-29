@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 from controllers.memory_web_controller import MAX_FORM_BYTES, MemoryWebController, THEME_COOKIE
 from views.memory_consent_view import denied_page
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, denied as workspace_denied, workspace_body_limit,
+    WebWorkspaceController, denied as workspace_denied, workspace_body_limit, BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER,
 )
 from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
 from services.web_workspace_tasks import TaskReadGrant
@@ -295,7 +295,7 @@ class ControlPlaneHttpServer:
         try:
             headers = {}
             for name in ("Host", "Origin", "Content-Type", "Content-Length",
-                         "Transfer-Encoding", "Cookie", "X-Nova10-CSRF",
+                         "Transfer-Encoding", "Cookie", "X-Nova10-CSRF", BACKUP_RECEIPT_HEADER,
                          "Sec-Fetch-Site", "Authorization", "Expect"):
                 values = handler.headers.get_all(name) or []
                 if len(values) > 1:
@@ -310,6 +310,9 @@ class ControlPlaneHttpServer:
                     or (handler.command == "GET" and int(raw) != 0)
                     or (handler.command in ("POST", "PATCH") and "Content-Length" not in headers)):
                 raise ValueError("WEB_WORKSPACE_BODY")
+            if handler.command=="POST" and handler.path in BACKUP_UPLOAD_PATHS:
+                if not self._web_workspace.backup_upload_admitted(headers,self._web_origin):
+                    raise PermissionError("WEB_WORKSPACE_DENIED")
             body = handler.rfile.read(int(raw))
             if len(body) != int(raw) or self._web_origin is None:
                 raise ValueError("WEB_WORKSPACE_BODY")

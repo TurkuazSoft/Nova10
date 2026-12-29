@@ -26,18 +26,19 @@ def require(condition, code):
         raise RuntimeError(code)
 
 
-def request(method, path, status, body=None, headers=None):
+def request(method, path, status, body=None, headers=None, *, raw_response=False):
     headers = dict(headers or {})
     if body is not None:
         headers["Content-Type"] = "application/json"
-        body = json.dumps(body)
+        if not isinstance(body,bytes):
+            body = json.dumps(body)
     conn = http.client.HTTPConnection("127.0.0.1", 8766, timeout=4)
     try:
         conn.request(method, path, body=body, headers=headers)
         reply = conn.getresponse()
         payload = reply.read(2_000_000)
         require(reply.status == status, "QA_DESKTOP_HTTP_STATUS")
-        if "application/json" in reply.getheader("Content-Type", ""):
+        if not raw_response and "application/json" in reply.getheader("Content-Type", ""):
             payload = json.loads(payload)
         return payload, reply.getheader("Set-Cookie")
     finally:

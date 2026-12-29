@@ -247,6 +247,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
+  const [workspaceEpoch,setWorkspaceEpoch]=useState(0);
   const [tab, setTab] = useState<WorkTab>("Durum");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -307,7 +308,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     };
     void load();
     return () => { active = false; };
-  }, [csrf, settingsGranted]);
+  }, [csrf, settingsGranted, workspaceEpoch]);
 
   useEffect(() => {
     const pct = preferencesReady ? preferences.ui_scale : 100;
@@ -468,7 +469,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     };
     void load();
     return () => { active = false; };
-  }, []);
+  }, [csrf, workspaceEpoch]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -488,7 +489,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       if (!controller.signal.aborted) setProjectsLoading(false);
     });
     return () => controller.abort();
-  }, []);
+  }, [csrf,workspaceEpoch]);
 
   // A local project URL can be pasted into an already authenticated tab.
   // Consume only a recognized project hash, never auth/recovery fragments.
@@ -1189,7 +1190,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
-            onPasswordChanged={onReauthRequired} />
+            onBackupRestored={()=>setWorkspaceEpoch(n=>n+1)} onPasswordChanged={onReauthRequired} />
         ) : section === "Admin Paneli" ? (
           canAdmin
             ? <AdminPanel csrf={csrf}

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
+from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -62,24 +63,91 @@ class SQLiteWorkspace:
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
-            c.execute("""CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL,
-                pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-                description TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL)""")
-            c.execute("""CREATE TABLE conversations (id TEXT PRIMARY KEY, mode TEXT NOT NULL
-                CHECK(mode IN ('Auto','Ask','Reason','Work')), title TEXT NOT NULL,
-                pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-                archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
-                project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
-                summary TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)""")
-            c.execute("""CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL
-                REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL
-                CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL)""")
-            c.execute(f"PRAGMA application_id={APP_ID}")
-            self._create_chat_schema(c)
-            self._create_job_schema(c)
-            self._create_settings_schema(c)
-            self._create_file_schema(c)
+            self._create_empty_schema(c)
+
+    def _create_empty_schema(self,c):
+        c.execute("""CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+            description TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL)""")
+        c.execute("""CREATE TABLE conversations (id TEXT PRIMARY KEY, mode TEXT NOT NULL
+            CHECK(mode IN ('Auto','Ask','Reason','Work')), title TEXT NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+            archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            summary TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)""")
+        c.execute("""CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL
+            REFERENCES conversations(id) ON DELETE CASCADE, role TEXT NOT NULL
+            CHECK(role IN ('user','assistant')), content TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        c.execute(f"PRAGMA application_id={APP_ID}")
+        self._create_chat_schema(c)
+        self._create_job_schema(c)
+        self._create_settings_schema(c)
+        self._create_file_schema(c)
+
+    def backup_snapshot(self):
+        with self._connection() as c:
+            if c.execute("PRAGMA user_version").fetchone()[0]!=WORKSPACE_SCHEMA:
+                raise ValueError("BACKUP_SCHEMA_MISMATCH")
+            if c.execute("SELECT 1 FROM chat_jobs WHERE status='running'").fetchone():
+                raise WorkspaceConflict("BACKUP_CHAT_BUSY")
+            result={}
+            for table,columns in TABLES.items():
+                # Fixed local columns; preserve job insertion order and message IDs.
+                rows=c.execute(f"SELECT {','.join(columns)} FROM {table} ORDER BY rowid LIMIT ?",(LIMITS[table]+1,)).fetchall()
+                if len(rows)>LIMITS[table]:
+                    raise WorkspaceLimit("BACKUP_SIZE_LIMIT")
+                result[table]=[dict(row) for row in rows]
+            return result
+
+    @staticmethod
+    def _restore_target(c, rows):
+        for table in TABLES:
+            if table!="workspace_settings" and c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
+        current=dict(c.execute("SELECT * FROM workspace_settings WHERE id=1").fetchone())
+        defaults={"id":1,"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":0}
+        if current!=defaults and current!=rows["workspace_settings"][0]:
+            raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
+
+    @staticmethod
+    def _insert_backup(c, rows):
+        # Tables and columns are compile-time allowlists, never backup-provided SQL.
+        settings=rows["workspace_settings"][0]
+        c.execute("UPDATE workspace_settings SET display_name=?,default_model=?,ui_scale=?,chat_bubbles=? WHERE id=1",
+                  tuple(settings[k] for k in TABLES["workspace_settings"][1:]))
+        for table,columns in TABLES.items():
+            if table=="workspace_settings":
+                continue
+            c.executemany(f"INSERT INTO {table}({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})",
+                          (tuple(row[k] for k in columns) for row in rows[table]))
+        if c.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("BACKUP_INVALID")
+
+    def inspect_backup(self, rows):
+        # Isolated in-memory staging uses our canonical schema, no path or scripts
+        # supplied by the backup. Read-only inspection never alters the live DB.
+        stage=sqlite3.connect(":memory:")
+        try:
+            stage.execute("PRAGMA foreign_keys=ON")
+            stage.execute("BEGIN")
+            self._create_empty_schema(stage)
+            self._insert_backup(stage,rows)
+            stage.rollback()
+        finally:
+            stage.close()
+        with self._connection() as c:
+            try:
+                self._restore_target(c,rows)
+                return True
+            except WorkspaceConflict:
+                return False
+
+    def restore_backup(self, rows):
+        with self._connection(write=True) as c:
+            # Recheck under the write lock; no destructive replacement or partial merge.
+            self._restore_target(c,rows)
+            self._insert_backup(c,rows)
 
     @staticmethod
     def _create_chat_schema(c):

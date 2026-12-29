@@ -135,7 +135,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -193,11 +193,39 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         request("GET", "/api/models", 404, headers=headers)
         require({"settings.personal","models.select","models.portable","models.acquire"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
+        backup_result={}
+        restored_rows=None
+        if backup_restore is not None:
+            from services.workspace_backup import parse_bundle
+            raw_backup=backup_restore.read_bytes()
+            restored_rows,counts,source_sha=parse_bundle(raw_backup)
+            backup_url="/api/workspace/backup"
+            request("POST",backup_url+"/restore",409,raw_backup,headers)
+            inspection,_=request("POST",backup_url+"/inspect",200,raw_backup,headers)
+            require(inspection["restore_ready"] and inspection["counts"]==counts and inspection["sha256"]==source_sha,
+                    "QA_DESKTOP_BACKUP_DRY_RUN")
+            initial,_=request("GET","/api/projects",200,headers=headers)
+            require(initial["projects"]==[],"QA_DESKTOP_BACKUP_STAGING_CHANGED")
+            restore_headers={**headers,"X-Nova10-Backup-Receipt":inspection["receipt"]}
+            request("POST",backup_url+"/restore",409,raw_backup+b" ",restore_headers)
+            inspection,_=request("POST",backup_url+"/inspect",200,raw_backup,headers)
+            restore_headers={**headers,"X-Nova10-Backup-Receipt":inspection["receipt"]}
+            restored,_=request("POST",backup_url+"/restore",200,raw_backup,restore_headers)
+            require(restored["restored"]==counts,"QA_DESKTOP_BACKUP_RESTORE")
+            exact,_=request("GET",backup_url+"/export",200,headers=headers,raw_response=True)
+            require(exact==raw_backup,"QA_DESKTOP_BACKUP_ROUND_TRIP")
+            denied,_=request("POST",backup_url+"/inspect",200,raw_backup,headers)
+            require(not denied["restore_ready"] and denied["receipt"] is None,"QA_DESKTOP_BACKUP_NONEMPTY")
+            request("POST",backup_url+"/restore",409,raw_backup,restore_headers)
+            again,_=request("GET",backup_url+"/export",200,headers=headers,raw_response=True)
+            require(again==raw_backup,"QA_DESKTOP_BACKUP_ORIGINAL_PRESERVED")
+            backup_result={"dry_run":"PASS","changed_bytes_denied":"PASS","restore":"PASS",
+                           "exact_round_trip":"PASS","nonempty_denied":"PASS","replay_denied":"PASS"}
         request("POST", "/api/models/local/activate", 403, {"model":"fake:latest","confirm":True}, headers)
         request("POST", "/api/chat", 403, {"prompt":"disabled"}, headers)
         request("GET", "/api/settings", 403, headers={"Cookie":headers["Cookie"]})
         prefs, _ = request("GET", "/api/settings", 200, headers=headers)
-        require(prefs["settings"]["ui_scale"]==100, "QA_DESKTOP_SETTINGS_DEFAULT")
+        require(prefs["settings"]["ui_scale"]==(125 if backup_restore is not None else 100), "QA_DESKTOP_SETTINGS_DEFAULT")
         prefs, _ = request("PATCH", "/api/settings", 200, {"ui_scale":125}, headers)
         require(prefs["settings"]["ui_scale"]==125, "QA_DESKTOP_SETTINGS_SAVE")
         request("PATCH", "/api/settings", 400, {"role":"admin"}, headers)
@@ -439,6 +467,18 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 model_result["tasks"]={"history":"PASS","detail":"PASS","native_default_denied":"PASS"}
                 model_result["work_model"]={"actual_draft":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "structured":"PASS","persisted":"PASS","execution":"NOT_ENABLED"}
+        if backup_export is not None:
+            from services.workspace_backup import parse_bundle
+            raw_backup,_=request("GET","/api/workspace/backup/export",200,headers=headers,raw_response=True)
+            rows,counts,source_sha=parse_bundle(raw_backup)
+            require(counts["project_files"]>=1 and counts["chat_jobs"]>=1 and counts["messages"]>=2,
+                    "QA_DESKTOP_BACKUP_SOURCE_SCOPE")
+            request("GET","/api/workspace/backup/export",403,headers={"Cookie":headers["Cookie"]})
+            current,_=request("GET","/api/workspace/backup/export",200,headers=headers,raw_response=True)
+            require(current==raw_backup,"QA_DESKTOP_BACKUP_SOURCE_CHANGED")
+            with backup_export.open("xb") as f:
+                f.write(raw_backup)
+            backup_result={"export":"PASS","exact_sha256":source_sha,"source_preserved":"PASS","proof_denied":"PASS"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
@@ -472,11 +512,18 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         require(reopened.list_files(project)==[resource] and reopened.list_files(other_id)==[],
                 "QA_DESKTOP_FILE_PERSISTENCE_SCOPE")
         file_result["reopened_db"]="PASS"
+        if restored_rows is not None:
+            actual=reopened.backup_snapshot()
+            for table,rows in restored_rows.items():
+                # Subsequent QA only adds separate rows; the prior backup remains
+                # present byte-for-byte including file BLOBs and task history.
+                require(all(row in actual[table] for row in rows),"QA_DESKTOP_BACKUP_PERSISTENCE")
+            backup_result["reopened_db"]="PASS"
         return {"console":"Windows CREATE_NEW_CONSOLE", "console_diagnostic_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result}
     finally:
         terminate_exact_tree(proc)
 

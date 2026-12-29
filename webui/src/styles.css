@@ -1324,3 +1324,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-file-preview { padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; background:var(--nova-recessed); }
 .nova-project-files [role="alert"] { color:var(--nova-danger); }
 .nova-project-files [role="alertdialog"] { padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; }
+
+.nova-backup input[type="file"] { max-width:100%; }
+.nova-backup button { margin:.3rem .5rem .3rem 0; }
+.nova-backup-preview { margin-top:.8rem; padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; }
+.nova-backup-preview small { overflow-wrap:anywhere; }
