@@ -203,7 +203,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                 check(sep and match,"READONLY_QA_WINDOWS_CAGE_RECEIPT")
                 native_network=match[1].decode("ascii")
                 line,sep,stdout=stdout.partition(b"\n")
-                check(sep and line.rstrip(b"\r")==b"OUTER_WASI_ENCODING_PATH_STAT 0 OPEN 0","READONLY_QA_WINDOWS_ENCODING_RECEIPT")
+                check(sep and line.rstrip(b"\r")==b"OUTER_WASI_ENCODING_PATH_STAT 0 OPEN 0 DIR 0 READDIR 0","READONLY_QA_WINDOWS_ENCODING_RECEIPT")
             landlock_abi=None
             if landlock:
                 line,sep,stdout=stdout.partition(b"\n")

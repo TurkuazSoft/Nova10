@@ -384,3 +384,17 @@ doğrudan native encodings dosyasını okuyup path normalizasyonu
 sonucunu sayısal olarak ölçer; aynı dosyada en küçük sabit WAT
 path_filestat_get/path_open errno değerini karşılaştırır. Bu yeni
 ayrıştırıcı tanı, aynı başarısız guest çağrısının kör tekrarı değildir.
+
+Dördüncü aday 9a046c2 / 52614641952, job 162813421808:
+native encodings read başarılı; GetFinalPathNameByHandle
+FILE_NAME_NORMALIZED hata 5; aynı WASI file stat ve open 0/0,
+ancak Python başlangıcı No module named 'encodings'. Bu,
+yalnız dosya açmanın import dizini erişimini kanıtlamadığını
+gösterir. Sonraki aday, yeni test AppContainer SID'inin resmi
+GetAppContainerFolderPath API'siyle dönen kendi lokal depolama
+dizini altında sentetik ağacı oluşturur. Paylaşılan üst klasör
+ACL'i değiştirilmez; mevcut readonly dosya ve dış sibling
+retleri aynen tutulur. Sabit WAT directory open/readdir ayrı
+errno olarak ölçülür. Kaynak:
+https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
+ve https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew .

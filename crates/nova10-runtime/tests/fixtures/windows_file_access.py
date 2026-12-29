@@ -169,7 +169,26 @@ def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_t
         host_buffer, host_sid = token_sid(host_token, TOKEN_USER)
         host = sid_text(host_sid)
         app = sid_text(expected_sid)
-        root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="nova10-file-")))
+        profile_parent = None
+        if wasi_fixture is not None:
+            # Use only the newly created AppContainer's own app-data directory.
+            # No edits to shared parent ACLs or pre-existing user folders.
+            userenv = ctypes.WinDLL("userenv.dll",use_last_error=True)
+            ole = ctypes.WinDLL("ole32.dll")
+            folder = bind(userenv,"GetAppContainerFolderPath",ctypes.c_long,string,ctypes.POINTER(ptr))
+            free_folder = bind(ole,"CoTaskMemFree",None,ptr)
+            value = ptr()
+            result = folder(app,ctypes.byref(value))
+            require(result == 0 and value.value, "fixed WASI profile folder lookup failed")
+            try:
+                profile_parent = Path(ctypes.wstring_at(value))
+            finally:
+                free_folder(value)
+            require(profile_parent.is_absolute() and profile_parent.is_dir() and
+                    not profile_parent.is_symlink() and
+                    not getattr(profile_parent.stat(),"st_file_attributes",0)&0x400,
+                    "fixed WASI profile storage missing")
+        root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="nova10-file-",dir=profile_parent)))
         allowed, denied = root / "allowed.txt", root / "denied.txt"
         allowed.write_bytes(SENTINEL)
         denied.write_bytes(SENTINEL)

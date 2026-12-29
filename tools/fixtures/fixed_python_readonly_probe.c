@@ -92,12 +92,15 @@ static void qa_encoding_path(wasm_engine_t *engine) {
     "(module (import \"wasi_snapshot_preview1\" \"path_filestat_get\" (func $stat (param i32 i32 i32 i32 i32)(result i32)))"
     " (import \"wasi_snapshot_preview1\" \"path_open\" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32)(result i32)))"
     " (import \"wasi_snapshot_preview1\" \"fd_close\" (func $close (param i32)(result i32)))"
+    " (import \"wasi_snapshot_preview1\" \"fd_readdir\" (func $dir (param i32 i32 i32 i64 i32)(result i32)))"
     " (memory (export \"memory\") 1) (data (i32.const 512) \"lib/python3.14/encodings/__init__.py\")"
-    " (func (export \"probe\")(result i32)(local $s i32)(local $o i32)"
+    " (func (export \"probe\")(result i32)(local $s i32)(local $o i32)(local $d i32)(local $r i32)"
     " (local.set $s (call $stat (i32.const 3)(i32.const 1)(i32.const 512)(i32.const 36)(i32.const 32)))"
     " (local.set $o (call $open (i32.const 3)(i32.const 1)(i32.const 512)(i32.const 36)(i32.const 0)(i64.const 2)(i64.const 0)(i32.const 0)(i32.const 0)))"
     " (if (i32.eqz (local.get $o))(then (drop (call $close (i32.load (i32.const 0))))))"
-    " (i32.or (i32.shl (local.get $s)(i32.const 16))(local.get $o))))";
+    " (local.set $d (call $open (i32.const 3)(i32.const 1)(i32.const 512)(i32.const 24)(i32.const 2)(i64.const 16384)(i64.const 0)(i32.const 0)(i32.const 4)))"
+    " (if (i32.eqz (local.get $d))(then (local.set $r (call $dir (i32.load (i32.const 4))(i32.const 1024)(i32.const 4096)(i64.const 0)(i32.const 12))) (drop (call $close (i32.load (i32.const 4))))))"
+    " (i32.or (i32.or (i32.shl (local.get $s)(i32.const 24))(i32.shl (local.get $o)(i32.const 16))) (i32.or (i32.shl (local.get $d)(i32.const 8))(local.get $r)))))";
     wasm_byte_vec_t bytes;
     Q(!wasmtime_wat2wasm(wat,strlen(wat),&bytes),"WINDOWS_CAGE_QA_ENCODING_WAT");
     wasmtime_module_t *module=NULL;
@@ -121,7 +124,7 @@ static void qa_encoding_path(wasm_engine_t *engine) {
     wasmtime_val_t result;
     Q(!wasmtime_func_call(ctx,&probe.of.func,NULL,0,&result,1,&trap)&&!trap&&result.kind==WASMTIME_I32,"WINDOWS_CAGE_QA_ENCODING_CALL");
     uint32_t packed=(uint32_t)result.of.i32;
-    printf("OUTER_WASI_ENCODING_PATH_STAT %u OPEN %u\n",packed>>16,packed&65535U);
+    printf("OUTER_WASI_ENCODING_PATH_STAT %u OPEN %u DIR %u READDIR %u\n",packed>>24,(packed>>16)&255U,(packed>>8)&255U,packed&255U);
     wasmtime_extern_delete(&probe);
     wasmtime_linker_delete(linker);
     wasmtime_module_delete(module);
