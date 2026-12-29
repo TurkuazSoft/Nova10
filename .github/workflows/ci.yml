@@ -136,10 +136,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $subject = git log -1 --format=%s
           if ($LASTEXITCODE -ne 0) { throw "QA_TIME_SOURCE_ID" }
-          if ($subject -notmatch '\[signed-time-qa\]') {
+          $chain = $subject -match '\[signed-time-chain-qa\]'
+          if (-not $chain -and $subject -notmatch '\[signed-time-qa\]') {
             Write-Output "SIGNED_TIME_QA_NOT_RUN (no explicit candidate marker)"
             exit 0
           }
           $qa = Join-Path $env:RUNNER_TEMP "n10-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          python -B -m tools.verify_roughtime_windows --embedded-python (Join-Path $qa 'stage/runtime/python') --temporary-root $env:RUNNER_TEMP
+          $qaArgs = @('-B', '-m', 'tools.verify_roughtime_windows', '--embedded-python', (Join-Path $qa 'stage/runtime/python'), '--temporary-root', $env:RUNNER_TEMP)
+          if ($chain) { $qaArgs += '--chain' }
+          python @qaArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -31,7 +31,7 @@ WHEELS = (
 )
 
 
-def run(embedded, destination):
+def run(embedded, destination, *, chain_mode=False):
     if os.name != "nt":
         raise RuntimeError("WINDOWS_REQUIRED")
     if not (embedded / "python.exe").is_file() or not (embedded / "python314.zip").is_file():
@@ -78,17 +78,21 @@ def run(embedded, destination):
                         "assert sys.version_info[:2]==(3,14);"
                         f"assert {{k:m.version(k) for k in {tuple(v[0] for v in WHEELS)!r}}}"
                         f"=={dict((v[0],v[1]) for v in WHEELS)!r}")
+        suites = ["tools.test_roughtime"]
+        if chain_mode:
+            suites.append("tools.test_roughtime_chain")
         for args, deadline, code in (
             (["-B", "-c", version_code], 20, "WHEEL_IMPORT_VERSION"),
-            (["-B", "-m", "unittest", "-v", "tools.test_roughtime"], 30, "SIGNED_OFFLINE_TEST"),
+            (["-B", "-m", "unittest", "-v", *suites], 30, "SIGNED_OFFLINE_TEST"),
         ):
             result = subprocess.run([str(exe), *args], cwd=root, capture_output=True,
                                     text=True, timeout=deadline, check=False)
             if result.returncode or "skipped=" in result.stderr:
                 raise RuntimeError(code)
         live = subprocess.run([str(exe), "-B", "-m", "tools.verify_roughtime_live",
-                               "--probe-fixed-sources"], cwd=root, capture_output=True,
-                              text=True, timeout=30, check=False)
+                               "--measure-fixed-chain" if chain_mode else "--probe-fixed-sources"],
+                              cwd=root, capture_output=True, text=True,
+                              timeout=60 if chain_mode else 30, check=False)
         if live.returncode:
             raise RuntimeError("LIVE_PROBE_HARNESS")
         receipt = json.loads(live.stdout)
@@ -101,8 +105,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--embedded-python", required=True, type=Path)
     parser.add_argument("--temporary-root", required=True, type=Path)
+    parser.add_argument("--chain", action="store_true")
     args = parser.parse_args()
-    receipt = run(args.embedded_python.resolve(strict=True), args.temporary_root.resolve(strict=True))
+    receipt = run(args.embedded_python.resolve(strict=True), args.temporary_root.resolve(strict=True),
+                  chain_mode=args.chain)
     print(json.dumps(receipt, sort_keys=True))
 
 

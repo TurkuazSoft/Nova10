@@ -112,9 +112,11 @@ def _versions(value: bytes) -> tuple[int, ...]:
     return versions
 
 
-def make_request(root_key: bytes) -> bytes:
+def make_request(root_key: bytes, *, nonce: bytes | None = None) -> bytes:
     _require(len(root_key) == 32, "ROOT_KEY_LENGTH")
-    values = {"VER": struct.pack("<I", 1), "NONC": secrets.token_bytes(32),
+    nonce = secrets.token_bytes(32) if nonce is None else nonce
+    _require(isinstance(nonce, bytes) and len(nonce) == 32, "NONCE_LENGTH")
+    values = {"VER": struct.pack("<I", 1), "NONC": nonce,
               "TYPE": b"\0" * 4, "SRV": _hash(b"\xff" + root_key), "ZZZZ": b""}
     values["ZZZZ"] = b"\0" * (1024 - len(encode_message(values)))
     return packet(encode_message(values))

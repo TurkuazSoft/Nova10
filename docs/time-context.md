@@ -136,3 +136,42 @@ denemesi yapılır; DNS dahil işlem süresi sınırlandırılır, özel
 IP'lere bağlanılmaz. Sadece durum, hata kodu, belirsizlik ve gidiş
 dönüş süresi raporlanır. Geçerli tekil imza dahi tam RFC ölçümü veya
 ürün kurulumu değildir. Test bitince geçici çalışma klasörü silinir.
+
+## P0.54: Üç bağımsız kaynağın iki turlu ölçüm deneyi
+
+Üçüncü aday: [Sturdy Statistics](https://roughtime.sturdystatistics.com/)
+RFC 10049 v1, UDP 5319, sağlayıcının kendi yayımladığı Ed25519 kök anahtarı.
+Diğer iki kaynak TCP 5319; üçü ayrı işletmeci ve ayrı sabit kök anahtar.
+DNS anahtar doğrulama kaynağı değildir.
+
+- Üç kaynak rastgele sıralanır, ikinci turda aynı sıra kullanılır.
+  Birinci nonce rastgele 32 bayt; diğer beş nonce tam önceki yanıt
+  paketi (başlık dahil) ve yeni rastgele 32 baytın SHA-512 özetinin
+  ilk 32 baytıdır. Her imza/sertifika/Merkle ispatı doğrulanmadan
+  sonraki sorgu gönderilmez.
+- Altı imzalı yanıt için önceki alt sınırın sonraki üst sınırı
+  aşmadığı 15 çiftin tamamında denetlenir. İmzalar geçerli olsa
+  bile nedensel çelişki ayrı hata durumudur. Eksik kaynak, süre
+  aşımı ve geçersiz imza ayrı raporlanır. Tekil başarılı imzalar
+  tamamlanmış ölçüm olarak gösterilmez.
+- Monotonic ölçümle DNS, çocuk süreç, TCP/UDP gidiş dönüş dahil
+  her sorguya en çok 8 saniye; altı sorgu ve doğrulama için 50
+  saniye sınır uygulanır. UDP yalnız bağlı public adrese tek
+  datagram ve tek doğrulanmış çerçeve; taşan/eksik paket reddedilir.
+- Aynı monotonic ana taşınan aralıklar için ortak kesişim yalnız
+  tanısal kontroldür: kötü niyetli bir kaynak bunu daraltabilir.
+  Belirsizlik raporu en geniş zarfı kullanır (en az bir dürüst
+  kaynağa bağlı varsayım); kesişim yoksa üründe kullanılacak
+  tahmin değildir. Hiçbiri sistem saati veya güvenlik otoritesi
+  değildir.
+- Ham nonce, imzalı paket, UTC örneği veya kullanıcı/cihaz verisi
+  loglanmaz; sağlayıcılar olağan ağ bağlantısının kaynak IP adresini
+  doğal olarak görebilir. Çocuk süreçle ham paket yalnız özel
+  stdin/stdout borusunda iletilir. Çelişki raporu kendiliğinden hiçbir yere
+  gönderilmez. Ağda başarısızlık varsa otomatik tekrar/fallback yok.
+- `python -B -m unittest -v tools.test_roughtime tools.test_roughtime_chain`
+  çevrimdışı testlerdir; gerçek Windows zincir deneyi yalnız
+  `[signed-time-chain-qa]` işaretli aday içindir, eski tekil kaynak
+  modu korunur. Ürün entegrasyonu, ağ izni ve taşınabilir bağımlılıklar
+  halen ayrı bir aşamadır. Gerçek zincir sonucu CI'dan alınmadan
+  canlı kabul yapılmış sayılmaz.
