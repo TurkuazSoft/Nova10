@@ -398,3 +398,19 @@ retleri aynen tutulur. Sabit WAT directory open/readdir ayrı
 errno olarak ölçülür. Kaynak:
 https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
 ve https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew .
+
+Beşinci aday fb446cc / 52614969302, job 162814553459:
+yeni AppContainer özel storage kullanımı path normalization
+hata 5'i değiştirmedi. Native file stat/open ve directory
+open 0, yalnız WASI fd_readdir errno 2 (access denied).
+Kök neden import'un dizin listelemesine bağlı olması; DLL
+ve ACL genişletilmez, normalizasyon veya OS sınırı bypass
+edilmez. Sonraki aday doğrulanmış CPython stdlib dosyalarını
+birebir hash kontrollü, deterministik ZIP_STORED
+`runtime/lib/python314.zip` olarak ekler. Sabit guest
+hem encodings hem json modüllerinin gerçekten ZIP içinden
+import edildiğini doğrular. Orijinal 771 payload korunur,
+türetilmiş ZIP ayrıca hash doğrulanır. Dizinin listeleme
+sonucu 2 ise ACCESS_DENIED olarak açık raporlanır;
+çok dosyalı import/dizin gezme desteği bu QA ile kabul
+edilmiş değildir. Önceki profil yolu deneyi kaldırıldı.

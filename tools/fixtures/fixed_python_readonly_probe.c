@@ -28,6 +28,11 @@
 static const char code[] =
 "import os, sys, json\n"
 "assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
+#ifdef NOVA10_QA_WINDOWS_CAGE
+"import encodings\n"
+"assert '/runtime/lib/python314.zip/' in encodings.__file__\n"
+"assert '/runtime/lib/python314.zip/' in json.__file__\n"
+#endif
 "assert dict(os.environ) == {'PYTHONHOME': '/runtime'}\n"
 "assert open('/runtime/readonly.txt','rb').read() == b'RO!!'\n"
 "source = open('/input/source.py','rb').read()\n"
@@ -129,7 +134,11 @@ static void qa_encoding_path(wasm_engine_t *engine) {
     wasmtime_linker_delete(linker);
     wasmtime_module_delete(module);
     wasmtime_store_delete(store);
-    Q(packed==0,"WINDOWS_CAGE_QA_ENCODING_PATH_DENIED");
+    /* AppContainer directory enumeration can be denied by the platform.
+     * Record the exact ACL boundary, not a false directory PASS. The derived,
+     * immutable stdlib zip must independently import and execute below. */
+    Q((packed>>8)==0 && ((packed&255U)==0 || (packed&255U)==2),
+      "WINDOWS_CAGE_QA_ENCODING_PATH_DENIED");
 }
 #endif
 

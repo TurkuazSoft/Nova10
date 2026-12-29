@@ -13,6 +13,8 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import zipfile
+import hashlib
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.workspace_repository import WorkspaceConflict
@@ -108,6 +110,34 @@ def mediated_save(service,cid,package,base,base_root,original,raw):
     return network
 
 
+def windows_stdlib_archive(fixture, payloads):
+    """Derived QA ZIP of exact verified stdlib bytes, no new or external modules."""
+    path=fixture/"runtime/lib/python314.zip"
+    entries={name[len(python_qa.LIB_PREFIX):]:meta for name,meta in payloads.items()
+             if name.startswith(python_qa.LIB_PREFIX)}
+    check("encodings/__init__.py" in entries and "json/__init__.py" in entries
+          and all(python_qa.valid_payload_path(python_qa.LIB_PREFIX+name) for name in entries),
+          "READONLY_QA_WINDOWS_ZIP_ENTRIES")
+    with path.open("xb") as output,zipfile.ZipFile(output,"w",allowZip64=False) as archive:
+        for name,meta in sorted(entries.items()):
+            data=(fixture/python_qa.LIB_PREFIX/name).read_bytes()
+            check(len(data)==meta["size"] and hashlib.sha256(data).hexdigest()==meta["sha256"],
+                  "READONLY_QA_WINDOWS_ZIP_SOURCE")
+            info=zipfile.ZipInfo(name,(1980,1,1,0,0,0))
+            info.create_system=3
+            info.external_attr=0o100644 << 16
+            # Stored entries need no optional zlib module during early startup.
+            info.compress_type=zipfile.ZIP_STORED
+            archive.writestr(info,data)
+    with zipfile.ZipFile(path) as archive:
+        check(archive.namelist()==sorted(entries),"READONLY_QA_WINDOWS_ZIP_INVENTORY")
+        for item in archive.infolist():
+            check(item.compress_type==zipfile.ZIP_STORED and
+                  hashlib.sha256(archive.read(item)).hexdigest()==entries[item.filename]["sha256"],
+                  "READONLY_QA_WINDOWS_ZIP_VERIFY")
+    return python_qa.sha_file(path)
+
+
 def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
@@ -122,6 +152,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
         fixture = root / "fixture"
         manifest = python_qa.verify_and_extract(archive,digest,guest_source,fixture)
         runtime,inp = fixture/"runtime",fixture/"input"
+        stdlib_zip_hash=windows_stdlib_archive(fixture,manifest["payloads"]) if windows_cage else None
         inp.mkdir()
         service,cid,package,base,base_root,original = seed_workspace(root)
         source = inp/"source.py"
@@ -203,7 +234,8 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                 check(sep and match,"READONLY_QA_WINDOWS_CAGE_RECEIPT")
                 native_network=match[1].decode("ascii")
                 line,sep,stdout=stdout.partition(b"\n")
-                check(sep and line.rstrip(b"\r")==b"OUTER_WASI_ENCODING_PATH_STAT 0 OPEN 0 DIR 0 READDIR 0","READONLY_QA_WINDOWS_ENCODING_RECEIPT")
+                dir_status=re.fullmatch(rb"OUTER_WASI_ENCODING_PATH_STAT 0 OPEN 0 DIR 0 READDIR (0|2)\r?",line)
+                check(sep and dir_status,"READONLY_QA_WINDOWS_ENCODING_RECEIPT")
             landlock_abi=None
             if landlock:
                 line,sep,stdout=stdout.partition(b"\n")
@@ -232,7 +264,10 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
               "READONLY_QA_DIRECT_WRITE")
         payloads=manifest["payloads"]
         observed={p.relative_to(fixture).as_posix() for p in runtime.rglob("*") if p.is_file()}
-        check(observed==set(payloads)|{"runtime/readonly.txt"},"READONLY_QA_RUNTIME_COUNT")
+        extras={"runtime/readonly.txt"} | ({"runtime/lib/python314.zip"} if windows_cage else set())
+        check(observed==set(payloads)|extras,"READONLY_QA_RUNTIME_COUNT")
+        if windows_cage:
+            check(python_qa.sha_file(runtime/"lib/python314.zip")==stdlib_zip_hash,"READONLY_QA_WINDOWS_ZIP_CHANGED")
         for name,meta in payloads.items():
             path=fixture.joinpath(*PurePosixPath(name).parts)
             check(not path.is_symlink() and path.stat().st_size==meta["size"]
@@ -268,6 +303,8 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_job_zero_active="PASS",native_loopback=native_network,
                        native_loopback_exemption_absent="PASS",native_loopback_positive="PASS",
                        native_encoding_stat_open="PASS",native_path_normalization_winerror=int(normalization[1]),
+                       native_directory_enumeration="PASS" if dir_status[1]==b"0" else "ACCESS_DENIED",
+                       stdlib_zip_sha256=stdlib_zip_hash,stdlib_zip_import="PASS",
                        native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
     return receipt
 

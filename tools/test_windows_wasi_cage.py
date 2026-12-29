@@ -1,6 +1,9 @@
 # Dosya Yolu: REPO_ROOT/tools/test_windows_wasi_cage.py
 # Amac: Sabit Windows native cage QA scope and receipts, real CI acceptance separate.
 import unittest
+import tempfile
+import hashlib
+import zipfile
 from unittest.mock import patch
 from pathlib import Path
 from tools import verify_windows_wasi_cage as qa
@@ -34,3 +37,25 @@ class WindowsWasiCageTests(unittest.TestCase):
         self.assertIn("zero_active_job(job)",launcher)
         self.assertIn("inspect_primary_token(process.hProcess, sid)",launcher)
         self.assertNotIn("wasi_config_preopen_dir",header)
+
+    def test_derived_stored_zip_exact_and_rejects_changed_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            payloads={}
+            for name in ("encodings/__init__.py","json/__init__.py"):
+                full=qa.python_qa.LIB_PREFIX+name
+                p=root/full
+                p.parent.mkdir(parents=True,exist_ok=True)
+                data=(name+"\n").encode()
+                p.write_bytes(data)
+                payloads[full]={"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+            digest=qa.guest.windows_stdlib_archive(root,payloads)
+            target=root/"runtime/lib/python314.zip"
+            self.assertEqual(digest,hashlib.sha256(target.read_bytes()).hexdigest())
+            with zipfile.ZipFile(target) as archive:
+                self.assertEqual(archive.namelist(),["encodings/__init__.py","json/__init__.py"])
+                self.assertTrue(all(item.compress_type==zipfile.ZIP_STORED for item in archive.infolist()))
+            target.unlink()
+            (root/(qa.python_qa.LIB_PREFIX+"encodings/__init__.py")).write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError,"READONLY_QA_WINDOWS_ZIP_SOURCE"):
+                qa.guest.windows_stdlib_archive(root,payloads)
