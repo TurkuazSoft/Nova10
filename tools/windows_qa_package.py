@@ -654,6 +654,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["approved_project_context"]==
                  {"actual_model_response":"PASS","model":"qwen3:1.7b","reference_only":"PASS","system_not_persisted":"PASS"},
                  "QA_PROJECT_CONTEXT_ACTUAL_NOT_VERIFIED")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["project_profile"]==
+                 {"actual_model_response":"PASS","verified_model_hint":"PASS","system_not_persisted":"PASS"},
+                 "QA_PROJECT_PROFILE_ACTUAL_NOT_VERIFIED")
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["work_model"]["actual_draft"]=="PASS",
                  "QA_NATIVE_WORK_MODEL_REQUIRED")
             self.receipt["real_work_model"]="PASS"

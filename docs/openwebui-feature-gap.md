@@ -151,3 +151,19 @@ and schema5–7 backups add empty profile values after validating source bytes.
 Actual browser profile save, model selection boundary, scoped payload and
 Windows real-model project reply, source backup/restore, migration/rollback
 are acceptance gates.
+
+
+### P0.39 native QA diagnosis (29 Dec 2026)
+
+Candidate `e43e487e86ad37a31fc842c4a936a5916e27efe5`, run 52535070433,
+3/4 passed; native Windows model-acquisition failed
+`QA_DESKTOP_PROJECT_CONTEXT_ACTUAL_RESPONSE`. Failure receipt artifact
+18151261127 SHA256
+`e74eca8208e43c14761a4494cc652735d2b8aa6969b1008a8cd77d86af34653d`.
+The combined two-token predicate failed; the raw response was not retained,
+so which token was missing is unverified. Correct the conflated test by
+restoring the already qualified, unchanged MAGENTA summary-only scenario
+and separately requiring a real AQUA greeting in an independent project
+with saved instructions, model hint and transcript checks. Both gates are
+required; no fallback or false acceptance, no runtime authority changes.
+The synthetic browser and transactional scope tests already passed.
