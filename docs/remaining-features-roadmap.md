@@ -249,3 +249,28 @@ markers to the existing command receipt, plus negative redaction regression.
 No weakened checks or bypass; one corrected diagnostic candidate may
 recover the actual root cause or pass the full unchanged gate. If the same
 stage repeats use the new exact evidence before retrying.
+
+### P0.32 accepted — 29 Aralık 13:43 TRT
+Exact [fc56cb6](https://github.com/TurkuazSoft/Nova10/commit/fc56cb6baf37d31d1bf8b5ad7fad81f43204ae75)
+(tree `82c91ce2c02a24de7d388f0e6ff65daccc4976ec`),
+[CI 52502763204](https://github.com/TurkuazSoft/Nova10/actions/runs/52502763204)
+all four successful. 677 Python discovered (676 pass, one existing skip),
+30 focused model/registry and 13 diagnostic/registry, 48 Node and static/TS/Vite.
+Actual Chromium portable recovery and desktop acquisition groups PASS
+with synthetic provider, including changed digest before inference, preserved
+draft and fresh explicit activation; paired HTTP/SQLite regression also
+refuses a changed digest during inference without durable answer.
+The first independent native fixture failure did not recur; its exact cause
+remains unknown, not claimed fixed. Safe diagnostic coverage is retained.
+All previous exact hosted native Windows real model, portable inventory,
+Reason/Work, file/backup, tasks/Skills, memory/preview and actual old-to-new
+workspace-only upgrade/rollback gates PASS; actual AURA worker admission,
+physical consent and physical user PC NOT_RUN.
+Artifact 18137017472 outer SHA256
+`3a387617ddc76e44109a25861d3a507ff5ba74c0a55e52a6a083250dcef823ef`.
+QA ZIP `Nova10-Windows-x64-QA-fc56cb6baf37.zip` SHA256
+`8e0d843c4c843fba1f41d2cef10a9a99555314d5277d1ecd3fbba70dc3f52930`;
+manifest `8a28e695b86deab75dfe583f2c83d5879b8d38fded4c73dd24e007e0f49edf36`,
+all 440 files independently verified. Receipt
+`5090ce1f4c59422da4b0a02b874a14deb96d2967579f3cc3ac634543b2c111fd`.
+Exact test package delivered. No main merge or production release.
