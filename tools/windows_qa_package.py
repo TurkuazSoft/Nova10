@@ -684,6 +684,14 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             self.receipt["cross_version_upgrade"]=verify_cross_version(
                 artifact=self.baseline,work=self.work/"cross-version",candidate_root=engine_root,
                 candidate_manifest_sha=manifest_sha,cwd=state/"Temp",env=desktop_env)
+        except OSError as exc:
+            # Sanitize native diagnostics: no filenames, credentials or paths.
+            import traceback
+            frames=[{"function":frame.name,"line":frame.lineno} for frame in traceback.extract_tb(exc.__traceback__)[-5:]]
+            self.receipt["cross_version_native_error"]={"class":type(exc).__name__,"errno":exc.errno,
+                                                        "winerror":getattr(exc,"winerror",None),"frames":frames}
+            print("QA_UPGRADE_OS_ERROR",json.dumps(self.receipt["cross_version_native_error"],sort_keys=True),flush=True)
+            raise PackageError("QA_UPGRADE_OS_ERROR") from None
         except RuntimeError as exc:
             code=str(exc)
             raise PackageError(code if re.fullmatch(r"QA_(UPGRADE|DESKTOP)_[A-Z0-9_]+",code)

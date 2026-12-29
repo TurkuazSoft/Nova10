@@ -13,7 +13,7 @@ import unittest
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.web_workspace_data import WorkspaceData
-from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA
+from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse
 from tools.windows_qa_package import sha_inventory
 
 
@@ -56,6 +56,21 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(sha_inventory(before),original)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_SCHEMA"):
             snapshot(target/db.name,4)
+
+    def test_verified_engine_copy_retains_source_and_refuses_existing_target(self):
+        src=self.root/"engine";src.mkdir()
+        for part,filename in (("runtime-v0.40.26","ollama.exe"),("models","tag")):
+            (src/part).mkdir()
+            (src/part/filename).write_bytes(b"fixture "+filename.encode())
+        original=sha_inventory(src)
+        dest=self.root/"old-copy"
+        copies=copy_verified_reuse(src,dest,("runtime-v0.40.26","models"))
+        self.assertEqual(len(copies),2)
+        self.assertEqual(sha_inventory(dest),original)
+        self.assertEqual(sha_inventory(src),original)
+        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_ENGINE_COPY_PATH"):
+            copy_verified_reuse(src,dest,("runtime-v0.40.26","models"))
+        self.assertEqual(sha_inventory(src),original)
 
     def test_pin_and_exact_read_only_workflow_contract(self):
         wf=(Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text()

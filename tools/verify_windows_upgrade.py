@@ -199,48 +199,59 @@ def verify_original_payload(root, manifest_sha):
     return manifest
 
 
+def copy_verified_reuse(source,destination,pieces):
+    from tools.windows_qa_package import sha_inventory, plain
+    require(source.is_dir() and plain(source) and not destination.exists()
+            and destination.parent.resolve()==destination.parent,"QA_UPGRADE_ENGINE_COPY_PATH")
+    expected={part:sha_inventory(source/part) for part in pieces}
+    require(all(expected.values()),"QA_UPGRADE_ENGINE_COPY_SOURCE")
+    total=sum(info["size"] for files in expected.values() for info in files.values())
+    require(shutil.disk_usage(destination.parent).free>=total+512*1024**2,"QA_UPGRADE_ENGINE_COPY_DISK")
+    destination.mkdir()
+    for part in pieces:
+        shutil.copytree(source/part,destination/part,copy_function=shutil.copy2)
+    require({part:sha_inventory(destination/part) for part in pieces}==expected
+            and {part:sha_inventory(source/part) for part in pieces}==expected,
+            "QA_UPGRADE_ENGINE_COPY_INTEGRITY")
+    return expected
+
+
 def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_sha, cwd, env):
     from tools.windows_qa_package import digest, sha_inventory
     from tools.portable_ollama import MANIFEST
     require(os.name=="nt","QA_UPGRADE_WINDOWS_REQUIRED")
     work.mkdir()
+    print("CHECK: upgrade-baseline-extract",flush=True)
     old, old_manifest = verify_baseline(artifact,work)
     candidate_manifest=verify_original_payload(candidate_root,candidate_manifest_sha)
     require(candidate_manifest["source_commit"]!=OLD_COMMIT,"QA_UPGRADE_CANDIDATE_IS_OLD")
-    # Move ONLY exact generated, test-owned verified engine and model
-    # directories, stopped, within the same hosted QA volume. No needless
-    # multi-GiB copy/download or alteration of either distributable ZIP.
+    # Closed test-owned engine installation and model store. Use independent
+    # exact copies, not directory renames: Windows may retain file-sharing
+    # locks after engine shutdown; neither baseline nor candidate is moved.
     current_engine=candidate_root/"runtime"/"ollama"
     old_engine=old/"runtime"/"ollama"
-    old_engine.mkdir()
     pieces=("runtime-v0.40.26","models")
-    expected={part:sha_inventory(current_engine/part) for part in pieces}
-    require(all(expected.values()) and current_engine.drive==old_engine.drive,"QA_UPGRADE_ENGINE_SOURCE")
+    print("CHECK: upgrade-engine-copy",flush=True)
+    expected=copy_verified_reuse(current_engine,old_engine,pieces)
     require(MANIFEST in expected[pieces[0]],"QA_UPGRADE_ENGINE_MANIFEST")
     engine_mtime=(current_engine/pieces[0]/"ollama.exe").stat().st_mtime_ns
-    for part in pieces:(current_engine/part).rename(old_engine/part)
     old_local=work/"old-local";old_local.mkdir()
-    try:
-        with paired_console(old/"nova10.exe",cwd,env,old_local) as headers:
-            old_phases=prepare_reused(headers)
-            created,_=request("POST","/api/projects",201,{"name":"Upgrade QA project"},headers)
-            pid=created["project"]["id"]
-            request("PATCH","/api/projects/"+pid,200,{"description":"Synthetic schema migration"},headers)
-            for patch in ({"display_name":"Upgrade QA"},{"ui_scale":125},{"chat_bubbles":True}):
-                request("PATCH","/api/settings",200,patch,headers)
-            cid,conversation=actual_chat(headers,pid,"Say hello in one short sentence.")
-            projects,_=request("GET","/api/projects",200,headers=headers)
-            settings,_=request("GET","/api/settings",200,headers=headers)
-        require({part:sha_inventory(old_engine/part) for part in pieces}==expected
-                and (old_engine/pieces[0]/"ollama.exe").stat().st_mtime_ns==engine_mtime,
-                "QA_UPGRADE_OLD_ENGINE_BYTES")
-    finally:
-        # Restore test-owned directories to the current candidate only after
-        # the isolated process tree has stopped (no external files).
-        wait_port_closed()
-        for part in pieces:
-            if (old_engine/part).exists() and not (current_engine/part).exists():
-                (old_engine/part).rename(current_engine/part)
+    print("CHECK: upgrade-old-native-seed",flush=True)
+    with paired_console(old/"nova10.exe",cwd,env,old_local) as headers:
+        old_phases=prepare_reused(headers)
+        created,_=request("POST","/api/projects",201,{"name":"Upgrade QA project"},headers)
+        pid=created["project"]["id"]
+        request("PATCH","/api/projects/"+pid,200,{"description":"Synthetic schema migration"},headers)
+        for patch in ({"display_name":"Upgrade QA"},{"ui_scale":125},{"chat_bubbles":True}):
+            request("PATCH","/api/settings",200,patch,headers)
+        cid,conversation=actual_chat(headers,pid,"Say hello in one short sentence.")
+        projects,_=request("GET","/api/projects",200,headers=headers)
+        settings,_=request("GET","/api/settings",200,headers=headers)
+    require({part:sha_inventory(old_engine/part) for part in pieces}==expected
+            and {part:sha_inventory(current_engine/part) for part in pieces}==expected
+            and (old_engine/pieces[0]/"ollama.exe").stat().st_mtime_ns==engine_mtime,
+            "QA_UPGRADE_OLD_ENGINE_BYTES")
+    print("CHECK: upgrade-schema4-snapshot",flush=True)
     old_rows=snapshot(workspace(old_local),4)
     require(len(old_rows["projects"])==1 and len(old_rows["conversations"])==1
             and len(old_rows["messages"])==2 and len(old_rows["chat_jobs"])==1,"QA_UPGRADE_SEED")
@@ -256,6 +267,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     shutil.copytree(preserved_profile,rollback)
     require(sha_inventory(upgraded)==preserved_hashes and sha_inventory(rollback)==preserved_hashes,
             "QA_UPGRADE_CLONE_BYTES")
+    print("CHECK: upgrade-new-native-migration",flush=True)
     with paired_console(candidate_root/"nova10.exe",cwd,env,upgraded) as headers:
         preserved(headers,projects,settings,cid,conversation)
         files,_=request("GET",f"/api/projects/{pid}/files",200,headers=headers)
@@ -270,12 +282,14 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     require({part:sha_inventory(current_engine/part) for part in pieces}==expected
             and (current_engine/pieces[0]/"ollama.exe").stat().st_mtime_ns==engine_mtime,
             "QA_UPGRADE_REUSED_ENGINE_BYTES")
+    print("CHECK: upgrade-old-native-rollback",flush=True)
     with paired_console(old/"nova10.exe",cwd,env,rollback) as headers:
         preserved(headers,projects,settings,cid,conversation)
     require(snapshot(workspace(rollback),4)==old_rows,"QA_UPGRADE_ROLLBACK_SCHEMA")
     require(sha_inventory(preserved_profile)==preserved_hashes
             and sha_inventory(old_local)==preserved_hashes,"QA_UPGRADE_ORIGINAL_CHANGED")
     # Package payloads are still exact, and old archive was never touched.
+    print("CHECK: upgrade-unchanged-package-snapshot",flush=True)
     require(digest(artifact)==OLD_OUTER_SHA,"QA_UPGRADE_OLD_ARCHIVE_CHANGED")
     require(verify_original_payload(old,OLD_MANIFEST_SHA)==old_manifest,"QA_UPGRADE_OLD_PAYLOAD_CHANGED")
     require(verify_original_payload(candidate_root,candidate_manifest_sha)==candidate_manifest,
