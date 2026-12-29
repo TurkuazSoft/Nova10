@@ -30,6 +30,7 @@ from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
 from services.web_workspace_tasks import WorkspaceTaskAccess
 from services.web_workspace_skills import WorkspaceSkills
+from services.web_workspace_research import WorkspaceResearch
 from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from services.local_memory_enrollment import LocalMemoryEnrollment
 from tools.webui_assets import load_webui_assets
@@ -659,7 +660,8 @@ class RuntimeCompositionRoot:
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
-                desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access)
+                desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
+                research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

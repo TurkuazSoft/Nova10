@@ -19,6 +19,7 @@ from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
+from services.web_workspace_research import ResearchError
 from services.web_workspace_memory import WorkspaceMemoryReader
 from services.project_memory import MemoryConflict
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
@@ -76,7 +77,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -84,6 +85,9 @@ class WebWorkspaceController:
         self._memory = memory
         self._task_access = task_access
         self._skills_access=skills_access
+        self._research=research_access
+        if self._research is not None and (local_chat is None or fixture_chat is not None):
+            raise ValueError("RESEARCH_REQUIRES_LOCAL_CHAT")
         if fixture_chat is not None and local_chat is not None:
             raise ValueError("CHAT_PROVIDER_CONFLICT")
         self._chat = fixture_chat or local_chat
@@ -97,6 +101,7 @@ class WebWorkspaceController:
         self._desktop_handoff = desktop_handoff is True
 
     def stop_chat(self):
+        if self._research is not None: self._research.revoke()
         if self._acquire is not None:
             self._acquire.stop()
         if self._local_chat is not None:
@@ -134,6 +139,8 @@ class WebWorkspaceController:
                 permissions = ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"]
                 if self._skills_access is not None:
                     permissions.append("skills.preview")
+                if self._research is not None:
+                    permissions.append("research.configure")
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -167,6 +174,7 @@ class WebWorkspaceController:
             if new_token is None:
                 return denied()
             cookie, proof = new_token
+            if self._research is not None: self._research.revoke()
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
                          _cookie(cookie, SESSION_SECONDS))
         if method == 'POST' and path == LOGOUT and not body:
@@ -174,6 +182,7 @@ class WebWorkspaceController:
                                    revoke=self._memory.revoke_binding if self._memory else None):
                 self._backup_preview=None
                 if self._skills_access is not None: self._skills_access.revoke()
+                if self._research is not None: self._research.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
         if path == "/api/memories/revoke":
@@ -207,11 +216,13 @@ class WebWorkspaceController:
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
-            run = self.session.run_bound if method == "GET" or path in ("/api/models/local/list","/api/workspace/backup/inspect") else self.session.run_bound_write
+            run = self.session.run_bound if method == "GET" or path in ("/api/models/local/list","/api/workspace/backup/inspect","/api/research/search") else self.session.run_bound_write
             return run(token, headers.get(CSRF_HEADER),
                        lambda binding: self._route_data(method,path,headers,body,binding))
         except PermissionError:
             return denied()
+        except ResearchError as exc:
+            return _json(503, {"ok":False,"error":str(exc)})
         except LocalModelError as exc:
             return _json(503 if str(exc) != "MODEL_NOT_INSTALLED" else 400, {"ok":False,"error":str(exc)})
         except WorkspaceMissing:
@@ -254,6 +265,20 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
+            if self._research is None:return denied()
+            if method=="GET" and path=="/api/research/status" and not body:
+                return _json(200,{"ok":True,**self._research.status(binding)})
+            if method=="POST":
+                fields=self._body(headers,body)
+                if path=="/api/research/configure":
+                    return _json(200,{"ok":True,**self._research.configure(binding,fields)})
+                if path=="/api/research/revoke" and fields=={"confirm":True} and fields["confirm"] is True:
+                    self._research.revoke()
+                    return _json(200,{"ok":True,**self._research.status(binding)})
+                if path=="/api/research/search":
+                    return _json(200,{"ok":True,**self._research.search(binding,fields)})
+            return denied()
         if path=="/api/skills" and method=="GET" and not body:
             if self._skills_access is None:return denied()
             return _json(200,{"ok":True,**self._skills_access.catalog(binding)})

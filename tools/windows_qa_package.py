@@ -580,6 +580,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         need(self.receipt["native_windows_desktop_console"]["memory"]==
              {"default_denied":"PASS","noninteractive_denied":"PASS","physical_account":"NOT_RUN"},
              "QA_DESKTOP_MEMORY_DEFAULT_DENY")
+        need(self.receipt["native_windows_desktop_console"]["research"]==
+             {"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"},
+             "QA_DESKTOP_RESEARCH_SCOPE")
         self.receipt["real_memory_default_deny"]="PASS"
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")

@@ -25,6 +25,7 @@ from services.web_workspace_chat import WorkspaceLocalChat
 from services.work_draft import QUALIFIED_MODEL
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
+from services.web_workspace_research import WorkspaceResearch
 from services.web_workspace_tasks import WorkspaceTaskAccess, TaskReadGrant
 from services.project_memory_session import WindowsMemoryAccount, WindowsAccountObservation, WindowsMemorySession
 from services.contracts import PrincipalStatus, Principal
@@ -85,8 +86,10 @@ def main():
         task_access=WorkspaceTaskAccess(principals,goals,actions,assignments,scheduler,
             open_windows=lambda key:WindowsMemorySession(principals,key,
                 observe=lambda:WindowsAccountObservation("a"*64,(1,2),3)))
+        research_transport=Mock(return_value={"results":[{"title":"Synthetic source citation","url":"https://example.com/qa","content":"Untrusted synthetic snippet <script>not executable</script>"}]})
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(root/"webui/dist"),
-            WorkspaceData(repo), local_chat=chat, portable_runtime=runtime, task_access=task_access)
+            WorkspaceData(repo), local_chat=chat, portable_runtime=runtime, task_access=task_access,
+            research_access=WorkspaceResearch(research_transport))
         native=Mock()
         native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller,workspace_task_access=task_access)
@@ -359,6 +362,30 @@ def main():
                     field.press("Enter")
                     expect(page.locator(".chat-transcript article")).to_have_count(12,timeout=20000)
                     require(provider.requests[-1]["options"]=={"num_predict":512},"next turn default options")
+                    # Explicit research, no calls when configuring, selected source as
+                    # visible user draft only: synthetic provider, not actual internet.
+                    before_research=len(provider.requests)
+                    page.get_by_role("button",name="Web araştırması",exact=True).click()
+                    panel=page.get_by_role("region",name="Web araştırması",exact=True)
+                    expect(panel.get_by_text("Kapalı.",exact=False)).to_be_visible()
+                    panel.get_by_label("Ollama arama API anahtarı").fill("qa-synthetic-research-key")
+                    panel.get_by_role("button",name="Bu oturum için yapılandır").click()
+                    expect(panel.get_by_label("Arama sorgusu")).to_be_visible()
+                    require(not research_transport.called,"configuration does not send network query")
+                    panel.get_by_label("Arama sorgusu").fill("Synthetic research query")
+                    panel.get_by_role("button",name="Sorguyu Ollama'ya gönder").click()
+                    expect(panel.get_by_role("link",name="Synthetic source citation")).to_have_attribute("href","https://example.com/qa")
+                    research_transport.assert_called_once_with("qa-synthetic-research-key","Synthetic research query")
+                    require(len(provider.requests)==before_research,"research not model inference")
+                    expect(panel.get_by_text("Untrusted synthetic snippet <script>not executable</script>",exact=True)).to_be_visible()
+                    field.fill("Review selected source")
+                    panel.get_by_role("button",name="Kaynağı taslağa ekle").click()
+                    expect(field).to_have_value(re.compile("Review selected source.*Web kaynak 1.*https://example.com/qa",re.S))
+                    require(len(provider.requests)==before_research,"source selection does not infer")
+                    panel.get_by_role("button",name="Web araştırmasını kapat").click()
+                    expect(panel.get_by_label("Ollama arama API anahtarı")).to_be_visible()
+                    field.fill("")
+
 
 
 

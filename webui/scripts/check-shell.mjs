@@ -388,3 +388,9 @@ assert.equal((promptLibrary.match(/fetch\s*\(/g) ?? []).length,1);
 assert.match(promptLibrary,/fetch\("\/api\/prompt-templates" \+ path/);
 assert.doesNotMatch(promptLibrary,/onSend|localStorage|sessionStorage|dangerouslySetInnerHTML/);
 assert.match(app,/<PromptLibrary csrf=\{csrf\}/);
+
+const webResearch=read("src/WebResearch.tsx");
+assert.equal((webResearch.match(/fetch\s*\(/g)??[]).length,1);
+assert.match(webResearch,/fetch\("\/api\/research\/"/);
+assert.match(webResearch,/request\("search",\{query:selected,confirm:true\}\)/);
+assert.doesNotMatch(webResearch,/localStorage|sessionStorage|dangerouslySetInnerHTML|onSend|FormData/);

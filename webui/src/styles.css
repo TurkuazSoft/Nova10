@@ -1382,3 +1382,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-generation-fields label{display:flex;flex-direction:column;gap:4px;min-width:0}
 .nova-generation-fields input,.nova-generation-options button{font:inherit;color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:6px;padding:6px;min-width:0}
 .nova-generation-options [role="alert"]{font-weight:600}
+
+.nova-web-research .prompt-library-panel li div{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+.nova-web-research .prompt-library-panel a{color:var(--nova-accent-text)}
+.nova-web-research .prompt-library-panel small{display:block;overflow-wrap:anywhere}

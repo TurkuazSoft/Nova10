@@ -306,3 +306,53 @@ HTTP option transport from actual native model acceptance (not a measurement
 of stochastic model behavior). No schema change. Vision/audio/microphone
 remain unavailable until separately qualified local model and portable
 dependencies; no automatic download or microphone access.
+
+### P0.43 acceptance
+Exact candidate `b98b3c53580805a2d11772b2fc924b0baacfc5e6`, tree
+`8c4e955171904d04914fa7e39237069768fc47c4`, CI 52548152769 all 4 PASS.
+712 Python tests (1 pre-existing skip), 48 Node, actual Chromium
+synthetic HTTP exact options/reset; real native Windows Qwen response and
+invalid/Work denial, idempotency and exact question PASS. Prior native
+schema4→11 migration/rollback and backup exact. Artifact 18157310087 outer
+SHA256 `3d7efa710b05fefbfa99faae19b3fe621f9147d670dc3e4eea0aec59e5df0d08`,
+447 payloads verified, ZIP SHA256
+`7f59cde14ef11969d8e28a37115ae04d667d317e81145191d320d91367636ad2`.
+Delivered QA; actual owner PC NOT_RUN. Visual/audio remains separate.
+
+## P0.44 candidate: explicit, cited web research
+
+Reference: [Open WebUI web search](https://docs.openwebui.com/features/web-search/)
+supports provider setup and user-controlled search. The official
+[Ollama web search API](https://docs.ollama.com/api/web-search) requires an
+account API key. Nova10 uses a narrower standalone service rather than
+giving the model network tools. Start the portable app, open **Web
+araştırması** below the composer, enter your own Ollama API key locally
+and select **Bu oturum için yapılandır**. Configuration does not contact
+Ollama. The key is held only in memory, bound to the paired browser
+session; no DB, backup, portable config, logs, or source control. A new
+session or explicit **Web araştırmasını kapat** revokes it; exit also
+revokes. Users must obtain the key themselves at the provider, and
+provider charges/quotas may apply. Never send the key in a chat message.
+
+Enter the exact intended search query separately and explicitly click
+**Sorguyu Ollama'ya gönder**. Only this bounded 512-byte query and
+max-results=3 are sent to fixed TLS hostname ollama.com and path
+/api/web_search, with the provider bearer key. No automatic query
+generation, chat history, selected file, notes, memory, project data or
+user identity transmitted. No user-provided host, proxy inheritance,
+redirect following, or page fetching. The API response is capped at
+64 KiB and only up to three valid unique HTTPS citations with title and
+bounded snippets are surfaced; private/local-looking literals, unsafe
+links, malformed/oversized data and credential echoes are rejected.
+Result links are display-only until the user deliberately opens one;
+DNS/contents of result pages have not been independently verified. Each
+source can be explicitly inserted as a visible untrusted reference in
+the draft, reviewed/edited and separately sent to the selected local
+model. This is source-assisted text chat, not an autonomous research
+agent, full-page loader, or verified model citation attribution. No
+automatic inference, network authority to Work or fixture, or persistent
+settings. Unconfigured search fails closed. Native Windows verifies
+local configuration and revocation with a dummy key without sending it;
+actual Chromium + synthetic transport verifies query selection, source
+labels and explicit insertion. Live provider connectivity and billing
+are NOT_RUN until the owner configures a real key. No schema change.

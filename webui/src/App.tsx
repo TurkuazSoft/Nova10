@@ -12,6 +12,7 @@ import { ChatFilePicker, parseFileRefs } from "./ChatFilePicker";
 import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
 import { PromptLibrary } from "./PromptLibrary";
+import { WebResearch } from "./WebResearch";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
 import { ProjectActionDialog } from "./ProjectActionDialog";
@@ -128,10 +129,11 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
+function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
   csrf: string;
   projectId: string;
   filesEnabled: boolean;
+  researchEnabled: boolean;
   draft: string;
   onDraft: (text: string) => void;
   mode: ConversationMode;
@@ -252,6 +254,7 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
         {generation===null&&<p role="alert">Ayarlar belirtilen aralıkta ve token sayısı tam sayı olmalı.</p>}
         <button type="button" disabled={busy} onClick={()=>setGenerationInput(EMPTY_GENERATION)}>Varsayılan ayarlara dön</button>
       </details>}
+      {researchEnabled&&mode!=="Work"&&!fixture&&<WebResearch csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>}
       <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
@@ -1045,7 +1048,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   };
   const renderComposer = (landing = false) => <Composer key={activeConversationId+":"+activeProjectId+":"+mode+":"+selectedModel+":"+workspaceEpoch}
-    projectId={activeProjectId} filesEnabled={permissions.includes("files.preview")}
+    projectId={activeProjectId} filesEnabled={permissions.includes("files.preview")} researchEnabled={permissions.includes("research.configure")}
     landing={landing}
     csrf={csrf}
     draft={draft}

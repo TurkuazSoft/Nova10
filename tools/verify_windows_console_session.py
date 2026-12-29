@@ -205,6 +205,20 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         request("GET", "/api/models", 404, headers=headers)
         require({"settings.personal","models.select","models.portable","models.acquire"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
+        require("research.configure" in status["permissions"],"QA_DESKTOP_RESEARCH_PERMISSION")
+        search_status,_=request("GET","/api/research/status",200,headers=headers)
+        require(search_status=={"ok":True,"provider":"ollama-web-search","configured":False},"QA_DESKTOP_RESEARCH_DEFAULT_DENY")
+        request("POST","/api/research/search",403,{"query":"Native QA probe","confirm":True},headers)
+        request("POST","/api/research/configure",400,{"api_key":"native-dummy-not-a-real-key","confirm":False},headers)
+        configured,_=request("POST","/api/research/configure",200,
+            {"api_key":"native-dummy-not-a-real-key","confirm":True},headers)
+        require(configured=={"ok":True,"provider":"ollama-web-search","configured":True},"QA_DESKTOP_RESEARCH_LOCAL_CONFIG")
+        # Fake credential is never sent to provider. Exact live acceptance requires owner setup.
+        request("POST","/api/research/search",400,{"query":"Native QA","confirm":False},headers)
+        revoked,_=request("POST","/api/research/revoke",200,{"confirm":True},headers)
+        require(revoked==search_status,"QA_DESKTOP_RESEARCH_REVOKE")
+        request("POST","/api/research/search",403,{"query":"Native QA probe","confirm":True},headers)
+        research_result={"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"}
         from services.web_workspace_skills import REFERENCES
         require("skills.preview" in status["permissions"],"QA_DESKTOP_SKILLS_PERMISSION")
         catalog,_=request("GET","/api/skills",200,headers=headers)
@@ -847,7 +861,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 "memory":{"default_denied":"PASS","noninteractive_denied":"PASS" if not any((prepare_engine,download_model,import_source,backup_export,backup_restore)) else "NOT_RUN",
                           "physical_account":"NOT_RUN"},
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result,"research":research_result}
     finally:
         terminate_exact_tree(proc)
 
