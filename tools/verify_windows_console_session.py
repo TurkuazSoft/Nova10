@@ -140,7 +140,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
     require(not expected_state.exists(), "QA_DESKTOP_STATE_NOT_FRESH")
-    engine_root=Path(exe).parent/"ollama"
+    engine_root=Path(exe).parent/"runtime/ollama"
     engine_exe=engine_root/"runtime-v0.40.26"/"ollama.exe"
     before_mtime=engine_exe.stat().st_mtime_ns if engine_exe.is_file() else None
     if prepare_engine:
@@ -386,7 +386,7 @@ def verify_native_tray(exe, cwd, env):
             raise RuntimeError("QA_DESKTOP_TRAY_NOT_READY")
         pid=W.DWORD()
         window_pid(hwnd,C.byref(pid))
-        embedded=Path(exe).parent/"python/python.exe"
+        embedded=Path(exe).parent/"runtime/python/python.exe"
         check=subprocess.run([str(embedded),"-I","-B","-c",
             "import psutil,sys; p=psutil.Process(int(sys.argv[1])); assert p.ppid()==int(sys.argv[2])",
             str(pid.value),str(proc.pid)],cwd=cwd,env=env,

@@ -247,7 +247,7 @@ def stage_source(source_entries, get_blob, stage: Path):
                  and name!="tools/test-registry.json")
         if not selected:continue
         need(mode in ("100644","100755"),"QA_SOURCE_NONREGULAR")
-        target=stage.joinpath(*path.parts)
+        target=(stage/"app").joinpath(*path.parts)
         target.parent.mkdir(parents=True,exist_ok=True)
         with target.open("xb") as f:f.write(get_blob(name))
         copied.append(name)
@@ -405,24 +405,24 @@ class Build:
             records.append((meta.decode().split()[0],name.decode("utf-8")))
         copied=stage_source(records,lambda p:self.git("cat-file","blob","HEAD:"+p),stage)
         self.receipt["source_file_count"]=len(copied)
-        py=stage/"python"
+        py=stage/"runtime/python"
         extract_verified_zip(inputs["cpython"],py)
         site=py/"Lib/site-packages"
         wheel_metadata(inputs["PyYAML"],"cp314-cp314-win_amd64")
         wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
         extract_verified_zip(inputs["PyYAML"],site,wheel=True)
         extract_verified_zip(inputs["psutil"],site,wheel=True)
-        (py/"python314._pth").write_text("python314.zip\n.\n..\nLib/site-packages\n",encoding="ascii")
+        (py/"python314._pth").write_text("python314.zip\n.\n../../app\nLib/site-packages\n",encoding="ascii")
         # Runtime DLLs distributed with CPython are copied only if the CLR-free
         # Rust executable actually imports them; never harvest machine DLLs.
         for name in pe_imports(stage/"nova10.exe") & RUNTIME_DLLS:
             need((py/name).is_file(),"QA_RUNTIME_DLL_MISSING")
             shutil.copyfile(py/name,stage/name)
-        web=stage/"webui/dist";web.mkdir(parents=True)
+        web=stage/"app/webui/dist";web.mkdir(parents=True)
         for route,(_,payload) in load_webui_assets(self.root/"webui/dist").items():
             name="index.html" if route=="/" else clean_relative(route.removeprefix("/")).as_posix()
             dest=web/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(payload)
-        license_dir=stage/"licenses";license_dir.mkdir()
+        license_dir=stage/"app/licenses";license_dir.mkdir()
         for name in ("rust-license-license-apache","rust-license-license-mit","rust-license-copyright"):
             shutil.copyfile(inputs[name],license_dir/inputs[name].name)
         # Runtime JS dependencies and the build runtime's bundled preload shim.
@@ -474,28 +474,34 @@ class Build:
                    {"SYSTEMROOT","WINDIR","SYSTEMDRIVE","COMSPEC","PATH","PATHEXT","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"}}
         smoke_env.update(LOCALAPPDATA=str(state/"Local"),APPDATA=str(state/"Roaming"),USERPROFILE=str(state/"Home"),
                          TEMP=str(state/"Temp"),TMP=str(state/"Temp"),HOME=str(state/"Home"))
-        smoke_env["PATH"]=os.pathsep.join(map(str,(system32,Path(systemroot),extracted,extracted/"python")))
-        python=extracted/"python/python.exe";nova=extracted/"nova10.exe"
+        smoke_env["PATH"]=os.pathsep.join(map(str,(system32,Path(systemroot),extracted,extracted/"runtime/python")))
+        python=extracted/"runtime/python/python.exe";nova=extracted/"nova10.exe"
         probe="""import json,sys,sqlite3,yaml,psutil
 from pathlib import Path
 from tools.webui_assets import load_webui_assets
-root=Path(sys.executable).resolve().parents[1]
-py=root/'python'
-expected={py/'python314.zip',py,root,py/'Lib/site-packages'}
+root=Path(sys.executable).resolve().parents[2]
+py=root/'runtime/python'
+app=root/'app'
+expected={py/'python314.zip',py,app,py/'Lib/site-packages'}
 assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
 assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
 assert yaml.__with_libyaml__ and psutil.WINDOWS
-assert len(load_webui_assets(root/'webui/dist'))==3
+assert len(load_webui_assets(app/'webui/dist'))==3
 print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'assets':3}))"""
         observed=json.loads(self.command("embedded-python-import-isolation",
                        [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
         need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL,"QA_RUNTIME_VERSION_MISMATCH")
         self.receipt["embedded_runtime"]=observed
+        need(not (extracted/"python").exists() and not (extracted/"ollama").exists()
+             and not (extracted/"nova9.py").exists()
+             and {p.name for p in extracted.iterdir() if p.is_dir()} == {"runtime","app"},
+             "QA_PORTABLE_ROOT_LAYOUT")
+        self.receipt["portable_root_layout"]="PASS"
         config=json.loads(self.command("canonical-check-config",
-                    [nova,"check-config","--app-root",extracted,"--python",python],cwd=extracted,env=smoke_env,timeout=60))
+                    [nova,"check-config","--app-root",extracted/"app","--python",python],cwd=extracted,env=smoke_env,timeout=60))
         need(config.get("configuration")=="VALID" and config.get("runtime")=="NOT_STARTED","QA_CONFIG_INVALID")
         raw=self.command("canonical-observation-run-once",
-                         [nova,"run","--app-root",extracted,"--python",python,"--once"],cwd=extracted,env=smoke_env,timeout=90)
+                         [nova,"run","--app-root",extracted/"app","--python",python,"--once"],cwd=extracted,env=smoke_env,timeout=90)
         events=[json.loads(line) for line in raw.decode().splitlines() if line.strip().startswith("{")]
         need(any(e.get("readiness")=="OBSERVATION_READY" and e.get("execution_enabled") is False for e in events)
              and any(e.get("state")=="STOPPED" for e in events),"QA_RUNTIME_NOT_READY_OR_STOPPED")
@@ -566,13 +572,13 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"
             source.parent.mkdir()
-            (engine_root/"ollama"/"models").rename(source)
+            (engine_root/"runtime/ollama"/"models").rename(source)
             source_hashes=sha_inventory(source)
             # Diagnose the native filesystem independently before the UI
             # inspection. All files here are generated official test data.
             from tools.local_model_import import inspect_store
             diagnostic={}
-            _,native_candidates=inspect_store(str(source),engine_root/"ollama"/"models",diagnostics=diagnostic)
+            _,native_candidates=inspect_store(str(source),engine_root/"runtime/ollama"/"models",diagnostics=diagnostic)
             self.receipt["native_import_scan"]=diagnostic
             print("QA_IMPORT_SOURCE_SCAN",json.dumps(diagnostic,sort_keys=True),
                   "manifest_paths",sorted(k for k in source_hashes if k.startswith(("manifests/","manifests-v2/")))[:8],

@@ -9,7 +9,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from tools.portable_qa import configure_portable_environment, open_local_browser, open_local_handoff
 
 
@@ -37,6 +37,14 @@ class PortableQATests(unittest.TestCase):
         self.assertEqual(env, {"LOCALAPPDATA":str(first), "NOVA10_WEBUI_ENABLED":"1"})
         self.assertFalse((self.local / "Nova10").exists())
         self.assertFalse(first.exists())
+
+    def test_default_manifest_is_package_root_not_internal_app(self):
+        path = self.app / "app" / "tools" / "portable_qa.py"
+        path.parent.mkdir(parents=True)
+        path.touch()
+        with patch("tools.portable_qa.__file__", str(path)):
+            env = {"LOCALAPPDATA":str(self.local)}
+            self.assertEqual(configure_portable_environment(env), self.local/"Nova10-QA")
 
     def test_missing_or_nonqa_manifest_denies(self):
         self.marker.unlink()

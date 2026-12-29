@@ -690,3 +690,16 @@ Linux and Windows foundation jobs rejected formatting only in the Rust
 portable mode selector at main.rs:264. Applied their exact rustfmt diff;
 the subsequent exact commit must pass all four jobs, with no prior
 artifact promoted.
+
+
+## P0.18 portable directory consolidation
+
+Keep the canonical executable and integrity manifest at the package root,
+application internals and built WebUI inside `app/`, and embedded Python,
+its wheels, and the pinned Ollama engine/model store under `runtime/`.
+The native QA gate verifies the extracted two-directory layout and isolated
+embedded Python imports using only package-local paths before running the
+actual CLI, tray, engine preparation, reuse, model download, and import.
+Existing legacy Ollama data is preserved; preparation refuses to download
+a duplicate while a legacy directory exists without its verified relocated
+engine. No external settings or system-language runtime installation.

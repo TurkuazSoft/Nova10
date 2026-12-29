@@ -101,3 +101,19 @@ bunlar merkezi main/release olarak sunulmaz. Mevcut lisans degismez.
 - Mevcut aura-windows worker adapteri, Goal Engine, Action Ledger ve kanonik nova10 akisi korunur. AURA bagimsiz executor kalir. Nemotron ana karar modeli hedefi; tam model/deployment/kota OPEN. BILGE ayri opsiyonel hedef olarak kalir.
 - Pilot sadece izinli windows.list v1; plugin varsayilan ENABLED degil. Model veya worker kendine yerel izin veremez. Harici capture/input, ag, yeni capability ve production dagitim ayri onay/test ister.
 - Public NOVA10 deposuna AURA private kodu, ic ortam detaylari, secret veya gercek kullanici verisi tasinmaz. Mevcut test/teslim politikasi degismez.
+
+
+## Portable dagitim dizin sozlesmesi (29 Aralik 2026)
+
+- Paket kokunde tek kanonik `nova10.exe`, `app/` (uygulama ve WebUI),
+  `runtime/` (Python, Ollama ve gerekli runtime bagimliliklari), manifest
+  ve kullanici dokumani bulunur. OS sistem DLL'leri ve donanim suruculeri
+  portable olarak yeniden dagitilmaz; gerekli istisnalar belgelenir.
+- Python ve paketleri resmi sabit ve hash-dogrulanmis girdilerden
+  `runtime/python/` altinda gelir. Ollama ilk acik istekle dogrulanarak
+  `runtime/ollama/` altina kurulur; model dosyalari burada korunur.
+- Sistem PATH/registry, yonetici izni veya global Python/Node/Rust/Ollama
+  kurulumu gerekmez. Eski model klasoru otomatik silinmez, tasinmaz veya
+  uzerine yazilmaz; kapali uygulamadan dogrulanmis yeni dizine kopyalanir.
+- Native Windows paketi ve tek giris noktasinda runtime konumu, izolasyon,
+  butunluk, yeniden kullanma ve temiz kapanma dogrulanir.

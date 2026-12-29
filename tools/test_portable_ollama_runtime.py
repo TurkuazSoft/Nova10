@@ -31,8 +31,8 @@ class RuntimeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
-        self.base = self.root / "ollama"
-        self.base.mkdir()
+        self.base = self.root / "runtime" / "ollama"
+        self.base.mkdir(parents=True)
         exe = self.base / "ollama.exe"
         exe.write_bytes(b"test fixture, never executed")
         self.installer = Mock(base=self.base, asset=SimpleNamespace(version="0.0.0", size=123))

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 # @dev-id NOVA10-PORTABLE-QA-001
 # @contract Persistent QA-only state; never inherit model, memory or native grants.
 def configure_portable_environment(environ, *, app_root=None):
-    root = Path(app_root) if app_root is not None else Path(__file__).resolve().parents[1]
+    root = Path(app_root) if app_root is not None else Path(__file__).resolve().parents[2]
     marker = root / "package-manifest.json"
     if not marker.is_file() or marker.stat().st_size > 2_000_000:
         raise ValueError("NOVA10_PORTABLE_PACKAGE_MISSING")

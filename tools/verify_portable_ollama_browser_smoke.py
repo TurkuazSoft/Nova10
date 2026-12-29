@@ -35,8 +35,8 @@ def main():
     chromium = args.chromium.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="nova10-portable-ollama-") as state, synthetic_server() as (provider, port), sync_playwright() as driver:
         app = Path(state)
-        base = app/"ollama"
-        base.mkdir()
+        base = app/"runtime/ollama"
+        base.mkdir(parents=True)
         exe = base/"ollama.exe"
         exe.write_bytes(b"fixture does not execute")
         installer = Mock(base=base, asset=SimpleNamespace(version="0.0.0-test", size=100))

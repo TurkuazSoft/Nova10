@@ -48,16 +48,32 @@ class PortableOllamaInstallTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(install.prepare(lambda *a: None, Event()), exe)
         self.assertEqual(len(calls), 1)
-        self.assertFalse((self.app / "ollama" / "models").exists())
-        self.assertFalse(list((self.app / "ollama").glob(".prepare-*")))
+        self.assertFalse((self.app / "runtime" / "ollama" / "models").exists())
+        self.assertFalse(list((self.app / "runtime" / "ollama").glob(".prepare-*")))
         self.assertIn("verifying", [s[0] for s in stages])
+
+    def test_legacy_layout_preserved_without_duplicate_download(self):
+        install, calls = self.make_asset([("ollama.exe", b"MZfixture")])
+        legacy = self.app / "ollama"
+        legacy.mkdir()
+        (legacy / "saved-model").write_bytes(b"preserve")
+        with self.assertRaisesRegex(PortableOllamaError, "OLLAMA_LEGACY_LAYOUT"):
+            install.prepare(lambda *a: None, Event())
+        self.assertEqual((legacy / "saved-model").read_bytes(), b"preserve")
+        self.assertFalse(install.base.exists())
+        self.assertEqual(calls, [])
+        # An empty new folder is not enough to duplicate the old download.
+        install.base.mkdir()
+        with self.assertRaisesRegex(PortableOllamaError, "OLLAMA_LEGACY_LAYOUT"):
+            install.prepare(lambda *a: None, Event())
+        self.assertEqual(calls, [])
 
     def test_bad_hash_never_publishes_payload(self):
         install, _ = self.make_asset([("ollama.exe", b"MZfixture")], wrong_hash=True)
         with self.assertRaisesRegex(PortableOllamaError, "OLLAMA_ARCHIVE_HASH"):
             install.prepare(lambda *a: None, Event())
         self.assertFalse(install.install_dir.exists())
-        self.assertFalse(list((self.app / "ollama").glob(".prepare-*")))
+        self.assertFalse(list((self.app / "runtime" / "ollama").glob(".prepare-*")))
 
     def test_existing_invalid_payload_preserved(self):
         install, calls = self.make_asset([("ollama.exe", b"MZfixture")])
@@ -126,7 +142,7 @@ class PortableOllamaInstallTests(unittest.TestCase):
         self.assertEqual(len(calls),1)
 
     def test_cancelled_before_install_and_existing_models_untouched(self):
-        store = self.app / "ollama" / "models"
+        store = self.app / "runtime" / "ollama" / "models"
         store.mkdir(parents=True)
         (store / "existing").write_bytes(b"keep")
         install, calls = self.make_asset([("ollama.exe", b"MZfixture")])

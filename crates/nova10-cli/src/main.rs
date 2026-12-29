@@ -263,13 +263,20 @@ fn portable_desktop(tray: bool) -> ExitCode {
             );
             return Some(ExitCode::from(2));
         }
-        let python = root.join("python").join("python.exe");
+        let python = root.join("runtime").join("python").join("python.exe");
+        let app = root.join("app");
+        if app.canonicalize().ok().as_ref() != Some(&app)
+            || python.canonicalize().ok().as_ref() != Some(&python)
+        {
+            eprintln!("NOVA10_PORTABLE_PACKAGE_MISSING: Extract the complete QA ZIP before starting.");
+            return Some(ExitCode::from(2));
+        }
         let mode = if tray {
             "--portable-tray"
         } else {
             "--portable-qa"
         };
-        Some(launch(root, &python, "nova9.py", &[mode], true))
+        Some(launch(&app, &python, "nova9.py", &[mode], true))
     })()
     .unwrap_or_else(|| {
         eprintln!("NOVA10_APPLICATION_PATH_INVALID");

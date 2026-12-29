@@ -84,6 +84,8 @@ class WindowsQAPackageTests(unittest.TestCase):
                "tools/test_example.py","tools/verify_example.py","data/real.db",".env","private/key.pem"]
         copied=stage_source([("100644",n) for n in names],lambda n:n.encode(),stage)
         self.assertIn("tools/runtime_composition_root.py",copied)
+        self.assertTrue((stage/"app/tools/runtime_composition_root.py").is_file())
+        self.assertFalse((stage/"tools").exists())
         for name in ("tools/test_example.py","tools/verify_example.py","data/real.db",".env","private/key.pem"):
             self.assertNotIn(name,copied)
 

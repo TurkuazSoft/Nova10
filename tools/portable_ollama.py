@@ -200,7 +200,7 @@ class PortableOllamaInstaller:
     def __init__(self, app_root, *, asset=OFFICIAL, fetch=fetch_official,
                  minimum_free=4 * 1024**3):
         self.app_root = Path(app_root).absolute()
-        self.base = self.app_root / "ollama"
+        self.base = self.app_root / "runtime" / "ollama"
         self.install_dir = self.base / ("runtime-v" + asset.version)
         self.asset, self._fetch, self._minimum_free = asset, fetch, minimum_free
 
@@ -208,6 +208,14 @@ class PortableOllamaInstaller:
         _plain(self.app_root)
         _require(self.app_root.is_dir() and self.app_root.resolve() == self.app_root,
                  "OLLAMA_PATH_INVALID")
+        # Existing P0.17 data must not trigger a duplicate 1.8 GB download.
+        # Never move/delete user data automatically; the stopped app can be
+        # upgraded by copying the old folder to runtime/ollama.
+        legacy = self.app_root / "ollama"
+        _plain(legacy)
+        _mkdir(self.base.parent)
+        _plain(self.base)
+        _require(not legacy.exists() or self.install_dir.is_dir(), "OLLAMA_LEGACY_LAYOUT")
         _mkdir(self.base)
         _require(self.base.resolve() == self.base, "OLLAMA_PATH_REDIRECTED")
 

@@ -119,6 +119,7 @@ export function SettingsCenter({
           OLLAMA_ARCHIVE_HASH: "İndirilen motorun SHA-256 değeri eşleşmedi; kurulmadı.",
           OLLAMA_PAYLOAD_HASH: "Motor dosyaları doğrulanamadı; kurulmadı.",
           OLLAMA_EXISTING_INVALID: "Mevcut portable motor doğrulanamadı. Dosyalar korunuyor.",
+          OLLAMA_LEGACY_LAYOUT: "Eski Ollama klasörü bulundu. Nova10’u kapatıp ollama klasörünü runtime/ollama konumuna kopyalayın; mevcut dosyaları birleştirmeyin.",
           OLLAMA_PATH_REDIRECTED: "Motor klasörü başka bir konuma yönlendirilmiş; güvenli kurulum durduruldu.",
           OLLAMA_DOWNLOAD_UNAVAILABLE: "Resmî Ollama paketine ulaşılamadı. İnternet bağlantısını kontrol et.",
           OLLAMA_DOWNLOAD_TIMEOUT: "Ollama indirme zaman sınırı aşıldı; yeniden dene.",
@@ -168,7 +169,7 @@ export function SettingsCenter({
         onModelActivated();
       } else {
         setInstalledModels(names); setChosenModel("");
-        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : permissions.includes("models.portable") ? "Portable Ollama hazır, fakat ollama/models içinde kurulu model yok. Model dosyaları otomatik indirilmez." : "Ollama yanıt verdi ancak kullanılabilir yerel model bulunamadı. Bulut veya geçersiz modeller gösterilmez.");
+        setModelNotice(names.length ? "Modeli seç ve etkinleştir." : permissions.includes("models.portable") ? "Portable Ollama hazır, fakat runtime/ollama/models içinde kurulu model yok. Model dosyaları otomatik indirilmez." : "Ollama yanıt verdi ancak kullanılabilir yerel model bulunamadı. Bulut veya geçersiz modeller gösterilmez.");
       }
     } catch (error) {
       if (!activate) { setInstalledModels([]); setChosenModel(""); }

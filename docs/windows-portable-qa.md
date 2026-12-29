@@ -52,7 +52,7 @@ New-Item -ItemType Directory -Path $qaState -ErrorAction Stop | Out-Null
 $env:LOCALAPPDATA = $qaState
 $env:NOVA10_WEBUI_ENABLED = "1"
 Remove-Item Env:NOVA10_WEBUI_CHAT_FIXTURE,Env:NOVA10_WEBUI_OLLAMA_MODEL,Env:NOVA10_WEBUI_MEMORY_STORAGE,Env:NOVA10_WEBUI_MEMORY_GRANT,Env:NOVA10_NATIVE_WORKER_HOST -ErrorAction SilentlyContinue
-& (Join-Path $root "nova10.exe") run --app-root $root --python (Join-Path $root "python\python.exe")
+& (Join-Path $root "nova10.exe") run --app-root (Join-Path $root "app") --python (Join-Path $root "runtime\python\python.exe")
 ```
 
 Expected: configuration succeeds, local observation becomes ready, a
@@ -75,13 +75,19 @@ UI reports progress and failure; an occupied port is not cleared or
 reused silently. No administrator rights, system setting or model
 download. Stop Nova10 to stop its owned engine process tree.
 
-The application folder contains `ollama/runtime-v0.40.26` (engine),
-`ollama/models` (model files), and its own home/temp folders. Those
+The root contains `nova10.exe`, `app/` (internal source, WebUI and licenses),
+`runtime/` (private dependencies), the integrity manifest and README.
+Python and its third-party packages live in `runtime/python/`; Ollama uses
+`runtime/ollama/runtime-v0.40.26` (engine), `runtime/ollama/models`
+(model files), and its own home/temp folders. Those
 are not part of the small QA ZIP. Existing Nova9/Docker models are not
 moved or overwritten. Restarting from a different extracted app folder
-uses that folder's own portable engine/model store. Preserve the
-`ollama` folder when replacing the rest of the app with a compatible
-verified update. If the engine directory fails verification, leave it
+uses that folder's own portable engine/model store. For an update from P0.17, close both applications, then copy the old
+`ollama` directory into the new package as `runtime/ollama`. Keep the
+old folder until the new runtime is verified. Never merge two stores or
+overwrite files. A legacy root folder without a relocated store blocks
+preparation instead of silently downloading the engine twice. Future
+updates preserve `runtime/ollama`. If the engine directory fails verification, leave it
 alone and use the diagnostic; no automatic replacement. The first
 successful list is empty when no models have been placed in the local
 model store. For already-installed models from a separate earlier

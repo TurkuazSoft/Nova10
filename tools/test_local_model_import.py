@@ -37,7 +37,7 @@ class ImportTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name).resolve()
         self.source,self.manifest=source_fixture(self.root)
-        self.dest=self.root/"app"/"ollama"/"models"
+        self.dest=self.root/"app"/"runtime"/"ollama"/"models"
         self.dest.mkdir(parents=True)
 
     def candidate(self):

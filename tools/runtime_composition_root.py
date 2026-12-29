@@ -636,7 +636,7 @@ class RuntimeCompositionRoot:
                 if fixture_enabled or local_model is not None:
                     raise PermissionError("NOVA10_PORTABLE_OLLAMA_DENIED")
                 from services.portable_ollama_runtime import PortableOllamaRuntime
-                portable_runtime = PortableOllamaRuntime(Path(__file__).resolve().parents[1])
+                portable_runtime = PortableOllamaRuntime(Path(__file__).resolve().parents[2])
                 from services.local_model_acquisition import LocalModelAcquisition
                 model_acquisition = LocalModelAcquisition(portable_runtime)
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
