@@ -116,10 +116,21 @@ def main():
                     expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
                     require(installer.prepare.call_count==1 and len(provider.requests)==1,"one preparation, one synthetic turn")
                     expect(page.get_by_role("button",name="Reason",exact=True)).to_be_disabled()
+                    # Changing the digest after activation is not a replacement model
+                    # authorization. Refuse without inference, retain the draft and
+                    # expose no active selection until the user lists/activates again.
+                    provider.tag["digest"]="e"*64
+                    page.get_by_label("Nova10'a soru sor").fill("Stale model QA")
+                    page.get_by_label("Nova10'a soru sor").press("Enter")
+                    expect(page.get_by_role("alert")).to_contain_text("Seçili model artık doğrulanamıyor")
+                    expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Stale model QA")
+                    expect(page.get_by_role("button",name="Model merkezini aç",exact=True)).to_be_visible()
+                    require(len(provider.requests)==1,"stale model never invokes inference")
                     provider.show={"capabilities":["completion","thinking"],
                                    "thinking":{"values":[False,True],"default":True}}
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    expect(page.locator(".settings-active-model strong")).to_have_text("Yok")
                     page.get_by_role("button",name="Kurulu modelleri listele").click()
                     page.get_by_label("Yerel model seç").select_option(MODEL)
                     page.get_by_role("button",name="Bu oturum için etkinleştir").click()
@@ -175,7 +186,7 @@ def main():
                     expect(page.get_by_role("heading",name="Çalışma geçmişi")).to_be_visible()
                     expect(page.get_by_role("button",name="Yeni plan taslağı")).to_be_enabled()
                     page.get_by_role("button",name="Taslak hazır",exact=False).first.click()
-                    expect(page.locator(".task-detail")).to_contain_text("QA plan")
+                    expect(page.locator("article.task-detail")).to_contain_text("QA plan")
                     page.get_by_role("button",name="Sohbeti aç").click()
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
                     page.locator(".ow-new-chat").click()
@@ -191,11 +202,11 @@ def main():
                 try:
                     page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Görevler",exact=True).click()
                     page.get_by_role("button",name="QA motor görevi · READY").click()
-                    expect(page.locator(".task-detail")).to_contain_text("Kayıtlı başarılı işlem: 0/0")
+                    expect(page.locator("article.task-detail")).to_contain_text("Kayıtlı başarılı işlem: 0/0")
                     expect(page.get_by_text("Başka kullanıcı")).to_have_count(0)
                     server.revoke_workspace_tasks()
                     page.get_by_role("button",name="Yenile").click()
-                    expect(page.locator(".task-detail")).to_have_count(0)
+                    expect(page.locator("article.task-detail")).to_have_count(0)
                     expect(page.get_by_text("Motor görevleri için yetkili yerel bağlantı yok.")).to_be_visible()
                 finally:
                     context.close()

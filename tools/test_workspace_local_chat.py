@@ -431,6 +431,50 @@ class LocalModelSelectionTests(unittest.TestCase):
         self.ollama.tag["digest"]="e"*64
         self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
         self.assertEqual(self.wait_result("a"*32)["error"],"MODEL_NOT_INSTALLED")
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],403)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],403)
+        self.assertEqual(self.call("GET","/api/chat/"+"a"*32)[1]["error"],"MODEL_NOT_INSTALLED")
+        self.assertEqual(self.ollama.requests,[])
+
+    def test_stale_selection_refresh_requires_fresh_explicit_inventory(self):
+        self.call("POST","/api/models/local/list",{})
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.ollama.tag["digest"]="e"*64
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],403)
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],403)
+        self.assertEqual(self.ollama.requests,[])
+        self.assertEqual(self.call("POST","/api/models/local/list",{})[0],200)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.assertEqual(self.call("GET","/api/models")[1]["models"][0]["name"],MODEL)
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.assertEqual(len(self.ollama.requests),1)
+
+    def test_changed_digest_during_inference_never_commits_answer(self):
+        self.call("POST","/api/models/local/list",{})
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.ollama.release.clear()
+        self.assertEqual(self.call("POST","/api/chat",self.fields())[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        self.ollama.tag["digest"]="f"*64
+        # Existing job owns provider until it returns. No new activation or
+        # second inference may occur while the original is in flight.
+        self.assertEqual(self.call("GET","/api/models")[1]["models"][0]["name"],MODEL)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],429)
+        self.ollama.release.set()
+        self.assertEqual(self.wait_result("a"*32)["error"],"MODEL_NOT_INSTALLED")
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("GET","/api/conversations/"+self.cid)[1]["messages"],[])
+        self.assertEqual(len(self.ollama.requests),1)
+
+    def test_transient_inventory_unavailable_does_not_replace_selection(self):
+        self.call("POST","/api/models/local/list",{})
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        with unittest.mock.patch.object(LocalOllamaProvider,"inventory",side_effect=LocalModelError("PROVIDER_UNAVAILABLE")):
+            self.assertEqual(self.call("GET","/api/models"),(503,{"ok":False,"error":"PROVIDER_UNAVAILABLE"}))
+        self.assertEqual(self.call("GET","/api/models")[1]["models"][0]["name"],MODEL)
         self.assertEqual(self.ollama.requests,[])
 
     def test_ollama_bare_names_and_installed_huggingface_gguf(self):

@@ -773,7 +773,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         });
         if (!response.ok) {
           if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
-          if (response.status === 400) throw new Error("Seçili model bulunamadı veya soru biçimi geçersiz.");
+          if (response.status === 403 || response.status === 503) {
+            setModelState("loading"); setReloadModels(old => old + 1);
+            throw new Error(response.status === 403
+              ? "Seçili model veya oturum artık doğrulanamıyor. Ayarlar → Genel bölümünü kontrol et."
+              : "Yerel motor hazır değil veya bağlantı kesildi. Ayarlar → Genel bölümünden kontrol et.");
+          }
+          if (response.status === 400) {
+            setModelState("loading"); setReloadModels(old => old + 1);
+            throw new Error("Seçili model bulunamadı veya soru biçimi geçersiz.");
+          }
           throw new Error("Yerel sohbet isteği kabul edilmedi.");
         }
         const accepted: unknown = await response.json();
@@ -884,7 +893,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             throw new Error("Model yanıtı üretildi ancak yerel veritabanına kaydedilemedi. Yanıt kaydedilmiş sayılmıyor.");
           }
           if ("error" in state && state.error === "MODEL_NOT_INSTALLED") {
+            setModelState("loading"); setReloadModels(old => old + 1);
             throw new Error("Seçili model artık doğrulanamıyor. Ayarlar → Genel bölümünden yeniden listele ve etkinleştir.");
+          }
+          if ("error" in state && (state.error === "PORTABLE_OLLAMA_NOT_READY" || state.error === "PROVIDER_UNAVAILABLE")) {
+            setModelState("loading"); setReloadModels(old => old + 1);
+            throw new Error("Yerel motor yanıt vermiyor. Ayarlar → Genel bölümünden kontrol et.");
           }
           if ("error" in state && state.error === "MODEL_REASON_UNSUPPORTED") {
             throw new Error("Seçili model Reason desteğini artık doğrulayamıyor. Model merkezinden yeniden etkinleştir.");

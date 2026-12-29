@@ -212,3 +212,25 @@ manifest `7ec22994c568f1d509837987f7ec5b8cca9ace27a089bb60e9a12303fa197e5b`,
 all 440 payloads independently verified; receipt
 `6b1e686be7315c31749c1903767c16dd90fa2e2c2ba377bc80138137c770f3ea`.
 New package delivered to owner. No main merge/release.
+
+
+### P0.32 — stale active model recovery
+The paired active-model endpoint could continue advertising a selected model
+after its pinned bytes changed or the local tag disappeared; the chat worker
+already refused the mismatched digest but the UI kept the stale selection.
+Read-only active refresh checks the existing local tag/digest when no in-flight
+job owns the provider. A verified stale selection invalidates its previous
+inventory proof, including when first discovered by the worker, and rechecks the same digest before persisting a returned answer, while a
+temporary unreachable runtime reports unavailable without silently replacing
+the pin. Re-list and explicit activation are required for changed bytes. The
+browser refreshes model state after refusal and reconciles the draft against
+durable history without resubmitting. No auto download, activation or new
+authority. Real paired HTTP/SQLite + synthetic local engine regression and
+actual browser recovery required; physical user PC separate.
+
+First full portable browser run reached and passed the new stale-digest
+refusal/draft/explicit-reselection sequence, then failed on an older
+`.task-detail` test locator that matched both the task article and the newer
+controlled-execution preview. Target only the actual article; do not remove
+the preview or relax authorization. Re-run the exact test and focused API
+regressions.

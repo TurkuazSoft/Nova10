@@ -119,10 +119,32 @@ class WorkspaceLocalChat:
             self._work_supported = provider.work_supported(self._reason_supported)
             return [{"name": model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported, "work_supported":self._work_supported}]
 
+    # @dev-id NOVA10-OLLAMA-SELECTION-020
+    def _clear_selected_locked(self):
+        """Invalidate one stale explicit selection and its previous inventory proof."""
+        self._provider = None
+        self._binding = None
+        self._inventory_binding = None
+        self._inventory = {}
+        self._reason_supported = None
+        self._work_supported = None
+
     def models(self, binding=None):
         with self._lock:
             if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
                 return []
+            if self.selectable and not (self._worker and self._worker.is_alive()):
+                try:
+                    # Read-only exact tag/digest preflight. Never auto-activate
+                    # a replacement tag or invalidate an in-flight provider.
+                    self._provider._installed()
+                except LocalModelError as exc:
+                    if str(exc) == "MODEL_NOT_INSTALLED":
+                        self._clear_selected_locked()
+                        return []
+                    # Engine unavailability is not evidence that the model
+                    # disappeared. Preserve the pin, but do not report ready.
+                    raise
             if not self.selectable or self._reason_supported is None:
                 self._reason_supported = self._provider.reason_supported()
                 self._work_supported = self._provider.work_supported(self._reason_supported)
@@ -157,8 +179,9 @@ class WorkspaceLocalChat:
         return {"ok": True, "job_id": request_id}
 
     def _run(self, request_id, history, requested_mode):
+        provider = self._provider
         try:
-            answer = self._provider.respond(history, reason=requested_mode == "Reason", work=requested_mode == "Work")
+            answer = provider.respond(history, reason=requested_mode == "Reason", work=requested_mode == "Work")
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:
@@ -167,6 +190,10 @@ class WorkspaceLocalChat:
                     return
                 self._repo.finish_chat_job(request_id, answer, _now())
         except LocalModelError as exc:
+            if self.selectable and str(exc) == "MODEL_NOT_INSTALLED":
+                with self._lock:
+                    if self._provider is provider:
+                        self._clear_selected_locked()
             self._fail(request_id, str(exc))
         except (sqlite3.Error, WorkspaceConflict, WorkspaceMissing):
             self._fail(request_id, "PERSISTENCE_UNAVAILABLE")

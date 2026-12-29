@@ -195,7 +195,7 @@ class LocalOllamaProvider:
             if (message["role"] != role or not content.strip()
                     or size > (4096 if role == "user" else MAX_RESPONSE) or total > MAX_CONTEXT):
                 raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
-        self._installed()
+        selected_digest = self._installed()
         payload = {"model": self.model, "messages": messages, "stream": False,
                    "options": {"num_predict": 2048 if reason or work else 512}}
         if reason:
@@ -222,6 +222,11 @@ class LocalOllamaProvider:
             raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if type(answer) is not str or not answer.strip() or len(answer.encode("utf-8")) > MAX_RESPONSE:
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
+        # The same tag can be replaced during inference. A final response is
+        # not a durable answer for the selected model until the pin rechecks.
+        # This is bounded identity observation, not process attestation.
+        if self._installed() != selected_digest:
+            raise LocalModelError("MODEL_NOT_INSTALLED")
         if work:
             try:
                 return canonical_draft(answer)
