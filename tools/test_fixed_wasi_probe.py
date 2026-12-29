@@ -92,3 +92,22 @@ class FixedWasiInputTests(unittest.TestCase):
         self.assertIn("working-directory: fixed-wasi-qa-source",step)
         self.assertIn("WASI_QA_EXACT_SOURCE_MISMATCH",step)
         self.assertIn("python -B -m tools.verify_fixed_wasi",step)
+
+    def test_explicit_msvc_layout_does_not_invoke_batch_and_matches_sdk(self):
+        vs=self.root/"VS";kits=self.root/"Windows Kits/10"
+        vf=vs/"VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt";vf.parent.mkdir(parents=True);vf.write_text("14.50.12345\n")
+        tools=vs/"VC/Tools/MSVC/14.50.12345"
+        b=tools/"bin/Hostx64/x64";b.mkdir(parents=True)
+        for file in ("cl.exe","link.exe"):(b/file).write_bytes(b"synthetic")
+        for directory in (tools/"include",tools/"lib/x64"):
+            directory.mkdir(parents=True)
+        for ver in ("10.0.100.0","10.0.200.0"):
+            for directory in ("ucrt","shared","um"):(kits/"Include"/ver/directory).mkdir(parents=True)
+        for directory in ("ucrt/x64","um/x64"):(kits/"Lib/10.0.100.0"/directory).mkdir(parents=True)
+        original={"PATH":"old"}
+        compiler,env=qa.msvc_layout(vs,kits,original)
+        self.assertEqual(compiler,str(b/"cl.exe"))
+        self.assertIn("10.0.100.0",env["INCLUDE"])
+        self.assertNotIn("10.0.200.0",env["INCLUDE"])
+        self.assertIn("10.0.100.0",env["LIB"])
+        self.assertEqual(original,{"PATH":"old"})

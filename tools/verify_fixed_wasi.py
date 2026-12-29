@@ -155,9 +155,41 @@ def extract_sdk(archive, system, dest):
             "WASI_QA_SDK_INCOMPLETE")
 
 
+def msvc_layout(installation, kits, original):
+    """Resolve x64 tools/headers/libs without executing vcvars shell scripts."""
+    version_file = installation / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+    require(version_file.is_file(), "WASI_QA_MSVC_VERSION_FILE")
+    version = version_file.read_text("utf-8-sig").strip()
+    require(bool(re.fullmatch(r"\d+\.\d+\.\d+", version)), "WASI_QA_MSVC_VERSION")
+    tools = installation / "VC/Tools/MSVC" / version
+    bin_dir = tools / "bin/Hostx64/x64"
+    compiler = bin_dir / "cl.exe"
+    require(compiler.is_file() and (bin_dir / "link.exe").is_file()
+            and (tools / "include").is_dir() and (tools / "lib/x64").is_dir(),
+            "WASI_QA_MSVC_LAYOUT")
+    include_root, lib_root = kits / "Include", kits / "Lib"
+    require(include_root.is_dir() and lib_root.is_dir(), "WASI_QA_SDK_LAYOUT")
+    candidates=[]
+    for directory in include_root.iterdir():
+        if not directory.is_dir() or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+",directory.name):
+            continue
+        lib=lib_root/directory.name
+        if all((directory/x).is_dir() for x in ("ucrt","shared","um")) and all((lib/x).is_dir() for x in ("ucrt/x64","um/x64")):
+            candidates.append(directory)
+    require(bool(candidates), "WASI_QA_SDK_X64")
+    include=max(candidates,key=lambda d:tuple(map(int,d.name.split("."))))
+    lib=lib_root/include.name
+    env=dict(original)
+    # Only these child-process values change. No global PATH, no batch
+    # shell or shell output/quoting ambiguity, no external compiler install.
+    env.update(PATH=os.pathsep.join([str(bin_dir),str(kits/"bin"/include.name/"x64"),original.get("PATH","")]),
+               INCLUDE=";".join(map(str,(tools/"include",include/"ucrt",include/"shared",include/"um"))),
+               LIB=";".join(map(str,(tools/"lib/x64",lib/"ucrt/x64",lib/"um/x64"))))
+    return str(compiler), env
+
+
 def windows_compiler():
-    # Hosted Windows has Visual Studio; use its existing signed installation.
-    # Never install a compiler or change the machine's PATH.
+    # Hosted Windows has Visual Studio; use its existing x64 toolchain.
     installed = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
     vswhere = installed / "Microsoft Visual Studio/Installer/vswhere.exe"
     require(vswhere.is_file(), "WASI_QA_VSWHERE_MISSING")
@@ -167,21 +199,7 @@ def windows_compiler():
     require(result.returncode == 0, "WASI_QA_VSWHERE")
     location = result.stdout.decode("utf-8", errors="strict").strip()
     require(bool(location) and "\n" not in location and '"' not in location, "WASI_QA_MSVC_PATH")
-    vcvars = Path(location) / "VC/Auxiliary/Build/vcvars64.bat"
-    require(vcvars.is_file(), "WASI_QA_MSVC_SETUP_MISSING")
-    comspec = os.environ.get("ComSpec", r"C:\Windows\System32\cmd.exe")
-    result = subprocess.run([comspec, "/d", "/u", "/c", f'call "{vcvars}" >nul && set'],
-                            capture_output=True, timeout=45)
-    require(result.returncode == 0, "WASI_QA_MSVC_SETUP")
-    env = {}
-    for line in result.stdout.decode("utf-16-le", errors="strict").splitlines():
-        key, sep, value = line.partition("=")
-        if sep and key:
-            env[key] = value
-    path = next((v for k, v in env.items() if k.casefold() == "path"), "")
-    compiler = shutil.which("cl.exe", path=path)
-    require(compiler is not None, "WASI_QA_CL_MISSING")
-    return compiler, env
+    return msvc_layout(Path(location),installed/"Windows Kits/10",os.environ)
 
 
 def compile_fixed(root, sdk, system):
