@@ -245,7 +245,8 @@ def verify_personal_settings(page, *, persisted=False):
     display = page.get_by_label("Görünen ad")
     expect(display).to_have_value("QA Yerel" if persisted else "")
     expect(page.get_by_label("Mevcut parola")).to_have_count(0)
-    expect(page.get_by_text("E-posta kurtarma henüz bağlı değil.")).to_be_visible()
+    expect(page.get_by_text("Yerel masaüstü oturumu parola gerektirmez. Ayrı hesap parolası yönetimi etkin değil.")).to_be_visible()
+    expect(page.get_by_text("E-posta kurtarma isteğe bağlıdır; bu yerel oturumda etkin değil.")).to_be_visible()
     if not persisted:
         display.fill("QA Yerel")
         page.get_by_role("button",name="Adı kaydet").click()
@@ -264,7 +265,9 @@ def verify_personal_settings(page, *, persisted=False):
     require(page.locator("html").evaluate("(el)=>el.style.getPropertyValue('--nova-ui-scale')")=="1.25",
             "saved scale not applied")
     nav.get_by_text("Kişiselleştirme",exact=True).click()
-    expect(page.get_by_text("Hafıza için ayrı yerel onay gerekir",exact=False)).to_be_visible()
+    expect(page.get_by_role("heading",name="Hafıza erişimi kapalı")).to_be_visible()
+    expect(page.get_by_text(".\\nova10.exe --memory",exact=True)).to_be_visible()
+    expect(page.get_by_role("button",name="Hafıza erişimini kapat")).to_have_count(0)
     page.get_by_role("button",name="Sohbete dön",exact=False).click()
     expect(field).to_have_value("Ayarlar arasında korunan taslak")
     field.fill(initial_draft)
