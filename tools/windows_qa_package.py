@@ -580,6 +580,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         try:
             self.receipt["native_windows_fixed_coding_probe"]=probe["qualify_suspended_appcontainer"](
                 run_fixture=True, file_fixture=True, python_runtime=extracted/"runtime/python")
+            self.receipt["native_windows_fixed_coding_timeout"]=probe["qualify_suspended_appcontainer"](
+                run_fixture=True, file_fixture=True, python_runtime=extracted/"runtime/python", python_timeout=True)
+
         finally:
             if previous is None:
                 os.environ.pop("NOVA10_TEST_HOST_SECRET",None)
@@ -587,7 +590,12 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                 os.environ["NOVA10_TEST_HOST_SECRET"]=previous
         fixed=self.receipt["native_windows_fixed_coding_probe"]
         need(fixed["fixed_python"]=="PASS" and fixed["authority_granted"] is False
-             and fixed["arbitrary_code"]=="NOT_RUN","QA_FIXED_CODING_PROBE")
+             and fixed["arbitrary_code"]=="NOT_RUN" and fixed["handle_inheritance_probe"]=="PASS"
+             and fixed["fixed_memory_denial"]=="PASS" and fixed["host_memory_positive"]=="PASS",
+             "QA_FIXED_CODING_PROBE")
+        need(self.receipt["native_windows_fixed_coding_timeout"]=={
+             "timeout_termination_probe":"PASS","job_zero_active":"PASS","scratch_cleanup":"PASS",
+             "fixed_start_marker":"PASS","authority_granted":False},"QA_FIXED_CODING_TIMEOUT")
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.finish_stage()

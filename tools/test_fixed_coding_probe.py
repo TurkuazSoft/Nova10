@@ -65,6 +65,42 @@ class FixedCodingProbeTests(unittest.TestCase):
         tray = (root / "tools/windows_tray.py").read_text(encoding="utf-8")
         self.assertIn('"RemovePropW"', tray)
 
+    def test_fixed_memory_denial_exact_codes_and_bounded_requests(self):
+        # Portable API mock is a contract test, not native memory evidence.
+        import ctypes
+        from unittest.mock import patch
+        code = self.probe["fixed_memory_probe"]
+        for error in (8, 1455):
+            kernel = Mock()
+            kernel.VirtualAlloc.side_effect = [0x1234, None]
+            kernel.VirtualFree.return_value = 1
+            with patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \
+                 patch.object(ctypes, "get_last_error", return_value=error, create=True), \
+                 patch.object(ctypes, "set_last_error", create=True):
+                code()
+            self.assertEqual([c.args[1] for c in kernel.VirtualAlloc.call_args_list],
+                             [4*1024*1024, 160*1024*1024])
+            self.assertEqual(kernel.VirtualFree.call_count, 1)
+        kernel = Mock()
+        kernel.VirtualAlloc.side_effect = [0x1234, 0x5678]
+        kernel.VirtualFree.return_value = 1
+        with patch.object(ctypes, "WinDLL", return_value=kernel, create=True), \
+             patch.object(ctypes, "get_last_error", return_value=0, create=True), \
+             patch.object(ctypes, "set_last_error", create=True):
+            with self.assertRaisesRegex(RuntimeError, "not enforced"):
+                code()
+        self.assertEqual(kernel.VirtualFree.call_count, 2)
+
+    def test_timeout_and_handle_evidence_are_distinct(self):
+        root = Path(__file__).resolve().parents[1]
+        runner = (root / "crates/nova10-runtime/tests/fixtures/windows_token_probe.py").read_text(encoding="utf-8")
+        self.assertIn("inherited_synthetic_event(child.hProcess, True)", runner)
+        self.assertIn("inherited_synthetic_event(process.hProcess, False)", runner)
+        self.assertIn("require(wait(process.hProcess, 500) == WAIT_TIMEOUT", runner)
+        self.assertIn("zero_active_job(job)", runner)
+        self.assertIn("require(not root.exists()", runner)
+        self.assertEqual(self.probe["TIMEOUT_READY"], b"nova10-fixed-python-timeout-ready")
+
     def test_fixed_result_is_bounded_and_exact(self):
         self.assertEqual(self.probe["RESULT"], b"nova10-fixed-python-pass")
         self.assertEqual(self.probe["SENTINEL"], b"nova10-synthetic-file")

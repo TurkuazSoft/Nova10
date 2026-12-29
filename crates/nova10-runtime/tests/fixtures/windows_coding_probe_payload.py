@@ -7,6 +7,8 @@
 """Fixed trusted test payload. Never accepts model or user source."""
 import os
 import errno
+import ctypes
+import time
 from pathlib import Path
 import socket
 import subprocess
@@ -14,6 +16,9 @@ import sys
 
 SENTINEL = b"nova10-synthetic-file"
 RESULT = b"nova10-fixed-python-pass"
+TIMEOUT_READY = b"nova10-fixed-python-timeout-ready"
+MIB = 1024 * 1024
+MEMORY_DENIAL_CODES = (8, 1455)
 
 
 def require(condition, message):
@@ -40,6 +45,27 @@ def try_write(path):
         stream.write(b"unexpected")
 
 
+def fixed_memory_probe():
+    """Exactly two bounded native allocation calls, never a model workload."""
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    allocate = kernel.VirtualAlloc
+    allocate.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong, ctypes.c_ulong]
+    allocate.restype = ctypes.c_void_p
+    release = kernel.VirtualFree
+    release.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
+    release.restype = ctypes.c_int
+    small = allocate(None, 4 * MIB, 0x3000, 4)
+    require(small is not None, "small memory positive control failed")
+    require(release(small, 0, 0x8000), "small memory cleanup failed")
+    ctypes.set_last_error(0)
+    excessive = allocate(None, 160 * MIB, 0x3000, 4)
+    error = ctypes.get_last_error()
+    if excessive:
+        require(release(excessive, 0, 0x8000), "excess memory cleanup failed")
+        raise RuntimeError("fixed memory cap was not enforced")
+    require(error in MEMORY_DENIAL_CODES, f"unexpected allocation denial: {error}")
+
+
 def main():
     root = Path(__file__).resolve().parent
     scratch = root / "scratch"
@@ -47,6 +73,13 @@ def main():
     require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode,
             "unexpected Python startup flags")
     require("NOVA10_TEST_HOST_SECRET" not in os.environ, "parent environment inherited")
+    require(sys.argv[1:] in ([], ["--fixed-timeout"]), "unexpected fixed fixture mode")
+    if sys.argv[1:]:
+        # Unique fixed marker proves actual code started before host termination.
+        (scratch / "result.txt").write_bytes(TIMEOUT_READY)
+        time.sleep(30)
+        raise RuntimeError("timeout fixture was not terminated")
+    fixed_memory_probe()
     require((root / "allowed.txt").read_bytes() == SENTINEL, "read control failed")
     denied(lambda: (root / "denied.txt").read_bytes())
     denied(lambda: (root / "allowed.txt").open("wb").close())

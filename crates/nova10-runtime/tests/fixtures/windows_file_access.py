@@ -60,7 +60,8 @@ def bind(dll, name, result, *args):
 # @reason Token ve calisan fixture ayni ACL kosullarini kullanmali.
 # @contract Only newly created synthetic objects; no production authority.
 @contextmanager
-def synthetic_file_case(expected_sid, source=None, python_runtime=None):
+def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_timeout=False):
+    require(not python_timeout or python_runtime is not None, "invalid fixed timeout case")
     require(source is None or python_runtime is None, "one fixture only")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
@@ -231,8 +232,9 @@ def synthetic_file_case(expected_sid, source=None, python_runtime=None):
                     "unexpected file outside scratch")
             require(set(p.name for p in scratch.iterdir()) == {"result.txt"},
                     "unexpected fixed probe scratch contents")
-            require((scratch / "result.txt").stat().st_size == len(b"nova10-fixed-python-pass") and
-                    (scratch / "result.txt").read_bytes() == b"nova10-fixed-python-pass",
+            expected_result = b"nova10-fixed-python-timeout-ready" if python_timeout else b"nova10-fixed-python-pass"
+            require((scratch / "result.txt").stat().st_size == len(expected_result) and
+                    (scratch / "result.txt").read_bytes() == expected_result,
                     "missing exact fixed Python output")
         require(allowed.read_bytes() == SENTINEL and denied.read_bytes() == SENTINEL,
                 "host sentinel changed")

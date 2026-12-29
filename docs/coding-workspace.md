@@ -115,3 +115,34 @@ readiness, child PID, HTTP handoff ve çıkış/port temizliği kontrolleri koru
 [Microsoft AttachConsole](https://learn.microsoft.com/en-us/windows/console/attachconsole),
 [GetConsoleProcessList](https://learn.microsoft.com/en-us/windows/console/getconsoleprocesslist),
 [SetPropW](https://learn.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-setpropw).
+
+## P0.52: Sabit native kaynak sınırı testleri
+
+Aynı test-only AppContainer sonda iki sınırlı native denetim ekler.
+Host, isimsiz ve yalnız sentetik bir devralınabilir event oluşturur.
+Normal **askıda** sabit sistem sürecine yalnız bu event'i içeren açık
+handle listesiyle pozitif kontrol yapılır, süreç çalıştırılmaz.
+Sabit AppContainer sürecinde handle devralımı kapalıdır; host aynı
+sayısal handle'ı duplicate edip kernel obje kimliğini karşılaştırır.
+Geçersiz handle veya farklı obje, devralınan birebir event değildir.
+Bu işlem gerçek kullanıcı veya uygulama tutamaçlarını incelemez.
+
+Host 160 MiB sanal commit'i (sayfalara yazmadan) pozitif kontrol olarak
+ayırıp hemen serbest bırakır. 128 MiB creation-time process-commit
+limiti olan sabit Python süreci 4 MiB olumlu kontrolü ayırıp bırakır,
+160 MiB isteğinin yalnız belirli memory denial koduyla reddini sınar.
+Başarısız kontrol veya fazla allocation başarılı olursa gate başarısızdır.
+
+Ayrı sıfır-capability profil ve ayrı job, yalnız sabit timeout kodunu
+çalıştırır: scratch dosyasında kesin başlangıç işareti, 500 ms beklemede
+gerçek timeout; job termination code 78, özgün process handle signaled,
+job accounting bir süreç ve 0 aktif süreç, scratch ve profil silme.
+Sabit test olmayan hiçbir girdi çalıştırılmaz. Disk ve çıktı kotaları,
+genel dosya sistemi sınırı ve dış ağ kabulü henüz yok; loopback timeout
+açık erişim reddi sayılmaz. Rust `AdapterUnqualified`, otomatik model
+kodu ve genel yürütme kapalı kalır.
+
+Kaynaklar: [Handle inheritance](https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance),
+[CompareObjectHandles](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-compareobjecthandles),
+[Job accounting](https://learn.microsoft.com/en-us/windows/desktop/api/winnt/ns-winnt-jobobject_basic_accounting_information),
+[Job memory limits](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information).
