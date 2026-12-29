@@ -41,6 +41,21 @@ jobs:
             ./scripts/verify-foundation.ps1
           }
 
+      # Preserve the ordinary PR merge-commit foundation checks above.
+      # A merge subject does not contain the candidate's explicit QA marker.
+      - name: Checkout exact development source for fixed WASI QA
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: fixed-wasi-qa-source
+          persist-credentials: false
       - name: Fixed WASI isolation QA (explicit candidate marker only)
         if: >-
           github.repository == 'TurkuazSoft/Nova10' &&
@@ -50,8 +65,13 @@ jobs:
            (github.event_name == 'workflow_dispatch' &&
             github.ref == 'refs/heads/feat/nova9-revision'))
         shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_WASI_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_WASI_SOURCE) { throw "WASI_QA_EXACT_SOURCE_MISMATCH" }
           $subject = git log -1 --format=%s
           if ($LASTEXITCODE -ne 0) { throw "WASI_QA_SOURCE_ID" }
           if ($subject -notmatch '\[fixed-wasi-qa\]') {

@@ -84,3 +84,11 @@ class FixedWasiInputTests(unittest.TestCase):
         self.assertIn("wasmtime_store_limiter",source)
         self.assertIn("WASMTIME_STRATEGY_CRANELIFT",source)
         self.assertEqual(len(qa.PINS),2)
+
+    def test_ci_uses_exact_candidate_marker_not_pr_merge_subject(self):
+        workflow=(qa.ROOT.parent/".github/workflows/ci.yml").read_text("utf-8")
+        step=workflow.split("Checkout exact development source for fixed WASI QA",1)[1].split("  dependency-review:",1)[0]
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}",step)
+        self.assertIn("working-directory: fixed-wasi-qa-source",step)
+        self.assertIn("WASI_QA_EXACT_SOURCE_MISMATCH",step)
+        self.assertIn("python -B -m tools.verify_fixed_wasi",step)
