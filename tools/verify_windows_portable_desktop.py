@@ -187,6 +187,22 @@ def open_pty_process(exe, cwd, env, *, args=()):
         raise
 
 
+def await_fixed_transport_marker(output, status, *, clock=time.monotonic, pause=time.sleep):
+    """Bounded drain grace: an exited process is not evidence of captured output."""
+    deadline = clock() + 8
+    exit_observed = None
+    while clock() < deadline:
+        if b"QA_DESKTOP_CONPTY_PROBE_OK" in output():
+            return True
+        if status() != 259:
+            if exit_observed is None:
+                exit_observed = clock()
+            elif clock() - exit_observed >= 1:
+                break
+        pause(.1)
+    return b"QA_DESKTOP_CONPTY_PROBE_OK" in output()
+
+
 def verify_console_transport(cwd: Path, env: dict):
     """Independent cheap ConPTY probe before downloading/building anything."""
     systemroot = env.get("SYSTEMROOT") or env.get("SystemRoot")
@@ -196,13 +212,8 @@ def verify_console_transport(cwd: Path, env: dict):
     _, output, _, cleanup, status = open_pty_process(
         cmd, cwd, env, args=("/d", "/k", "echo QA_DESKTOP_CONPTY_PROBE_OK"))
     try:
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if b"QA_DESKTOP_CONPTY_PROBE_OK" in output():
-                return "PASS"
-            if status() != 259:
-                break
-            time.sleep(.1)
+        if await_fixed_transport_marker(output, status):
+            return "PASS"
         print("QA_DESKTOP_TRANSPORT_DIAGNOSTIC", "bytes", len(output()), "exit", status())
         raise RuntimeError("QA_DESKTOP_CONPTY_PROBE_FAILED")
     finally:

@@ -29,6 +29,20 @@ class FixedCodingProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unexpected file access"):
             self.probe["denied"](Mock(return_value=None))
 
+    def test_transport_exit_drain_requires_marker(self):
+        from tools.verify_windows_portable_desktop import await_fixed_transport_marker
+        for has_marker in (False, True):
+            ticks = [0.0]
+            def clock():
+                return ticks[0]
+            def pause(interval):
+                ticks[0] += interval
+            def output():
+                return b"QA_DESKTOP_CONPTY_PROBE_OK" if has_marker and ticks[0] >= .2 else b""
+            self.assertEqual(await_fixed_transport_marker(output, lambda: 0,
+                             clock=clock, pause=pause), has_marker)
+            self.assertLess(ticks[0], 2)
+
     def test_fixed_result_is_bounded_and_exact(self):
         self.assertEqual(self.probe["RESULT"], b"nova10-fixed-python-pass")
         self.assertEqual(self.probe["SENTINEL"], b"nova10-synthetic-file")

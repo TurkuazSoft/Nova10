@@ -78,3 +78,13 @@ Rust adapteri hâlâ `AdapterUnqualified`; model kodu çalıştırma,
 komut satırı, otomatik shell ve üretim yetkisi kapalıdır.
 Kaynaklar: [Microsoft Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control),
 [Job Object sınırlamaları](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information).
+
+İlk aday `077f3217413b1cd7a2b61234315ef555e66c845e` için
+[CI 52581201071](https://github.com/TurkuazSoft/Nova10/actions/runs/52581201071)
+paket ön kontrolünde `QA_DESKTOP_CONPTY_PROBE_FAILED` (79 bayt,
+process exit 0; kaynak testine ulaşılmadı) ile durdu. Asenkron pipe
+okuyucusu process çıkışından sonra henüz marker'ı teslim etmemiş olabilir.
+Mevcut kontrolün marker koşulu korunarak yalnızca en fazla 1 saniye
+son okuma payı eklendi; marker olmadan process exit 0 başarı değildir.
+İlk yerel testte yeni runner kaydı eksikti; ayrı kalıcı test kimliği
+eklendi ve ilgili registry/marker negatif regresyonları geçirildi.
