@@ -12,7 +12,8 @@ import type { ProjectAction } from "./ProjectActionDialog";
 import { NavIcon } from "./NavIcon";
 import { ProjectMenuIcon } from "./ProjectMenuIcon";
 
-type ChatMode = "Auto" | "Ask" | "Reason" | "Work";
+import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
+import type { ChatMode } from "./chatMode";
 type Props = {
   projects: Project[];
   selectedId: string;
@@ -24,7 +25,7 @@ type Props = {
   onCreate: () => void;
   onSelect: (id: string) => void;
   onNewChat: (id: string, mode?: ChatMode) => void;
-  onSubmitPrompt: (id: string, question: string, mode: ChatMode) => void;
+  onSubmitPrompt: (id: string, question: string, mode: ChatMode) => boolean;
   onOpenChat: (chat: ConversationSummary) => void;
   onProjectAction: (project: Project, action: ProjectAction) => void;
   onProjectPin: (project: Project) => void;
@@ -100,9 +101,8 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
 
   const submit = () => {
     const text = prompt.trim();
-    if (!text || !modelReady || sending || text.length > 20000) return;
-    onSubmitPrompt(selected.id, text, mode);
-    setPrompt("");
+    if (!fitsChatMessage(text) || !modelReady || sending || !canSendMode(mode)) return;
+    if (onSubmitPrompt(selected.id, text, mode)) setPrompt("");
   };
 
   return <section className="nova-project-home" aria-label={selected.name + " proje ana sayfası"}>
@@ -117,10 +117,10 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
             onClick={() => setMode("Ask")}>Sohbet</button>
           <button type="button" aria-pressed={mode === "Reason"}
             className={mode === "Reason" ? "active" : ""}
-            onClick={() => setMode("Reason")}>Reason</button>
+            disabled title="Reason henüz bağlı değil">Reason</button>
           <button type="button" aria-pressed={mode === "Work"}
             className={mode === "Work" ? "active" : ""}
-            onClick={() => setMode("Work")}>Çalışma</button>
+            disabled title="Çalışma modu henüz bağlı değil">Çalışma</button>
         </div>
       </div>
 
@@ -163,17 +163,19 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
             disabled={sending}
             onClick={() => onNewChat(selected.id, mode)}>＋</button>
           <input id="nova-project-quick-prompt" type="text" value={prompt}
-            maxLength={20000} disabled={sending}
+            maxLength={CHAT_MAX_BYTES} disabled={sending}
             onChange={(event) => setPrompt(event.target.value)}
             placeholder={selected.name + " içinde yeni sohbet"} />
           <span className="nova-project-quick-mode">{mode === "Auto" ? "Otomatik" : mode === "Ask" ? "Sohbet" : mode === "Reason" ? "Reason" : "Çalışma"}</span>
           <button type="submit" className="nova-project-quick-send"
-            disabled={!modelReady || !prompt.trim() || sending}
+            disabled={!modelReady || !fitsChatMessage(prompt) || !canSendMode(mode) || sending}
             aria-label="Projeye mesaj gönder" title={!modelReady ? "Önce yerel modelin bağlanması gerekiyor" : "Gönder"}>
             ↑
           </button>
         </div>
       </form>
+      {error && <p className="nova-projects-error" role="alert">{error}</p>}
+      {!!prompt.trim() && !fitsChatMessage(prompt) && <p className="nova-project-quick-status" role="status">Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt.</p>}
       {!modelReady && <p className="nova-project-quick-status" role="status">
         Yerel model hazır değil. Projede yeni sohbet açabilirsin, mesaj göndermek için model bağlantısı gerekli.
       </p>}
@@ -203,7 +205,7 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
             </li>)}
           </ul> : <div className="nova-project-home-empty">
             <p>Bu projede henüz sohbet yok.</p>
-            <button type="button" onClick={() => onNewChat(selected.id, mode)}>
+            <button type="button" disabled={sending} onClick={() => onNewChat(selected.id, mode)}>
               İlk sohbeti başlat
             </button>
           </div> :

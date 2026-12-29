@@ -88,9 +88,10 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
         <div className="nova-project-dialog-footer">
           <button type="button" className="nova-project-secondary" onClick={onClose}>Kapat</button>
           <button type="button" onClick={() => {
+            if (!navigator.clipboard?.writeText) { input.current?.select(); setError("Pano kullanılamıyor. Seçili bağlantıyı elle kopyala."); return; }
             void navigator.clipboard.writeText(localUrl).then(() => {
               setCopied(true); setError("");
-            }).catch(() => setError("Bağlantı kopyalanamadı."));
+            }).catch(() => { input.current?.select(); setError("Bağlantı kopyalanamadı. Seçili bağlantıyı elle kopyala."); });
           }}>{copied ? "Kopyalandı ✓" : "Yerel bağlantıyı kopyala"}</button>
         </div>
       </> : <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>

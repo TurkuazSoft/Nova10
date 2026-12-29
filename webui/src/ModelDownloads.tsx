@@ -47,7 +47,7 @@ function isEntry(value: unknown): value is Entry {
 }
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
 
-export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void; csrf: string }) {
+export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalled: () => void; csrf: string; onOpenEngine?: () => void }) {
   const [engineReady, setEngineReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sourcePath, setSourcePath] = useState("");
@@ -274,8 +274,8 @@ export function ModelDownloads({ onInstalled, csrf }: { onInstalled: () => void;
       </div>
       <p className="downloads-disclaimer">Yalnızca onayladığın model indirilir. Dosyalar taşınabilir Ollama klasöründe kalır.
         Boyutlar disk alanını gösterir; GPU bellek ihtiyacı farklı olabilir.</p>
-      {!engineReady && !loading && <p className="model-feedback" role="status">Önce Ayarlar → Genel → Kurulu modelleri listele ile portable motoru başlat; sonra kataloğu yenile.</p>}
-      {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin.</p>}
+      {!engineReady && !loading && <div className="model-feedback" role="status">Önce Ayarlar → Genel → Kurulu modelleri listele ile portable motoru başlat; sonra kataloğu yenile. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}</div>}
+      {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Modeli etkinleştirmeye git</button>}</p>}
       {problem && <p className="model-feedback model-feedback-warning" role="alert">{problem}</p>}
       {job?.status === "running" && <div className="download-progress" role="status">
         <strong>{job.operation === "import" ? "İçe aktarılıyor:" : "İndiriliyor:"} {job.model}</strong>

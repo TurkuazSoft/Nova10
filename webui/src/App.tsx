@@ -25,6 +25,7 @@ import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { AppearanceDialog } from "./AppearanceSettings";
 import { useAppearance } from "./useAppearance";
 import type { AppearanceControls } from "./useAppearance";
+import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
 
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
@@ -92,7 +93,7 @@ function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selecte
           <div className="panel-card"><h3>WORK · PLAN TASLAĞI</h3>{latestWorkPlan ?
             <><p className="work-plan-preview">{latestWorkPlan}</p>
               <small className="work-plan-warning">Sadece öneri · hiçbir görev çalıştırılmadı veya dosya değiştirilmedi.</small></> :
-            <p>Henüz bir plan oluşturulmadı. Work moduna hedefini yaz; burada modelin plan taslağı görüntülenecek.</p>}</div>
+            <p>Bu kayıt için plan yok. Yeni Work planı üretimi bu sürümde bağlı değil.</p>}</div>
         ) : (
           <div className="panel-card"><h3>AKTİVİTE</h3><p>Güvenilir sunucu bağlantısı olmadığı için gerçek etkinlik akışı gösterilmiyor.</p></div>
         )}
@@ -105,7 +106,7 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, landing = false }: {
+function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, landing = false }: {
   draft: string;
   onDraft: (text: string) => void;
   mode: ConversationMode;
@@ -117,12 +118,12 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   onSend: () => void;
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
+  canOpenModelCenter: boolean;
   landing?: boolean;
 }) {
   const fixture = model === "FIXTURE - AI modeli değil";
-  const textOnly = modelState === "ready" && !!model;
-  const canSend = !busy && modelState === "ready" && model !== "" && draft.trim() !== "" &&
-    (!textOnly || mode === "Ask" || mode === "Auto");
+  const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode);
+  const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
       <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend(); }}>
@@ -138,14 +139,10 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
               if (canSend) onSend();
             }
           }}
-          placeholder={modelState === "ready" ? (
-            mode === "Work" ? "Yapılmasını istediğin işi anlat (yalnızca plan hazırlanır)…" :
-            mode === "Reason" ? "Üzerinde düşünmemi istediğin konuyu yaz…" :
-            "Nova10'a mesaj gönder…"
-          ) : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
+          placeholder={!canSendMode(mode) ? "Bu mod eski kayıtlar için salt okunur." : modelState === "ready" ? "Nova10'a mesaj gönder…" : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
           rows={landing ? 1 : 2}
-          maxLength={2000}
-          disabled={busy}
+          maxLength={CHAT_MAX_BYTES}
+          disabled={busy || !canSendMode(mode)}
           aria-describedby="composer-message"
         />
         {landing ? <div className="nova-home-composer-actions">
@@ -155,8 +152,8 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             onChange={(event) => onMode(event.target.value as ConversationMode)}>
             <option value="Auto">Otomatik</option>
             <option value="Ask">Sohbet</option>
-            <option value="Reason" disabled={textOnly}>Reason</option>
-            <option value="Work" disabled={textOnly}>Çalışma</option>
+            <option value="Reason" disabled>Reason (hazırlanıyor)</option>
+            <option value="Work" disabled>Çalışma (hazırlanıyor)</option>
           </select>
           {modelState === "ready" && models.length ? <>
             <label className="sr-only" htmlFor="nova-home-model">Yerel model</label>
@@ -166,7 +163,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             </select>
           </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
             disabled={busy || modelState === "loading"}>
-            {modelState === "loading" ? "Yükleniyor…" : "Modelleri yenile"}
+            {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model merkezini aç" : "Modelleri yenile"}
           </button>}
           <button type="submit" className="nova-home-submit" disabled={!canSend}
             aria-label="Mesajı gönder" title="Mesajı gönder">↑</button>
@@ -177,10 +174,8 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
                 key={value}
                 type="button"
                 onClick={() => onMode(value)}
-                disabled={busy || (textOnly && (value === "Reason" || value === "Work"))}
-                title={value === "Work" ? "Salt okunur, çalıştırılmayan iş planı üretir" :
-                  value === "Auto" ? "Soruya göre Sohbet veya Reason; Work otomatik açılmaz" :
-                  value === "Reason" ? "Model destekliyorsa akıl yürütme modunu kullanır" : "Yerel soru-cevap"}
+                disabled={busy || !canSendMode(value)}
+                title={!canSendMode(value) ? "Bu konuşma modu henüz bağlı değil" : value === "Auto" ? "Yerel otomatik metin sohbeti" : "Yerel soru-cevap"}
                 aria-pressed={mode === value}
                 className={mode === value ? "mode is-selected" : "mode"}
               >
@@ -197,7 +192,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
               </select>
             </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
               disabled={busy || modelState === "loading"}>
-              {modelState === "loading" ? "Yükleniyor…" : "Modelleri yenile"}
+              {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model merkezini aç" : "Modelleri yenile"}
             </button>}
             <button type="submit" className="send-button" disabled={!canSend}>
               {busy ? "Yanıt hazırlanıyor…" : "Gönder"} <span aria-hidden="true">↑</span>
@@ -206,11 +201,9 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
         </div>}
       </form>
       <p id="composer-message" className="composer-caption" role="status">
-        {modelState === "ready" && model ? (
+        {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode) ? "Bu konuşma modu henüz bağlı değil. Geçmişini okuyabilir veya Sohbet/Otomatik ile yeni konuşma açabilirsin." : modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
-          mode === "Work" ? "Work: Yalnızca plan hazırlar; herhangi bir işi yürütmez veya dosya değiştirmez." :
           mode === "Auto" ? "Otomatik: Şu anda yerel metin sohbeti kullanılır; araç yetkisi yok." :
-          mode === "Reason" ? "Reason: Model destekliyorsa yerel akıl yürütme; araç yetkisi yok." :
           "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
         ) : "Model etkin değil. Ayarlar → Genel → Model Merkezi bölümünden kurulu modeli seç. Görev ve dosya işlemleri kapalı."}
       </p>
@@ -255,6 +248,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [moveError, setMoveError] = useState("");
   const [movingConversation, setMovingConversation] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [sidebarNotice, setSidebarNotice] = useState("");
   const [memoryStatus, setMemoryStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [models, setModels] = useState<string[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
@@ -354,7 +349,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setConversations(await readConversationList());
       return true;
     } catch {
-      setChatError("Sohbet değişikliği yerel veritabanına kaydedilemedi.");
+      setSidebarNotice("Sohbet değişikliği yerel veritabanına kaydedilemedi.");
       return false;
     }
   };
@@ -386,7 +381,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
     } catch (error) {
-      setChatError(error instanceof Error ? error.message : "Dışa aktarım başarısız.");
+      setSidebarNotice(error instanceof Error ? error.message : "Dışa aktarım başarısız.");
     }
   };
 
@@ -431,7 +426,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         ? [...parsed].reverse().find((x) => x.role === "assistant")?.content ?? "" : "");
       setSection("Sohbet");
     } catch {
-      setChatError("Kayıtlı sohbet yerel veritabanından okunamadı.");
+      setSidebarNotice("Kayıtlı sohbet yerel veritabanından okunamadı.");
     }
   };
 
@@ -461,6 +456,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         if (match && items.some((project) => project.id === match[1])) {
           setSelectedProjectId(match[1]);
           setSection("Projeler");
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
         }
       }
     }).catch(() => {
@@ -471,13 +467,27 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => controller.abort();
   }, []);
 
+  // A local project URL can be pasted into an already authenticated tab.
+  // Consume only a recognized project hash, never auth/recovery fragments.
+  useEffect(() => {
+    const openProjectLink = () => {
+      const match = window.location.hash.match(/^#project\/([A-Za-z0-9_-]{32})$/);
+      if (!match || !projects.some(project => project.id === match[1])) return;
+      setSelectedProjectId(match[1]);
+      setSection("Projeler");
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    };
+    window.addEventListener("hashchange", openProjectLink);
+    return () => window.removeEventListener("hashchange", openProjectLink);
+  }, [projects]);
+
   const selectProject = (id: string) => {
     setSelectedProjectId(id);
     setSection("Projeler");
   };
 
   const createEmptyConversation = async (projectId: string, requestedMode: ConversationMode) => {
-    if (sending) return;
+    if (sending || !canSendMode(requestedMode)) return;
     setSending(true);
     try {
       const response = await fetch("/api/conversations", {
@@ -501,7 +511,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setSection("Sohbet");
       try { setConversations(await readConversationList()); } catch { setMemoryStatus("failed"); }
     } catch {
-      setChatError("Sohbet kaydı oluşturulamadı veya doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
+      setSidebarNotice("Sohbet kaydı oluşturulamadı veya doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
     } finally { setSending(false); }
   };
 
@@ -549,6 +559,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const continueInNewConversation = async () => {
     if (sending || !CHAT_ID.test(activeConversationId)) return;
+    setSending(true);
     try {
       const response = await fetch("/api/conversations/continue", {
         method: "POST", credentials: "same-origin", cache: "no-store",
@@ -571,7 +582,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setConversations(await readConversationList());
     } catch {
       setChatError("Yeni sohbet oluşturulamadı. Eski sohbetin korunuyor.");
-    }
+    } finally { setSending(false); }
   };
 
   const moveConversationToProject = async () => {
@@ -598,6 +609,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const deleteConversation = async () => {
     if (!deleteTarget || sending || deleting) return;
     setDeleting(true);
+    setDeleteError("");
     try {
       const response = await fetch("/api/conversations/delete", {
         method: "POST", credentials: "same-origin", cache: "no-store",
@@ -614,7 +626,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setConversations(await readConversationList());
       setDeleteTarget(null);
     } catch {
-      setChatError("Sohbet silinemedi. Veritabanı bağlantısını kontrol et.");
+      setDeleteError("Sohbet silinemedi. Veritabanı bağlantısını kontrol et.");
     } finally {
       setDeleting(false);
     }
@@ -688,9 +700,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }) => {
     const question = (projectStart?.question ?? draft).trim();
-    if (sending || modelState !== "ready" || !selectedModel || !question) return;
+    if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
-    if (sendMode !== "Ask" && sendMode !== "Auto") return;
+    if (!canSendMode(sendMode)) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     const initialMessages = projectStart ? [] : messages;
     const model = selectedModel;
@@ -907,12 +919,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const chatReady = modelState === "ready" && models.length > 0;
   const changeConversationMode = (next: ConversationMode) => {
-    if (sending || next === mode) return;
+    if (sending || next === mode || !canSendMode(next)) return;
     setMode(next);
     if (!activeConversationId && messages.length === 0) return;
     setActiveConversationId("");
     setMessages([]);
-    setDraft("");
     setLatestWorkPlan("");
   };
   const renderComposer = (landing = false) => <Composer
@@ -926,7 +937,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     modelState={modelState}
     busy={sending}
     onSelectModel={setSelectedModel}
-    onRetryModels={() => setReloadModels((old) => old + 1)}
+    canOpenModelCenter={permissions.includes("models.select")}
+    onRetryModels={() => {
+      if (permissions.includes("models.select") && settingsGranted) {
+        setSettingsTab("Genel"); setSection("Ayarlar");
+      } else setReloadModels((old) => old + 1);
+    }}
     onSend={() => { void sendMessage(); }}
   />;
 
@@ -943,7 +959,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onTogglePin={async (chat) => { await updateConversation(chat, { pinned: !chat.pinned }); }}
         onArchive={async (chat) => { await updateConversation(chat, { archived: !chat.archived }); }}
         onExport={async (chat) => { await exportConversation(chat); }}
-        onDelete={setDeleteTarget}
+        onDelete={(chat) => { setDeleteError(""); setDeleteTarget(chat); }}
         onEditSummary={setSummaryTarget}
         onMoveToProject={(chat) => {
           setMoveTarget(chat);
@@ -976,8 +992,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               aria-pressed={mode !== "Work"} disabled={sending}
               onClick={() => changeConversationMode("Auto")}>Sohbet</button>
             <button type="button" className={mode === "Work" ? "active" : ""}
-              aria-pressed={mode === "Work"} disabled={sending}
-              onClick={() => changeConversationMode("Work")}>Çalışma</button>
+              aria-pressed={mode === "Work"} disabled title="Çalışma modu henüz bağlı değil">Çalışma</button>
           </div>
         )}
         <header className={`top-bar ow-top-bar${section === "Sohbet" ? " ow-chat-top-bar" : ""}`}>
@@ -989,6 +1004,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             {section !== "Sohbet" && <h1 className="ow-section-title">{section}</h1>}
           </div>
         </header>
+        {sidebarNotice && <div className="chat-error nova-sidebar-notice" role="alert">
+          {sidebarNotice} <button type="button" onClick={() => setSidebarNotice("")}>Kapat</button>
+        </div>}
         {section === "Sohbet" ? (
           <>
             <div className="ow-chat-context">
@@ -1066,6 +1084,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     <button type="button" className="ow-copy" title="Mesajı kopyala"
                       aria-label={message.role === "user" ? "Soruyu kopyala" : "Yanıtı kopyala"}
                       onClick={() => {
+                        if (!navigator.clipboard?.writeText) { setChatError("Pano kullanılamıyor. Mesajı seçip elle kopyala."); return; }
                         void navigator.clipboard.writeText(message.content)
                           .then(() => setCopiedIndex(index))
                           .catch(() => setChatError("Mesaj kopyalanamadı. Tarayıcının pano iznini kontrol edin."));
@@ -1095,7 +1114,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
             onNewChat={newProjectConversation}
             onSubmitPrompt={(id, question, messageMode) => {
+              if (sending || !chatReady || !selectedModel || !canSendMode(messageMode) || !fitsChatMessage(question)) return false;
               void sendMessage({ projectId: id, question, messageMode });
+              return true;
             }}
             onOpenChat={(chat) => { void openConversation(chat); }}
             onProjectAction={(project, action) => setProjectDialog({ project, action })}
@@ -1174,6 +1195,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           <div className="nova-confirm-symbol" aria-hidden="true">!</div>
           <h2 id="nova-delete-title">Sohbet silinsin mi?</h2>
           <p id="nova-delete-description"><strong>{deleteTarget.title}</strong> adlı sohbet ve mesajları kalıcı olarak silinecek. Bu işlem geri alınamaz.</p>
+          {deleteError && <p role="alert" className="nova-project-dialog-error">{deleteError}</p>}
           <div className="nova-confirm-actions">
             <button type="button" disabled={deleting} onClick={() => setDeleteTarget(null)}>Vazgeç</button>
             <button type="button" className="nova-confirm-danger" disabled={deleting}

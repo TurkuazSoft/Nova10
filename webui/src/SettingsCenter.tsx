@@ -253,7 +253,7 @@ export function SettingsCenter({
               <button type="button" className="model-refresh" onClick={() => onTab("Arayüz")}>Görünüm ayarları</button>
             </section>
           </div>}
-          {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} />}
+          {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} onOpenEngine={() => onTab("Genel")} />}
           {tab === "Arayüz" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Arayüz</h2><p>Tema, okuma ve mesaj görünümü.</p></div>
             <section className="settings-card settings-appearance-card"><AppearanceSettings appearance={appearance} /></section>

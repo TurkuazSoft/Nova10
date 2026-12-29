@@ -144,6 +144,22 @@ export function ChatSidebar({
   const [renameDraft, setRenameDraft] = useState("");
   const [editError, setEditError] = useState("");
   useEffect(() => {
+    if (!projectMenuOpen && !menuId) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (!event.target.closest(".nova-projects-option-menu,.nova-sidebar-project-actions")) {
+        setProjectMenuOpen(false); setProjectMenuPage("root");
+      }
+      if (!event.target.closest(".ow-history-menu,.ow-history-more")) setMenuId("");
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setProjectMenuOpen(false); setProjectMenuPage("root"); setMenuId(""); }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", escape); };
+  }, [projectMenuOpen, menuId]);
+  useEffect(() => {
     if (!projectContext) return;
     const close = (event: PointerEvent) => {
       if (!(event.target as Element).closest(".nova-project-context-menu,.nova-project-folder-more"))
@@ -164,7 +180,7 @@ export function ChatSidebar({
   }, [projectContext]);
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (section !== "Ayarlar" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (collapsed) onToggle();
         setShowSearch(true);
@@ -177,7 +193,7 @@ export function ChatSidebar({
     };
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [collapsed, showSearch, onToggle]);
+  }, [collapsed, showSearch, onToggle, section]);
 
   const findHistory = async () => {
     const query = search.trim();
@@ -373,7 +389,7 @@ export function ChatSidebar({
               <div className="nova-sidebar-project-actions">
                 <button type="button" aria-label="Proje seçenekleri"
                   title="Proje seçenekleri" aria-expanded={projectMenuOpen}
-                  onClick={() => setProjectMenuOpen((old) => !old)}>⋯</button>
+                  onClick={() => { setProjectMenuOpen((old) => !old); setProjectMenuPage("root"); }}>⋯</button>
                 <button type="button" aria-label="Yeni proje oluştur" title="Yeni proje oluştur"
                   onClick={onNewProject}>＋</button>
               </div>

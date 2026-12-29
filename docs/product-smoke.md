@@ -703,3 +703,49 @@ actual CLI, tray, engine preparation, reuse, model download, and import.
 Existing legacy Ollama data is preserved; preparation refuses to download
 a duplicate while a legacy directory exists without its verified relocated
 engine. No external settings or system-language runtime installation.
+
+## P0.19 interface menu audit
+
+Observed with Chromium, the ordinary authenticated loopback Workspace and
+isolated SQLite, on P0.18: project Reason/Work submit appeared enabled,
+but the backend supports only Auto/Ask; submission silently cleared the
+project prompt. Home Work was also enabled even when the provider could
+not send. An existing authenticated tab did not open a pasted local project
+fragment (initial load only). These are distinct from intentionally gated
+features, not evidence of a broken model.
+
+Fixes: a single mode/UTF-8 input contract for both composers (4096-byte
+server limit, no unsupported submission), preserve draft on mode changes
+and rejected project handoff, direct model center from empty inventory,
+catalog navigation to engine settings and activation, local project link
+hashchange, clipboard fallback, visible errors for history/delete actions,
+menu Escape/outside dismissal, and busy-state protection for continue
+and empty project chat. Existing Reason/Work records stay readable; no
+execution, model privileges, admin or memory permission is granted.
+
+Inventory:
+- Active ordinary workspace: create/open/rename/pin/archive/restore/search/
+  export/delete conversations, move to project, manual chat summary;
+  project create/rename/settings/pin/list/delete (conversations preserved),
+  local project link, sidebars and appearance, profile/display name, UI
+  scale, bubbles, data/status pages; Auto/Ask.
+- Portable model: engine preparation/list/status, model review, explicit
+  download/cancel/import, activation. Official gated weights remain
+  tracked only. Native engine and tiny model acceptance are distinct
+  from synthetic fixture browser checks.
+- Not implemented or deliberately restricted: Reason and Work execution,
+  Tasks/Files/Skills, project file/resource upload and global restore,
+  ordinary password/recovery/SMTP/admin, memory without separate grant.
+  Data/about pages are informational. Local sharing is not remote sharing.
+  No claim that these planned integrations are working.
+
+Regression: `python -B -m tools.verify_menu_browser_smoke --binary <built
+default Linux CLI> --chromium <verified Chromium>`. Real UI+API+SQLite;
+AI response deterministic fixture, no live data or model download.
+Initial harness miss: a nested relative locator repeated the history scope;
+second miss: duplicate visible Projeler headings required level=2. Both
+harness-only, narrowed selectors rather than weakening product assertions.
+
+The first full suite also detected the newly added Node runner was not
+registered (REGISTRY_RUNNER_COVERAGE_MISSING); registered a new permanent
+ID without changing the existing coverage gate.

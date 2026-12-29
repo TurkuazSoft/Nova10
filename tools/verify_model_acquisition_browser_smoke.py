@@ -17,6 +17,7 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.local_model_acquisition import LocalModelAcquisition
 from services.web_workspace_chat import WorkspaceLocalChat
+from services.web_workspace_ollama import LocalModelError
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -78,8 +79,7 @@ def main():
                 else:
                     context,page=pair(browser,code)
                 try:
-                    page.get_by_title("Hesap menüsünü aç").click()
-                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("button",name="Model merkezini aç",exact=True).click()
                     expect(page.locator(".ow-sidebar")).to_be_hidden()
                     expect(page.get_by_role("heading",name="Ayarlar",exact=True)).to_have_count(1)
                     nav=page.get_by_role("navigation",name="Ayar bölümleri")
@@ -91,6 +91,13 @@ def main():
                         theme_button.click()
                         expect(theme_button).to_have_attribute("aria-pressed","true")
                     nav.get_by_text("Genel",exact=True).click()
+                    runtime.require_ready.side_effect=LocalModelError("PORTABLE_OLLAMA_NOT_READY")
+                    page.get_by_role("button",name="Model kataloğunu aç").click()
+                    expect(page.get_by_role("button",name="Motor ayarlarını aç")).to_be_visible()
+                    page.get_by_role("button",name="Motor ayarlarını aç").click()
+                    expect(page.get_by_role("button",name="Kurulu modelleri listele")).to_be_visible()
+                    require(provider.requests==[],"engine navigation must not download a model")
+                    runtime.require_ready.side_effect=None
                     page.get_by_role("button",name="Model kataloğunu aç").click()
                     # Actual responsive layout: the settings content has its own
                     # scroll region and never overflows the page horizontally.
@@ -147,7 +154,7 @@ def main():
                     expect(page.get_by_text("example:latest doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin.")).to_be_visible()
                     require(provider.import_manifest.is_file() and provider.import_manifest.read_bytes()==manifest.read_bytes(),"import manifest and source intact")
                     require(len(provider.requests)==1,"import never pulls")
-                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Genel",exact=True).click()
+                    page.get_by_role("button",name="Modeli etkinleştirmeye git",exact=True).click()
                     page.get_by_role("button",name="Kurulu modelleri listele").click()
                     # No actual engine work on this injected runtime; it is already ready.
                     names=page.get_by_label("Yerel model seç").locator("option")
