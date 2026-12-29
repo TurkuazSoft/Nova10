@@ -357,3 +357,48 @@ independent binary pin-after status to the negative mismatch diagnostics.
 Flush the newly created disposable fake executable before native pin checks;
 real executable checks and all fail-closed/terminal assertions unchanged.
 One new diagnosed candidate, no blind same-gate repeats if it fails again.
+
+### P0.34 accepted — 29 Aralık 14:20 TRT
+Exact corrected candidate [152577f](https://github.com/TurkuazSoft/Nova10/commit/152577fc30895b6cf193249ca87682d737a1e109),
+tree `321af11dc6f41ca36b623377a2eba4fd8da3d2e9`,
+[CI 52508802499](https://github.com/TurkuazSoft/Nova10/actions/runs/52508802499)
+all four SUCCESS. 684 Python discovered (683 PASS, one prior skip); 29 focused
+import/acquisition/registry, 21 final path/registry, 14 corrected fixture/registry
+PASS; 48 Node, TypeScript/static/Vite and both actual acquisition browser groups
+PASS with synthetic provider. First candidate independent negative fixture
+failure did not recur; underlying cause remains unknown. Diagnostics and
+fsync precondition stay, no waived gate.
+Actual isolated Linux Nemotron index copy: original source inventory unchanged
+including symlink/metadata and payload hashes; verified selected child and all
+copied blob bytes, destination actual Ollama reports exact selected digest.
+Initial cold copied-model response timed out at 90s while CPU tests were
+running (cold load 36s); no claim of cold performance. Reopened exact already
+copied bytes with no download, separately preloaded model successfully and
+actual ordinary warm chat passed in 51.16s with unchanged product timeout.
+A separate fixed local structured proposal experiment on the warmed model
+with explicit no-thinking and strict JSON schema again hit the unchanged
+30-second deadline, no authority or action. No retry or timeout relaxation.
+Thus ordinary Ask and Reason of actual local candidate proven on Linux CPU;
+decision provider admission and Windows/GPU Nemotron remain unqualified.
+Separate sanitized Linux model evidence SHA256
+`f10ac9511824a38e9d7becafcce47c9a139adde2971af9414339b40cc6bbe30f`.
+Native hosted Windows exact portable standard gates (real small model,
+inventory/import, Reason, Work draft, tasks/files/backup/Skills, memory
+default deny and preview, workspace-only migration and rollback) PASS;
+actual Windows Nemotron, actual AURA worker admission, physical user
+consent and physical user PC NOT_RUN. No model weights in ZIP.
+Artifact 18139248856 outer SHA256
+`52bdf449946efe11d62d67058a58b78cf65393f09f6e89fce1119d2d39e217ca`,
+ZIP `Nova10-Windows-x64-QA-152577fc3089.zip` SHA256
+`ef7c8c1cb8357abbd1062d0c1e9da19b26a515b61802be27099cacdbb278375d`,
+manifest `cd655743a3cfd25c9b330e661a9dfdbf200fe825081932644111bef8345965dd`
+all 440 payloads verified; native QA receipt
+`ef3181859ec535fffcce4c9e0be08bdb54bcd7aee7b62ab7e29ebf8143c5c0fe`.
+The current package supersedes P0.32; P0.33 was kept as an intermediate exact
+accepted source, not distributed separately. No main merge or release.
+Remaining next owner prerequisites: actual Windows device/model latency
+measurement and explicit local AURA pilot authority plus qualified native
+isolation; private AURA CI must be able to execute before genuine hosted
+denial evidence. Existing default deny and disabled Nemotron decision config
+unchanged. Do not repeat unchanged scheduled build/model tests without new
+evidence or user-facing defect. Bilge daily tracking remains independent.
