@@ -483,6 +483,16 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 detail,_=request("GET","/api/tasks/"+work_id,200,headers=headers)
                 require(detail["task"]["draft"]==json.loads(draft["answer"]),"QA_DESKTOP_TASK_DETAIL")
                 request("GET","/api/tasks/native",403,headers=headers)
+                preview=tasks["controlled_execution"]
+                require(preview=={"capability":"windows.list","resource":"aura:desktop:local","payload":{},
+                    "effect":"READ_ONLY","risk_level":1,"provider_record_ready":False,"owner_scope_selected":False,
+                    "status":"BLOCKED","execution_allowed":False,"approval_available":False,
+                    "gates":["OBSERVATION_ONLY","NATIVE_WORKER_ADMISSION_UNQUALIFIED","AURA_BINARY_UNQUALIFIED",
+                             "ACTION_APPROVAL_REQUIRED"]},"QA_DESKTOP_CONTROLLED_PREVIEW")
+                request("POST","/api/tasks/execute",404,{"capability":"windows.list","resource":"aura:desktop:local",
+                    "payload":{},"confirm":True},headers)
+                request("POST","/api/tasks/approve",404,{"confirm":True},headers)
+                model_result["controlled_preview"]={"exact_parameters":"PASS","runtime_denied":"PASS"}
                 model_result["tasks"]={"history":"PASS","detail":"PASS","native_default_denied":"PASS"}
                 model_result["work_model"]={"actual_draft":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "structured":"PASS","persisted":"PASS","execution":"NOT_ENABLED"}

@@ -11,6 +11,9 @@ import json
 import os
 import re
 import subprocess
+import sqlite3
+import sys
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -23,6 +26,7 @@ from repositories.sqlite_plugin_repository import SqlitePluginRepository
 from repositories.sqlite_principal_repository import SqlitePrincipalRepository
 from repositories.sqlite_worker_repository import SqliteWorkerRepository
 from services.action_contracts import ActionState
+from services.goal_contracts import GoalState
 from services.bootstrap_config_service import BootstrapConfigService
 from services.virtual_display_config_service import VirtualDisplayConfigService
 from services.action_ledger_service import ActionLedgerService
@@ -270,7 +274,52 @@ def _handler(database: Path, registry: ActionAdapterRegistry):
     ), actions
 
 
-def run(executable: Path | None, expected_sha256: str | None = None) -> int:
+class _TimeoutRunner(FakeRunner):
+    def __call__(self, args, **kwargs):
+        self.calls.append((list(args), kwargs))
+        assert kwargs["timeout"] == AuraWindowsPluginAdapter.TIMEOUT_SECONDS
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+
+def _native_observation(database: Path, temporary: Path, action_id: str, native):
+    """Read-only real Rust CLI against a consistent disposable SQLite copy.
+    Never treat ELIGIBLE as permission or run a native worker.
+    """
+    binary, app_root, python = native
+    local = temporary / "native-observation"
+    target = local / "Nova10/nova10_goal_registry.db"
+    target.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as source, \
+            closing(sqlite3.connect(target)) as dest:
+        source.backup(dest)
+    env = {k:v for k,v in os.environ.items() if k.upper() in {
+        "SYSTEMROOT","WINDIR","SYSTEMDRIVE","COMSPEC","PATH","PATHEXT","OS","PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS","HOME","TMP","TEMP","TMPDIR","LD_LIBRARY_PATH"
+    }}
+    env.update(LOCALAPPDATA=str(local), XDG_DATA_HOME=str(local))
+    args = [str(binary), "action-authority", action_id,
+            "--app-root", str(app_root), "--python", str(python)]
+    def query():
+        result = subprocess.run(args, cwd=app_root, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=30, check=True, shell=False)
+        value = json.loads(result.stdout)
+        assert value["execution_enabled"] is False
+        assert value["native_session_observation"] == "UNASSIGNED"
+        assert value["plan_observation"] == "MATCHED"
+        return value
+    before = query()
+    assert before["scope_assessment"] == "ELIGIBLE"
+    assert before["claim_observation"] == "Unclaimed"
+    # Fault injection only in the disposable *copy*, never the fixture ledger
+    # or a real data directory. Verify the Rust gate sees the revoked envelope.
+    with closing(sqlite3.connect(target)) as conn, conn:
+        assert conn.execute("UPDATE goal_authority_envelopes SET status='REVOKED'").rowcount == 1
+    denied = query()
+    assert denied["scope_assessment"] == "DENIED:EnvelopeNotActive"
+    print("AURA_NATIVE_SCOPE_OBSERVATION_PASS eligible_not_grant revoked_denied native_unassigned")
+
+
+def run(executable: Path | None, expected_sha256: str | None = None, *, native=None) -> int:
     if not __debug__:
         raise RuntimeError("AURA_LEDGER_FIXTURE_ASSERTIONS_REQUIRED")
     if executable is not None:
@@ -284,7 +333,15 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
     elif expected_sha256 is not None:
         raise ValueError("AURA_LEDGER_BINARY_PIN_WITHOUT_BINARY")
     if executable is not None:
+        if native is not None:
+            raise ValueError("AURA_FIXTURE_NATIVE_OBSERVATION_ONLY")
         return _run_case(executable, expected_sha256)
+    if native is not None:
+        binary, app_root, python = native
+        if not all(p.is_absolute() and p.resolve() == p for p in native) or not (
+                binary.is_file() and app_root.is_dir() and python.is_file()):
+            raise ValueError("AURA_FIXTURE_NATIVE_PATH_INVALID")
+
 
     # Each negative case owns a fresh SQLite database and synthetic provider.
     malformed = {
@@ -295,14 +352,19 @@ def run(executable: Path | None, expected_sha256: str | None = None) -> int:
         (FakeRunner(), None),
         (FakeRunner(returncode=4), AuraWindowsPluginAdapter.ERROR_PERMISSION),
         (FakeRunner(malformed), AuraWindowsPluginAdapter.ERROR_PROTOCOL),
+        (_TimeoutRunner(), AuraWindowsPluginAdapter.ERROR_TIMEOUT),
     ):
-        if _run_case(None, None, fixture_runner=fixture, expected_error=expected) != 0:
+        if _run_case(None, None, fixture_runner=fixture, expected_error=expected,
+                     native=native if expected is None else None) != 0:
             return 1
     if _run_case(None, None, fixture_runner=FakeRunner(),
                  expected_error=FIXTURE_TRANSPORT_DENIED,
                  deny_transport=True) != 0:
         return 1
-    print("AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=4 transport=synthetic")
+    for approval in ("decline", "cancel"):
+        if _run_case(None, None, fixture_runner=FakeRunner(), approval=approval) != 0:
+            return 1
+    print("AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=7 transport=synthetic")
     return 0
 
 
@@ -325,6 +387,8 @@ def _run_case(
     fixture_runner: FakeRunner | None = None,
     expected_error: str | None = None,
     deny_transport: bool = False,
+    approval: str = "approve",
+    native=None,
 ) -> int:
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as temporary_dir:
@@ -372,6 +436,21 @@ def _run_case(
         prepared = bridge.prepare(goal_id, approved_endpoint="fixture-only")
         assert prepared == request
         assert SqliteGoalPlanRepository(str(database), 5000).get_active_for_goal(goal_id) is None
+        # Exact proposal preview before the isolated fixture's simulated operator
+        # approval. Never derive approval from model content.
+        assert prepared.steps == request.steps and len(prepared.steps) == 1
+        assert prepared.steps[0].capability == CAPABILITY
+        assert prepared.steps[0].resource == RESOURCE
+        assert prepared.steps[0].payload_json == "{}"
+        if approval == "decline":
+            assert executable is None and fixture_runner is not None
+            assert composition.services.goal_control.transition(goal_id, GoalState.CANCELLED).state is GoalState.CANCELLED
+            assert SqliteGoalPlanRepository(str(database), 5000).get_active_for_goal(goal_id) is None
+            assert not SqliteActionLedgerRepository(str(database), 5000).list_by_goal(goal_id)
+            assert not fixture_runner.calls
+            print("AURA_GOAL_LEDGER_DECLINE_PASS no_plan no_action no_adapter")
+            return 0
+        assert approval in {"approve","cancel"}
         plan = composition.services.goal_plan.submit(prepared)
         assert len(plan.steps) == 1
         assert plan.steps[0].plugin_id == PLUGIN_ID
@@ -381,6 +460,9 @@ def _run_case(
         intent = materializer.materialize(goal_id)
         assert len(intent) == 1 and intent[0].state is ActionState.PLANNED
         assert materializer.materialize(goal_id)[0].action_id == intent[0].action_id
+
+        if native is not None:
+            _native_observation(database, temporary, intent[0].action_id, native)
 
         if executable is None:
             binary = temporary / "aura-inspect.exe"
@@ -436,6 +518,20 @@ def _run_case(
             assert unchanged.attempt_count == 0 and len(runner.calls) == 0
             assert fixture_ipc is not None and len(fixture_ipc.calls) == 0
 
+        if approval == "cancel":
+            assert executable is None and fixture_ipc is not None
+            assert composition.services.goal_control.transition(goal_id, GoalState.CANCELLED).state is GoalState.CANCELLED
+            cancelled = ledger.get_action(intent[0].action_id)
+            assert cancelled.state is ActionState.CANCELLED and cancelled.attempt_count == 0
+            assert handler.start(execution).state is GoalExecutionState.FAILED
+            assert not runner.calls and not fixture_ipc.calls
+            reopened, reopened_ledger = _handler(database, registry)
+            assert reopened.start(execution).state is GoalExecutionState.FAILED
+            assert reopened_ledger.get_action(intent[0].action_id) == cancelled
+            assert not runner.calls and not fixture_ipc.calls
+            print("AURA_GOAL_LEDGER_CANCEL_PASS no_adapter durable")
+            return 0
+
         outcome = handler.start(execution)
         if expected_error is not None:
             # @dev-id NOVA10-AURA-LEDGER-TEST-030
@@ -457,6 +553,10 @@ def _run_case(
             assert handler.start(execution) == outcome
             assert handler.status(execution.assignment_id) == outcome
             assert ledger.get_action(intent[0].action_id) == failed
+            assert len(runner.calls) == expected_calls and len(fixture_ipc.calls) == 1
+            reopened, reopened_ledger = _handler(database, registry)
+            assert reopened.start(execution) == outcome
+            assert reopened_ledger.get_action(intent[0].action_id) == failed
             assert len(runner.calls) == expected_calls and len(fixture_ipc.calls) == 1
             print("AURA_GOAL_LEDGER_NEGATIVE_PASS code=" + expected_error
                   + " action=" + expected_state.value + " replay=stable")
@@ -503,6 +603,8 @@ def main() -> int:
     parser.add_argument("--aura-binary", type=Path, default=None)
     parser.add_argument("--aura-sha256", default=None,
                         help="Independently verified SHA-256 of the manual Windows EXE")
+    parser.add_argument("--native-cli", type=Path, default=None,
+                        help="Trusted local Rust CLI for isolated read-only authority snapshot")
     args = parser.parse_args()
     if (args.aura_binary is None) != (args.aura_sha256 is None):
         parser.error("--aura-binary and --aura-sha256 must be supplied together")
@@ -510,7 +612,11 @@ def main() -> int:
         r"[0-9a-fA-F]{64}", args.aura_sha256
     ) is None:
         parser.error("--aura-sha256 must contain 64 hexadecimal digits")
-    return run(args.aura_binary, args.aura_sha256.lower() if args.aura_sha256 else None)
+    if args.native_cli and args.aura_binary:
+        parser.error("--native-cli is fixture-only")
+    native = (args.native_cli.resolve(strict=True), Path(__file__).resolve().parents[1],
+              Path(sys.executable).resolve(strict=True)) if args.native_cli else None
+    return run(args.aura_binary, args.aura_sha256.lower() if args.aura_sha256 else None, native=native)
 
 
 if __name__ == "__main__":

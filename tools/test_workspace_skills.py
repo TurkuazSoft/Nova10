@@ -113,6 +113,30 @@ class SkillsTests(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/skills/install",{"path":"evil"})[0],404)
         self.f.adapter.assert_not_called();self.f.adapter.execute.assert_not_called()
 
+    def test_controlled_execution_preview_never_grants(self):
+        def preview():
+            status,data=self.call("GET","/api/tasks")
+            self.assertEqual(status,200)
+            p=data["controlled_execution"]
+            self.assertEqual((p["capability"],p["resource"],p["payload"],p["effect"],p["risk_level"]),
+                             ("windows.list","aura:desktop:local",{},"READ_ONLY",1))
+            self.assertEqual(p["status"],"BLOCKED")
+            self.assertFalse(p["execution_allowed"]);self.assertFalse(p["approval_available"])
+            self.assertNotIn("SECRET",json.dumps(p))
+            return p
+        self.assertTrue(preview()["provider_record_ready"])
+        self.assertFalse(preview()["owner_scope_selected"])
+        self.pair(True);self.assertTrue(self.select(True)[1]["scope"]["selected"])
+        self.assertTrue(preview()["owner_scope_selected"])
+        self.assertEqual(self.call("POST","/api/tasks/execute",
+                                   {"capability":"windows.list","resource":"aura:desktop:local","payload":{},"confirm":True})[0],404)
+        self.assertEqual(self.call("POST","/api/tasks/approve",{"confirm":True})[0],404)
+        self.assertEqual(self.request("GET","/api/tasks",headers={"Cookie":self.cookie})[0],403)
+        self.f.now+=timedelta(seconds=11)
+        self.assertFalse(preview()["provider_record_ready"])
+        self.assertFalse(preview()["owner_scope_selected"])
+        self.f.adapter.execute.assert_not_called()
+
     def test_owner_exact_scope_toggle_and_repairing(self):
         before=self.f.repo.get_plugin(AURA_PLUGIN)
         self.pair(True)

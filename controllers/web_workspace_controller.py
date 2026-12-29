@@ -14,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
+from services.web_workspace_tasks import controlled_execution_preview
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
@@ -319,7 +320,8 @@ class WebWorkspaceController:
                     return denied()
                 return _json(200, {"ok":True,"goal":self._task_access.detail(binding,native[1])})
             if path == "/api/tasks":
-                return _json(200, {"ok":True,**data.list_work_jobs()})
+                return _json(200, {"ok":True,**data.list_work_jobs(),
+                                   "controlled_execution":controlled_execution_preview(self._skills_access,binding)})
             task = re.fullmatch(r"/api/tasks/([A-Za-z0-9_-]{32})", path)
             if task:
                 result = data.work_job(task[1])

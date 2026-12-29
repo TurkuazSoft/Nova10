@@ -7,6 +7,8 @@ from threading import RLock
 from services.project_memory import validate_id
 from services.project_memory_session import WindowsMemorySession
 from services.contracts import PrincipalStatus
+from tools.aura_goal_proposal import AURA_CAPABILITY, AURA_RESOURCE
+from services.web_workspace_skills import AURA_PLUGIN
 
 @dataclass(frozen=True)
 class TaskReadGrant:
@@ -120,3 +122,31 @@ class WorkspaceTaskAccess:
             return {**self._summary(goal),"registered_actions":len(rows),
                     "succeeded_actions":sum(a["state"]=="SUCCEEDED" for a in rows),
                     "history":rows[-100:],"history_truncated":len(rows)>100,"scheduler":schedule}
+
+
+# @dev-id NOVA10-WORK-EXECUTION-PREVIEW-001
+# @contract Fixed reviewed operation, observed registry/scope only; NEVER a grant.
+# The observation-only product cannot admit a native worker. Keep that boundary
+# explicit even when a registered provider and owner scope are both present.
+def controlled_execution_preview(skills, binding):
+    catalog = skills.catalog(binding) if skills is not None else {}
+    scope = catalog.get("scope", {})
+    providers = [row for row in catalog.get("skills", []) if row.get("id") == AURA_PLUGIN]
+    provider_ready = (len(providers) == 1 and providers[0].get("reference_verified") is True
+                      and providers[0].get("worker_ready") is True
+                      and providers[0].get("adapter_registered") is True
+                      and any(c.get("id") == AURA_CAPABILITY and c.get("eligible") is True
+                              and c.get("provider_ready") is True
+                              for c in providers[0].get("capabilities", [])))
+    return {
+        "capability": AURA_CAPABILITY, "resource": AURA_RESOURCE, "payload": {},
+        "effect": "READ_ONLY", "risk_level": 1,
+        "provider_record_ready": provider_ready,
+        "owner_scope_selected": (scope.get("owner_approved") is True
+                                 and scope.get("capability_id") == AURA_CAPABILITY
+                                 and scope.get("selected") is True
+                                 and provider_ready),
+        "status": "BLOCKED", "execution_allowed": False, "approval_available": False,
+        "gates": ["OBSERVATION_ONLY", "NATIVE_WORKER_ADMISSION_UNQUALIFIED",
+                  "AURA_BINARY_UNQUALIFIED", "ACTION_APPROVAL_REQUIRED"],
+    }

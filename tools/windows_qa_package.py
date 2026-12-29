@@ -510,6 +510,15 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.receipt["native_windows_observation_smoke"]="PASS"
         self.finish_stage()
+        self.stage="native-controlled-execution-fixture"
+        from tools.smoke_aura_goal_ledger import run as run_aura_fixture
+        need(run_aura_fixture(None,native=(nova.resolve(),(extracted/"app").resolve(),python.resolve()))==0,
+             "QA_CONTROLLED_FIXTURE")
+        self.receipt["controlled_execution_fixture"]={"seven_cases":"PASS","rust_scope_observation":"PASS",
+                                                      "transport":"SYNTHETIC","native_worker_admission":"NOT_RUN"}
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
         self.stage="native-windows-desktop-console"
         from tools.verify_windows_console_session import verify_native_desktop
         # Inherited settings must not silently grant access in the portable profile.
@@ -598,6 +607,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["tasks"] ==
                  {"history":"PASS","detail":"PASS","native_default_denied":"PASS"}, "QA_DESKTOP_TASKS")
             self.receipt["real_tasks"]="PASS"
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["controlled_preview"]==
+                 {"exact_parameters":"PASS","runtime_denied":"PASS"}, "QA_CONTROLLED_PREVIEW")
+            self.receipt["real_controlled_preview"]="PASS"
             need(self.receipt["native_windows_model_pull"]["files"] ==
                 {"selected_bytes":"PASS","metadata":"PASS","scope_refusal":"PASS","no_overwrite":"PASS",
                  "remove":"PASS","project_preserved":"PASS","reopened_db":"PASS"}, "QA_DESKTOP_FILES")

@@ -6,23 +6,33 @@ import { useEffect, useState } from "react";
 type Draft = { objective: string; steps: {action:string; proposed_capability:string}[]; prerequisites:string[] };
 type Job = { request_id:string; conversation_id:string; title:string; status:string; error:string|null; completed_at:string|null; conversation_updated_at:string; objective?:string|null; draft?:Draft|null };
 type Goal = {id:string;title:string;state:string;updated_at:string;error:string|null;registered_actions?:number;succeeded_actions?:number;history?:{sequence:number;state:string;error:string|null;attempts:number;updated_at:string}[];history_truncated?:boolean;scheduler?:{state:string;error:string|null}};
+type ExecutionPreview = {capability:"windows.list";resource:"aura:desktop:local";payload:Record<string,never>;
+  effect:"READ_ONLY";risk_level:1;provider_record_ready:boolean;owner_scope_selected:boolean;
+  status:"BLOCKED";execution_allowed:false;approval_available:false;gates:string[]};
 const validId = /^[A-Za-z0-9_-]{32}$/;
 const label = (s:string) => ({running:"Plan hazırlanıyor",completed:"Taslak hazır",failed:"Başarısız / iptal"}[s] ?? s);
 export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string;canCreate:boolean;canOpen:boolean;onCreate:()=>void;onOpen:(id:string)=>void}) {
   const [jobs,setJobs]=useState<Job[]>([]), [goals,setGoals]=useState<Goal[]>([]);
+  const [preview,setPreview]=useState<ExecutionPreview|null>(null);
   const [native,setNative]=useState("loading"), [selected,setSelected]=useState<Job|null>(null);
   const [goal,setGoal]=useState<Goal|null>(null), [error,setError]=useState(""), [loading,setLoading]=useState(true);
   const [truncated,setTruncated]=useState(false), [refresh,setRefresh]=useState(0);
   const [choice,setChoice]=useState<{id:string;native:boolean}|null>(null);
   useEffect(()=>{
     const signal=new AbortController();
-    setLoading(true);setError("");setNative("loading");setGoals([]);setSelected(null);setGoal(null);
+    setLoading(true);setError("");setPreview(null);setNative("loading");setGoals([]);setSelected(null);setGoal(null);
     async function load(){
       const options={credentials:"same-origin" as const,cache:"no-store" as const,headers:{"X-Nova10-CSRF":csrf},signal:signal.signal};
       try{
         const r=await fetch("/api/tasks",options), j=await r.json();
         if(!r.ok || j.ok!==true || !Array.isArray(j.rows) || j.rows.length>100 || !j.rows.every((x:Job)=>validId.test(x.request_id)&&validId.test(x.conversation_id)))throw Error();
-        if(!signal.signal.aborted){setJobs(j.rows);setTruncated(j.truncated===true);}
+        const p=j.controlled_execution as ExecutionPreview;
+        if(!p||p.capability!=="windows.list"||p.resource!=="aura:desktop:local"||
+           !p.payload||Object.keys(p.payload).length!==0||p.effect!=="READ_ONLY"||p.risk_level!==1||
+           p.status!=="BLOCKED"||p.execution_allowed!==false||p.approval_available!==false||
+           typeof p.provider_record_ready!=="boolean"||typeof p.owner_scope_selected!=="boolean"||
+           !Array.isArray(p.gates)||p.gates.join(",")!=="OBSERVATION_ONLY,NATIVE_WORKER_ADMISSION_UNQUALIFIED,AURA_BINARY_UNQUALIFIED,ACTION_APPROVAL_REQUIRED")throw Error();
+        if(!signal.signal.aborted){setJobs(j.rows);setTruncated(j.truncated===true);setPreview(p);}
         const n=await fetch("/api/tasks/native",options);
         if(n.status===403){if(!signal.signal.aborted)setNative("denied");}
         else {
@@ -40,7 +50,7 @@ export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string
           if(!result.ok||detail.ok!==true)throw Error();
           if(!signal.signal.aborted){if(choice.native)setGoal(detail.goal);else setSelected(detail.task);}
         }
-      }catch{if(!signal.signal.aborted){setJobs([]);setGoals([]);setNative("error");setError("Görev kaydı okunamadı veya yetki sona erdi.");}}
+      }catch{if(!signal.signal.aborted){setJobs([]);setGoals([]);setPreview(null);setNative("error");setError("Görev kaydı okunamadı veya yetki sona erdi.");}}
       finally{if(!signal.signal.aborted)setLoading(false);}
     }
     void load();return()=>signal.abort();
@@ -59,6 +69,19 @@ export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string
       {selected.error&&<p role="alert">{selected.error}</p>}{selected.draft&&<><h4>{selected.draft.objective}</h4><ol>{selected.draft.steps.map((s,i)=><li key={i}>{s.action} <small>({s.proposed_capability})</small></li>)}</ol>
         {selected.draft.prerequisites.length>0&&<><h4>Ön koşullar</h4><ul>{selected.draft.prerequisites.map((s,i)=><li key={i}>{s}</li>)}</ul></>}</>}
       <button type="button" disabled={!canOpen} onClick={()=>onOpen(selected.conversation_id)}>Sohbeti aç</button></article>}
+    {preview&&<details className="task-detail" aria-label="Kontrollü işlem önizlemesi">
+      <summary>Kontrollü işlem önizlemesi · yürütme kapalı</summary>
+      <h3>AURA pencere listesi (pilot)</h3>
+      <p>Bu sabit aday, bir model planının onayı veya çalıştırılması değildir.</p>
+      <dl><dt>İşlem</dt><dd>{preview.capability}</dd><dt>Kaynak</dt><dd>{preview.resource}</dd>
+        <dt>Parametreler</dt><dd><code>{JSON.stringify(preview.payload)}</code></dd>
+        <dt>Etki</dt><dd>Salt okunur · Risk {preview.risk_level}</dd></dl>
+      <p>{preview.provider_record_ready?"Kayıtlı çalışan hazır (gerçek yürütme kanıtı değil).":"Doğrulanmış çalışan kaydı hazır değil."}</p>
+      <p>{preview.owner_scope_selected?"Yerel sahip kapsamı seçili (işlem onayı değil).":"Yerel sahip kapsamı seçili değil."}</p>
+      <ul><li>Motor gözlem modunda.</li><li>Native çalışan kabulü ve izolasyonu henüz doğrulanmadı.</li>
+        <li>Gerçek AURA motoru ve bütünlüğü doğrulanmadı.</li><li>Kesin işlem onayı ayrıca gereklidir; bu sürümde verilemez.</li></ul>
+      <p>Hiçbir pencere okunmadı, işlem başlatılmadı.</p>
+    </details>}
     <h3>Motor görevleri (salt okunur)</h3>{native==="denied"&&<p>Motor görevleri için yetkili yerel bağlantı yok.</p>}
     {native==="ready"&&<><p>Yalnızca bu oturuma açıkça izin verilmiş görevler.</p><ul className="task-list">{goals.map(g=><li key={g.id}><button type="button" onClick={()=>setChoice({id:g.id,native:true})}>{g.title} · {g.state}</button></li>)}</ul></>}
     {goal&&<article className="task-detail"><h3>{goal.title} · {goal.state}</h3><p>Kayıtlı başarılı işlem: {goal.succeeded_actions}/{goal.registered_actions} (plan ilerlemesi değildir)</p>
