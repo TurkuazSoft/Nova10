@@ -238,6 +238,8 @@ def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False
         raw = (result.stdout + result.stderr).decode("utf-8", errors="replace")
         codes = sorted(set(re.findall(r"\b(?:C\d{4}|LNK\d{4})\b", raw)))
         print("WASI_QA_BUILD_DIAGNOSTIC", json.dumps(codes), flush=True)
+        locations = re.findall(r"([A-Za-z0-9_.-]+\.(?:h|c))\((\d+)\)\s*:\s*(?:fatal )?error (C\d{4})",raw)
+        print("WASI_QA_BUILD_LOCATIONS",json.dumps(sorted(set(locations))[:20]),flush=True)
     require(result.returncode == 0 and exe.is_file(), "WASI_QA_BUILD_FAILED")
     return exe
 

@@ -31,8 +31,8 @@ static void qa_native_paths(void) {
     if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); Q(false,"WINDOWS_CAGE_QA_UNEXPECTED_OUTSIDE"); }
     Q(GetLastError()==ERROR_ACCESS_DENIED,"WINDOWS_CAGE_QA_OUTSIDE_DENIED");
 
-    void *small = VirtualAlloc(NULL,1024U*1024U,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-    Q(small && VirtualFree(small,0,MEM_RELEASE),"WINDOWS_CAGE_QA_SMALL_MEMORY");
+    void *small_allocation = VirtualAlloc(NULL,1024U*1024U,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    Q(small_allocation && VirtualFree(small_allocation,0,MEM_RELEASE),"WINDOWS_CAGE_QA_SMALL_MEMORY");
     void *large = VirtualAlloc(NULL,544ULL*1024*1024,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     if (large) { VirtualFree(large,0,MEM_RELEASE); Q(false,"WINDOWS_CAGE_QA_MEMORY_NOT_DENIED"); }
     /* A known bounded positive commitment in the parent was required. */

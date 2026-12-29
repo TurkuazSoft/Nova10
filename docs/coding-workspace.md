@@ -358,3 +358,10 @@ kapanır. Gerçek CI kanıtı olmadan PASS verilmez. Full filesystem,
 external network, arbitrary code, disk quota, gerçek kullanıcı PC
 ve WASI native timeout provası ayrı NOT_RUN. Ürün adapter yetkisi
 kapalıdır; workflow yalnız mevcut dalda [windows-wasi-cage-qa].
+
+P0.60 ilk hosted MSVC deneyi (8f21224, run 52613709148,
+job 162810206209): artefakt edinildi; native derleme C2059/C2143
+ile durdu, AppContainer çalıştırılmadı. Windows SDK `small` makrosuyla
+çakışabilen yerel değişken adı kaldırıldı; MSVC kaynak dosyası basename,
+satır ve kod teşhisi eklendi. Tekrar yalnız yeni adayda yapılır;
+izolasyon kapıları ve önceki fixture sınırları değiştirilmedi.
