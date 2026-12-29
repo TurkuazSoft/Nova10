@@ -162,7 +162,7 @@ export function SettingsCenter({
         if (raw.error === "MODEL_INVENTORY_LIMIT") throw new Error("Model envanteri desteklenen sınırı aşıyor.");
         if (raw.error === "PROVIDER_RESPONSE_INVALID") throw new Error("Ollama yanıtı geçersiz veya çok büyük.");
         if (raw.error === "PORTABLE_OLLAMA_NOT_READY") throw new Error("Portable Ollama hazır değil. Kurulu modelleri yeniden listele.");
-        throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Docker veya Windows Ollama'nın çalıştığını doğrula.");
+        throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Genel bölümünden portable motorun durumunu kontrol et.");
       }
       if (raw.ok !== true || !Array.isArray(raw.models) || raw.models.length > 64 ||
           !raw.models.every((m: unknown) => typeof m === "object" && m !== null && "name" in m &&

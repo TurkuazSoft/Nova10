@@ -1,11 +1,12 @@
 // Dosya Yolu: REPO_ROOT/webui/src/ModelDownloads.tsx
 // Amac: Ayarlar model katalogu, kullanici onayi ve gercek Ollama indirme
 // Modul - View TypeScript React
-// Version: 0.1.0-docker-only-preview
+// Version: 0.1.0-portable-preview
 // Aciklama: Kurulu model kontrolu, tek indirme, ilerleme ve hata durumu
-// Bagimli Oldugu Katman: Docker model-gateway
+// Bagimli Oldugu Katman: Paired local model acquisition
 
 import { useEffect, useState } from "react";
+import { installedIdentity, readInstalledInventory } from "./installedModelInventory";
 
 type Entry = { id: string; title: string; family: string; kind: string;
   note: string; size_gb: number | null; recommended: boolean;
@@ -57,7 +58,9 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
   const [catalog, setCatalog] = useState<Entry[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "download" | "installed" | "bilge">("all");
-  const [installed, setInstalled] = useState<Set<string>>(new Set());
+  const [installedNames, setInstalledNames] = useState<string[]>([]);
+  const installed = new Set(installedNames.map(installedIdentity).filter(id => id !== null));
+  const isInstalled = (id: string) => { const identity = installedIdentity(id); return identity !== null && installed.has(identity); };
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState("");
   const [confirmId, setConfirmId] = useState("");
@@ -82,24 +85,21 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
         const activeData = objectOf(await a.json() as unknown);
         if (!catalogData || catalogData.ok !== true ||
           !Array.isArray(catalogData.models) || catalogData.models.length > 16 ||
-          !catalogData.models.every(isEntry) || !modelsData || modelsData.ok !== true ||
-          !Array.isArray(modelsData.models) || typeof modelsData.engine_ready !== "boolean" || !activeData || activeData.ok !== true)
+          !catalogData.models.every(isEntry) || !activeData || activeData.ok !== true)
           throw new Error("INVALID_DATA");
-        const names = new Set<string>();
-        for (const item of modelsData.models) {
-          const entry = objectOf(item);
-          if (!entry || typeof entry.name !== "string") throw new Error("INVALID_MODEL");
-          names.add(entry.name.toLowerCase());
-        }
+        const inventory = readInstalledInventory(modelsData);
         if (active) {
           setCatalog(catalogData.models);
-          setInstalled(names);
-          setEngineReady(modelsData.engine_ready);
+          setInstalledNames(inventory.names);
+          setEngineReady(inventory.engineReady);
           setJob(asPull(activeData.job));
           setProblem("");
         }
       } catch {
-        if (active) setProblem("Model kataloğu alınamadı. Yerel oturum bağlantısını kontrol et.");
+        if (active) {
+          setInstalledNames([]); setEngineReady(false);
+          setProblem("Model kataloğu alınamadı. Yerel oturum bağlantısını kontrol et.");
+        }
       } finally {
         window.clearTimeout(deadline);
         if (active) setLoading(false);
@@ -153,7 +153,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
 
   const begin = async (model: Entry) => {
     if (model.availability !== "download" || loading || submitting || !engineReady ||
-      job?.status === "running" || installed.has(model.id.toLowerCase())) return;
+      job?.status === "running" || isInstalled(model.id)) return;
     if (confirmId !== model.id) {
       setConfirmId(model.id);
       setProblem("");
@@ -251,11 +251,12 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
 
   const folded = (value: string) => value.toLocaleLowerCase("tr-TR");
   const visible = catalog.filter(model => {
-    const done = installed.has(model.id.toLowerCase());
+    const done = isInstalled(model.id);
     const matchFilter = filter === "all" || (filter === "download" && model.availability === "download" && !done) ||
-      (filter === "installed" && done) || (filter === "bilge" && !!model.license_url);
+      (filter === "bilge" && !!model.license_url);
     return matchFilter && folded([model.title, model.id, model.family, model.kind].join(" ")).includes(folded(query.trim()));
   });
+  const visibleInstalled = installedNames.filter(name => name.toLowerCase().includes(query.trim().toLowerCase()));
   const filterChoices = [{id:"all",label:"Tümü"}, {id:"download",label:"İndirilebilir"}, {id:"installed",label:"Kurulu"}, {id:"bilge",label:"Bilge"}] as const;
   return (
     <section className="downloads-page" aria-label="Model indirme ayarları">
@@ -269,7 +270,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
       </div>
       <div className="catalog-summary" aria-label="Model özeti">
         <span><strong>{catalog.length}</strong> Katalog</span>
-        <span><strong>{catalog.filter(m=>installed.has(m.id.toLowerCase())).length}</strong> Kurulu</span>
+        <span><strong>{engineReady && !loading ? installedNames.length : "—"}</strong> Kurulu</span>
         <span><strong>{catalog.filter(m=>m.availability==="gated").length}</strong> Takipte</span>
       </div>
       <p className="downloads-disclaimer">Yalnızca onayladığın model indirilir. Dosyalar taşınabilir Ollama klasöründe kalır.
@@ -316,12 +317,23 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
         <div className="catalog-filter" role="group" aria-label="Model filtresi">
           {filterChoices.map(f=><button key={f.id} type="button" aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setConfirmId("");}}>{f.label}</button>)}
         </div>
-        <span className="catalog-results" role="status">{visible.length} model</span>
+        <span className="catalog-results" role="status">{filter === "installed" ? (engineReady && !loading ? visibleInstalled.length : "—") : visible.length} model</span>
       </div>
       {loading ? <p className="model-feedback" role="status">Katalog yükleniyor…</p>
+        : filter === "installed" ? (
+          !engineReady ? <p className="model-feedback" role="status">Kurulu model sayısı bilinmiyor; motor hazır değil.</p>
+          : installedNames.length === 0 ? <p className="model-feedback">Motor hazır, kurulu model yok.</p>
+          : visibleInstalled.length === 0 ? <p className="model-feedback">Aramana uygun kurulu model yok.</p>
+          : <div className="download-catalog" aria-label="Gerçek kurulu modeller">{visibleInstalled.map(name =>
+            <article className="download-entry" key={name}><div className="download-entry-main">
+              <h3><code>{name}</code></h3><p>Yerel Ollama deposunda bulundu.</p>
+            </div><span className="download-installed">Kurulu ✓</span></article>)}
+            <p className="model-feedback">Bir modeli etkinleştirmek için Genel bölümünde seç. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}</p>
+          </div>
+        )
         : visible.length === 0 ? <p className="model-feedback">Bu filtreye uygun model bulunamadı.</p>
         : <div className="download-catalog">{visible.map((model) => {
-          const done = model.availability === "download" && installed.has(model.id.toLowerCase());
+          const done = model.availability === "download" && isInstalled(model.id);
           const busy = submitting || job?.status === "running";
           return <article className="download-entry" key={model.id}>
             <div className="download-entry-main">

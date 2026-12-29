@@ -169,3 +169,22 @@ AURA. This is preflight only, not proof of native process custody or isolation:
 a post-check path race is not eliminated. Genuine native denial, positive
 physical consent and production admission remain separate gates. No new
 desktop capability, network use, or permission grant.
+
+
+### P0.30 accepted
+Exact [5992f3f](https://github.com/TurkuazSoft/Nova10/commit/5992f3f9ac7f8d6ceff85de8ca2b3e48a8928f3f),
+[CI 52495330313](https://github.com/TurkuazSoft/Nova10/actions/runs/52495330313) all four successful.
+672 Python passed, one prior skip. Genuine AURA hosted refusal still NOT_RUN:
+the independently owned private Windows CI failed before executing its steps.
+Do not infer native custody or production admission.
+
+### P0.31 — portable installed-model inventory
+The old admin inventory queried the active chat model endpoint without paired
+credentials; the ordinary catalog counted only catalog entries, hiding imported
+noncatalog models. Both now use the existing paired read-only portable installed
+inventory. The Kurulu filter shows exact provider names, actual installed count,
+search and independent empty/unavailable states; registry/namespace/tag aliases
+are compared for catalog badges without duplicate downloads. Native Windows QA
+asserts the actual read-only installed endpoint before engine start, ready-empty,
+and after real pull/import before activation; no download or activation on list. Catalog and official gated models remain separate. No new API or storage,
+no credentials exposed, no platform or model permissions granted.

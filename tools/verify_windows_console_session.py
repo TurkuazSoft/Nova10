@@ -296,6 +296,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
 
         runtime, _ = request("GET", "/api/models/local/portable", 200, headers=headers)
         require(runtime["runtime"]["phase"]=="idle", "QA_DESKTOP_OLLAMA_IMPLICIT_START")
+        inventory,_=request("GET","/api/models/local/installed",200,headers=headers)
+        require(inventory=={"ok":True,"engine_ready":False,"models":[]},
+                "QA_DESKTOP_INVENTORY_IDLE_UNKNOWN")
         request("POST", "/api/models/local/prepare", 403, {"confirm":True}, {"Cookie":headers["Cookie"],"Origin":URL})
         request("POST", "/api/models/local/prepare", 400, {"confirm":False}, headers)
         engine_result = {"implicit_start_denied":"PASS","actual_engine":"NOT_RUN"}
@@ -319,6 +322,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             require(engine_exe.is_file() and snapshot["version"]=="0.40.26","QA_DESKTOP_OLLAMA_RUNTIME")
             listed,_=request("POST","/api/models/local/list",200,{},headers)
             require(listed["models"]==[],"QA_DESKTOP_OLLAMA_EMPTY_MODELS")
+            inventory,_=request("GET","/api/models/local/installed",200,headers=headers)
+            require(inventory=={"ok":True,"engine_ready":True,"models":[]},
+                    "QA_DESKTOP_INVENTORY_READY_EMPTY")
             require((engine_root/"models").is_dir(),"QA_DESKTOP_OLLAMA_MODEL_STORE")
             if reuse_engine:
                 require("downloading" not in phases and engine_exe.stat().st_mtime_ns==before_mtime,
@@ -326,7 +332,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             same,_=request("POST","/api/models/local/prepare",202,{"confirm":True},headers)
             require(same["runtime"]["phase"]=="ready","QA_DESKTOP_OLLAMA_IDEMPOTENCE")
             engine_result={"implicit_start_denied":"PASS","actual_engine":"PASS","version":"0.40.26",
-                           "empty_model_store":"PASS","reuse":reuse_engine,"phases":sorted(phases),
+                           "empty_model_store":"PASS","installed_inventory_idle_and_empty":"PASS","reuse":reuse_engine,"phases":sorted(phases),
                            "model_download":"NOT_RUN"}
         else:
             require(not engine_root.exists(),"QA_DESKTOP_OLLAMA_IMPLICIT_WRITE")
@@ -382,6 +388,10 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             request("GET","/api/models",404,headers=headers)  # no implicit activation
             installed,_=request("POST","/api/models/local/list",200,{},headers)
             require(any(m["name"]==item.id for m in installed["models"]),"QA_DESKTOP_MODEL_NOT_INSTALLED")
+            inventory,_=request("GET","/api/models/local/installed",200,headers=headers)
+            require(inventory["engine_ready"] is True and inventory["models"]==installed["models"],
+                    "QA_DESKTOP_INSTALLED_INVENTORY_MISMATCH")
+            request("GET","/api/models",404,headers=headers)  # inventory did not activate
             request("POST","/api/models/local/activate",200,{"model":item.id,"confirm":True},headers)
             record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
             conversation=record["conversation"]["id"]
@@ -405,7 +415,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             require(len(saved["messages"])==2,"QA_DESKTOP_ACTUAL_MODEL_PERSISTENCE")
             model_result={"actual_model":"PASS","id":item.id,"catalog_digest":item.digest,
                           "acquisition":"import" if import_source is not None else "official_pull",
-                          "explicit_activation":"PASS","persisted_turn":"PASS",
+                          "installed_inventory_before_activation":"PASS","explicit_activation":"PASS","persisted_turn":"PASS",
                           "bilge_catalog_access_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
             if download_model and import_source is None:
                 # Real Reason acceptance uses an existing pinned catalogue entry.

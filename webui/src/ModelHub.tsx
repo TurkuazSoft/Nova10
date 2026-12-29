@@ -1,8 +1,8 @@
 // Dosya Yolu: REPO_ROOT/webui/src/ModelHub.tsx
 // Amac: Profesyonel Model Merkezi ana sayfasi: indir, kesfet, kurulu modeller
 // Modul - View TypeScript React
-// Version: 0.1.0-docker-only-preview
-// Aciklama: Tek Docker Model Katalogu; yerel ve Hugging Face veri kaynaklari ayridir
+// Version: 0.1.0-portable-preview
+// Aciklama: Portable Model Katalogu; yerel ve Hugging Face veri kaynaklari ayridir
 // Bagimli Oldugu Katman: View | ModelDownloads | ModelCenter | HuggingFaceExplorer
 
 import { useState } from "react";
@@ -37,7 +37,7 @@ export function ModelHub({ onInstalled, csrf }: { onInstalled: () => void; csrf:
       </div>
       <div role="tabpanel" className="model-hub-content">
         {tab === "recommended" ? <ModelDownloads onInstalled={onInstalled} csrf={csrf} /> :
-          tab === "explore" ? <HuggingFaceExplorer /> : <ModelCenter />}
+          tab === "explore" ? <HuggingFaceExplorer /> : <ModelCenter csrf={csrf} />}
       </div>
     </div>
   );
