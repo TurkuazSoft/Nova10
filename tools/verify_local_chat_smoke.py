@@ -15,7 +15,7 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 from tools.verify_browser_smoke import pair
 from tools.verify_product_smoke import require, running_runtime
-from services.assistant_prompt import BASE_PROMPT
+from services.assistant_prompt import chat_system_prompt
 from tools.test_workspace_local_chat import synthetic_server, MODEL
 
 
@@ -77,7 +77,7 @@ def main():
                     context.close()
             require(len(provider.requests)==2 and all(req["model"]==chosen for req in provider.requests),"exact provider call count and model identity")
             require(provider.requests[1]["messages"]==[
-                {"role":"system","content":BASE_PROMPT},
+                {"role":"system","content":chat_system_prompt(model=chosen)},
                 {"role":"user","content":"Merhaba Türkiye"},
                 {"role":"assistant","content":"Sentetik Ollama HTTP: 2 mesaj."},
                 {"role":"user","content":"İkinci soru"}],"authoritative server history")

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_ollama.py
 # Amac: Acikca secilmis yerel Ollama metin saglayicisi
 # Modul - Python Provider
-# Version: 0.1.0
+# Version: 0.2.0
 # Aciklama: PR3 alpha HTTP kontrati; arac, pull, proxy ve fallback yok
 # Bagimli Oldugu Katman: Service | Intelligence
 
@@ -189,16 +189,28 @@ class LocalOllamaProvider:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         # Work has its own fixed structured planner contract. User prompt
         # preferences never enter it or native decision/authority flows.
-        system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(custom_prompt)
-        total = len(system_prompt.encode("utf-8"))
+        system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(custom_prompt, model=self.model)
+        # Validate every input before dropping history; never hide malformed rows.
+        sizes = []
         for i, message in enumerate(messages):
             role = "user" if i%2==0 else "assistant"
             content = message["content"]
             size = len(content.encode("utf-8"))
-            total += size
+            sizes.append(size)
             if (message["role"] != role or not content.strip()
-                    or size > (4096 if role == "user" else MAX_RESPONSE) or total > MAX_CONTEXT):
+                    or size > (4096 if role == "user" else MAX_RESPONSE)):
                 raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
+        # @dev-id NOVA10-OLLAMA-CONTEXT-001
+        # Keep fixed identity, preferences, current question and newest complete
+        # turns. Never edit stored history. Work must retain exact draft context.
+        total = len(system_prompt.encode("utf-8")) + sum(sizes)
+        start = 0
+        while not work and total > MAX_CONTEXT and start + 2 < len(messages):
+            total -= sizes[start] + sizes[start + 1]
+            start += 2
+        if total > MAX_CONTEXT:
+            raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
+        messages = messages[start:]
         selected_digest = self._installed()
         payload = {"model": self.model, "messages": [{"role":"system","content":system_prompt}, *messages], "stream": False,
                    "options": {"num_predict": 2048 if reason or work else 512}}

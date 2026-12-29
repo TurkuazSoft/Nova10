@@ -472,3 +472,29 @@ all 441 payloads independently verified; receipt
 Exact QA package delivered; no main merge or release. Existing development
 schedule remains paused; prior actual AURA/decision/physical acceptance
 prerequisites are unchanged. No further feature expansion without owner scope.
+
+### P0.36 — fixed identity, user preference and bounded conversation context
+
+Owner request 29 Dec 15:31 TRT: deepen the two prompt types without a second
+product or authority path. Source review showed P0.35 concatenated raw user
+preferences into one system text and rejected valid long recent histories
+instead of preserving the newest complete turns. Keep one immutable base,
+one separately JSON-quoted user preference, and the selected locally
+validated model label as application data (not an assistant name). Encode
+common template delimiters within preference values; this is only framing,
+not prompt-injection prevention. No secrets, capability grants or actual
+memory/file content enter the chat system prompt. Work's structured planner
+prompt and native authority remain unchanged.
+
+For Auto/Ask/Reason validate every candidate message, keep the complete
+current question and immutable prompt, remove oldest whole turn pairs only
+when exceeding the existing 32,768 UTF-8-byte request-content budget.
+Keep the actual SQLite conversation unchanged. This is an application byte
+limit, not the provider's token window, and does not guarantee that each
+installed model sees every byte. Work retains its original fail-closed
+overflow behavior. Explain recent-history and separate memory behavior in
+the existing Personalization panel; no new menu, data migration or automatic
+memory grant. Exact native/model acceptance still requires fresh evidence.
+
+References: [OWASP LLM01](https://genai.owasp.org/llm2026/llm012026-prompt-injection/),
+[Ollama context length](https://docs.ollama.com/context-length).

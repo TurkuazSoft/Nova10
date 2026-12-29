@@ -337,7 +337,7 @@ export function SettingsCenter({
             <p>Nova10'un sohbet davranışını ve kalıcı proje hafızasını yönet.</p></div>
             <section className="settings-card">
               <h3>Asistan kimliği</h3>
-              <p>Nova10 · yerel yapay zekâ asistanı. Seçilen model değişse bile temel kimlik talimatı korunur.</p>
+              <p>Nova10 · yerel yapay zekâ asistanı. Sabit sistem talimatı kullanıcı tarafından değiştirilemez; seçilen modelin adı ayrı tutulur.</p>
               <form className="nova-settings-field settings-profile-form" onSubmit={(event) => {
                 event.preventDefault();
                 if (promptBytes <= 2048) void change({assistant_prompt: assistantPrompt.trim()});
@@ -355,7 +355,8 @@ export function SettingsCenter({
                   <button type="button" disabled={!available || saving || (!assistantPrompt && !preferences.assistant_prompt)}
                     onClick={() => { setAssistantPrompt(""); if (preferences.assistant_prompt) void change({assistant_prompt:""}); }}>Varsayılana dön</button>
                 </div>
-                <small>Sonraki sohbet yanıtlarından itibaren uygulanır. Hafıza veya bilgisayar erişim izni vermez; Work görev planlama kurallarını değiştirmez. Parola veya gizli anahtar yazma.</small>
+                <small>Sonraki sohbet yanıtlarından itibaren uygulanır. Hafıza veya bilgisayar erişim izni vermez; Work görev planlama kurallarını değiştirmez. Parola veya gizli anahtar yazma.
+                </small><small>Uzun sohbetlerde modele yalnız yakın konuşma geçmişi gönderilir; eski kayıtlar silinmez. Proje hafızası ve dosyalar sohbete otomatik aktarılmaz.</small>
               </form>
             </section>
             {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} /> :

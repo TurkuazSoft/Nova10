@@ -127,7 +127,7 @@ def main():
                     field.press("Enter")
                     expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
                     require(installer.prepare.call_count==1 and len(provider.requests)==1,"one preparation, one synthetic turn")
-                    require(provider.requests[0]["messages"][0]=={"role":"system","content":chat_system_prompt("Kısa Türkçe cevap.")},"saved prompt in actual paired inference")
+                    require(provider.requests[0]["messages"][0]=={"role":"system","content":chat_system_prompt("Kısa Türkçe cevap.", model=MODEL)},"saved prompt in actual paired inference")
                     expect(page.get_by_role("button",name="Reason",exact=True)).to_be_disabled()
                     # Changing the digest after activation is not a replacement model
                     # authorization. Refuse without inference, retain the draft and
@@ -157,7 +157,7 @@ def main():
                     expect(page.get_by_text("Reason · yalnızca modelin son yanıtı kaydedilir.",exact=True)).to_be_visible()
                     expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
                     require(provider.requests[-1].get("think") is True and "tools" not in provider.requests[-1],"actual Reason UI request")
-                    require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt("Kısa Türkçe cevap."),"Reason prompt")
+                    require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt("Kısa Türkçe cevap.", model=MODEL),"Reason prompt")
                     expect(page.get_by_text("Synthetic internal scratchpad never serialized",exact=False)).to_have_count(0)
                     expect(page.get_by_role("button",name="Work",exact=True)).to_be_disabled()
                     # Paired real browser, synthetic pinned model identity and output.
