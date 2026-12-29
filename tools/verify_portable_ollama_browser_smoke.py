@@ -29,6 +29,7 @@ from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_research import WorkspaceResearch
 from services.coding_workspace import CodingWorkspace
 from services.time_context import TimeContext
+from services.time_profile import TimeProfileStore
 from services.web_workspace_tasks import WorkspaceTaskAccess, TaskReadGrant
 from services.project_memory_session import WindowsMemoryAccount, WindowsAccountObservation, WindowsMemorySession
 from services.contracts import PrincipalStatus, Principal
@@ -75,7 +76,7 @@ def main():
         repo=SQLiteWorkspace(app/"workspace.db")
         repo.initialize()
         time_sample=Mock(return_value=(1798561800.0,100.0))
-        time_context=TimeContext(time_sample,lambda:100.0)
+        time_context=TimeContext(time_sample,lambda:100.0,profile_store=TimeProfileStore(app/"time-profile.json"))
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready,time_context=time_context)
         # Synthetic OS enrollment, real native SQLite repositories; no active goal execution.
         native_db=str(app/"native.db")
@@ -417,10 +418,15 @@ def main():
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
                     page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()
                     tc=page.get_by_role("region",name="Konum ve zaman bağlamı")
-                    tc.get_by_label("Şehir/ülke (isteğe bağlı)").fill("İstanbul")
-                    tc.get_by_role("button",name="Bu oturum için kaydet").click()
+                    tc.get_by_label("Kullanıcı şehir/ülke (isteğe bağlı)").fill("İstanbul")
+                    tc.get_by_label("Kullanıcı IANA bölgesi").fill("Europe/Istanbul")
+                    tc.get_by_label("Makine şehir/ülke (isteğe bağlı)").fill("Frankfurt")
+                    tc.get_by_label("Makine saat dilimi türü").select_option("iana")
+                    tc.get_by_label("Makine IANA bölgesi").fill("Europe/Berlin")
+                    tc.get_by_label("Konum ve saat dilimlerini bu cihazda hatırla",exact=False).check()
+                    tc.get_by_role("button",name="Yerel profilleri kaydet").click()
                     expect(tc.get_by_text("Saat doğrulanamadı",exact=False)).to_be_visible()
-                    require(time_sample.call_count==0,"context does not imply network")
+                    require(time_sample.call_count==0 and (app/"time-profile.json").is_file(),"context persistence does not imply network")
                     tc.get_by_role("button",name="Ağ saatini bu oturumda aç").click()
                     expect(tc.get_by_text("Ağ saati (son durum)",exact=False)).to_be_visible()
                     require(time_sample.call_count==2,"two explicit time samples")
@@ -430,8 +436,13 @@ def main():
                     expect(page.get_by_text("Kaynak: iki ağ saati sunucusunun karşılaştırması",exact=False)).to_be_visible(timeout=20000)
                     require("crosschecked_unauthenticated_ntp" in provider.requests[-1]["messages"][0]["content"]
                             and "İstanbul" in provider.requests[-1]["messages"][0]["content"]
+                            and "Frankfurt" in provider.requests[-1]["messages"][0]["content"]
                             and provider.requests[-1]["messages"][-1]["content"]=="Saat kaç?" and time_sample.call_count==2,
                             "context in system and clock response deterministic")
+                    field.fill("Sunucuda saat kaç?")
+                    field.press("Enter")
+                    expect(page.get_by_text("Makine saati yaklaşık",exact=False)).to_be_visible(timeout=20000)
+                    require("UTC+01:00" in page.locator("body").inner_text() and time_sample.call_count==2,"separate server clock from user")
 
 
 
@@ -447,6 +458,14 @@ def main():
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
                     page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()
+                    tc=page.get_by_role("region",name="Konum ve zaman bağlamı")
+                    expect(tc.get_by_label("Kullanıcı şehir/ülke (isteğe bağlı)")).to_have_value("İstanbul")
+                    expect(tc.get_by_label("Makine IANA bölgesi")).to_have_value("Europe/Berlin")
+                    expect(tc.get_by_text("Saat doğrulanamadı",exact=False)).to_be_visible()
+                    require(time_sample.call_count==2,"new session does not re-enable network")
+                    tc.get_by_role("button",name="Bağlamı kapat ve unut").click()
+                    expect(tc.get_by_text("Bağlam kapalı.",exact=True)).to_be_visible()
+                    require(not (app/"time-profile.json").exists(),"explicit removal of remembered profile")
                     expect(page.get_by_label("Ek sohbet talimatları (prompt)")).to_have_value("Kısa Türkçe cevap.")
                     page.get_by_role("button",name="Varsayılana dön").click()
                     expect(page.get_by_role("status")).to_contain_text("Tercih yerel çalışma alanına kaydedildi.")

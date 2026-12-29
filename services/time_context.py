@@ -3,7 +3,7 @@
 # Modul - Python Service | Version: 0.1.0
 # Bagimli Oldugu Katman: Workspace | Local Ollama
 """Explicit session location/offset, cross-checked NTP estimate, no wall clock."""
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import math
 import secrets
 import socket
@@ -11,6 +11,7 @@ import struct
 import time
 from threading import Lock,Thread
 from queue import Queue,Empty
+from services.time_profile import blank_profile,validate_profile,view_profile
 
 HOSTS=("time.cloudflare.com","time.nist.gov")
 NTP_EPOCH=2208988800
@@ -46,8 +47,9 @@ def _sample(host):
     return decode_ntp(raw,nonce,received-started),received
 
 class TimeContext:
-    def __init__(self,sample=_sample,monotonic=time.monotonic):
+    def __init__(self,sample=_sample,monotonic=time.monotonic,profile_store=None):
         self._sample=sample
+        self._store=profile_store
         self._mono=monotonic
         self._lock=Lock()
         self._generation=0
@@ -59,37 +61,63 @@ class TimeContext:
         self._generation+=1
         self._enabled=False
         self._binding=None
-        self._location=""
-        self._offset=None
+        self._profiles=None
+        self._remembered=False
+        self._profile_error=False
         self._anchor=None
 
+    def forget(self):
+        if self._store is not None:self._store.forget()
+        self.revoke()
+
+    def _load(self,binding):
+        if binding is not None and self._binding is None and self._store is not None:
+            try:
+                profile=self._store.read()
+                self._profile_error=False
+            except (OSError,ValueError,PermissionError):
+                self._profile_error=True
+                return
+            if profile is not None:
+                self._binding=binding
+                self._profiles=profile
+                self._remembered=True
+
     def configure(self,binding,fields):
-        if (binding is None or set(fields)!={"location","offset_minutes","confirm"}
-                or fields["confirm"] is not True):
+        if binding is None or fields.get("confirm") is not True:
             raise ValueError("TIME_CONTEXT_INVALID")
-        place,offset=fields["location"],fields["offset_minutes"]
-        if (type(place) is not str or len(place.encode("utf-8"))>96 or place!=place.strip()
-                or any(not (c.isalpha() or c.isdigit() or c in " ,.-'") for c in place)
-                or type(offset) is not int or not -720<=offset<=840 or offset%15):
-            raise ValueError("TIME_CONTEXT_INVALID")
+        if set(fields)=={"location","offset_minutes","confirm"}:
+            profiles={"user":validate_profile({"location":fields["location"],"timezone_kind":"fixed",
+                         "zone":None,"offset_minutes":fields["offset_minutes"]},"user"),"machine":blank_profile()}
+            remember=False
+        elif set(fields)=={"user","machine","remember","confirm"} and type(fields["remember"]) is bool:
+            profiles={r:validate_profile(fields[r],r) for r in ("user","machine")}
+            remember=fields["remember"]
+        else:raise ValueError("TIME_CONTEXT_INVALID")
+        if remember:
+            if self._store is None:raise ValueError("TIME_PROFILE_STORAGE_UNAVAILABLE")
+            self._store.write(profiles)
+        elif self._store is not None:self._store.forget()
         self._generation+=1
         self._enabled=False
         self._binding=binding
-        self._location=place
-        self._offset=offset
+        self._profiles=profiles
+        self._remembered=remember
+        self._profile_error=False
         self._anchor=None
         return self.snapshot(binding)
 
     def sync(self,binding,fields):
         if fields!={"confirm":True} or fields["confirm"] is not True:
             raise ValueError("TIME_CONTEXT_INVALID")
-        if self._binding is not binding or self._offset is None:
+        self._load(binding)
+        if self._binding is not binding or self._profiles is None:
             raise PermissionError("TIME_CONTEXT_NOT_CONFIGURED")
         self._enabled=True
         generation=self._generation
         now=self._mono()
         # Global rate across sessions; NIST asks ITS clients not to poll more
-        # frequently than 256 seconds. No network requests occur on chat.
+        # frequently than 256 seconds. Chat refresh requires explicit session grant.
         if self._last_attempt is not None and now-self._last_attempt<POLL:
             return self.snapshot(binding)
         if not self._lock.acquire(blocking=False):
@@ -130,18 +158,24 @@ class TimeContext:
         return self.snapshot(binding)
 
     def snapshot(self,binding):
-        if self._binding is not binding or self._offset is None:
-            return {"configured":False,"source":"unavailable"}
-        result={"configured":True,"location":self._location,"offset_minutes":self._offset,
-                "source":"unavailable","timezone_kind":"user_fixed_offset","network_enabled":self._enabled}
+        self._load(binding)
+        if binding is None or self._binding is not binding or self._profiles is None:
+            return {"configured":False,"source":"unavailable",**({"profile_error":"TIME_PROFILE_UNAVAILABLE"} if self._profile_error and binding is not None else {})}
+        result={"configured":True,"source":"unavailable","network_enabled":self._enabled,
+                "remembered":self._remembered}
+        instant=None
         if self._anchor is not None:
             utc,mark=self._anchor
             age=self._mono()-mark
             if 0<=age<=TTL:
                 instant=datetime.fromtimestamp(utc+age,timezone.utc)
-                local=instant.astimezone(timezone(timedelta(minutes=self._offset)))
                 result.update(source="crosschecked_unauthenticated_ntp",utc=instant.isoformat(timespec="seconds"),
-                              local_time=local.isoformat(timespec="seconds"),age_seconds=int(age))
+                              age_seconds=int(age))
+        for role in ("user","machine"):
+            result[role]=view_profile(self._profiles[role],instant)
+        # Existing fixed-offset consumers get only the user values, never machine fallback.
+        result.update({k:v for k,v in result["user"].items()
+                       if k in ("location","offset_minutes","local_time","timezone_kind")})
         return result
 
 def direct_clock_answer(question,context):
@@ -149,18 +183,39 @@ def direct_clock_answer(question,context):
     norm=" ".join(question.strip().lower().rstrip("?! .").split()).replace("ı","i")
     turkish={"saat kaç","saat kaç şimdi","şimdi saat kaç","şu an saat kaç","şu anda saat kaç"}
     english={"what time is it","what time is it now","what is the time"}
+    tr_machine={"sunucuda saat kaç","sunucu saati kaç","makinede saat kaç","makine saati kaç","bilgisayarda saat kaç"}
+    en_machine={"what time is it on the server","what time is it on the machine","what is the server time"}
+    turkish|={"benim saatim kaç","benim bulunduğum yerde saat kaç","benim saat kaç"}
+    english|={"what time is it for me","what is my local time"}
     tr_date={"bugün tarih ne","bugünün tarihi ne","bugün ayin kaçi","bugünün tarihi nedir"}
     en_date={"what is today's date","what is the date today"}
-    if norm not in turkish|english|tr_date|en_date:return None
-    tr=norm in turkish|tr_date
+    tr_machine_date={"sunucuda bugün tarih ne","makinede bugün tarih ne","sunucunun tarihi ne"}
+    en_machine_date={"what is the date on the server","what is the date on the machine"}
+    tr_user_place={"neredeyim","ben neredeyim","konumum nerede"}
+    en_user_place={"where am i","what is my location"}
+    tr_machine_place={"makine nerede","sunucu nerede","hangi konumda çalişiyorsun","nerede çalişiyorsun"}
+    en_machine_place={"where is the server","where is the machine","where are you running"}
+    if norm in tr_user_place|en_user_place|tr_machine_place|en_machine_place:
+        tr=norm in tr_user_place|tr_machine_place
+        role="machine" if norm in tr_machine_place|en_machine_place else "user"
+        place=(context or {}).get(role,{}).get("location")
+        if not place:return ("Konum belirtilmedi; fiziksel konumu doğrulayamıyorum." if tr else "No location is configured; physical location is not verified.")
+        return ("Ayarlarda belirtilen konum: "+place+". Gerçek konum doğrulanmadı." if tr else "Configured location: "+place+". Physical location is not verified.")
+    if norm not in turkish|english|tr_date|en_date|tr_machine|en_machine|tr_machine_date|en_machine_date:return None
+    tr=norm in turkish|tr_date|tr_machine|tr_machine_date
+    machine=norm in tr_machine|en_machine|tr_machine_date|en_machine_date
     if not context or context.get("source")!="crosschecked_unauthenticated_ntp":
         return ("Güncel ağ saati doğrulanamadı. Bilgisayar saatini esas almıyorum. Ayarlar > Kişiselleştirme > Konum ve zaman bağlamından ağ saatini aç."
                 if tr else "Current network time is unavailable. I am not using the computer clock. Enable network time in Settings.")
-    local=datetime.fromisoformat(context["local_time"])
-    if norm in tr_date|en_date:
-        return ("Yerel tarih: " if tr else "Local date: ")+local.strftime("%d.%m.%Y")+(" (iki ağ saati karşılaştırması, yaklaşık)." if tr else " (approximate cross-checked network time).")
+    profile=context.get("machine" if machine else "user",{} if machine else context)
+    if "local_time" not in profile:
+        return ("Makinenin saat dilimi bilinmiyor." if machine else "Kullanıcının saat dilimi bilinmiyor.") if tr else ("The machine time zone is unknown." if machine else "The user time zone is unknown.")
+    local=datetime.fromisoformat(profile["local_time"])
+    if norm in tr_date|en_date|tr_machine_date|en_machine_date:
+        return (("Makine tarihi: " if machine else "Kullanıcı tarihi: ") if tr else ("Machine date: " if machine else "User date: "))+local.strftime("%d.%m.%Y")+(" (iki ağ saati karşılaştırması, yaklaşık)." if tr else " (approximate cross-checked network time).")
     stamp=local.strftime("%H:%M:%S (%d.%m.%Y)")
     zone=local.strftime("%z")
     zone=zone[:3]+":"+zone[3:]
-    return (f"Saat yaklaşık {stamp}, UTC{zone}. Kaynak: iki ağ saati sunucusunun karşılaştırması (kimliği kriptografik olarak doğrulanmış değil)."
-            if tr else f"The time is approximately {stamp}, UTC{zone}. Source: two cross-checked (not cryptographically authenticated) network time servers.")
+    label=("Makine saati" if machine else "Kullanıcı saati") if tr else ("Machine time" if machine else "User time")
+    return (f"{label} yaklaşık {stamp}, UTC{zone}. Kaynak: iki ağ saati sunucusunun karşılaştırması (kimliği kriptografik olarak doğrulanmış değil)."
+            if tr else f"{label} is approximately {stamp}, UTC{zone}. Source: two cross-checked (not cryptographically authenticated) network time servers.")

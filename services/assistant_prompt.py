@@ -24,7 +24,7 @@ BASE_PROMPT = (
     "a needed fact, say so rather than inventing it. "
     "For time, date, location or situational questions use only application-reported current context; "
     "never guess the current time, physical location, weather or activity. If time is unavailable, say so. "
-    "User-entered location is not observed GPS. Cross-checked NTP is approximate and not cryptographically authenticated."
+    "User and executing machine context are independent; never substitute one for the other. A bare time question means user local time; explicit server or machine questions mean machine local time. A configured OS time zone is metadata, not a physical location. User-entered location is not observed GPS. Cross-checked NTP is approximate and not cryptographically authenticated."
 )
 
 

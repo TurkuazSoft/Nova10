@@ -1,13 +1,35 @@
 // Dosya Yolu: REPO_ROOT/webui/src/TimeContext.tsx
-// Amac: Acik oturum konumu ve bilgisayar saatinden bagimsiz ag saati.
-// Modul - React View | Version: 0.1.0
+// Amac: Ayrik kullanici ve makine konum-saat profilleri.
+// Modul - React View | Version: 0.2.0
 // Bagimli Oldugu Katman: Workspace API
 import {useEffect,useState} from "react";
-type Context={configured:boolean;source:string;location?:string;offset_minutes?:number;local_time?:string;utc?:string;age_seconds?:number};
+type Profile={location:string;timezone_kind:"unknown"|"iana"|"fixed"|"os";zone:string|null;offset_minutes:number|null;local_time?:string;timezone_source?:string;location_source?:string};
+type Context={configured:boolean;source:string;user?:Profile;machine?:Profile;remembered?:boolean;utc?:string;age_seconds?:number;network_enabled?:boolean;profile_error?:string};
+const blank=(machine=false):Profile=>({location:"",timezone_kind:machine?"os":"iana",zone:machine?null:"",offset_minutes:null});
+const format=(n:number)=>"UTC"+(n>=0?"+":"-")+String(Math.floor(Math.abs(n)/60)).padStart(2,"0")+":"+String(Math.abs(n)%60).padStart(2,"0");
+function inputProfile(profile:Profile,change:(p:Profile)=>void,machine:boolean,busy:boolean){
+  const label=machine?"Makine":"Kullanıcı";
+  return <fieldset><legend>{label}</legend>
+    <label>{label} şehir/ülke (isteğe bağlı) <input value={profile.location} maxLength={64} disabled={busy} onChange={e=>change({...profile,location:e.target.value})}/></label>
+    <label>{label} saat dilimi türü <select value={profile.timezone_kind} disabled={busy} onChange={e=>{
+      const kind=e.target.value as Profile["timezone_kind"];
+      change({...profile,timezone_kind:kind,zone:kind==="iana"?"":null,offset_minutes:kind==="fixed"?0:null});
+    }}>
+      <option value="unknown">Bilinmiyor</option><option value="iana">IANA bölgesi (yaz/kış otomatik)</option>
+      <option value="fixed">Sabit UTC farkı</option>{machine&&<option value="os">Makinenin işletim sistemi saat dilimi</option>}
+    </select></label>
+    {profile.timezone_kind==="iana"&&<label>{label} IANA bölgesi <input value={profile.zone||""} placeholder="Europe/Istanbul" maxLength={96} disabled={busy} onChange={e=>change({...profile,zone:e.target.value})}/></label>}
+    {profile.timezone_kind==="fixed"&&<label>{label} UTC farkı <select value={profile.offset_minutes??0} disabled={busy} onChange={e=>change({...profile,offset_minutes:Number(e.target.value)})}>
+      {Array.from({length:105},(_,i)=>-720+i*15).map(n=><option value={n} key={n}>{format(n)}</option>)}
+    </select></label>}
+  </fieldset>;
+}
+function payload(p:Profile){return {location:p.location.trim(),timezone_kind:p.timezone_kind,zone:p.timezone_kind==="iana"?p.zone:null,offset_minutes:p.timezone_kind==="fixed"?p.offset_minutes:null};}
 export function TimeContext({csrf}:{csrf:string}) {
   const [state,setState]=useState<Context>({configured:false,source:"unavailable"});
-  const [location,setLocation]=useState("");
-  const [offset,setOffset]=useState("180");
+  const [user,setUser]=useState<Profile>(blank());
+  const [machine,setMachine]=useState<Profile>(blank(true));
+  const [remember,setRemember]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   async function request(action:string,body?:object) {
@@ -16,27 +38,31 @@ export function TimeContext({csrf}:{csrf:string}) {
     if(!res.ok||r.ok!==true||typeof r.configured!=="boolean"||!["unavailable","crosschecked_unauthenticated_ntp"].includes(r.source))throw Error();
     return r as Context;
   }
-  useEffect(()=>{let active=true;request("status").then(r=>{if(active){setState(r);if(r.configured){setLocation(r.location||"");setOffset(String(r.offset_minutes));}}}).catch(()=>{if(active)setError("Bağlam okunamadı.");});return()=>{active=false;};},[csrf]);
+  useEffect(()=>{let active=true;request("status").then(r=>{if(active){setState(r);if(r.configured&&r.user&&r.machine){setUser(r.user);setMachine(r.machine);setRemember(!!r.remembered);}}}).catch(()=>{if(active)setError("Bağlam okunamadı.");});return()=>{active=false;};},[csrf]);
   async function perform(action:string,body:object) {
     setBusy(true);setError("");
-    try{setState(await request(action,body));}
-    catch{setError("Bağlam işlemi doğrulanamadı.");}
+    try{const r=await request(action,body);setState(r);if(action==="revoke"){setUser(blank());setMachine(blank(true));setRemember(false);}}
+    catch{setError("Bağlam işlemi doğrulanamadı. IANA bölgesini ve yerel profil depolamasını kontrol et.");}
     finally{setBusy(false);}
   }
-  const format=(n:number)=>"UTC"+(n>=0?"+":"-")+String(Math.floor(Math.abs(n)/60)).padStart(2,"0")+":"+String(Math.abs(n)%60).padStart(2,"0");
   return <section className="settings-card" aria-label="Konum ve zaman bağlamı">
     <h3>Konum ve zaman bağlamı</h3>
-    <p>Konumu sen seçersin. GPS, IP konumu veya cihaz saatinden otomatik çıkarılmaz. Bu oturumdaki sohbetlere yalnız seçili bağlam aktarılır.</p>
-    <label>Şehir/ülke (isteğe bağlı) <input value={location} maxLength={64} disabled={busy} onChange={e=>setLocation(e.target.value)}/></label>
-    <label>Saat dilimi (sabit UTC farkı) <select value={offset} disabled={busy} onChange={e=>setOffset(e.target.value)}>
-      {Array.from({length:105},(_,i)=>-720+i*15).map(n=><option value={n} key={n}>{format(n)}</option>)}
-    </select></label>
-    <p>Sabit fark seçimi yaz/kış saati değişiminde elle güncellenmelidir.</p>
-    <button type="button" disabled={busy} onClick={()=>void perform("configure",{location:location.trim(),offset_minutes:Number(offset),confirm:true})}>Bu oturum için kaydet</button>
+    <p>Kullanıcının konumu ve Nova10'un çalıştığı makinenin konumu ayrıdır. GPS veya IP takibi yapılmaz. Makinenin işletim sistemi saat dilimi yalnız bölge kuralıdır; makinenin fiziksel konumunu veya saatini doğrulamaz.</p>
+    {inputProfile(user,setUser,false,busy)}
+    <button type="button" disabled={busy} onClick={()=>{try{const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(!zone)throw Error();setUser({...user,timezone_kind:"iana",zone,offset_minutes:null});setError("");}catch{setError("Tarayıcı saat dilimi okunamadı.");}}}>Tarayıcının saat dilimini seç</button>
+    <p>Tarayıcı bölgesi yalnız ayar bilgisidir, fiziksel konumu veya saati kanıtlamaz.</p>
+    {inputProfile(machine,setMachine,true,busy)}
+    <label><input type="checkbox" checked={remember} disabled={busy} onChange={e=>setRemember(e.target.checked)}/> Konum ve saat dilimlerini bu cihazda hatırla (ağ saati izni kaydedilmez)</label>
+    <p>IANA bölgesi yaz/kış saatini otomatik uygular. Sabit UTC farkı elle güncellenir.</p>
+    <button type="button" disabled={busy} onClick={()=>void perform("configure",{user:payload(user),machine:payload(machine),remember,confirm:true})}>{remember?"Yerel profilleri kaydet":"Bu oturum için kaydet"}</button>
     <button type="button" disabled={busy||!state.configured} onClick={()=>void perform("sync",{confirm:true})}>Ağ saatini bu oturumda aç</button>
-    <button type="button" disabled={busy||!state.configured} onClick={()=>void perform("revoke",{confirm:true})}>Bağlamı kapat</button>
-    <p>Buton Cloudflare ve NIST saat sunucularına yalnız zaman sorgusu gönderir, konum veya sohbet göndermez. NTP karşılaştırması yaklaşık bir tahmindir, kriptografik olarak doğrulanmış değildir. Açınca yeni sohbet sorularında en sık beş dakikada bir yenilenir. On dakikadan eski ölçüm kullanılmaz.</p>
-    {state.configured?<p role="status">{state.location||"Konum belirtilmedi"} · {format(state.offset_minutes??0)} · {state.source==="crosschecked_unauthenticated_ntp"?"Ağ saati (son durum): "+state.local_time:"Saat doğrulanamadı; PC saati kullanılmıyor."}</p>:<p>Bağlam kapalı.</p>}
+    <button type="button" disabled={busy||(!state.configured&&!state.profile_error)} onClick={()=>void perform("revoke",{confirm:true})}>Bağlamı kapat ve unut</button>
+    <p>Cloudflare ve NIST saat sunucularına yalnız zaman sorgusu gönderilir. İki kaynak ortak UTC tahmini üretir, kriptografik olarak doğrulanmış değildir. Açınca yeni sohbet sorularında en sık beş dakikada bir yenilenir. On dakikadan eski ölçüm kullanılmaz.</p>
+    {state.configured?<div role="status">
+      <p>{state.source==="crosschecked_unauthenticated_ntp"?"Ağ saati (son durum): "+state.utc:"Saat doğrulanamadı; PC saati kullanılmıyor."}</p>
+      {(["user","machine"] as const).map(r=>{const p=state[r];return <p key={r}>{r==="user"?"Kullanıcı":"Makine"}: {p?.location||"Konum belirtilmedi"} · {p?.local_time||"Yerel saat bilinmiyor"} · {p?.zone||p?.timezone_source||"Bilinmiyor"}</p>;})}
+    </div>:<p>Bağlam kapalı.</p>}
+    {state.profile_error&&<p role="alert">Yerel kayıt okunamadı; konum ve saat bilinmiyor.</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;
 }

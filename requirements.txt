@@ -8,3 +8,6 @@
 
 PyYAML>=6.0,<7.0
 psutil>=6.0,<8.0
+
+# Portable IANA timezone data; timezone conversion requires exact pinned release.
+tzdata==2026.6

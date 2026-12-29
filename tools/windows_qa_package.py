@@ -35,6 +35,7 @@ NODE = "24.24.0"
 PYTHON = "3.14.11"
 PY_YAML = "6.0.5"
 PSUTIL = "7.2.2"
+from services.time_profile import TZDATA_VERSION
 MAX_FILES = 50000
 MAX_BYTES = 512 * 1024 * 1024
 MAX_SINGLE = 128 * 1024 * 1024
@@ -129,7 +130,7 @@ def pinned_inputs(path: Path):
     lock=json.loads(path.read_text(encoding="utf-8"))
     need(lock.get("schema_version")==1 and lock.get("target")=="windows-x64", "QA_INPUT_SCHEMA")
     rows=lock["sources"]
-    need(len(rows)==7 and len({x["name"] for x in rows})==len(rows), "QA_INPUT_SCHEMA")
+    need(len(rows)==8 and len({x["name"] for x in rows})==len(rows), "QA_INPUT_SCHEMA")
     for item in rows:
         name=clean_relative(item["filename"])
         url=urlparse(item["url"])
@@ -137,7 +138,7 @@ def pinned_inputs(path: Path):
             and not url.username and not url.password and not url.query and not url.fragment
             and re.fullmatch(r"[0-9a-f]{64}",item["sha256"]) is not None
             and type(item["size"]) is int and 0<item["size"]<=MAX_SINGLE, "QA_INPUT_SCHEMA")
-    expected={"cpython":PYTHON,"PyYAML":PY_YAML,"psutil":PSUTIL,"node-build":NODE,
+    expected={"cpython":PYTHON,"PyYAML":PY_YAML,"psutil":PSUTIL,"tzdata":TZDATA_VERSION,"node-build":NODE,
               "rust-license-license-apache":RUST,"rust-license-license-mit":RUST,"rust-license-copyright":RUST}
     need({x["name"]:x["version"] for x in rows}==expected, "QA_INPUT_VERSION")
     return {x["name"]:x for x in rows}
@@ -418,6 +419,8 @@ class Build:
         wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
         extract_verified_zip(inputs["PyYAML"],site,wheel=True)
         extract_verified_zip(inputs["psutil"],site,wheel=True)
+        wheel_metadata(inputs["tzdata"],"py3-none-any")
+        extract_verified_zip(inputs["tzdata"],site,wheel=True)
         (py/"python314._pth").write_text("python314.zip\n.\n../../app\nLib/site-packages\n",encoding="ascii")
         # Runtime DLLs distributed with CPython are copied only if the CLR-free
         # Rust executable actually imports them; never harvest machine DLLs.
@@ -482,7 +485,11 @@ class Build:
                          TEMP=str(state/"Temp"),TMP=str(state/"Temp"),HOME=str(state/"Home"))
         smoke_env["PATH"]=os.pathsep.join(map(str,(system32,Path(systemroot),extracted,extracted/"runtime/python")))
         python=extracted/"runtime/python/python.exe";nova=extracted/"nova10.exe"
-        probe="""import json,sys,sqlite3,yaml,psutil
+        probe="""import json,sys,sqlite3,yaml,psutil,tzdata
+from datetime import datetime,timezone
+from services.time_profile import iana_zone
+assert datetime(2026,1,5,tzinfo=timezone.utc).astimezone(iana_zone("Europe/Berlin")).utcoffset().total_seconds()==3600
+assert datetime(2026,7,5,tzinfo=timezone.utc).astimezone(iana_zone("Europe/Berlin")).utcoffset().total_seconds()==7200
 from pathlib import Path
 from tools.webui_assets import load_webui_assets
 root=Path(sys.executable).resolve().parents[2]
@@ -493,10 +500,10 @@ assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
 assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
 assert yaml.__with_libyaml__ and psutil.WINDOWS
 assert len(load_webui_assets(app/'webui/dist'))==3
-print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'assets':3}))"""
+print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'assets':3}))"""
         observed=json.loads(self.command("embedded-python-import-isolation",
                        [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
-        need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL,"QA_RUNTIME_VERSION_MISMATCH")
+        need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL and observed["tzdata"]==TZDATA_VERSION,"QA_RUNTIME_VERSION_MISMATCH")
         self.receipt["embedded_runtime"]=observed
         need(not (extracted/"python").exists() and not (extracted/"ollama").exists()
              and not (extracted/"nova9.py").exists()
@@ -584,7 +591,7 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
              {"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"},
              "QA_DESKTOP_RESEARCH_SCOPE")
         need(self.receipt["native_windows_desktop_console"]["time_context"]==
-             {"default_denied":"PASS","explicit_local_config":"PASS","revoke":"PASS","live_network":"NOT_RUN"},
+             {"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN"},
              "QA_DESKTOP_TIME_CONTEXT")
         self.receipt["real_memory_default_deny"]="PASS"
         verify_extracted(extracted,manifest_sha)

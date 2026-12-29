@@ -76,3 +76,115 @@ class TimeContextTests(unittest.TestCase):
         self.assertIn("19:30:00",direct_clock_answer("Saat kaç?",row))
         self.assertIn("19:30:00",direct_clock_answer("What time is it now?",row))
         self.assertIsNone(direct_clock_answer("Python saat kaç uygulaması yaz",row))
+
+class DualTimeProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.user={"location":"İstanbul","timezone_kind":"iana","zone":"Europe/Istanbul","offset_minutes":None}
+        self.machine={"location":"Frankfurt","timezone_kind":"iana","zone":"Europe/Berlin","offset_minutes":None}
+        self.binding=object()
+        self.mono=100.0
+        self.utc=datetime(2026,1,5,16,30,tzinfo=timezone.utc).timestamp()
+        self.sample=Mock(side_effect=lambda host:(self.utc,self.mono))
+        self.ctx=TimeContext(self.sample,lambda:self.mono)
+
+    def configure(self,ctx=None,remember=False):
+        return (ctx or self.ctx).configure(self.binding,{"user":self.user,"machine":self.machine,"remember":remember,"confirm":True})
+
+    def test_independent_zones_and_clock_manipulation(self):
+        from unittest.mock import patch
+        self.configure()
+        with patch("time.time",side_effect=AssertionError("wall clock used")):
+            result=self.ctx.sync(self.binding,{"confirm":True})
+            self.assertEqual(result["user"]["local_time"],"2026-01-05T19:30:00+03:00")
+            self.assertEqual(result["machine"]["local_time"],"2026-01-05T17:30:00+01:00")
+            self.assertIn("19:30:00",direct_clock_answer("Saat kaç?",result))
+            self.assertIn("17:30:00",direct_clock_answer("Sunucuda saat kaç?",result))
+            self.assertIn("17:30:00",direct_clock_answer("What time is it on the machine?",result))
+            self.mono+=301
+            self.utc=datetime(2026,7,5,16,30,tzinfo=timezone.utc).timestamp()
+            result=self.ctx.sync(self.binding,{"confirm":True})
+            self.assertEqual(result["machine"]["local_time"],"2026-07-05T18:30:00+02:00")
+            self.assertEqual(result["user"]["local_time"],"2026-07-05T19:30:00+03:00")
+        self.assertIn("machine",chat_system_prompt("",time_context=result))
+
+    def test_unknown_user_never_uses_machine(self):
+        from services.time_profile import blank_profile
+        self.user=blank_profile()
+        self.configure()
+        result=self.ctx.sync(self.binding,{"confirm":True})
+        self.assertNotIn("local_time",result["user"])
+        self.assertIn("bilinmiyor",direct_clock_answer("Saat kaç?",result))
+        self.assertIn("17:30",direct_clock_answer("Sunucuda saat kaç?",result))
+
+    def test_machine_os_metadata_not_location_or_wallclock(self):
+        self.machine={"location":"","timezone_kind":"os","zone":None,"offset_minutes":None}
+        self.configure()
+        result=self.ctx.sync(self.binding,{"confirm":True})
+        self.assertEqual(result["machine"]["location_source"],"unknown")
+        self.assertEqual(result["machine"]["timezone_source"],"machine_os_metadata")
+        self.assertEqual(datetime.fromisoformat(result["machine"]["local_time"]).timestamp(),self.utc)
+
+    def test_profile_validation(self):
+        for profile in ({**self.user,"zone":"../etc/passwd"},{**self.user,"zone":"Not/AZone"},{**self.user,"zone":"CON"},
+                        {**self.user,"zone":"Europe/Berlin","offset_minutes":180},
+                        {**self.user,"timezone_kind":"os","zone":None}):
+            with self.assertRaises(ValueError):
+                self.ctx.configure(self.binding,{"user":profile,"machine":self.machine,"remember":False,"confirm":True})
+
+    def test_persist_only_explicit_no_network_grant_and_forget(self):
+        import tempfile
+        from pathlib import Path
+        from services.time_profile import TimeProfileStore
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"time-profile.json"
+            store=TimeProfileStore(path)
+            ctx=TimeContext(self.sample,lambda:self.mono,profile_store=store)
+            self.configure(ctx)
+            self.assertFalse(path.exists())
+            self.configure(ctx,True)
+            ctx.sync(self.binding,{"confirm":True})
+            self.assertEqual(self.sample.call_count,2)
+            self.assertNotIn("network_enabled",path.read_text())
+            ctx.revoke()
+            fresh=TimeContext(self.sample,lambda:self.mono,profile_store=store)
+            self.assertFalse(fresh.snapshot(None)["configured"])
+            self.binding=object()
+            row=fresh.context_for_turn(self.binding)
+            self.assertTrue(row["remembered"])
+            self.assertEqual(row["machine"]["zone"],"Europe/Berlin")
+            self.assertEqual(row["user"]["location"],"İstanbul")
+            self.assertFalse(row["network_enabled"])
+            self.assertEqual(row["source"],"unavailable")
+            self.assertEqual(self.sample.call_count,2)
+            fresh.forget()
+            self.assertFalse(path.exists())
+            self.assertFalse(fresh.snapshot(self.binding)["configured"])
+
+    def test_profile_storage_rejects_malformed_or_link(self):
+        import tempfile,os
+        from pathlib import Path
+        from services.time_profile import TimeProfileStore
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);path=root/"profile.json"
+            path.write_text("{}",encoding="utf-8")
+            os.chmod(path,0o600)
+            store=TimeProfileStore(path)
+            with self.assertRaises(ValueError):store.read()
+            if os.name=="posix":
+                path.unlink()
+                outside=root/"outside";outside.write_text("unchanged")
+                path.symlink_to(outside)
+                with self.assertRaises(ValueError):store.write({"user":self.user,"machine":self.machine})
+                self.assertEqual(outside.read_text(),"unchanged")
+
+
+    def test_location_labels_and_date_boundary(self):
+        self.utc=datetime(2026,1,5,21,30,tzinfo=timezone.utc).timestamp()
+        configured=self.configure()
+        self.assertIn("İstanbul",direct_clock_answer("Ben neredeyim?",configured))
+        self.assertIn("Frankfurt",direct_clock_answer("Sunucu nerede?",configured))
+        self.assertIn("doğrulanmadı",direct_clock_answer("Sunucu nerede?",configured))
+        self.assertIn("belirtilmedi",direct_clock_answer("Neredeyim?",None))
+        row=self.ctx.sync(self.binding,{"confirm":True})
+        self.assertIn("06.01.2026",direct_clock_answer("Bugün tarih ne?",row))
+        self.assertIn("05.01.2026",direct_clock_answer("Sunucuda bugün tarih ne?",row))

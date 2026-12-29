@@ -1,7 +1,7 @@
 # Nova10 zaman, konum ve durum bağlamı — P0.47
 
 Sabit prompt davranış kurallarını tanımlar; değişken saat ve konum burada
-sabitlenmez. Kullanıcı yalnız kendi oturumu için yer/UTC farkını seçer.
+sabitlenmez. P0.47’de kullanıcı yalnız kendi oturumu için yer/UTC farkını seçiyordu.
 Gerçek konum tespiti yapılmaz; IP, GPS, dosya, geçmiş veya kimlik verisi
 zaman kaynaklarına gönderilmez. Konum etiketi sadece yerel model içindir.
 Sabit UTC farkı yaz/kış saati değişimlerinde elle güncellenir; Windows
@@ -26,7 +26,7 @@ işletim yetkileri değişmez. Tam eşleşen "Saat kaç?" ve benzeri
 sorularda uygulama kaynak değerini deterministik biçimde yanıt olarak
 kullanır; ağ saati yoksa PC saatine düşmez. Model çağrısının mevcut
 durable job sözleşmesi korunur. Work plan ve native authority etkilenmez.
-Konum/zaman profilinin yeni oturumda yeniden seçilmesi gerekir. 
+P0.47’de konum/zaman profilinin yeni oturumda yeniden seçilmesi gerekiyordu. P0.48’de açık hatırlama seçeneği eklenmiştir.
 
 Kaynaklar: [Cloudflare NTP](https://developers.cloudflare.com/time-services/ntp/usage/),
 [NIST ITS ve sorgu aralıkları](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/internet-time-service-its),
@@ -43,3 +43,33 @@ NOT_RUN; bu durum saat doğrulaması olarak gösterilmez. Kullanıcının
 fiziksel Windows bilgisayarındaki ağ kabulü ve kimliği doğrulanmış
 NTS ayrı kalır. DNS dâhil tek örnekleme işinde sekiz saniyelik bekleme
 sınırı uygulanır; bloklanan örnekleme yeni iş üretmez.
+
+## P0.48: Ayrı kullanıcı / makine profilleri
+
+- İki konum etiketi ve iki saat dilimi birbirinden bağımsızdır. Konum
+  etiketi gerçek GPS değildir. Kullanıcı saati ve makine saati aynı
+  harici UTC örneğinden ayrı çevrilir; kullanıcının bölgesi bilinmezse
+  makinenin bölgesi kullanıcı yerine kullanılmaz.
+- IANA kuralları `tzdata==2026.6` paketinin yayınlanmış, sabit hash'li
+  verilerinden doğrudan okunur; örneğin Europe/Istanbul ve Europe/Berlin
+  arasında kış/yaz saati farkı otomatik uygulanır. Windows portable
+  paketi bu wheel'i taşır. Sabit UTC farkı ve bilinmiyor seçenekleri
+  korunur. Kullanıcı isterse tarayıcının bildirdiği bölgeyi seçebilir;
+  bu GPS veya cihaz saati değildir. Makineye özel işletim sistemi saat dilimi seçimi yalnız OS
+  metadata dönüşümüdür; fiziksel konumu ve duvar saatini doğrulamaz.
+- Konum ve saat dilimleri varsayılan olarak oturuma özeldir.
+  Açık "hatırla" seçimi kullanıcıya ait Nova10 veri klasöründeki
+  `workspace/time-profile.json` dosyasına iki profili kaydeder.
+  Geçici dosya + atomik yer değiştirme; boyut ve yol denetimi uygulanır.
+  Ağ izni ve NTP örneği kaydedilmez; sonraki oturumda yeniden ağ saati
+  açılmalıdır. "Bağlamı kapat ve unut" kaydı ve oturum iznini kaldırır.
+  Bu küçük ayrı tercih dosyası mevcut sohbet DB yedeğine dahil değildir;
+  aynı cihazda uygulama yeniden açıldığında kullanılır. Kullanıcı
+  konumunu değiştirirse kendisi güncellemelidir.
+- "Saat kaç?" ve "Sunucuda saat kaç?" ayrı deterministik yanıtlar;
+  güncel olmayan veya doğrulanamayan saat/dilim bilinmiyor olarak
+  gösterilir. İki NTP kaynağının kimliği hâlâ kriptografik doğrulanmış
+  değildir. IANA verisi saat doğrulamasının yerine geçmez.
+
+Portable zaman dilimi girdi kaynağı:
+[PyPI tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/).

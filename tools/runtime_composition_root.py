@@ -647,7 +647,9 @@ class RuntimeCompositionRoot:
                 from services.local_model_acquisition import LocalModelAcquisition
                 model_acquisition = LocalModelAcquisition(portable_runtime)
             from services.time_context import TimeContext
-            time_context=TimeContext() if portable_ollama and not fixture_enabled else None
+            from services.time_profile import TimeProfileStore
+            from tools.application_paths import default_data_root
+            time_context=TimeContext(profile_store=TimeProfileStore(default_data_root()/"workspace"/"time-profile.json")) if portable_ollama and not fixture_enabled else None
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
                 workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None,
                 selection_guard=portable_runtime.require_ready if portable_runtime is not None else None,time_context=time_context)

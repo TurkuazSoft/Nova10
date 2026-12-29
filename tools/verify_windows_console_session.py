@@ -227,9 +227,19 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         timed,_=request("POST","/api/time-context/configure",200,{"location":"QA Istanbul","offset_minutes":180,"confirm":True},headers)
         require(timed["source"]=="unavailable" and not timed["network_enabled"] and timed["offset_minutes"]==180,
                 "QA_DESKTOP_TIME_CONTEXT_LOCAL_ONLY")
+        dual={"user":{"location":"QA Istanbul","timezone_kind":"iana","zone":"Europe/Istanbul","offset_minutes":None},
+              "machine":{"location":"QA Frankfurt","timezone_kind":"iana","zone":"Europe/Berlin","offset_minutes":None},
+              "remember":True,"confirm":True}
+        configured_time,_=request("POST","/api/time-context/configure",200,dual,headers)
+        require(configured_time["remembered"] and configured_time["source"]=="unavailable"
+                and not configured_time["network_enabled"] and configured_time["user"]["zone"]=="Europe/Istanbul"
+                and configured_time["machine"]["zone"]=="Europe/Berlin","QA_DESKTOP_TIME_CONTEXT_DUAL")
+        profile_path=expected_state/"workspace"/"time-profile.json"
+        require(json.loads(profile_path.read_text(encoding="utf-8"))=={"schema":1,"user":dual["user"],"machine":dual["machine"]},
+                "QA_DESKTOP_TIME_CONTEXT_PROFILE")
         revoke_time,_=request("POST","/api/time-context/revoke",200,{"confirm":True},headers)
-        require(revoke_time==time_status,"QA_DESKTOP_TIME_CONTEXT_REVOKE")
-        time_context_result={"default_denied":"PASS","explicit_local_config":"PASS","revoke":"PASS","live_network":"NOT_RUN"}
+        require(revoke_time==time_status and not profile_path.exists(),"QA_DESKTOP_TIME_CONTEXT_REVOKE")
+        time_context_result={"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN"}
 
         from services.web_workspace_skills import REFERENCES
         require("skills.preview" in status["permissions"],"QA_DESKTOP_SKILLS_PERMISSION")

@@ -293,7 +293,7 @@ class WebWorkspaceController:
                 if path.endswith("/sync"):
                     return _json(200,{"ok":True,**self._time_context.sync(binding,fields)})
                 if path.endswith("/revoke") and fields=={"confirm":True} and fields["confirm"] is True:
-                    self._time_context.revoke()
+                    self._time_context.forget()
                     return _json(200,{"ok":True,**self._time_context.snapshot(binding)})
             return denied()
         coding=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/save",path)
