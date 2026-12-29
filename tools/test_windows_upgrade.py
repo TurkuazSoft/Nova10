@@ -1,0 +1,72 @@
+# Dosya Yolu: REPO_ROOT/tools/test_windows_upgrade.py
+# Amac: Final paket upgrade fixture ve kaynak pinleri
+# Modul - Python Test
+# Version: 0.1.0
+# Aciklama: Sentetik SQLite kopya ve degisik artifact negatifleri; native kabul ayri
+# Bagimli Oldugu Katman: Test | Repository
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import unittest
+
+from repositories.sqlite_workspace import SQLiteWorkspace
+from services.web_workspace_data import WorkspaceData
+from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA
+from tools.windows_qa_package import sha_inventory
+
+
+class CrossVersionTests(unittest.TestCase):
+    def setUp(self):
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root=Path(directory.name).resolve()
+
+    def test_changed_baseline_rejected_before_extraction(self):
+        archive=self.root/"changed.zip"
+        archive.write_bytes(b"not authorized baseline bytes")
+        work=self.root/"work"
+        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_BASELINE_OUTER"):
+            verify_baseline(archive,work)
+        self.assertFalse(work.exists())
+
+    def test_schema4_copy_migration_preserves_records_and_old_snapshot(self):
+        before=self.root/"old";before.mkdir()
+        db=before/"workspace.sqlite3"
+        repo=SQLiteWorkspace(db);repo.initialize()
+        data=WorkspaceData(repo)
+        project=data.create_project({"name":"Fixture"})
+        data.create_conversation({"mode":"Ask","project_id":project["id"]})
+        data.patch_settings({"display_name":"Fixture"})
+        # Fixture only. Native gate seeds true schema4 with actual older EXE.
+        with closing(sqlite3.connect(db)) as c:
+            c.execute("DROP TABLE project_files")
+            c.execute("PRAGMA user_version=4")
+            c.commit()
+        rows=snapshot(db,4)
+        original=sha_inventory(before)
+        self.assertEqual(len(rows["projects"]),1)
+        self.assertEqual(len(rows["conversations"]),1)
+        target=self.root/"new";shutil.copytree(before,target)
+        SQLiteWorkspace(target/db.name).initialize()
+        new=snapshot(target/db.name,5)
+        self.assertEqual(new["project_files"],[])
+        self.assertEqual({k:v for k,v in new.items() if k!="project_files"},rows)
+        self.assertEqual(sha_inventory(before),original)
+        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_SCHEMA"):
+            snapshot(target/db.name,4)
+
+    def test_pin_and_exact_read_only_workflow_contract(self):
+        wf=(Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text()
+        self.assertIn(f"/actions/artifacts/{OLD_ARTIFACT}/zip",wf)
+        self.assertIn(OLD_OUTER_SHA,wf)
+        self.assertIn("actions: read",wf)
+        self.assertIn("--baseline-artifact",wf)
+        self.assertNotIn("actions: write",wf)
+        self.assertNotIn("contents: write",wf)
+        self.assertNotIn("pull_request_target:",wf)
+
+
+if __name__=="__main__":
+    unittest.main()

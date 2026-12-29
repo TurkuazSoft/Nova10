@@ -274,10 +274,11 @@ def verify_extracted(root, expected_manifest_sha):
 
 
 class Build:
-    def __init__(self, root: Path, work: Path, expected: str):
+    def __init__(self, root: Path, work: Path, expected: str, baseline: Path):
         self.root=root
         self.work=work
         self.expected=expected
+        self.baseline=baseline
         self.stage="preflight"
         self.env=dict(os.environ)
         self.receipt={"schema_version":1,"run_id":work.name,"started_utc":now(),"expected_source":expected,
@@ -335,6 +336,11 @@ class Build:
                                       "version":platform.release(),"builder_python":platform.python_version()},
                             source_state="CLEAN",dependency_lock_sha256={
                             name:digest(self.root/name) for name in ("Cargo.lock","webui/package-lock.json","requirements.txt","scripts/windows-qa-inputs.json")})
+        from tools.verify_windows_upgrade import OLD_OUTER_SHA, OLD_ARTIFACT
+        need(self.baseline.is_absolute() and self.baseline.resolve()==self.baseline
+             and self.baseline.is_file() and plain(self.baseline) and digest(self.baseline)==OLD_OUTER_SHA,
+             "QA_UPGRADE_BASELINE_PREFLIGHT")
+        self.receipt["upgrade_baseline_preflight"]={"artifact":OLD_ARTIFACT,"sha256":OLD_OUTER_SHA,"status":"PASS"}
         self.finish_stage()
 
     def build(self):
@@ -671,6 +677,20 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                                else "QA_LOCAL_MODEL_RUNTIME_ERROR") from None
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
+        self.stage="native-cross-version-upgrade"
+        from tools.verify_windows_upgrade import verify_cross_version
+        try:
+            self.receipt["cross_version_upgrade"]=verify_cross_version(
+                artifact=self.baseline,work=self.work/"cross-version",candidate_root=engine_root,
+                candidate_manifest_sha=manifest_sha,cwd=state/"Temp",env=desktop_env)
+        except RuntimeError as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_(UPGRADE|DESKTOP)_[A-Z0-9_]+",code)
+                               else "QA_UPGRADE_RUNTIME_ERROR") from None
+        self.receipt["real_cross_version_upgrade"]="PASS"
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         (self.out/"SHA256SUMS.txt").write_text(f"{package_sha}  {package.name}\n",encoding="ascii")
         self.finish_stage()
         return package
@@ -680,12 +700,13 @@ def main():
     p=argparse.ArgumentParser(description="Windows x64 QA package build (developer tool; not a product launcher)")
     p.add_argument("--expected-sha",required=True)
     p.add_argument("--work-root",required=True,type=Path)
+    p.add_argument("--baseline-artifact",required=True,type=Path)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     work=args.work_root
     need(work.is_absolute() and work.resolve()==work and not work.exists(),"QA_WORK_ROOT_INVALID")
     work.mkdir()
-    b=Build(root,work,args.expected_sha)
+    b=Build(root,work,args.expected_sha,args.baseline_artifact)
     b.out.mkdir()
     code=1
     try:

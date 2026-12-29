@@ -167,7 +167,7 @@ official runtime/dependency bytes using the manifest
 Developer command (actual Windows only, CI uses a new runner temp path):
 
 ```powershell
-python -B -m tools.windows_qa_package --expected-sha <exact Git commit> --work-root <new absolute isolated directory>
+python -B -m tools.windows_qa_package --expected-sha <exact Git commit> --work-root <new absolute isolated directory> --baseline-artifact <absolute exact prior CI artifact ZIP>
 ```
 
 The package tool verifies size/digest and safe ZIP members, source
@@ -235,3 +235,28 @@ preferences. **Model Kataloğu** has search and Tümü / İndirilebilir /
 Kurulu / Bilge filters. Expand **Mevcut modelleri içe aktar** to inspect
 a local models folder and explicitly confirm the copy. Permissions and
 model download/activation confirmations are unchanged.
+
+## Sürüm yükseltme ve geri alma (P0.28)
+
+1. Mevcut Nova10'u ve sahip olduğu Ollama'yı tepsiden Çıkış ile tamamen kapat.
+2. Yeni ZIP'i boş bir dizine çıkar. Var olan program dosyalarının üzerine yazma.
+3. Test verisi için `%LOCALAPPDATA%\Nova10-QA\Nova10` klasörünü kapalı uygulamadan ayrı, tarihli bir yedeğe kopyala. İlk kurulumda klasör yoksa yedek gerekmez. Yerel DB şeması yeni sürümde yükseltilebilir.
+4. Eski paketteki `runtime\ollama` dizini varsa, yeni paketin boş `runtime` dizinine kopyala (mevcut dolu hedefi silme/birleştirme). Model ve motor bütünlüğünü uygulama doğrular. Eski klasör/yedek korunur. Ardından yeni `nova10.exe`'yi çift tıkla.
+5. Eski kayıtları kontrol et; yerel model listesini aç ve kurulu modeli açıkça etkinleştir. Otomatik model indirme yok.
+6. Geri dönüş gerekiyorsa yeni uygulamayı kapat, yeni veri klasörünün de yedeğini al, ardından **yükseltme öncesindeki dokunulmamış** veri kopyasını geri yükle ve eski paketi aç. Eski EXE'yi yükseltilmiş veritabanında çalıştırma.
+
+Mantıksal çalışma alanı JSON yedeği ayrı, şifrelenmemiş bir aktarım
+seçeneğidir; model dosyaları, ayrı proje hafızası, kimlik bilgileri,
+geçici izinler ve tarayıcı teması/saat ayarı dahil değildir. Sadece uygun
+boş hedefe geri yüklenir. Yukarıdaki kapalı uygulama klasör yedeğinin
+yerine geçmez.
+
+Native CI yükseltme kapısı: P0.22 tam doğrulanmış artifact 18119382463,
+run 52461666574, source 063467121dc714aef2cb3705274ad8db33421224, outer
+SHA256 c76fdfe6557202c9fb1d54b08f2eaadc1cbf30508b7f176cf600b0fd4af1d699.
+İzole eski gerçek EXE ile schema 4 kayıtları ve gerçek küçük model yanıtı,
+yeni gerçek EXE ile kopyada schema 5 geçişi ve yeniden kullanım, ayrı eski
+kopyada geri alma test edilir; asıl snapshot değişmez. Artifact sağlayıcı
+saklama süresi dolarsa güvenilir aynı baytlarla tekrar sağlanmalıdır; başka
+bir paket veya sentetik DB bu kapının yerine geçmez. Fiziksel kullanıcı
+Windows kabulü, gerçek AURA yürütme, production release ve main merge ayrı.

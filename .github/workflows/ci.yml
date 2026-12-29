@@ -80,6 +80,9 @@ jobs:
         github.event.pull_request.head.ref == 'feat/nova9-revision') ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/nova9-revision'))
     runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 30
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -88,6 +91,20 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Retrieve exact previous schema-4 QA package (read-only)
+        shell: pwsh
+        env:
+          BASELINE_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = Join-Path $env:RUNNER_TEMP "n10-schema4-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          if (Test-Path -LiteralPath $baseline) { throw "QA_UPGRADE_BASELINE_EXISTS" }
+          # Curl does not forward Authorization to cross-host redirects unless --location-trusted is enabled.
+          # Never log the temporary signed redirect or pass the token to product/package tests.
+          curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 120 --header "Authorization: Bearer $env:BASELINE_TOKEN" --header "Accept: application/vnd.github+json" --output $baseline "https://api.github.com/repos/TurkuazSoft/Nova10/actions/artifacts/18119382463/zip"
+          if ($LASTEXITCODE -ne 0) { throw "QA_UPGRADE_BASELINE_DOWNLOAD_FAILED" }
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c76fdfe6557202c9fb1d54b08f2eaadc1cbf30508b7f176cf600b0fd4af1d699') { throw "QA_UPGRADE_BASELINE_OUTER" }
+          "NOVA10_QA_BASELINE=$baseline" >> $env:GITHUB_ENV
       - name: Build, package and test exact Windows x64 QA candidate
         id: package
         shell: pwsh
@@ -95,7 +112,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $qa = Join-Path $env:RUNNER_TEMP "n10-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           "package_dir=$(Join-Path $qa 'out')" >> $env:GITHUB_OUTPUT
-          python -B -m tools.windows_qa_package --expected-sha $env:EXPECTED_SOURCE_SHA --work-root $qa
+          python -B -m tools.windows_qa_package --expected-sha $env:EXPECTED_SOURCE_SHA --work-root $qa --baseline-artifact $env:NOVA10_QA_BASELINE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload verified test-only package and receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
