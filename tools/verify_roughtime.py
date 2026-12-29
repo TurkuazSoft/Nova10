@@ -32,6 +32,10 @@ class InvalidProof(ValueError):
     """Unusable packet; no untrusted input in error messages."""
 
 
+class SignedPolicyDenied(InvalidProof):
+    """Authenticated proof rejected by our narrower application time policy."""
+
+
 def _require(condition: bool, code: str) -> None:
     if not condition:
         raise InvalidProof(code)
@@ -174,14 +178,11 @@ def verify_response(request: bytes, response: bytes, root_key: bytes,
     if "VER" in reply:
         _require(_u32(reply["VER"]) == 1, "VERSION_MISMATCH")
     midpoint, radius = _u64(signed["MIDP"]), _u32(signed["RADI"])
-    _require(MIN_TIMESTAMP <= midpoint <= MAX_TIMESTAMP and 0 < radius <= MAX_RADIUS,
-             "TIME_POLICY")
     cert = decode_message(reply["CERT"])
     _fields(cert, "SIG", "DELE")
     delegated = decode_message(cert["DELE"])
     _fields(delegated, "PUBK", "MINT", "MAXT")
     _signature(root_key, cert["SIG"], DELEGATION + cert["DELE"])
-    _require(_u64(delegated["MINT"]) <= midpoint <= _u64(delegated["MAXT"]), "CERT_TIME")
     _signature(delegated["PUBK"], reply["SIG"], RESPONSE + reply["SREP"])
     path = reply["PATH"]
     _require(len(path) % 32 == 0 and len(path) <= 1024, "MERKLE_PATH")
@@ -192,4 +193,13 @@ def verify_response(request: bytes, response: bytes, root_key: bytes,
         current = _hash(b"\x01" + (node + current if index & 1 else current + node))
         index >>= 1
     _require(index == 0 and current == signed["ROOT"], "MERKLE_ROOT")
+    # Complete the cryptographic checks before claiming a time-policy failure.
+    # RFC §7 explicitly allows intentionally invalid signatures with misleading
+    # time values (grease). Never mislabel that as a signed clock assertion.
+    _require(_u64(delegated["MINT"]) <= midpoint <= _u64(delegated["MAXT"]), "CERT_TIME")
+    _require(radius > 0, "SIGNED_RADIUS_ZERO")
+    if not MIN_TIMESTAMP <= midpoint <= MAX_TIMESTAMP:
+        raise SignedPolicyDenied("SIGNED_TIMESTAMP_POLICY")
+    if radius > MAX_RADIUS:
+        raise SignedPolicyDenied("SIGNED_RADIUS_POLICY")
     return SignedSample(midpoint, radius, sent, received)

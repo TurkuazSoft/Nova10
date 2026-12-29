@@ -210,6 +210,8 @@ def probe(index):
         result = rt.verify_response(request, header + body, key, sent=sent, received=received)
         return {"provider": host, "status": "SIGNED_ASSERTION_VALID",
                 "radius_seconds": result.radius, "rtt_seconds": round(received - sent, 3)}
+    except rt.SignedPolicyDenied as exc:
+        return {"provider": host, "status": "SIGNED_POLICY_DENIED", "reason": str(exc)}
     except rt.InvalidProof as exc:
         # All exceptions raised by verifier are constant codes, never raw data.
         return {"provider": host, "status": "INVALID_PROOF", "reason": str(exc)}
@@ -229,7 +231,7 @@ def run_probes():
                 raise RuntimeError("worker failed")
             record = json.loads(completed.stdout)
             if record.get("provider") != host or record.get("status") not in {
-                    "SIGNED_ASSERTION_VALID", "INVALID_PROOF", "UNAVAILABLE"}:
+                    "SIGNED_ASSERTION_VALID", "SIGNED_POLICY_DENIED", "INVALID_PROOF", "UNAVAILABLE"}:
                 raise RuntimeError("unexpected worker result")
         except subprocess.TimeoutExpired:
             record = {"provider": host, "status": "UNAVAILABLE", "reason": "WORKER_DEADLINE"}

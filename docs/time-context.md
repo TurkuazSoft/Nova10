@@ -175,3 +175,16 @@ DNS anahtar doğrulama kaynağı değildir.
   modu korunur. Ürün entegrasyonu, ağ izni ve taşınabilir bağımlılıklar
   halen ayrı bir aşamadır. Gerçek zincir sonucu CI'dan alınmadan
   canlı kabul yapılmış sayılmaz.
+
+### P0.54a: İmza ve saat politikası hata ayrımı
+
+İlk gerçek Windows zincir deneyi, ilk TXRyan yanıtında belirsiz
+`TIME_POLICY` koduyla durmuştu; 6/6 ölçüm değildi. RFC 10049 §7
+hatalı zamanla birlikte geçersiz imzalı deneme yanıtları (grease)
+gönderilmesini öngörür. Önceki sıra, bu durumu doğrulanmış kaynak
+politikasından ayıramıyordu. Bu yüzden imza, tam paket Merkle ispatı
+ve yetki aralığı önce doğrulanır. Sıfır yarıçap protokol hatası;
+kriptografik olarak doğrulanmış ama sınırı aşan tarih/yarıçap
+`SIGNED_POLICY_DENIED` olur. İkisi de ölçümü durdurur; sınırlar
+gevşetilmez. Yeni aday değişen tanıyla tek yeni zincir denemesi
+yapar; önceki hatayı otomatik tekrarlama veya imza atlama yoktur.

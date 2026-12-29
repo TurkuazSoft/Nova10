@@ -160,6 +160,8 @@ def measure_chain(providers: Sequence[Provider],
             raise MeasurementError("UNAVAILABLE", "CHAIN_DEADLINE", assertions, provider)
         try:
             signed = rt.verify_response(request, response, provider.key, sent=sent, received=received)
+        except rt.SignedPolicyDenied as exc:
+            raise MeasurementError("SIGNED_POLICY_DENIED", str(exc), assertions, provider) from None
         except rt.InvalidProof as exc:
             raise MeasurementError("INVALID_PROOF", str(exc), assertions, provider) from None
         assertions.append(Assertion(provider, signed))

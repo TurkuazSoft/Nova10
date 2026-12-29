@@ -204,10 +204,20 @@ class SignedProofTests(unittest.TestCase):
             self.verify(rt.packet(rt.encode_message(reply)))
 
     def test_time_policy(self):
-        for values in ({"MIDP": u64(0)}, {"MIDP": u64(2**64 - 1)},
-                       {"RADI": u32(0)}, {"RADI": u32(61)}):
-            with self.subTest(values=values), self.assertRaisesRegex(rt.InvalidProof, "TIME_POLICY"):
-                self.verify(self.fixture(signed=values))
+        for values in ({"MIDP": u64(0)}, {"MIDP": u64(2**64 - 1)}):
+            with self.subTest(values=values), self.assertRaisesRegex(
+                    rt.SignedPolicyDenied, "SIGNED_TIMESTAMP_POLICY"):
+                self.verify(self.fixture(signed=values, delegated={"MINT": u64(0), "MAXT": u64(2**64 - 1)}))
+        with self.assertRaisesRegex(rt.InvalidProof, "SIGNED_RADIUS_ZERO"):
+            self.verify(self.fixture(signed={"RADI": u32(0)}))
+        with self.assertRaisesRegex(rt.SignedPolicyDenied, "SIGNED_RADIUS_POLICY"):
+            self.verify(self.fixture(signed={"RADI": u32(61)}))
+
+    def test_grease_must_not_masquerade_as_authenticated_policy_failure(self):
+        for values in ({"MIDP": u64(0)}, {"RADI": u32(61)}, {"RADI": u32(0)}):
+            with self.subTest(values=values), self.assertRaisesRegex(rt.InvalidProof, "SIGNATURE_INVALID") as raised:
+                self.verify(self.fixture(signed=values, bad_signature=True))
+            self.assertNotIsInstance(raised.exception, rt.SignedPolicyDenied)
 
     def test_roundtrip_limits(self):
         for recv in (99, 108.001, float("nan"), float("inf")):

@@ -150,6 +150,15 @@ class ChainProofTests(unittest.TestCase):
         with self.assertRaisesRegex(rt.InvalidProof, "STALE"):
             result.intervals(result.completed + rt.MAX_AGE + 1)
 
+    def test_authenticated_policy_failure_is_not_invalid_signature_or_pass(self):
+        self.radii[0] = 61
+        with self.assertRaises(chain.MeasurementError) as raised:
+            self.measure()
+        self.assertEqual(raised.exception.status, "SIGNED_POLICY_DENIED")
+        self.assertEqual(raised.exception.code, "SIGNED_RADIUS_POLICY")
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(raised.exception.assertions)
+
     def test_provider_unavailable_distinct_from_invalid(self):
         called = []
         def unavailable(provider, request, timeout):
