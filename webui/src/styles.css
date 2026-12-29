@@ -1374,3 +1374,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-project-files[aria-label="Proje notları"] form{display:grid;gap:8px;max-width:600px}
 .nova-project-files[aria-label="Proje notları"] input,.nova-project-files[aria-label="Proje notları"] textarea{display:block;width:100%;color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:8px;padding:8px;font:inherit}
 .nova-project-files[aria-label="Proje notları"] button{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:8px;margin:3px;padding:6px 9px;font:inherit}
+
+.nova-generation-options{margin:6px 0;text-align:left;color:var(--nova-text-2);font-size:12px;border:1px solid var(--nova-border);border-radius:8px;padding:8px 10px;background:var(--nova-surface)}
+.nova-generation-options summary{cursor:pointer;font-weight:600}
+.nova-generation-options p{margin:6px 0;line-height:1.4}
+.nova-generation-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.nova-generation-fields label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.nova-generation-fields input,.nova-generation-options button{font:inherit;color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:6px;padding:6px;min-width:0}
+.nova-generation-options [role="alert"]{font-weight:600}

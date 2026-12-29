@@ -275,3 +275,34 @@ No automatic summarization or hidden inference. Schema11 adds notes,
 job note metadata and summary origin. Legacy5–10 backup defaults;
 new backup checks note scope/digests where version remains, approved
 summary digest and surviving actual branch answer. No external access.
+
+### P0.42 acceptance
+Exact candidate `ce42caef1914c82e1da7352c303a31bef0784d9c`, tree
+`185ba559f64d3083ffa4e2aaa657382d5287b7f3`, CI 52545808290 all 4 PASS.
+710 Python tests (1 pre-existing skip), 48 Node, real Chromium synthetic
+HTTP; real native Windows Qwen note, summary draft, provenance and intact
+history, native schema4→11 upgrade/rollback and exact backup.
+Artifact 18154792575 outer SHA256
+`bf764e3b854fd1982bee92b82d2e003933d33b30b99859204107190d9603926f`,
+446 payloads verified, ZIP SHA256
+`8f0b457999150149d4e18b2926560dea5d7f95244aae9fd81684d2837c7872f4`.
+Delivered QA; actual owner PC NOT_RUN.
+
+## P0.43 candidate: explicit per-message generation parameters
+
+For an active local text model in Auto/Ask/Reason, the collapsed composer
+panel allows optional temperature (0–1.5), top-p (0.05–1), and output
+token limit (128–2048). Omitted fields keep existing model/default
+settings (512 tokens for Auto/Ask, 2048 for Reason). Only fixed allowlisted
+finite numeric options are passed to Ollama; no arbitrary payload keys or
+authority. Invalid input is rejected before job reservation; exact canonical
+selection is included in idempotency fingerprint. Work has no such controls
+and rejects the field; fixture also rejects it. No hidden model activation,
+persistent global settings, or automatic carryover: input resets on send
+and context change. Stored question/answer remain unchanged; this is a
+per-turn control, not historical settings storage. A low limit can prevent
+Reason from producing a final answer. Tests distinguish exact synthetic
+HTTP option transport from actual native model acceptance (not a measurement
+of stochastic model behavior). No schema change. Vision/audio/microphone
+remain unavailable until separately qualified local model and portable
+dependencies; no automatic download or microphone access.

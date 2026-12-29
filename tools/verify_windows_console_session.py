@@ -711,6 +711,34 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         and approved["conversation"]["summary_origin"]["branch_id"]==summary_cid,"QA_DESKTOP_SUMMARY_APPROVAL")
                 model_result["notes_compaction"]={"actual_note_response":"PASS","note_source":"PASS",
                     "actual_summary_draft":"PASS","approval_provenance":"PASS","history_preserved":"PASS"}
+                parameter_record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+                parameter_cid=parameter_record["conversation"]["id"]
+                parameter_id=uuid.uuid4().hex
+                parameter_q="Give a short friendly greeting."
+                parameter_fields={"model":reasoning.id,"mode":"Ask","conversation_id":parameter_cid,
+                    "request_id":parameter_id,"messages":[{"role":"user","content":parameter_q}],
+                    "generation_options":{"temperature":0.2,"top_p":0.9,"num_predict":1024}}
+                request("POST","/api/chat",400,{**parameter_fields,"generation_options":{"num_ctx":999999}},headers)
+                request("POST","/api/chat",400,{**parameter_fields,"mode":"Work"},headers)
+                parameter_before,_=request("GET","/api/conversations/"+parameter_cid,200,headers=headers)
+                require(not parameter_before["messages"],"QA_DESKTOP_GENERATION_DENIED_NO_TURN")
+                request("POST","/api/chat",202,parameter_fields,headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    parameter_result,_=request("GET","/api/chat/"+parameter_id,200,headers=headers)
+                    if parameter_result["status"]=="completed":break
+                    if parameter_result["status"]=="failed":raise RuntimeError("QA_DESKTOP_GENERATION_MODEL_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_GENERATION_MODEL_TIMEOUT")
+                require(parameter_result.get("provider")=="ollama-local" and bool(parameter_result.get("answer","").strip()),
+                        "QA_DESKTOP_GENERATION_REAL_MODEL")
+                request("POST","/api/chat",202,parameter_fields,headers)
+                request("POST","/api/chat",409,{**parameter_fields,"generation_options":{"temperature":0.3}},headers)
+                parameter_saved,_=request("GET","/api/conversations/"+parameter_cid,200,headers=headers)
+                require(len(parameter_saved["messages"])==2 and parameter_saved["messages"][0]["content"]==parameter_q,
+                        "QA_DESKTOP_GENERATION_REPLAY")
+                model_result["generation_options"]={"actual_model_response":"PASS","invalid_and_work_denied":"PASS",
+                    "idempotent_replay":"PASS","question_exact":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

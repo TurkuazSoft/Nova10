@@ -666,6 +666,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["notes_compaction"]==
                  {"actual_note_response":"PASS","note_source":"PASS","actual_summary_draft":"PASS","approval_provenance":"PASS","history_preserved":"PASS"},
                  "QA_NOTES_COMPACTION_NOT_VERIFIED")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["generation_options"]==
+                 {"actual_model_response":"PASS","invalid_and_work_denied":"PASS","idempotent_replay":"PASS","question_exact":"PASS"},
+                 "QA_GENERATION_OPTIONS_NOT_VERIFIED")
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["work_model"]["actual_draft"]=="PASS",
                  "QA_NATIVE_WORK_MODEL_REQUIRED")
             self.receipt["real_work_model"]="PASS"

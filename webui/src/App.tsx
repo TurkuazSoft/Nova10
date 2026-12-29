@@ -40,6 +40,21 @@ type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "S
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
 type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[] };
+type GenerationOptions = { temperature?: number; top_p?: number; num_predict?: number };
+const EMPTY_GENERATION = {temperature:"",top_p:"",num_predict:""};
+
+function parseGenerationOptions(input: typeof EMPTY_GENERATION): GenerationOptions | null {
+  const result: GenerationOptions = {};
+  for (const key of ["temperature","top_p","num_predict"] as const) {
+    const raw=input[key].trim().replace(",",".");
+    if(!raw) continue;
+    if(!/^\d+(?:\.\d+)?$/.test(raw)) return null;
+    const number=Number(raw);
+    if(!Number.isFinite(number) || (key==="temperature" ? number<0||number>1.5 : key==="top_p" ? number<.05||number>1 : !Number.isInteger(number)||number<128||number>2048)) return null;
+    result[key]=number;
+  }
+  return result;
+}
 type LocalModelsState = "loading" | "ready" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null; tags: string[]; fork_source_id: string | null; fork_kind: string; fork_start: number; fork_count: number };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
@@ -125,7 +140,7 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
   models: string[];
   modelState: LocalModelsState;
   busy: boolean;
-  onSend: (files: Resource[], notes: NoteMeta[]) => void;
+  onSend: (files: Resource[], notes: NoteMeta[], generation?: GenerationOptions) => void;
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
@@ -136,9 +151,16 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
   const [selectedFiles,setSelectedFiles]=useState<Resource[]>([]);
   const [selectedNotes,setSelectedNotes]=useState<NoteMeta[]>([]);
   const canAttach=!!projectId && filesEnabled && mode!=="Work" && model!=="FIXTURE - AI modeli değil";
-  const submit=()=>{onSend(canAttach?selectedFiles:[],canAttach?selectedNotes:[]);setSelectedFiles([]);setSelectedNotes([]);};
   const fixture = model === "FIXTURE - AI modeli değil";
-  const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
+  const [generationInput,setGenerationInput]=useState(EMPTY_GENERATION);
+  const canCustomize=modelState==="ready" && !!model && !fixture && mode!=="Work";
+  const generation=canCustomize?parseGenerationOptions(generationInput):{};
+  const submit=()=>{
+    if(generation===null) return;
+    onSend(canAttach?selectedFiles:[],canAttach?selectedNotes:[],Object.keys(generation).length?generation:undefined);
+    setSelectedFiles([]);setSelectedNotes([]);setGenerationInput(EMPTY_GENERATION);
+  };
+  const canSend = generation!==null && !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
@@ -218,6 +240,18 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
       </form>
       {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
       {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
+      {canCustomize&&<details className="nova-generation-options">
+        <summary>Model ayarları (bu mesaj)</summary>
+        <p>Boş alanlar modelin varsayılanını kullanır. Bu seçim sonraki mesajlara aktarılmaz.</p>
+        <div className="nova-generation-fields">
+          <label>Sıcaklık (0–1,5)<input aria-label="Sıcaklık" inputMode="decimal" maxLength={12} placeholder="Varsayılan" value={generationInput.temperature} disabled={busy} onChange={e=>setGenerationInput(old=>({...old,temperature:e.target.value}))}/></label>
+          <label>Top-p (0,05–1)<input aria-label="Top-p" inputMode="decimal" maxLength={12} placeholder="Varsayılan" value={generationInput.top_p} disabled={busy} onChange={e=>setGenerationInput(old=>({...old,top_p:e.target.value}))}/></label>
+          <label>En fazla üretim tokenı (128–2048)<input aria-label="En fazla üretim tokenı" inputMode="numeric" maxLength={4} placeholder={mode==="Reason"?"2048":"512"} value={generationInput.num_predict} disabled={busy} onChange={e=>setGenerationInput(old=>({...old,num_predict:e.target.value}))}/></label>
+        </div>
+        <p>Reason modunda düşük sınır, modelin son yanıtı tamamlamasını engelleyebilir.</p>
+        {generation===null&&<p role="alert">Ayarlar belirtilen aralıkta ve token sayısı tam sayı olmalı.</p>}
+        <button type="button" disabled={busy} onClick={()=>setGenerationInput(EMPTY_GENERATION)}>Varsayılan ayarlara dön</button>
+      </details>}
       <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
@@ -752,11 +786,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => window.clearInterval(ticker);
   }, [sending]);
 
-  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = []) => {
+  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = [], generation?: GenerationOptions) => {
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
     if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
+    if(generation&&(sendMode==="Work"||selectedModel==="FIXTURE - AI modeli değil")) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     if((selectedFiles.length||selectedNotes.length)&&(sendMode==="Work"||[...selectedFiles,...selectedNotes].some(f=>f.project_id!==projectId)||selectedFiles.length+selectedNotes.length>2)) {setChatError("Dosya veya not seçimi bu projeye ait değil ya da seçim sınırı aşıldı.");return;}
     const initialMessages = projectStart ? [] : messages;
@@ -808,7 +843,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
           body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
             request_id: requestId,
-            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}), ...(selectedNotes.length ? {note_refs:selectedNotes.map(({id,sha256})=>({id,sha256}))} : {}) }),
+            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}), ...(selectedNotes.length ? {note_refs:selectedNotes.map(({id,sha256})=>({id,sha256}))} : {}), ...(generation?{generation_options:generation}:{}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
@@ -1029,7 +1064,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         setSettingsTab("Genel"); setSection("Ayarlar");
       } else setReloadModels((old) => old + 1);
     }}
-    onSend={(files,notes) => { void sendMessage(undefined,files,notes); }}
+    onSend={(files,notes,generation) => { void sendMessage(undefined,files,notes,generation); }}
   />;
 
   return (

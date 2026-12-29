@@ -13,6 +13,7 @@ from threading import Timer
 
 from services.assistant_prompt import chat_system_prompt
 from services.chat_file_context import augment_question
+from services.chat_generation_options import validate_generation_options
 from services.project_notes import encode_note_refs
 from services.work_draft import QUALIFIED_MODEL, SYSTEM_PROMPT, draft_schema, canonical_draft
 
@@ -163,7 +164,10 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary="", project_instructions="", file_references=(),note_references=()):
+    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary="", project_instructions="", file_references=(),note_references=(), generation_options=None):
+        if generation_options is not None:
+            if work: raise LocalModelError("CHAT_GENERATION_OPTIONS_DENIED")
+            generation_options=validate_generation_options(generation_options)
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         # Work has its own fixed structured planner contract. User prompt
@@ -208,6 +212,8 @@ class LocalOllamaProvider:
         selected_digest = self._installed()
         payload = {"model": self.model, "messages": [{"role":"system","content":system_prompt}, *messages], "stream": False,
                    "options": {"num_predict": 2048 if reason or work else 512}}
+        if generation_options is not None:
+            payload["options"].update(generation_options)
         if reason:
             # Re-qualify with current digest and current descriptor before any inference.
             payload["think"] = self._reason_control()

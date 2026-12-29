@@ -339,6 +339,27 @@ def main():
                     page.get_by_role("button",name="Kaynak sohbeti aç").click()
                     expect(page.locator(".chat-transcript article")).to_have_count(8)
                     require(len(provider.requests)==before_summary+1,"approval does not infer or mutate source turns")
+                    # A single-message advanced option set, validation and reset.
+                    before_parameters=len(provider.requests)
+                    page.get_by_text("Model ayarları (bu mesaj)",exact=True).click()
+                    parameter=page.get_by_label("Sıcaklık",exact=True)
+                    parameter.fill("1,6")
+                    field.fill("Parameter QA")
+                    require(not page.get_by_role("button",name=re.compile("^Gönder")).is_enabled(),"invalid parameters disable send")
+                    parameter.fill("0,2")
+                    page.get_by_label("Top-p",exact=True).fill("0,9")
+                    page.get_by_label("En fazla üretim tokenı",exact=True).fill("1024")
+                    require(len(provider.requests)==before_parameters,"editing parameters not inference")
+                    field.press("Enter")
+                    expect(page.locator(".chat-transcript article")).to_have_count(10,timeout=20000)
+                    require(provider.requests[-1]["options"]=={"temperature":.2,"top_p":.9,"num_predict":1024},
+                            "exact explicit generation options transported")
+                    expect(parameter).to_have_value("")
+                    field.fill("Default parameters next turn")
+                    field.press("Enter")
+                    expect(page.locator(".chat-transcript article")).to_have_count(12,timeout=20000)
+                    require(provider.requests[-1]["options"]=={"num_predict":512},"next turn default options")
+
 
 
 

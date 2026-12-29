@@ -207,6 +207,41 @@ class LocalChatTests(unittest.TestCase):
         self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
         self.assertEqual(reopened.read_chat_job("a"*32)["status"],"completed")
 
+    def test_explicit_generation_parameters_idempotency_and_default_next_turn(self):
+        fields={**self.fields(),"generation_options":{"num_predict":1024,"top_p":.85,"temperature":0}}
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.assertEqual(self.ollama.requests[-1]["options"],{"num_predict":1024,"temperature":0.0,"top_p":.85})
+        equivalent={**fields,"generation_options":{"temperature":0.0,"top_p":.85,"num_predict":1024}}
+        self.assertEqual(self.call("POST","/api/chat",equivalent)[0],202)
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"generation_options":{"temperature":.1}})[0],409)
+        self.assertEqual(len(self.ollama.requests),1)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],202)
+        self.wait_result("b"*32)
+        self.assertEqual(self.ollama.requests[-1]["options"],{"num_predict":512})
+        self.assertNotIn("generation_options",self.ollama.requests[-1])
+
+    def test_invalid_generation_parameters_never_infer_or_reserve(self):
+        from services.web_workspace_chat import _validate_turn
+        from services.chat_generation_options import validate_generation_options
+        invalid=[None,{},[],{"temperature":True},{"temperature":-1},{"temperature":1.51},
+            {"temperature":float("nan")},{"top_p":float("inf")},{"top_p":.01},{"top_p":1.01},
+            {"num_predict":True},{"num_predict":127},{"num_predict":2049},{"num_predict":512.0},
+            {"num_predict":"512"},{"num_ctx":999999},{"tools":[]},{"temperature":10**400}]
+        for value in invalid:
+            with self.subTest(value=repr(value)[:80]):
+                with self.assertRaises(ValueError):validate_generation_options(value)
+                with self.assertRaises(ValueError):_validate_turn({**self.fields(),"generation_options":value},MODEL,allow_reason=True)
+        fields={**self.fields(),"generation_options":{"temperature":0.3}}
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"generation_options":{"num_ctx":65536}})[0],400)
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"mode":"Work"})[0],400)
+        with self.assertRaises(ValueError):
+            _validate_turn({**fields,"model":FIXTURE_MODEL},FIXTURE_MODEL)
+        with self.assertRaisesRegex(LocalModelError,"CHAT_GENERATION_OPTIONS_DENIED"):
+            LocalOllamaProvider(MODEL,port=self.provider_port).respond([{"role":"user","content":"x"}],work=True,generation_options={"temperature":0})
+        self.assertFalse(self.ollama.requests)
+        self.assertEqual(self.call("GET","/api/conversations/"+self.cid)[1]["messages"],[])
+
     def test_prompt_snapshot_next_turn_and_no_client_system_or_persistence(self):
         self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Kısa ve Türkçe yanıt ver."})[0],200)
         self.ollama.release.clear()
