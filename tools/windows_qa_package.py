@@ -693,6 +693,10 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["coding_workspace"]==
                  {"exact_file":"PASS","syntax_only":"PASS","scope_denial":"PASS","immutable":"PASS","execution":"NOT_RUN"},
                  "QA_DESKTOP_CODING_WORKSPACE")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["coding_bundle"]==
+                 {"preview_no_write":"PASS","exact_manifest":"PASS","scope_denial":"PASS","overlay_revision":"PASS",
+                  "immutable_parent":"PASS","history":"PASS","execution":"NOT_RUN","actual_model_proposal":"NOT_RUN"},
+                 "QA_DESKTOP_CODING_BUNDLE")
             self.receipt["real_tasks"]="PASS"
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["controlled_preview"]==
                  {"exact_parameters":"PASS","runtime_denied":"PASS"}, "QA_CONTROLLED_PREVIEW")

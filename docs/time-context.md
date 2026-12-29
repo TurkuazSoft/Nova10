@@ -73,3 +73,24 @@ sınırı uygulanır; bloklanan örnekleme yeni iş üretmez.
 
 Portable zaman dilimi girdi kaynağı:
 [PyPI tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/).
+
+## İmzalı saat araştırması (P0.49)
+
+NTS (RFC 8915 §8.5) ilk TLS sertifika doğrulaması için yaklaşık doğru
+zaman gerektirebilir. RFC 10049 Roughtime deneysel protokolünde önceden
+güvenilen Ed25519 anahtarı, taze nonce, yetkilendirilmiş imza ve belirtilen
+hata yarıçapı PC duvar saatinden bağımsız saat tahmini sağlayabilir.
+Bir kaynak tek başına doğruluğu garanti etmez; imzalı kimlik ve saat
+doğruluğu farklıdır. Resmi kaynaklar:
+[RFC 10049](https://www.rfc-editor.org/rfc/rfc10049.html),
+[time.txryan.com](https://time.txryan.com/),
+[Cloudflare Roughtime](https://developers.cloudflare.com/time-services/roughtime/usage/).
+Cloudflare betadadır; eski taslak varyantları RFC 10049 v1 ile aynı değildir.
+
+Geliştirme bilgisayarında bu hizmetlerin alan adları DNS -3, ayrıca
+yayıncının açıkladığı IPv4 adresine TCP 5319 erişimi ağ ulaşılamıyor
+(errno 101) sonucunu verdi. Canlı imzalı ölçüm NOT_RUN; P0.48'deki
+açıkça yaklaşık NTP ve bilinmiyor davranışı değişmedi. İmzalı kaynağın
+uygulama/Windows kabulü gerçek ağ erişimi olan izole ortam gerektirir;
+sertifika doğrulamasını gevşetme veya imzasız DNS anahtarıyla güven
+kurma yok. Girdi doğrulaması ve canlı kabul farklı kapılardır.

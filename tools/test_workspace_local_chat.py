@@ -93,6 +93,10 @@ class SyntheticOllama:
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
                 if outer.behavior == "coding_artifact":
                     result["message"]["content"] = "Python QA\n```python\nprint(2 + 2)\n```"
+                if outer.behavior in ("coding_bundle","coding_bundle_revision"):
+                    files=[{"path":"src/main.py","source":"print(4)\n"}] if outer.behavior=="coding_bundle_revision" else [
+                        {"path":"src/main.py","source":"print(2)\n"},{"path":"config.json","source":'{"qa":true}'}]
+                    result["message"]["content"]="Cok dosyali oneri\n```nova10-files\n"+json.dumps({"files":files})+"\n```"
                 if "format" in data:
                     result["message"]["content"] = json.dumps({"objective":"QA plan","steps":[
                         {"action":"Inspect test workspace","proposed_capability":"Read only"}],

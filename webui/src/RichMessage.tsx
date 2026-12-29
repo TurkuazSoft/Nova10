@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { CodingArtifact } from "./CodingArtifact";
+import { CodingBundle } from "./CodingBundle";
 import type { ReactNode } from "react";
 
 type Block = { kind: "code" | "heading" | "quote" | "bullet" | "paragraph"; text: string; label?: string };
@@ -89,7 +90,7 @@ export function RichMessage({ content, coding }: { content: string; coding?: {cs
             }}>{copied === index ? "Kopyalandı" : "Kodu kopyala"}</button>
           </div>
           <pre><code>{block.text}</code></pre>
-          {coding&&<CodingArtifact key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} label={block.label||""}/>}
+          {coding&&(block.label==="nova10-files"?<CodingBundle key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text}/>:<CodingArtifact key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} label={block.label||""}/>)}
         </div>
       );
       if (block.kind === "heading") return <h3 key={index}>{tokenize(block.text)}</h3>;

@@ -413,6 +413,37 @@ def main():
                     generated=list((app/"workspace/coding").glob("*/*/kod.py"))
                     require(len(generated)==1 and generated[0].read_bytes()==b"print(2 + 2)" and not (app/"runtime/workspace").exists(),"exact saved model code outside runtime")
                     expect(page.get_by_text("Sözdizimi: PASS · Çalıştırma: yapılmadı",exact=True)).to_be_visible()
+                    provider.behavior="coding_bundle"
+                    field.fill("Generate two complete project files")
+                    field.press("Enter")
+                    bundle=page.locator(".ow-code-wrap").filter(has_text="nova10-files").last
+                    expect(bundle.get_by_role("button",name="Dosya paketini hazırla")).to_be_visible(timeout=20000)
+                    bundle.get_by_role("button",name="Dosya paketini hazırla").click()
+                    bundle.get_by_role("button",name="Dosya değişikliklerini önizle").click()
+                    expect(bundle.get_by_text("2 dosya · Çalıştırma: yapılmadı",exact=True)).to_be_visible()
+                    require(not list((app/"workspace/coding").glob("*/*/manifest.json")),"bundle preview makes no writes")
+                    bundle.get_by_role("button",name="Yeni revizyonu kaydet").click()
+                    expect(bundle.get_by_text("Dosya paketi kaydedildi",exact=True)).to_be_visible()
+                    manifests=list((app/"workspace/coding").glob("*/*/manifest.json"))
+                    require(len(manifests)==1,"one manifest per bundle")
+                    old=manifests[0].parent
+                    require((old/"files/src/main.py").read_bytes()==b"print(2)\n" and (old/"files/config.json").read_bytes()==b'{"qa":true}',"exact multi file bytes")
+                    provider.behavior="coding_bundle_revision"
+                    field.fill("Change only the Python file")
+                    field.press("Enter")
+                    bundle=page.locator(".ow-code-wrap").filter(has_text="nova10-files").last
+                    expect(bundle.get_by_text("print(4)",exact=False)).to_be_visible(timeout=20000)
+                    bundle.get_by_role("button",name="Dosya paketini hazırla").click()
+                    bundle.get_by_label("Önceki revizyon").select_option(old.name)
+                    bundle.get_by_role("button",name="Dosya değişikliklerini önizle").click()
+                    expect(bundle.get_by_text("Değişti: src/main.py",exact=True)).to_be_visible()
+                    expect(bundle.get_by_text("Aynı: config.json",exact=True)).to_be_visible()
+                    bundle.get_by_role("button",name="Yeni revizyonu kaydet").click()
+                    expect(bundle.get_by_text("Dosya paketi kaydedildi",exact=True)).to_be_visible()
+                    latest=[p.parent for p in (app/"workspace/coding").glob("*/*/manifest.json") if p.parent!=old]
+                    require(len(latest)==1 and (latest[0]/"files/src/main.py").read_bytes()==b"print(4)\n"
+                            and (latest[0]/"files/config.json").read_bytes()==b'{"qa":true}'
+                            and (old/"files/src/main.py").read_bytes()==b"print(2)\n","immutable revision and overlay")
                     provider.behavior="good"
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()

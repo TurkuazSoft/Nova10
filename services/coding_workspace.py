@@ -63,6 +63,18 @@ class CodingWorkspace:
         self._repo = repo
         self._lock = Lock()
 
+    def list_bundles(self, conversation):
+        from services.coding_bundle import CodingBundles
+        return CodingBundles(self).revisions(conversation)
+
+    def preview_bundle(self, conversation, fields):
+        from services.coding_bundle import CodingBundles
+        return CodingBundles(self).preview(conversation,fields)
+
+    def save_bundle(self, conversation, fields):
+        from services.coding_bundle import CodingBundles
+        return CodingBundles(self).save(conversation,fields)
+
     def save(self, conversation, fields):
         if (set(fields) != {"name", "source", "confirm"} or fields["confirm"] is not True
                 or type(fields["name"]) is not str or type(fields["source"]) is not str):

@@ -18,3 +18,33 @@ Kullanıcı talebi: yapay zekânın kendi çalışma klasöründe kod ve dosya o
 3. Otomatik test ve düzeltme çevrimi: kullanıcı görevi üzerine ayrı yetkili adım, gerçek exit code ve log, dosya değişikliği/önceki sürüm korunumu. Gerçek Windows/Linux izolasyon kabulü olmadan model kodu çalıştırma etkinleştirilmez.
 
 Mevcut çalışma alanı dosya oluşturma ve statik kontrol sunar, native kod çalıştırma sandbox'ı değildir.
+
+## P0.49: Çok dosyalı paket ve revizyon
+
+Birden fazla dosya isteyen sohbet için model, `nova10-files` etiketli JSON
+kod bloğunda `{"files":[{"path":"src/main.py","source":"print(1)"}]}`
+önerisi sunabilir. **Dosya paketini hazırla → Dosya değişikliklerini önizle**
+yalnız doğrulama yapar; **Yeni revizyonu kaydet** tam önizleme özetini
+onaylar. Her yeni revizyon aynı sohbetin bağımsız kimliğine kaydolur:
+
+`workspace/coding/<conversation-id>/<revision-id>/files/`
+ve `manifest.json`.
+
+Önceki revizyon seçilmişse değişmeyen dosyalar korunur. Yalnız öneride
+ayrıca belirtilen `remove` listesindeki var olan dosyalar yeni revizyondan
+çıkarılır; eski revizyon asla değiştirilmez. Farklar ve sözdizimi sonuçları
+önizlemede görülür. Önizlemeden sonra değişen öneri veya önceki kayıt
+özeti yeniden onay ister. Manifest, her dosyanın yolu, bayt sayısı, SHA-256,
+sözdizimi sonucu, önceki manifest ve önizleme özetini içerir. Kısmi kayıt
+hatasında yalnız yeni geçici klasör kaldırılır.
+
+Kapsam: en fazla 8 dosya/revizyon, 16 KiB/dosya, 64 KiB toplam,
+en fazla dört yol bileşeni, aynı konuşmaya ait önceki revizyon; büyük/kötü
+JSON, yinelenen anahtar, Windows aygıt adı, link, yol geçişi, case çakışması
+ve bütünlük bozulması reddedilir. Önceki tek dosyalı çıktı korunur; SQLite
+yedekleme ve runtime klasörü değişmez. Model sohbet yanıtı mevcut 16 KiB
+sınırını korur; büyük projeler ayrı revizyonlarla ilerler.
+
+Bu aşama hâlâ pasif kaynak kayıt/önizleme işlemidir. Model çıktısı
+çalıştırılmaz. Gerçek native, ağsız, izole kod yürütme ve tekrar/düzeltme
+döngüsü ayrı kabul kapısına tabidir.

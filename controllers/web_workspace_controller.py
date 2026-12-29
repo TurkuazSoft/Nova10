@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
 from services.coding_workspace import MAX_BODY as CODING_BODY_LIMIT
+from services.coding_bundle import MAX_BODY as BUNDLE_BODY_LIMIT
 from services.web_workspace_tasks import controlled_execution_preview
 from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
@@ -35,6 +36,8 @@ BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 def workspace_body_limit(method, path):
     if method == "POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/save",path):
         return CODING_BODY_LIMIT
+    if method=="POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/(?:preview|save)",path):
+        return BUNDLE_BODY_LIMIT
     if method=="POST" and path in BACKUP_UPLOAD_PATHS:
         return BACKUP_MAX
     if method in ("POST","PATCH") and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/notes(?:/[A-Za-z0-9_-]{32})?",path):
@@ -233,7 +236,7 @@ class WebWorkspaceController:
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
-            run = self.session.run_bound if method == "GET" or path in ("/api/models/local/list","/api/workspace/backup/inspect","/api/research/search") else self.session.run_bound_write
+            run = self.session.run_bound if method == "GET" or re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/preview",path) or path in ("/api/models/local/list","/api/workspace/backup/inspect","/api/research/search") else self.session.run_bound_write
             return run(token, headers.get(CSRF_HEADER),
                        lambda binding: self._route_data(method,path,headers,body,binding))
         except PermissionError:
@@ -296,6 +299,17 @@ class WebWorkspaceController:
                     self._time_context.forget()
                     return _json(200,{"ok":True,**self._time_context.snapshot(binding)})
             return denied()
+        bundle=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/bundle/(list|preview|save)",path)
+        if bundle:
+            if self._coding_workspace is None:return denied()
+            if bundle[2]=="list":
+                if method!="GET" or body:return denied()
+                return _json(200,{"ok":True,**self._coding_workspace.list_bundles(bundle[1])})
+            if method!="POST":return denied()
+            fields=self._body(headers,body)
+            if bundle[2]=="preview":
+                return _json(200,{"ok":True,"preview":self._coding_workspace.preview_bundle(bundle[1],fields)})
+            return _json(201,{"ok":True,"bundle":self._coding_workspace.save_bundle(bundle[1],fields)})
         coding=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/save",path)
         if coding:
             if self._coding_workspace is None or method!="POST":return denied()

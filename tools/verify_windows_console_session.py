@@ -479,6 +479,40 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         invalid["artifact"]["relative_path"]!=artifact["relative_path"] and target.read_bytes()==source.encode(),
                         "QA_DESKTOP_CODING_NO_OVERWRITE")
                 model_result["coding_workspace"]={"exact_file":"PASS","syntax_only":"PASS","scope_denial":"PASS","immutable":"PASS","execution":"NOT_RUN"}
+                bundle_api=f"/api/conversations/{conversation}/coding/bundle/"
+                proposal={"proposal":json.dumps({"files":[{"path":"src/main.py","source":"raise RuntimeError('do not execute')\n"},
+                            {"path":"config.json","source":'{"ok":true}'},{"path":"README.md","source":"old"}]}),"base_revision":None}
+                request("POST",bundle_api+"preview",403,proposal,{"Origin":URL,"Cookie":headers["Cookie"]})
+                request("POST",bundle_api+"preview",400,{"proposal":json.dumps({"files":[{"path":"../outside.py","source":"pass"}]}),"base_revision":None},headers)
+                before_bundle=list((Path(exe).parent/"workspace/coding").glob("*/*/manifest.json"))
+                preview,_=request("POST",bundle_api+"preview",200,proposal,headers)
+                check=preview["preview"]
+                require(len(check["files"])==3 and check["execution"]=="NOT_RUN"
+                        and list((Path(exe).parent/"workspace/coding").glob("*/*/manifest.json"))==before_bundle,
+                        "QA_DESKTOP_BUNDLE_PREVIEW")
+                request("POST",bundle_api+"save",409,{**proposal,"preview_sha256":"a"*64,"confirm":True},headers)
+                saved,_=request("POST",bundle_api+"save",201,{**proposal,"preview_sha256":check["preview_sha256"],"confirm":True},headers)
+                first=saved["bundle"];old=Path(exe).parent/first["relative_path"];old_manifest=(old/"manifest.json").read_bytes()
+                require(hashlib.sha256(old_manifest).hexdigest()==first["manifest_sha256"] and json.loads(old_manifest)==first["manifest"]
+                        and (old/"files/src/main.py").read_bytes()==b"raise RuntimeError('do not execute')\n"
+                        and (old/"files/config.json").read_bytes()==b'{"ok":true}',"QA_DESKTOP_BUNDLE_EXACT")
+                revision={"proposal":json.dumps({"files":[{"path":"src/main.py","source":"print(4)\n"}],"remove":["README.md"]}),
+                          "base_revision":first["revision"]}
+                preview,_=request("POST",bundle_api+"preview",200,revision,headers)
+                check=preview["preview"]
+                require({x["path"]:x["change"] for x in check["changes"]}=={"src/main.py":"modified","config.json":"unchanged","README.md":"removed"},
+                        "QA_DESKTOP_BUNDLE_DIFF")
+                saved,_=request("POST",bundle_api+"save",201,{**revision,"preview_sha256":check["preview_sha256"],"confirm":True},headers)
+                new=Path(exe).parent/saved["bundle"]["relative_path"]
+                require((new/"files/src/main.py").read_bytes()==b"print(4)\n" and (new/"files/config.json").read_bytes()==b'{"ok":true}'
+                        and not (new/"files/README.md").exists() and (old/"files/README.md").read_bytes()==b"old"
+                        and (old/"manifest.json").read_bytes()==old_manifest,"QA_DESKTOP_BUNDLE_IMMUTABLE")
+                revisions,_=request("GET",bundle_api+"list",200,headers=headers)
+                require({x["revision"] for x in revisions["revisions"]}=={first["revision"],saved["bundle"]["revision"]}
+                        and revisions["unavailable_count"]==0,"QA_DESKTOP_BUNDLE_HISTORY")
+                model_result["coding_bundle"]={"preview_no_write":"PASS","exact_manifest":"PASS","scope_denial":"PASS",
+                                                 "overlay_revision":"PASS","immutable_parent":"PASS","history":"PASS",
+                                                 "execution":"NOT_RUN","actual_model_proposal":"NOT_RUN"}
                 # Real Reason acceptance uses an existing pinned catalogue entry.
                 # This is isolated QA only, never automatic user model acquisition.
                 inventory,_=request("GET","/api/models",200,headers=headers)
