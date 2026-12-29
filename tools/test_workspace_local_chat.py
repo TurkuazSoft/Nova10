@@ -41,6 +41,8 @@ class SyntheticOllama:
         self.release = Event()
         self.release.set()
         self.behavior = "good"
+        self.show = {}
+        self.show_reads = 0
 
     def handler(self):
         outer = self
@@ -68,6 +70,14 @@ class SyntheticOllama:
                 self.send_json({"models": [outer.tag, *outer.extra_tags]})
 
             def do_POST(self):
+                if self.path == "/api/show":
+                    data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    outer.show_reads += 1
+                    if data != {"model":outer.tag["name"]}:
+                        self.send_json({}, 404)
+                    else:
+                        self.send_json(outer.show)
+                    return
                 if self.path != "/api/chat":
                     self.send_json({}, 404)
                     return
@@ -79,6 +89,10 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if data.get("think") is True or type(data.get("think")) is str:
+                    result["message"]["thinking"] = "Synthetic internal scratchpad never serialized"
+                if outer.behavior == "length":
+                    result["done_reason"] = "length"
                 if outer.behavior == "thinking":
                     result["message"].update(content="", thinking="private synthetic reasoning")
                 if outer.behavior == "tool":
@@ -183,6 +197,56 @@ class LocalChatTests(unittest.TestCase):
         reopened.initialize()
         self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
         self.assertEqual(reopened.read_chat_job("a"*32)["status"],"completed")
+
+    def test_reason_capability_final_only_and_persistence(self):
+        self.ollama.show={"capabilities":["completion","thinking"],
+                          "thinking":{"values":[False,True],"default":True}}
+        self.assertIs(self.call("GET","/api/models")[1]["models"][0]["reason_supported"],True)
+        self.cid=self.data.create_conversation({"mode":"Reason"})["id"]
+        fields={**self.fields(),"mode":"Reason"}
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        answer=self.wait_result("a"*32)
+        self.assertEqual(answer["inference_mode"],"Reason")
+        self.assertNotIn("thinking",answer)
+        self.assertIs(self.ollama.requests[0]["think"],True)
+        self.assertEqual(set(self.ollama.requests[0]),{"model","messages","stream","options","think"})
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(len(self.ollama.requests),1)
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(reopened.read_chat_job("a"*32)["conversation_mode"],"Reason")
+        self.assertEqual(len(reopened.read_conversation(self.cid)[1]),2)
+        self.assertNotIn("scratchpad",json.dumps(reopened.read_conversation(self.cid)))
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],409)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"mode":"Work"})[0],400)
+
+    def test_reason_unsupported_remote_malformed_or_no_final(self):
+        self.cid=self.data.create_conversation({"mode":"Reason"})["id"]
+        supported={"capabilities":["completion","thinking"],"thinking":{"values":[False,True],"default":True}}
+        for i,shown in enumerate(({},{"capabilities":["completion","thinking"]},
+            {**supported,"remote_host":"https://example.invalid"},
+            {**supported,"thinking":{"values":[False,1],"default":True}},
+            {**supported,"thinking":{"values":[False],"default":False}})):
+            self.ollama.show=shown
+            key=str(i)*32
+            self.assertIs(self.call("GET","/api/models")[1]["models"][0]["reason_supported"],False)
+            self.assertEqual(self.call("POST","/api/chat",{**self.fields(key),"mode":"Reason"})[0],202)
+            self.assertEqual(self.wait_result(key)["error"],"MODEL_REASON_UNSUPPORTED")
+        self.assertEqual(self.ollama.requests,[])
+        self.ollama.show=supported
+        for key,behavior in (("e"*32,"thinking"),("f"*32,"length")):
+            self.ollama.behavior=behavior
+            self.assertEqual(self.call("POST","/api/chat",{**self.fields(key),"mode":"Reason"})[0],202)
+            self.assertEqual(self.wait_result(key)["error"],"MODEL_NO_FINAL_ANSWER")
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+
+    def test_reason_standard_named_effort(self):
+        self.ollama.show={"capabilities":["completion","thinking"],
+                          "thinking":{"values":["low","medium","high"],"default":"medium"}}
+        provider=LocalOllamaProvider(MODEL,port=self.provider_port)
+        self.assertTrue(provider.reason_supported())
+        result=provider.respond([{"role":"user","content":"Test"}],reason=True)
+        self.assertIn("Sentetik",result)
+        self.assertEqual(self.ollama.requests[0]["think"],"medium")
 
     def test_invalid_provider_response_not_saved(self):
         for i,behavior in enumerate(("tool","redirect","wrong")):

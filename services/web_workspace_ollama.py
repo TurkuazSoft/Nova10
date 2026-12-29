@@ -133,8 +133,46 @@ class LocalOllamaProvider:
         digest = self.inventory().get(self.model)
         if digest is None or (self._expected_digest is not None and digest != self._expected_digest):
             raise LocalModelError("MODEL_NOT_INSTALLED")
+        return digest
 
-    def respond(self, messages):
+    # @dev-id NOVA10-OLLAMA-REASON-001
+    # Pinned Ollama v0.40.26 ShowResponse.capabilities/Thinking descriptor.
+    # Unknown, remote or malformed contracts do not enable Reason.
+    def _reason_control(self):
+        digest = self._installed()
+        try:
+            shown = self._request("POST", "/api/show", {"model":self.model}, timeout=3)
+        except LocalModelError:
+            raise LocalModelError("MODEL_REASON_UNSUPPORTED") from None
+        if self._installed() != digest:
+            raise LocalModelError("MODEL_NOT_INSTALLED")
+        caps, descriptor = shown.get("capabilities"), shown.get("thinking")
+        if (shown.get("remote_host") or shown.get("remote_model") or
+                type(caps) is not list or len(caps)>32 or
+                any(type(x) is not str for x in caps) or
+                not {"completion","thinking"} <= set(caps) or type(descriptor) is not dict):
+            raise LocalModelError("MODEL_REASON_UNSUPPORTED")
+        values, default = descriptor.get("values"), descriptor.get("default")
+        if (type(values) is not list or not 1 <= len(values) <= 16 or
+                any(type(x) not in (bool,str) or (type(x) is str and not 1 <= len(x) <= 64) for x in values)
+                or len({(type(x),x) for x in values}) != len(values)
+                or not any(type(x) is type(default) and x == default for x in values)):
+            raise LocalModelError("MODEL_REASON_UNSUPPORTED")
+        # Only qualified on/off or standard named effort controls; no arbitrary
+        # provider-supplied strings as commands or capability grants.
+        if any(x is True for x in values):
+            return True
+        if type(default) is str and default in ("low","medium","high"):
+            return default
+        raise LocalModelError("MODEL_REASON_UNSUPPORTED")
+
+    def reason_supported(self):
+        try:
+            return self._reason_control() is not None
+        except LocalModelError:
+            return False
+
+    def respond(self, messages, *, reason=False):
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         total = 0
@@ -147,15 +185,20 @@ class LocalOllamaProvider:
                     or size > (4096 if role == "user" else MAX_RESPONSE) or total > MAX_CONTEXT):
                 raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         self._installed()
-        result = self._request("POST", "/api/chat", {
-            "model": self.model, "messages": messages, "stream": False,
-            "options": {"num_predict": 512}}, timeout=90)
+        payload = {"model": self.model, "messages": messages, "stream": False,
+                   "options": {"num_predict": 2048 if reason else 512}}
+        if reason:
+            # Re-qualify with current digest and current descriptor before any inference.
+            payload["think"] = self._reason_control()
+        result = self._request("POST", "/api/chat", payload, timeout=170 if reason else 90)
         message = result.get("message")
         if (model_identity(result.get("model")) != model_identity(self.model) or result.get("done") is not True
                 or type(message) is not dict or message.get("role") != "assistant"
                 or message.get("tool_calls") or message.get("images")):
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
         answer = message.get("content")
+        if reason and result.get("done_reason") == "length":
+            raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if (answer is None or answer == "" or (type(answer) is str and not answer.strip())) and message.get("thinking"):
             raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if type(answer) is not str or not answer.strip() or len(answer.encode("utf-8")) > MAX_RESPONSE:

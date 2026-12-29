@@ -90,6 +90,26 @@ def main():
                     field.press("Enter")
                     expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
                     require(installer.prepare.call_count==1 and len(provider.requests)==1,"one preparation, one synthetic turn")
+                    expect(page.get_by_role("button",name="Reason",exact=True)).to_be_disabled()
+                    provider.show={"capabilities":["completion","thinking"],
+                                   "thinking":{"values":[False,True],"default":True}}
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("button",name="Kurulu modelleri listele").click()
+                    page.get_by_label("Yerel model seç").select_option(MODEL)
+                    page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.locator(".settings-active-model strong")).to_have_text(MODEL)
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    reason=page.get_by_role("button",name="Reason",exact=True)
+                    expect(reason).to_be_enabled()
+                    reason.click()
+                    page.get_by_label("Nova10'a soru sor").fill("Reason QA")
+                    page.get_by_label("Nova10'a soru sor").press("Enter")
+                    expect(page.get_by_text("Reason · yalnızca modelin son yanıtı kaydedilir.",exact=True)).to_be_visible()
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 1 mesaj.",exact=True)).to_be_visible()
+                    require(provider.requests[-1].get("think") is True and "tools" not in provider.requests[-1],"actual Reason UI request")
+                    expect(page.get_by_text("Synthetic internal scratchpad never serialized",exact=False)).to_have_count(0)
+                    expect(page.get_by_role("button",name="Work",exact=True)).to_be_disabled()
                 finally:
                     context.close()
             finally:

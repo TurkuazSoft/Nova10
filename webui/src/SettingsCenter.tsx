@@ -43,6 +43,7 @@ type Props = {
   preferences: UserPreferences;
   available: boolean;
   models: string[];
+  reasonSupported: boolean;
   modelBusy: boolean;
   onModelActivated: () => void;
   permissions: string[];
@@ -63,7 +64,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 ];
 
 export function SettingsCenter({
-  tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models,
+  tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models, reasonSupported,
   conversations, onSave, onPasswordChanged, permissions, modelBusy, onModelActivated,
 }: Props) {
   const modelAbort = useRef<AbortController | null>(null);
@@ -227,6 +228,7 @@ export function SettingsCenter({
                 <p>Ollama · Bilgisayarında çalışır</p></div><span className="settings-status-pill" data-ready={!!models[0]}>
                   <span aria-hidden="true">●</span> {models[0] ? "Etkin" : "Model seçilmedi"}</span></div>
               <div className="settings-active-model"><span>Etkin model</span><strong>{models[0] || "Yok"}</strong></div>
+              {models[0] && <p className="settings-inline-note">{reasonSupported ? "Reason desteği doğrulandı." : "Reason desteği doğrulanmadı; normal sohbet kullanılabilir."}</p>}
               {permissions.includes("models.portable") && <p className="settings-inline-note">Motor eksikse ilk listelemede portable Ollama hazırlanır (yaklaşık 1,69 GB). Docker gerekmez.</p>}
               {permissions.includes("models.select") ? <>
                 <div className="settings-card-actions">

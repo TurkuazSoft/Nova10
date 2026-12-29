@@ -8,8 +8,8 @@ export const CHAT_MAX_BYTES = 4096;
 
 // @dev-id NOVA10-WEBUI-SEND-001
 // @contract Only modes actually implemented by the text provider are selectable.
-export function canSendMode(mode: ChatMode): boolean {
-  return mode === "Auto" || mode === "Ask";
+export function canSendMode(mode: ChatMode, reasonSupported = false): boolean {
+  return mode === "Auto" || mode === "Ask" || (mode === "Reason" && reasonSupported);
 }
 export function fitsChatMessage(text: string): boolean {
   const trimmed = text.trim();

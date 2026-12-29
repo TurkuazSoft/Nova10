@@ -24,10 +24,10 @@ def _fixture_reply(history, question):
             f"Kayıtlı önceki mesaj: {len(history)}.")
 
 
-def _validate_turn(fields, model):
+def _validate_turn(fields, model, *, allow_reason=False):
     if set(fields) != {"model", "mode", "conversation_id", "request_id", "messages"}:
         raise ValueError("CHAT_FIELDS_INVALID")
-    if fields["model"] != model or fields["mode"] not in ("Auto", "Ask"):
+    if fields["model"] != model or fields["mode"] not in (("Auto","Ask","Reason") if allow_reason else ("Auto","Ask")):
         raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
     conversation_id, request_id = identifier(fields["conversation_id"]), identifier(fields["request_id"])
     messages = fields["messages"]
@@ -73,6 +73,7 @@ class WorkspaceLocalChat:
         self._binding = None
         self._inventory_binding = None
         self._inventory = {}
+        self._reason_supported = None
         self._lock = Lock()
         self._worker = None
         self._stopped = False
@@ -113,13 +114,16 @@ class WorkspaceLocalChat:
                                            expected_digest=self._inventory[model], guard=self._selection_guard)
             provider._installed()
             self._provider, self._binding = provider, binding
-            return [{"name": model, "provider": "ollama-local", "configured": True}]
+            self._reason_supported = provider.reason_supported()
+            return [{"name": model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported}]
 
     def models(self, binding=None):
         with self._lock:
             if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
                 return []
-            return [{"name": self._provider.model, "provider": "ollama-local", "configured": True}]
+            if not self.selectable or self._reason_supported is None:
+                self._reason_supported = self._provider.reason_supported()
+            return [{"name": self._provider.model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported}]
 
     def submit(self, fields, binding=None):
         with self._lock:
@@ -129,7 +133,8 @@ class WorkspaceLocalChat:
                 raise PermissionError("MODEL_SELECTION_DENIED")
             if self._selection_guard is not None:
                 self._selection_guard()
-            conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model)
+            conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model, allow_reason=True)
+            requested_mode = fields["mode"]
             if self._worker is not None and self._worker.is_alive():
                 # An identical request still returns its receipt; a different
                 # request must not reserve a job while this worker is alive.
@@ -137,9 +142,9 @@ class WorkspaceLocalChat:
                     self._repo.read_chat_job(request_id)
                 except WorkspaceMissing:
                     raise WorkspaceConflict("CHAT_BUSY") from None
-            history = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question)
+            history = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode)
             if history is not None:
-                worker = Thread(target=self._run, args=(request_id, history),
+                worker = Thread(target=self._run, args=(request_id, history, requested_mode),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -148,9 +153,9 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, history):
+    def _run(self, request_id, history, requested_mode):
         try:
-            answer = self._provider.respond(history)
+            answer = self._provider.respond(history, reason=requested_mode == "Reason")
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:
@@ -176,7 +181,7 @@ class WorkspaceLocalChat:
         result = self._repo.read_chat_job(identifier(request_id))
         if result["status"] == "completed" and result["answer"] is not None:
             return {"ok": True, "status": "completed", "answer": result["answer"],
-                    "inference_mode": "Ask", "provider": "ollama-local"}
+                    "inference_mode": "Reason" if result["conversation_mode"] == "Reason" else "Ask", "provider": "ollama-local"}
         if result["status"] == "failed":
             return {"ok": False, "status": "failed", "error": result["error"]}
         return {"ok": True, "status": "running"}

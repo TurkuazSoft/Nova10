@@ -258,7 +258,7 @@ class SQLiteWorkspace:
             c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error='JOB_INTERRUPTED'
                 WHERE status='running'""")
 
-    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question):
+    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask"):
         # Returns only a server-authoritative recent history snapshot to the host.
         # A replay returns None: no second worker may start.
         with self._connection(write=True) as c:
@@ -270,7 +270,9 @@ class SQLiteWorkspace:
                     raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
                 return None
             record = self._one(c, "conversations", conversation_id)
-            if record["archived"] or record["mode"] not in ("Ask", "Auto"):
+            if (record["archived"] or requested_mode not in ("Auto","Ask","Reason")
+                    or (record["mode"] == "Reason") != (requested_mode == "Reason")
+                    or record["mode"] not in ("Ask","Auto","Reason")):
                 raise WorkspaceConflict("CHAT_MODE_DENIED")
             if c.execute("SELECT 1 FROM chat_jobs WHERE status='running'").fetchone():
                 raise WorkspaceConflict("CHAT_BUSY")
@@ -313,7 +315,8 @@ class SQLiteWorkspace:
 
     def read_chat_job(self, request_id):
         with self._connection() as c:
-            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer FROM chat_jobs j
+            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer,c.mode AS conversation_mode FROM chat_jobs j
+                JOIN conversations c ON c.id=j.conversation_id
                 LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=j.conversation_id
                 AND m.role='assistant' WHERE j.request_id=?""", (request_id,)).fetchone())
 

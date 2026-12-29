@@ -21,6 +21,7 @@ type Props = {
   loading: boolean;
   error: string;
   modelReady: boolean;
+  reasonSupported: boolean;
   sending: boolean;
   onCreate: () => void;
   onSelect: (id: string) => void;
@@ -38,7 +39,7 @@ const shortDate = (value: string) => {
 };
 
 export function ProjectsPanel({ projects, selectedId, conversations, loading, error,
-  modelReady, sending, onCreate, onSelect, onNewChat, onSubmitPrompt, onOpenChat,
+  modelReady, reasonSupported, sending, onCreate, onSelect, onNewChat, onSubmitPrompt, onOpenChat,
   onProjectAction, onProjectPin }: Props) {
   const [page, setPage] = useState<"chats" | "resources">("chats");
   const [mode, setMode] = useState<ChatMode>("Auto");
@@ -101,7 +102,7 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
 
   const submit = () => {
     const text = prompt.trim();
-    if (!fitsChatMessage(text) || !modelReady || sending || !canSendMode(mode)) return;
+    if (!fitsChatMessage(text) || !modelReady || sending || !canSendMode(mode, reasonSupported)) return;
     if (onSubmitPrompt(selected.id, text, mode)) setPrompt("");
   };
 
@@ -117,7 +118,7 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
             onClick={() => setMode("Ask")}>Sohbet</button>
           <button type="button" aria-pressed={mode === "Reason"}
             className={mode === "Reason" ? "active" : ""}
-            disabled title="Reason henüz bağlı değil">Reason</button>
+            disabled={!reasonSupported || sending} title={reasonSupported ? "Desteklenen yerel modelle akıl yürütme" : "Reason için destekleyen model gerekli"} onClick={() => setMode("Reason")}>Reason</button>
           <button type="button" aria-pressed={mode === "Work"}
             className={mode === "Work" ? "active" : ""}
             disabled title="Çalışma modu henüz bağlı değil">Çalışma</button>
@@ -168,7 +169,7 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
             placeholder={selected.name + " içinde yeni sohbet"} />
           <span className="nova-project-quick-mode">{mode === "Auto" ? "Otomatik" : mode === "Ask" ? "Sohbet" : mode === "Reason" ? "Reason" : "Çalışma"}</span>
           <button type="submit" className="nova-project-quick-send"
-            disabled={!modelReady || !fitsChatMessage(prompt) || !canSendMode(mode) || sending}
+            disabled={!modelReady || !fitsChatMessage(prompt) || !canSendMode(mode, reasonSupported) || sending}
             aria-label="Projeye mesaj gönder" title={!modelReady ? "Önce yerel modelin bağlanması gerekiyor" : "Gönder"}>
             ↑
           </button>

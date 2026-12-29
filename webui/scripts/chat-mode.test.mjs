@@ -5,6 +5,8 @@ import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "../src/chatMode.ts
 test("only actually implemented send modes are available", () => {
   for (const mode of ["Auto","Ask"]) assert.equal(canSendMode(mode),true);
   for (const mode of ["Reason","Work"]) assert.equal(canSendMode(mode),false);
+  assert.equal(canSendMode("Reason",true),true);
+  assert.equal(canSendMode("Work",true),false);
 });
 test("shared client limit is UTF-8 bytes, not UTF-16 code units", () => {
   assert.equal(CHAT_MAX_BYTES,4096);

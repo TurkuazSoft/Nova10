@@ -588,6 +588,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                 prepare_engine=True,reuse_engine=True,import_source=source)
             need((source/"blobs").is_dir() and (source/"manifests").is_dir()
                  and sha_inventory(source)==source_hashes,"QA_MODEL_IMPORT_SOURCE_PRESERVED")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["reason_model"]["actual_reason"]=="PASS",
+                 "QA_REASON_MODEL_NOT_VERIFIED")
+            self.receipt["real_reason_model"]="PASS"
             self.receipt["real_model"]="PASS"
         except RuntimeError as exc:
             code=str(exc)

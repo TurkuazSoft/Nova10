@@ -318,6 +318,67 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                           "acquisition":"import" if import_source is not None else "official_pull",
                           "explicit_activation":"PASS","persisted_turn":"PASS",
                           "bilge_catalog_access_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
+            if download_model and import_source is None:
+                # Real Reason acceptance uses an existing pinned catalogue entry.
+                # This is isolated QA only, never automatic user model acquisition.
+                inventory,_=request("GET","/api/models",200,headers=headers)
+                require(inventory["models"][0].get("reason_supported") is False,
+                        "QA_DESKTOP_REASON_UNSUPPORTED_METADATA")
+                record,_=request("POST","/api/conversations",201,{"mode":"Reason"},headers)
+                denied_conversation=record["conversation"]["id"]
+                denied_rid=uuid.uuid4().hex
+                request("POST","/api/chat",202,{"model":item.id,"mode":"Reason","conversation_id":denied_conversation,
+                    "request_id":denied_rid,"messages":[{"role":"user","content":"QA unsupported model."}]},headers)
+                rejected={}
+                deadline=time.monotonic()+20
+                while time.monotonic()<deadline:
+                    rejected,_=request("GET","/api/chat/"+denied_rid,200,headers=headers)
+                    if rejected["status"]!="running":break
+                    time.sleep(.4)
+                require(rejected.get("error")=="MODEL_REASON_UNSUPPORTED","QA_DESKTOP_REASON_UNSUPPORTED")
+                rejected_history,_=request("GET","/api/conversations/"+denied_conversation,200,headers=headers)
+                require(rejected_history["messages"]==[],"QA_DESKTOP_REASON_UNSUPPORTED_PERSISTENCE")
+
+                reasoning=BY_ID["qwen3:1.7b"]
+                require(entries[reasoning.id]["digest"]==reasoning.digest,"QA_DESKTOP_REASON_MANIFEST")
+                print("QA_DESKTOP_REASON_MODEL_PULL",flush=True)
+                pull,_=request("POST","/api/models/pulls",202,{"model":reasoning.id,"confirm":True},headers)
+                deadline=time.monotonic()+420
+                while time.monotonic()<deadline:
+                    progress,_=request("GET","/api/models/pulls/"+pull["job_id"],200,headers=headers)
+                    if progress["status"]=="completed":break
+                    if progress["status"]=="failed":raise RuntimeError("QA_DESKTOP_REASON_MODEL_PULL_FAILED")
+                    time.sleep(.8)
+                else:raise RuntimeError("QA_DESKTOP_REASON_MODEL_PULL_TIMEOUT")
+                require(progress["completed_bytes"]==progress["total_bytes"] and progress["error"] is None,
+                        "QA_DESKTOP_REASON_MODEL_INTEGRITY")
+                request("POST","/api/models/local/list",200,{},headers)
+                activated,_=request("POST","/api/models/local/activate",200,{"model":reasoning.id,"confirm":True},headers)
+                require(activated["models"][0].get("reason_supported") is True,"QA_DESKTOP_REASON_CAPABILITY")
+                record,_=request("POST","/api/conversations",201,{"mode":"Reason"},headers)
+                conversation=record["conversation"]["id"]
+                rid=uuid.uuid4().hex
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Reason","conversation_id":conversation,
+                    "request_id":rid,"messages":[{"role":"user","content":"What is two plus three? Give a short final answer."}]},headers)
+                deadline=time.monotonic()+185
+                while time.monotonic()<deadline:
+                    answer,_=request("GET","/api/chat/"+rid,200,headers=headers)
+                    if answer["status"]=="completed":break
+                    if answer["status"]=="failed":
+                        print("QA_DESKTOP_REASON_FAILURE",answer.get("error"),flush=True)
+                        raise RuntimeError("QA_DESKTOP_REASON_ACTUAL_RESPONSE_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_REASON_ACTUAL_RESPONSE_TIMEOUT")
+                require(answer.get("inference_mode")=="Reason" and answer.get("provider")=="ollama-local"
+                        and bool(answer.get("answer","").strip()) and "thinking" not in answer,
+                        "QA_DESKTOP_REASON_ACTUAL_RESPONSE")
+                saved,_=request("GET","/api/conversations/"+conversation,200,headers=headers)
+                require(saved["conversation"]["mode"]=="Reason" and len(saved["messages"])==2
+                        and saved["messages"][1]["content"]==answer["answer"]
+                        and all("thinking" not in m for m in saved["messages"]),
+                        "QA_DESKTOP_REASON_ACTUAL_PERSISTENCE")
+                model_result["reason_model"]={"actual_reason":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
+                                             "unsupported_denied":"PASS","final_only_persisted":"PASS","capability":"PASS"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")
