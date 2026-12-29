@@ -550,3 +550,16 @@ boş. Önceki tanı fixed host frame header'ını göstermiyordu.
 Yeni tanı yalnız kind/exit/fuel/output length header'ını ve
 beklenen sabit exception kategorisinin indekslerini raporlar,
 guest raw text veya host yolu vermez. Güvenlik kapıları değişmez.
+
+Tanı adayı 1d7f9a6 / 52621507251 Linux job162836931988:
+normal çıktı EXIT, istisna gerçek native frame
+`kind=FUEL_LIMIT exit=-1 fuel=1500000000 stdout=0 stderr=0`.
+CPython unhandled exception formatter, sınırlı WASI fuel içinde
+ilk traceback'i çıkarmadan bütçeyi tüketiyor. Mevcut 1,5B yakıt
+sınırı yükseltilmez. Trusted bootstrap normal Python
+`SystemExit` davranışını korur; diğer Python istisnalarını
+tam traceback formatter/import yerine gerçek exception type,
+message ve son virtual source satırını kısa stderr olarak
+yazar, gerçek Python exit 1 ile çıkar. Wasm fuel trap ve 4 KiB
+ortak native output cap C host tarafından ayrı kalır. Gerçek
+CI kanıtı olmadan istisna sonucu PASS değildir.

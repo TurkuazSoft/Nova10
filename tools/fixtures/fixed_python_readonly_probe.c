@@ -37,7 +37,15 @@ static const char code[] =
 "assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
 "source = open('/input/source.py','rb').read(16385)\n"
 "assert 0 < len(source) <= 16384 and hashlib.sha256(source).hexdigest() == sys.argv[2]\n"
-"exec(compile(source, '/input/source.py', 'exec'), {'__name__':'__main__','__file__':'/input/source.py'})\n";
+"try:\n"
+"    exec(compile(source, '/input/source.py', 'exec'), {'__name__':'__main__','__file__':'/input/source.py'})\n"
+"except SystemExit: raise\n"
+"except BaseException as exc:\n"
+"    trace = exc.__traceback__\n"
+"    while trace is not None and trace.tb_next is not None: trace = trace.tb_next\n"
+"    line = getattr(exc, 'lineno', None) or (trace.tb_lineno if trace is not None else 0)\n"
+"    sys.stderr.write(f'Line {line}: {type(exc).__name__}: {exc}\\n')\n"
+"    raise SystemExit(1) from None\n";
 #else
 static const char code[] =
 "import os, sys, json\n"
