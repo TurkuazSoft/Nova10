@@ -188,3 +188,27 @@ are compared for catalog badges without duplicate downloads. Native Windows QA
 asserts the actual read-only installed endpoint before engine start, ready-empty,
 and after real pull/import before activation; no download or activation on list. Catalog and official gated models remain separate. No new API or storage,
 no credentials exposed, no platform or model permissions granted.
+
+### P0.31 accepted — 29 Aralık 13:11 TRT
+Exact [9ba149f](https://github.com/TurkuazSoft/Nova10/commit/9ba149f25ae91a55c2ec308c481c6d05b612dcd5)
+(tree `f5334687540d4f31bd990ec33f2e634c09533335`),
+[CI 52497646804](https://github.com/TurkuazSoft/Nova10/actions/runs/52497646804) all four successful.
+673 Python discovered (672 pass, one existing skip), 48 Node, static/TypeScript/Vite.
+Actual pinned Chromium manual and automatic local browser pairing model acquisition
+fixtures pass, including unknown vs empty, exact noncatalog names and alias
+recognition before activation, search, no additional pulls. Ordinary menu browser
+audit passes against unchanged native Rust binary and freshly built WebUI;
+direct privileged admin-screen acceptance remains NOT_RUN.
+Exact hosted Windows native paired inventory before engine and ready-empty, actual
+pull and imported local model inventory before activation PASS; retained real model,
+Reason, Work, file/task/backup/Skills, memory/controlled preview and workspace-only
+old-to-new schema migration/model reuse/rollback gates PASS. Physical user PC
+and actual AURA positive consent/native worker admission NOT_RUN.
+Artifact 18134686784 outer SHA-256
+`7b060f3a335dcd135a7995f475227d111c0a0e64cb0c514e0b627652a2d45942`.
+QA ZIP `Nova10-Windows-x64-QA-9ba149f25ae9.zip` SHA-256
+`cc1ecf6b5d554ffeaa86ed2d40ee00c62551175c0e1a5ee486f1b17c8ae7aaed`;
+manifest `7ec22994c568f1d509837987f7ec5b8cca9ace27a089bb60e9a12303fa197e5b`,
+all 440 payloads independently verified; receipt
+`6b1e686be7315c31749c1903767c16dd90fa2e2c2ba377bc80138137c770f3ea`.
+New package delivered to owner. No main merge/release.
