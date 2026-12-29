@@ -234,3 +234,18 @@ refusal/draft/explicit-reselection sequence, then failed on an older
 controlled-execution preview. Target only the actual article; do not remove
 the preview or relax authorization. Re-run the exact test and focused API
 regressions.
+
+
+First hosted P0.32 candidate 314be67, CI 52502196249, Windows job
+162426674173 failed at earlier independent native-controlled-execution-fixture:
+embedded Python exited 1 in controlled-fixture-embedded-python, no stable
+diagnostic codes and raw output deliberately not logged. Build, package,
+manifest integrity, original native observation all passed; actual model
+and product acceptance NOT_RUN. Failure artifact 18135279614 SHA256
+dbf0b8dc38d1bd76e6933ecdcf93d072950f215b897aceb53f6cb62494a2eb82.
+This does not establish a product-model regression or a particular AURA
+cause. Add safe fixture-only failing frame/exception and typed outcome
+markers to the existing command receipt, plus negative redaction regression.
+No weakened checks or bypass; one corrected diagnostic candidate may
+recover the actual root cause or pass the full unchanged gate. If the same
+stage repeats use the new exact evidence before retrying.

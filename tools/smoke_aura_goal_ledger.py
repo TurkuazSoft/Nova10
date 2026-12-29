@@ -616,6 +616,9 @@ def _run_case(
             return 0
         if outcome.state is not GoalExecutionState.COMPLETED:
             if executable is None:
+                error_code = outcome.error_code or "UNKNOWN"
+                if re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", error_code):
+                    print("QA_AURA_FIXTURE_OUTCOME_" + error_code)
                 raise AssertionError("fake AURA ledger execution was not completed")
             print("AURA_GOAL_LEDGER_DENIED_OR_UNAVAILABLE")
             return 4
@@ -675,5 +678,28 @@ def main() -> int:
                native=native, expect_denied=args.expect_denied)
 
 
+def cli():
+    """Failure diagnostics contain only trusted source-frame coordinates.
+
+    The packaged QA receipt deliberately never includes raw subprocess output,
+    arbitrary exception text, paths, payloads or credentials.
+    """
+    try:
+        return main()
+    except Exception as exc:
+        import traceback
+        module_root = Path(__file__).resolve().parents[1]
+        kind = type(exc).__name__.upper()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{0,60}", kind):
+            print("QA_AURA_FIXTURE_EXCEPTION_" + kind)
+        for frame in traceback.extract_tb(exc.__traceback__)[-8:]:
+            source = Path(frame.filename)
+            if source.is_absolute() and source.is_relative_to(module_root):
+                function = frame.name.upper().strip("_")
+                if re.fullmatch(r"[A-Z][A-Z0-9_]{0,60}", function):
+                    print(f"QA_AURA_FIXTURE_FRAME_{function}_LINE_{frame.lineno}")
+        return 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(cli())

@@ -3,9 +3,11 @@
 # Modul - Python Test | Version: 0.1.0
 # Aciklama: Gercek SQLite ve action ledger; sentetik worker, native admission yok.
 import unittest
-from tools.smoke_aura_goal_ledger import run, hosted_denial_allowed, _NativeDenialRunner
+from tools.smoke_aura_goal_ledger import run, hosted_denial_allowed, _NativeDenialRunner, cli
 from unittest.mock import patch
 import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 import hashlib
 import os
 from pathlib import Path
@@ -99,3 +101,17 @@ class ControlledExecutionTests(unittest.TestCase):
                 leaf = root / "leaf.exe"
                 leaf.symlink_to(binary)
                 denied(leaf)
+
+
+    def test_fixture_cli_failure_reports_only_safe_codes(self):
+        def failing_fixture():
+            raise AssertionError("private-path-or-payload must not leak")
+        output = StringIO()
+        with patch("tools.smoke_aura_goal_ledger.main", side_effect=failing_fixture):
+            with redirect_stdout(output):
+                self.assertEqual(cli(),1)
+        lines = output.getvalue().splitlines()
+        self.assertIn("QA_AURA_FIXTURE_EXCEPTION_ASSERTIONERROR",lines)
+        self.assertTrue(any(x.startswith("QA_AURA_FIXTURE_FRAME_") for x in lines))
+        self.assertNotIn("private-path-or-payload",output.getvalue())
+        self.assertNotIn(str(Path(__file__).resolve().parent),output.getvalue())
