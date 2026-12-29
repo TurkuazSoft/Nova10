@@ -108,8 +108,30 @@ def main():
                 context,page=pair(browser,code)
                 try:
                     require(installer.prepare.call_count==0 and provider.tag_reads==0,"startup must not prepare or query models")
-                    page.get_by_title("Hesap menüsünü aç").click()
-                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    expect(page.get_by_role("button",name="Boş sohbet kaydı oluştur")).to_have_count(0)
+                    expect(page.locator(".nova-home-shortcuts")).to_have_count(0)
+                    tools_strip=page.locator(".nova-composer-tool-strip")
+                    expect(tools_strip).to_be_visible()
+                    buttons=tools_strip.locator("button")
+                    expect(buttons).to_have_count(2)
+                    require(abs(buttons.nth(0).bounding_box()["y"]-buttons.nth(1).bounding_box()["y"])<2,"desktop tool chips should share a row")
+                    desktop_viewport=page.viewport_size
+                    page.set_viewport_size({"width":390,"height":844})
+                    expect(page.get_by_role("button",name="Sohbet menüsünü aç")).to_be_in_viewport()
+                    expect(page.get_by_label("Nova10'a soru sor")).to_be_in_viewport()
+                    require(page.evaluate("document.querySelector('.ow-main').getBoundingClientRect().top === 0"),"mobile main must not be pushed offscreen by drawer")
+                    require(page.evaluate("document.documentElement.scrollWidth <= innerWidth"),"mobile viewport overflow")
+                    page.get_by_role("button",name="Sohbet menüsünü aç").click()
+                    expect(page.locator(".ow-sidebar")).to_have_class(re.compile("mobile-open"))
+                    page.locator(".ow-sidebar-scrim").click(position={"x":365,"y":400})
+                    expect(page.locator(".ow-sidebar")).not_to_have_class(re.compile("mobile-open"))
+                    page.set_viewport_size(desktop_viewport)
+
+                    page.get_by_label("Nova10'a soru sor").fill("Taslak korunur")
+                    page.get_by_role("button",name="Model seç",exact=True).click()
+                    require(installer.prepare.call_count==0 and provider.tag_reads==0,"opening inline model chooser has no side effect")
+                    expect(page.get_by_label("Sohbet modeli paneli")).to_be_visible()
+                    expect(page.locator(".ow-sidebar")).to_be_visible()
                     button=page.get_by_role("button",name="Kurulu modelleri listele")
                     button.click()
                     expect(page.get_by_text("Ollama indiriliyor %25",exact=True)).to_be_visible()
@@ -120,6 +142,15 @@ def main():
                     expect(option.locator("option")).to_have_count(2)
                     option.select_option(MODEL)
                     page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.locator(".nova-composer-model")).to_have_value(MODEL)
+                    expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Taslak korunur")
+                    page.get_by_role("button",name="Modeli değiştir").click()
+                    expect(page.get_by_label("Sohbet modeli paneli")).to_be_visible()
+                    page.get_by_role("button",name="Modeli değiştir").click()
+                    expect(page.get_by_label("Sohbet modeli paneli")).to_have_count(0)
+
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
                     expect(page.locator(".settings-active-model strong")).to_have_text(MODEL)
                     prefs=page.get_by_role("navigation",name="Ayar bölümleri")
                     prefs.get_by_text("Kişiselleştirme",exact=True).click()
@@ -167,7 +198,7 @@ def main():
                     page.get_by_label("Nova10'a soru sor").press("Enter")
                     expect(page.get_by_role("alert")).to_contain_text("Seçili model artık doğrulanamıyor")
                     expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Stale model QA")
-                    expect(page.get_by_role("button",name="Model merkezini aç",exact=True)).to_be_visible()
+                    expect(page.get_by_role("button",name="Model seç",exact=True)).to_be_visible()
                     require(len(provider.requests)==1,"stale model never invokes inference")
                     provider.show={"capabilities":["completion","thinking"],
                                    "thinking":{"values":[False,True],"default":True}}
@@ -189,7 +220,7 @@ def main():
                     require(provider.requests[-1].get("think") is True and "tools" not in provider.requests[-1],"actual Reason UI request")
                     require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt("Kısa Türkçe cevap.", model=MODEL),"Reason prompt")
                     expect(page.get_by_text("Synthetic internal scratchpad never serialized",exact=False)).to_have_count(0)
-                    expect(page.get_by_role("button",name="Work",exact=True)).to_be_disabled()
+                    expect(page.get_by_role("button",name="Çalışma",exact=True)).to_be_disabled()
                     # Paired real browser, synthetic pinned model identity and output.
                     provider.model=QUALIFIED_MODEL.id
                     provider.tag={"name":QUALIFIED_MODEL.id,"digest":QUALIFIED_MODEL.digest}
@@ -200,7 +231,7 @@ def main():
                     page.get_by_role("button",name="Bu oturum için etkinleştir").click()
                     expect(page.locator(".settings-active-model strong")).to_have_text(QUALIFIED_MODEL.id)
                     page.get_by_role("button",name="Sohbete dön",exact=False).click()
-                    page.get_by_role("button",name="Work",exact=True).click()
+                    page.get_by_role("button",name="Çalışma",exact=True).click()
                     page.get_by_label("Nova10'a soru sor").fill("Work QA")
                     page.get_by_label("Nova10'a soru sor").press("Enter")
                     expect(page.locator(".chat-transcript .work-draft")).to_contain_text("QA plan")
@@ -243,7 +274,7 @@ def main():
                     page.get_by_role("button",name="Sohbeti aç").click()
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
                     page.locator(".ow-new-chat").click()
-                    page.locator(".ow-history-item").filter(has=page.locator(".ow-history-mode",has_text="Work")).click()
+                    page.locator(".ow-history-item").filter(has=page.locator(".ow-history-mode",has_text="Çalışma")).click()
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
 
 
@@ -307,7 +338,7 @@ def main():
                     expect(page.get_by_text("Project context QA",exact=True)).to_be_visible()
                     require(len(provider.requests)==provider_count+1,"original unchanged")
                     page.get_by_label("Etiket filtrele").select_option("QA")
-                    expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="Work")).to_have_count(0)
+                    expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="Çalışma")).to_have_count(0)
                     expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="QA")).not_to_have_count(0)
                     page.get_by_role("button",name="Etiket filtresini kaldır").click()
                     # Explicit file selection reads only metadata until send,

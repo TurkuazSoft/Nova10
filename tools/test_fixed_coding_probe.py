@@ -5,6 +5,7 @@
 # Aciklama: Native Windows kabulunun yerine gecmeyen portable testler.
 # Bagimli Oldugu Katman: Test
 import runpy
+import errno
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -24,6 +25,9 @@ class FixedCodingProbeTests(unittest.TestCase):
         error = OSError("synthetic")
         error.winerror = 5
         self.probe["denied"](Mock(side_effect=error))
+        self.probe["denied"](Mock(side_effect=PermissionError(errno.EACCES, "CRT denied")))
+        with self.assertRaisesRegex(RuntimeError, "unexpected file error"):
+            self.probe["denied"](Mock(side_effect=PermissionError(errno.EPERM, "different error")))
 
     def test_successful_access_is_not_denial(self):
         with self.assertRaisesRegex(RuntimeError, "unexpected file access"):

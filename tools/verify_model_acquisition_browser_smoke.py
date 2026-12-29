@@ -79,7 +79,10 @@ def main():
                 else:
                     context,page=pair(browser,code)
                 try:
-                    page.get_by_role("button",name="Model merkezini aç",exact=True).click()
+                    page.get_by_role("button",name="Model seç",exact=True).click()
+                    expect(page.get_by_label("Sohbet modeli paneli")).to_be_visible()
+                    page.get_by_role("button",name="Model kataloğunu aç",exact=True).click()
+                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Genel",exact=True).click()
                     expect(page.locator(".ow-sidebar")).to_be_hidden()
                     expect(page.get_by_role("heading",name="Ayarlar",exact=True)).to_have_count(1)
                     nav=page.get_by_role("navigation",name="Ayar bölümleri")

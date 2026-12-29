@@ -15,3 +15,7 @@ export function fitsChatMessage(text: string): boolean {
   const trimmed = text.trim();
   return trimmed.length > 0 && new TextEncoder().encode(trimmed).length <= CHAT_MAX_BYTES;
 }
+
+export function chatModeLabel(mode: ChatMode): string {
+  return mode === "Auto" ? "Otomatik" : mode === "Ask" ? "Sohbet" : mode === "Work" ? "Çalışma" : "Reason";
+}

@@ -439,3 +439,46 @@ Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
 .task-list li { display:flex; flex-direction:column; align-items:flex-start; gap:0.3rem; margin:0.5rem 0; }
 .task-list button, .task-actions button, .task-detail button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .task-detail { padding:0.8rem 1rem; border:1px solid var(--border); border-radius:0.6rem; overflow-wrap:anywhere; }
+
+/* P0.51: Chat landing is a composer, not a second copy of chat history. */
+.ow-main .nova-composer-tool-strip {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  gap:8px; margin:12px 0 0; min-width:0;
+}
+.ow-main .nova-composer-tool-strip > .nova-web-research,
+.ow-main .nova-composer-tool-strip > .prompt-library { display:contents; }
+.ow-main .nova-composer-tool-strip > div > button {
+  flex:0 1 auto; background:var(--nova-card); color:var(--nova-text-2);
+  border:1px solid var(--nova-border); border-radius:999px;
+  padding:7px 13px; font-size:12px; line-height:1.4; font-weight:500;
+  cursor:pointer; white-space:normal; max-width:100%;
+}
+.ow-main .nova-composer-tool-strip > div > button:hover,
+.ow-main .nova-composer-tool-strip > div > button[aria-expanded="true"] {
+  color:var(--nova-text); background:var(--nova-hover); border-color:var(--nova-accent-border);
+}
+.ow-main .nova-composer-tool-strip > div > button:focus-visible {outline:2px solid var(--nova-focus);outline-offset:2px}
+.ow-main .nova-composer-tool-strip .prompt-library-panel {
+  order:2; flex:1 1 100%; min-width:0; text-align:left; margin:2px 0 0;
+}
+.ow-main .nova-quick-model { margin:12px 0 0; min-width:0; }
+.ow-main .nova-quick-model-card { text-align:left; margin:0; box-shadow:none; }
+.ow-main .nova-quick-model-card .settings-model-select-row {flex-wrap:wrap;}
+.ow-main .nova-home-shortcuts { flex-direction:row;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:20px; }
+.ow-main .nova-home-shortcut { width:auto; min-height:38px; padding:7px 11px; border:1px solid var(--nova-border);border-radius:12px; }
+.ow-main .nova-home-shortcut-icon {font-size:15px;width:18px;height:18px}
+.ow-main .nova-home-shortcut-title {white-space:normal;overflow-wrap:anywhere}
+.ow-main .nova-home .composer-card textarea {min-width:140px}
+@media(max-width:800px) {
+  .ow-main .nova-home .composer-card textarea {flex-basis:100%;min-width:0;}
+  .ow-main .nova-home-shortcuts {justify-content:flex-start;}
+}
+@media(max-width:700px) {
+  /* The desktop refresh sets position:relative later than the old mobile
+     media query. A translated relative sidebar still occupies a full screen
+     and pushes the main view entirely below it. Keep the drawer out of flow. */
+  .ow-shell .ow-sidebar {position:fixed;}
+  .ow-main .nova-home {display:flex;flex-direction:column;align-items:center;justify-content:safe center;padding:64px 16px 30px;}
+  .ow-main .nova-home-inner {transform:none;flex:none;}
+  .ow-main .nova-home .composer-card {border-radius:22px;}
+}

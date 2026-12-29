@@ -88,3 +88,13 @@ Mevcut kontrolün marker koşulu korunarak yalnızca en fazla 1 saniye
 son okuma payı eklendi; marker olmadan process exit 0 başarı değildir.
 İlk yerel testte yeni runner kaydı eksikti; ayrı kalıcı test kimliği
 eklendi ve ilgili registry/marker negatif regresyonları geçirildi.
+
+İkinci aday e390d17842951b16ae29da0d1a6af794fdb98554,
+[CI 52581551471](https://github.com/TurkuazSoft/Nova10/actions/runs/52581551471)
+ConPTY ön kontrolünü geçti, üç diğer CI işi başarılı. Sabit Python
+gerçekten başlatıldı (AppContainer job üyeliği doğrulandı); ilk
+`denied.txt` okuması Windows CPython CRT'de PermissionError errno 13
+olarak döndü, winerror 5 bekleyen test sondası bunu tanımadı. Sadece
+belirli EACCES PermissionError (native winerror yoksa) ve native 5
+kabul edilir, diğer hatalar hâlâ reddedilir. Bu düzeltme gerçek sandbox
+kabulü değildir; yeni native çalışma gerekli.

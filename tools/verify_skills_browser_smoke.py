@@ -23,7 +23,7 @@ def main():
             _,code=server.issue_workspace_pairing()
             ctx,page=pair(browser,code)
             try:
-                page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Skills",exact=True).click()
+                page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Beceriler",exact=True).click()
                 expect(page.locator(".nova-skill-card")).to_have_count(5)
                 expect(page.get_by_text("Yerel sahip onayı yok; hiçbir beceri seçili değil.")).to_be_visible()
                 expect(page.get_by_role("button",name="Oturum kapsamına ekle")).to_have_count(0)
@@ -31,7 +31,7 @@ def main():
             _,code=server.issue_workspace_pairing(skill_grant=SkillScopeGrant("owner",AURA_CAP),approve_skills=lambda _:True)
             ctx,page=pair(browser,code)
             try:
-                page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Skills",exact=True).click()
+                page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Beceriler",exact=True).click()
                 expect(page.get_by_role("button",name="Oturum kapsamına ekle")).to_be_visible()
                 page.get_by_role("button",name="Oturum kapsamına ekle").click()
                 expect(page.get_by_text("Oturum kapsamında seçili",exact=True)).to_be_visible()

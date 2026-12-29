@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CHAT_TIME_BUCKETS, timeBucket } from "./chatTime";
+import { chatModeLabel } from "./chatMode";
 import { NavIcon } from "./NavIcon";
 import type { NovaTheme } from "./theme";
 import { ProjectMenuIcon } from "./ProjectMenuIcon";
@@ -85,7 +86,7 @@ const MENU = [
   { id: "Sohbet", name: "Sohbetler" },
   { id: "Hafıza", name: "Hafıza" },
   { id: "Dosyalar", name: "Dosyalar" },
-  { id: "Skills", name: "Skills" },
+  { id: "Skills", name: "Beceriler" },
   { id: "Ayarlar", name: "Ayarlar" },
   { id: "Admin Paneli", name: "Admin Paneli" },
   { id: "Görevler", name: "Görevler" },
@@ -518,7 +519,7 @@ export function ChatSidebar({
                       onClick={() => { onOpen(chat); onCloseMobile(); }}>
                       <span className="ow-history-glyph" aria-hidden="true">{chat.pinned ? "✦" : "◇"}</span>
                       <span className="ow-history-title">{chat.title}{chat.tags.length>0 && <small className="nova-chat-tags">{chat.tags.join(" · ")}</small>}</span>
-                      {chat.mode !== "Ask" && <span className="ow-history-mode">{chat.mode}</span>}
+                      {chat.mode !== "Ask" && <span className="ow-history-mode">{chatModeLabel(chat.mode)}</span>}
                     </button>
                     <button type="button" className="ow-history-more"
                       title="Sohbet seçenekleri" aria-label={chat.title + " seçenekleri"}

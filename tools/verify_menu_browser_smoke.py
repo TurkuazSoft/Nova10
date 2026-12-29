@@ -60,7 +60,7 @@ def main():
                     nav=page.get_by_role("navigation",name="Nova10 bölümleri")
                     for label in ("Admin Paneli","Hafıza"):
                         expect(nav.get_by_role("button",name=label,exact=True)).to_have_count(0)
-                    nav.get_by_role("button",name="Skills",exact=True).click()
+                    nav.get_by_role("button",name="Beceriler",exact=True).click()
                     expect(page.get_by_role("heading",name="Skills · Beceriler")).to_be_visible()
                     expect(page.locator(".nova-skill-card")).to_have_count(5)
                     expect(page.get_by_text("Kurulu değil",exact=True)).to_have_count(5)

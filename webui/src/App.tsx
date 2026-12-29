@@ -13,6 +13,7 @@ import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
 import { PromptLibrary } from "./PromptLibrary";
 import { WebResearch } from "./WebResearch";
+import { LocalModelSelection } from "./LocalModelSelection";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
 import { ProjectActionDialog } from "./ProjectActionDialog";
@@ -35,7 +36,7 @@ import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { AppearanceDialog } from "./AppearanceSettings";
 import { useAppearance } from "./useAppearance";
 import type { AppearanceControls } from "./useAppearance";
-import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
+import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES, chatModeLabel } from "./chatMode";
 
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
@@ -56,7 +57,7 @@ function parseGenerationOptions(input: typeof EMPTY_GENERATION): GenerationOptio
   }
   return result;
 }
-type LocalModelsState = "loading" | "ready" | "unavailable";
+type LocalModelsState = "loading" | "ready" | "inactive" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null; tags: string[]; fork_source_id: string | null; fork_kind: string; fork_start: number; fork_count: number };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
 
@@ -129,7 +130,7 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
+function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, permissions, onModelActivated, onOpenModelCatalog, landing = false }: {
   csrf: string;
   projectId: string;
   filesEnabled: boolean;
@@ -146,10 +147,14 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
+  permissions: string[];
+  onModelActivated: () => void;
+  onOpenModelCatalog: () => void;
   reasonSupported: boolean;
   workSupported: boolean;
   landing?: boolean;
 }) {
+  const [modelPanelOpen,setModelPanelOpen]=useState(false);
   const [selectedFiles,setSelectedFiles]=useState<Resource[]>([]);
   const [selectedNotes,setSelectedNotes]=useState<NoteMeta[]>([]);
   const canAttach=!!projectId && filesEnabled && mode!=="Work" && model!=="FIXTURE - AI modeli değil";
@@ -168,7 +173,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
       <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) submit(); }}>
         <label className="sr-only" htmlFor="nova10-draft">Nova10'a soru sor</label>
-        {landing && <span className="nova-home-composer-plus" aria-hidden="true">＋</span>}
+
         <textarea
           id="nova10-draft"
           value={draft}
@@ -179,7 +184,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
               if (canSend) submit();
             }
           }}
-          placeholder={!canSendMode(mode, reasonSupported, workSupported) ? "Bu mod için etkin ve desteklenen model gerekli." : modelState === "ready" ? "Nova10'a mesaj gönder…" : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
+          placeholder={!canSendMode(mode, reasonSupported, workSupported) ? "Bu mod için etkin ve desteklenen model gerekli." : "Nova10'a mesaj gönder…"}
           rows={landing ? 1 : 2}
           maxLength={CHAT_MAX_BYTES}
           disabled={busy || !canSendMode(mode, reasonSupported, workSupported)}
@@ -201,9 +206,11 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
               title="Yerel Ollama modelini seç" disabled={busy} onChange={(event) => onSelectModel(event.target.value)}>
               {models.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
-          </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
+            {canOpenModelCenter && <button type="button" className="nova-composer-retry" aria-label="Modeli değiştir" aria-expanded={modelPanelOpen} disabled={busy} onClick={()=>setModelPanelOpen(old=>!old)}>Değiştir</button>}
+          </> : <button type="button" className="nova-composer-retry" aria-expanded={canOpenModelCenter ? modelPanelOpen : undefined}
+            onClick={() => canOpenModelCenter ? setModelPanelOpen(old=>!old) : onRetryModels()}
             disabled={busy || modelState === "loading"}>
-            {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model merkezini aç" : "Modelleri yenile"}
+            {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model seç" : "Modelleri yenile"}
           </button>}
           <button type="submit" className="nova-home-submit" disabled={!canSend}
             aria-label="Mesajı gönder" title="Mesajı gönder">↑</button>
@@ -219,7 +226,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
                 aria-pressed={mode === value}
                 className={mode === value ? "mode is-selected" : "mode"}
               >
-                {value === "Auto" ? "Otomatik" : value === "Ask" ? "Sohbet" : value}
+                {chatModeLabel(value)}
               </button>
             ))}
           </div>
@@ -230,9 +237,11 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
                 title="Yerel Ollama modelini seç" disabled={busy} onChange={(event) => onSelectModel(event.target.value)}>
                 {models.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>
-            </> : <button type="button" className="nova-composer-retry" onClick={onRetryModels}
+              {canOpenModelCenter && <button type="button" className="nova-composer-retry" aria-label="Modeli değiştir" aria-expanded={modelPanelOpen} disabled={busy} onClick={()=>setModelPanelOpen(old=>!old)}>Değiştir</button>}
+            </> : <button type="button" className="nova-composer-retry" aria-expanded={canOpenModelCenter ? modelPanelOpen : undefined}
+              onClick={() => canOpenModelCenter ? setModelPanelOpen(old=>!old) : onRetryModels()}
               disabled={busy || modelState === "loading"}>
-              {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model merkezini aç" : "Modelleri yenile"}
+              {modelState === "loading" ? "Yükleniyor…" : canOpenModelCenter ? "Model seç" : "Modelleri yenile"}
             </button>}
             <button type="submit" className="send-button" disabled={!canSend}>
               {busy ? "Yanıt hazırlanıyor…" : "Gönder"} <span aria-hidden="true">↑</span>
@@ -240,6 +249,12 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
           </div>
         </div>}
       </form>
+      {modelPanelOpen && canOpenModelCenter && <div className="nova-quick-model" aria-label="Sohbet modeli paneli">
+        <LocalModelSelection csrf={csrf} permissions={permissions} models={models}
+          reasonSupported={reasonSupported} workSupported={workSupported} modelBusy={busy} compact
+          onModelActivated={()=>{setModelPanelOpen(false);onModelActivated();}}
+          onCatalog={onOpenModelCatalog}/>
+      </div>}
       {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
       {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
       {canCustomize&&<details className="nova-generation-options">
@@ -254,8 +269,10 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
         {generation===null&&<p role="alert">Ayarlar belirtilen aralıkta ve token sayısı tam sayı olmalı.</p>}
         <button type="button" disabled={busy} onClick={()=>setGenerationInput(EMPTY_GENERATION)}>Varsayılan ayarlara dön</button>
       </details>}
-      {researchEnabled&&mode!=="Work"&&!fixture&&<WebResearch csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>}
-      <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
+      <div className="nova-composer-tool-strip" aria-label="Sohbet araçları">
+        {researchEnabled&&mode!=="Work"&&!fixture&&<WebResearch csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>}
+        <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
+      </div>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
@@ -263,7 +280,9 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
           mode === "Work" ? "Çalışma: yalnızca yerel plan taslağı üretir; yürütme kapalıdır." :
           mode === "Reason" ? "Reason: Modelin akıl yürütme desteği doğrulandı; sadece son yanıt kaydedilir." :
           "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
-        ) : "Model etkin değil. Ayarlar → Genel → Model Merkezi bölümünden kurulu modeli seç. Görev ve dosya işlemleri kapalı."}
+        ) : modelState === "loading" ? "Yerel model kontrol ediliyor…" : modelState === "unavailable" ?
+          "Model bağlantısı doğrulanamadı. Taslağın korunur; model durumunu kontrol et." :
+          "Bu oturumda etkin model yok. Mesajını yazabilir, göndermeden önce yerel model seçebilirsin."}
       </p>
     </div>
   );
@@ -734,6 +753,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { Accept: "application/json", "X-Nova10-CSRF": csrf },
           signal: controller.signal,
         });
+        if (response.status === 404) {
+          if (active) {setModels([]); setReasonModels([]); setWorkModels([]); setSelectedModel(""); setModelState("inactive");}
+          return;
+        }
         if (!response.ok) throw new Error("MODEL_INVENTORY_FAILED");
         const data: unknown = await response.json();
         if (typeof data !== "object" || data === null || !("ok" in data) || data.ok !== true ||
@@ -1061,12 +1084,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     busy={sending}
     onSelectModel={setSelectedModel}
     canOpenModelCenter={permissions.includes("models.select")}
+    permissions={permissions}
+    onModelActivated={()=>setReloadModels(old=>old+1)}
+    onOpenModelCatalog={()=>{setSettingsTab("Model Kataloğu");setSection("Ayarlar");}}
     reasonSupported={reasonSupported} workSupported={workSupported}
-    onRetryModels={() => {
-      if (permissions.includes("models.select") && settingsGranted) {
-        setSettingsTab("Genel"); setSection("Ayarlar");
-      } else setReloadModels((old) => old + 1);
-    }}
+    onRetryModels={() => setReloadModels((old) => old + 1)}
     onSend={(files,notes,generation) => { void sendMessage(undefined,files,notes,generation); }}
   />;
 
@@ -1125,7 +1147,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               aria-label="Sohbet menüsünü aç"
               aria-expanded={mobileSidebarOpen}
               onClick={() => { if (sidebarCollapsed) setSidebarCollapsed(false); setMobileSidebarOpen((old) => !old); }}>☰</button>
-            {section !== "Sohbet" && <h1 className="ow-section-title">{section}</h1>}
+            {section !== "Sohbet" && <h1 className="ow-section-title">{section === "Skills" ? "Beceriler" : section}</h1>}
           </div>
         </header>
         {sidebarNotice && <div className="chat-error nova-sidebar-notice" role="alert">
@@ -1136,7 +1158,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             <div className="ow-chat-context">
               <span>{activeConversationId ? "Kayıtlı konuşma" : "Yeni konuşma"}</span>
               <span aria-hidden="true">·</span>
-              <span>{mode}</span>
+              <span>{chatModeLabel(mode)}</span>
               {activeProjectId && <>
                 <span aria-hidden="true">·</span>
                 <span>Proje: {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"}</span>
@@ -1161,42 +1183,22 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             {messages.length === 0 ? (
               <div className="nova-home">
                 <div className="nova-home-inner">
-                  <h2>Selam, {preferences.display_name?.trim() || username}. Başlamaya hazır mısın?</h2>
+                  <h2>{preferences.display_name?.trim() ? `Merhaba, ${preferences.display_name.trim()}.` : "Merhaba."} Nasıl yardımcı olayım?</h2>
                   {activeProjectId && <p className="nova-home-project-context">
                     <span aria-hidden="true">▣</span> {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"} içinde yeni sohbet
                   </p>}
                   {renderComposer(true)}
-                  {!activeConversationId && !chatReady && <button type="button" disabled={sending} onClick={() => { void createEmptyConversation(activeProjectId, mode); }}>Boş sohbet kaydı oluştur</button>}
-                  {activeConversationId && !chatReady && <p role="status">Sohbet kaydı hazır. Model bağlantısı henüz etkin değil.</p>}
+
                   {chatError && <div className="chat-error" role="alert">{chatError}</div>}
-                  <div className="nova-home-shortcuts" aria-label={conversations.some((item) => !item.archived) ? "Son konuşmalar" : projects.length ? "Projeler" : "Başlangıç önerileri"}>
-                    {conversations.filter((item) => !item.archived)
-                      .slice(0, 3).length ? conversations.filter((item) => !item.archived).slice(0, 3).map((chat) => (
-                      <button type="button" key={chat.id} className="nova-home-shortcut"
-                        disabled={sending} onClick={() => { void openConversation(chat); }}>
-                        <span className="nova-home-shortcut-icon" aria-hidden="true">◇</span>
-                        <span className="nova-home-shortcut-title">{chat.title}</span>
-                        <span className="nova-home-shortcut-meta">{chat.mode === "Work" ? "Çalışma" : chat.mode === "Auto" ? "Otomatik" : chat.mode === "Reason" ? "Reason" : "Sohbet"} · Aç</span>
+                  {!activeConversationId && !activeProjectId && chatReady && !draft.trim() && <div className="nova-home-shortcuts" aria-label="Başlangıç önerileri">
+                    {suggestions.map((item) => (
+                      <button type="button" key={item.title} className="nova-home-shortcut"
+                        onClick={() => setDraft(item.prompt)}>
+                        <span className="nova-home-shortcut-icon" aria-hidden="true">{item.symbol}</span>
+                        <span className="nova-home-shortcut-title">{item.title}</span>
                       </button>
-                    )) : <>
-                      {projects.slice(0, 3).map((project) => (
-                        <button type="button" key={project.id} className="nova-home-shortcut"
-                          onClick={() => selectProject(project.id)}>
-                          <span className="nova-home-shortcut-icon" aria-hidden="true">▣</span>
-                          <span className="nova-home-shortcut-title">{project.name}</span>
-                          <span className="nova-home-shortcut-meta">Proje · Aç</span>
-                        </button>
-                      ))}
-                      {suggestions.slice(0, Math.max(0, 3 - projects.length)).map((item) => (
-                        <button type="button" key={item.title} className="nova-home-shortcut"
-                          onClick={() => setDraft(item.prompt)}>
-                          <span className="nova-home-shortcut-icon" aria-hidden="true">{item.symbol}</span>
-                          <span className="nova-home-shortcut-title">{item.title}</span>
-                          <span className="nova-home-shortcut-meta">Başla</span>
-                        </button>
-                      ))}
-                    </>}
-                  </div>
+                    ))}
+                  </div>}
                 </div>
               </div>            ) : (
               <div className="chat-transcript" aria-live="polite" aria-label="Yerel sohbet mesajları">

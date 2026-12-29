@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Runtime | OS | Test
 """Fixed trusted test payload. Never accepts model or user source."""
 import os
+import errno
 from pathlib import Path
 import socket
 import subprocess
@@ -24,7 +25,12 @@ def denied(action):
     try:
         action()
     except OSError as error:
-        require(error.winerror == 5, "unexpected file error")
+        # CPython file I/O through Windows CRT may expose errno EACCES with
+        # no winerror. Win32 calls retain their explicit native 5. No other
+        # missing-file/lock/path errors count as access denial.
+        native = getattr(error, "winerror", None)
+        require(native == 5 or (native is None and isinstance(error, PermissionError)
+                               and error.errno == errno.EACCES), "unexpected file error")
     else:
         raise RuntimeError("unexpected file access")
 
