@@ -126,6 +126,8 @@ class ChatTests(unittest.TestCase):
             c.execute("DROP TABLE workspace_settings")
             c.execute("DROP TABLE chat_jobs")
             c.execute("DROP TABLE chat_results")
+            c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=1")
             c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','existing','old')", (self.conversation,))
         migrated = SQLiteWorkspace(self.path)

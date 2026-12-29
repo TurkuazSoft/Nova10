@@ -236,3 +236,42 @@ files, shell, permission elevation or background model access. This is
 explicit bounded text reference, not embedding/indexed RAG. Any live
 saved-memory recall remains separate and requires verified owner grant
 and a separately explicit selection; no memory integration is implied.
+
+### P0.41 acceptance
+Exact candidate `2ab9189ac7b0160b28768e4eeb9376aa59d2ad5e`, tree
+`a52a1742ec112bd288252fdc349722008ffe8515`, CI 52543015271 all 4 PASS.
+707 Python tests (1 pre-existing skip), 48 Node, real Chromium synthetic
+HTTP, real native Windows Qwen selected-document token, source scope denial,
+exact question and source label, backup and schema4→10 migration/rollback.
+Artifact 18152674689 outer SHA256
+`97a45c10c61b6bc773ba5a2303c53e5cb8230e687ee35ac15dd942add384615c`,
+445 payloads verified, ZIP SHA256
+`3455e7edd0d07c693d9f84985bc35ffa48f623638a57e334ef321c8cf646303c`.
+Delivered QA; actual owner PC NOT_RUN.
+
+## P0.42 candidate: project notes and reviewed context compaction
+
+Local project-scoped notes CRUD (200 overall, 32/project, bounded 8192
+UTF-8 bytes), digest-guarded edits/removal; deletion with existing notes
+is blocked until explicitly removed. Note list is metadata only.
+Select up to two total file/note sources for a message; exact note
+title/body digest and project are validated transactionally, with max4096
+UTF-8 byte excerpt per source. Only the current user reference payload
+contains selected note text; metadata-only durable source labels; no
+automatic reading or reuse, no Work/fixture or hidden memory grant.
+
+For long/short qualified chats, "Son mesajlardan özet taslağı oluştur"
+opens an existing bounded continuation branch with the last seven
+complete turns, and prefills an explicit summary prompt. User chooses
+Send using the already selected local model. The original messages
+are retained. The latest model answer can be reviewed/edited via the
+source-summary dialog; explicit save validates the direct branch,
+same linked project, completed actual job and exact candidate response
+SHA256. Source metadata records branch ID, copied count, draft SHA256
+and approved text SHA256; manual summary changes clear prior source
+metadata. The approved summary is used as existing reference context,
+not a replacement of stored history or a system authority grant.
+No automatic summarization or hidden inference. Schema11 adds notes,
+job note metadata and summary origin. Legacy5–10 backup defaults;
+new backup checks note scope/digests where version remains, approved
+summary digest and surviving actual branch answer. No external access.

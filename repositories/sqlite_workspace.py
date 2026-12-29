@@ -15,6 +15,7 @@ from services.assistant_prompt import validate_custom_prompt, validate_summary_c
 from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.conversation_variants import decode_tags, encode_tags
 from services.chat_file_context import validate_selection, snapshot_reference, encode_metadata, decode_metadata
+from services.project_notes import validate_note,note_snapshot,encode_note_refs,decode_note_refs,decode_summary_origin,canonical,NOTE_LIMIT,PROJECT_NOTE_LIMIT
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -44,7 +45,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -81,6 +82,12 @@ class SQLiteWorkspace:
                     self._create_attachment_schema(c)
                 else:
                     c.execute("SELECT file_refs_json FROM chat_jobs LIMIT 0")
+                if version < 11:
+                    self._create_notes_schema(c)
+                else:
+                    c.execute("SELECT id,project_id,title,title_key,body,sha256,updated_at FROM project_notes LIMIT 0")
+                    c.execute("SELECT note_refs_json FROM chat_jobs LIMIT 0")
+                    c.execute("SELECT summary_origin_json FROM conversations LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -111,6 +118,7 @@ class SQLiteWorkspace:
         self._create_project_profile_schema(c)
         self._create_variant_schema(c)
         self._create_attachment_schema(c)
+        self._create_notes_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -250,6 +258,71 @@ class SQLiteWorkspace:
         c.execute("ALTER TABLE chat_jobs ADD COLUMN file_refs_json TEXT NOT NULL DEFAULT '[]'")
         c.execute("PRAGMA user_version=10")
 
+    @staticmethod
+    def _create_notes_schema(c):
+        c.execute("""CREATE TABLE project_notes(
+            id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            title TEXT NOT NULL,title_key TEXT NOT NULL,body TEXT NOT NULL,
+            sha256 TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(project_id,title_key))""")
+        c.execute("ALTER TABLE chat_jobs ADD COLUMN note_refs_json TEXT NOT NULL DEFAULT '[]'")
+        c.execute("ALTER TABLE conversations ADD COLUMN summary_origin_json TEXT NOT NULL DEFAULT ''")
+        c.execute("PRAGMA user_version=11")
+
+    def list_notes(self,project):
+        with self._connection() as c:
+            self._one(c,"projects",project)
+            return [dict(r) for r in c.execute("SELECT id,project_id,title,sha256,updated_at,length(CAST(body AS BLOB)) AS size FROM project_notes WHERE project_id=? ORDER BY updated_at DESC,id",(project,))]
+
+    def read_note(self,project,key):
+        with self._connection() as c:
+            row=self._record(c.execute("SELECT * FROM project_notes WHERE project_id=? AND id=?",(project,key)).fetchone())
+            meta,_=note_snapshot(row,row["sha256"])
+            return {"id":key,"project_id":project,"title":row["title"],"sha256":row["sha256"],
+                    "updated_at":row["updated_at"],"size":meta["size"],"body":row["body"]}
+
+    def save_note(self,project,key,title,body,updated,*,create,expected_sha=None):
+        title,title_key,body,sha=validate_note(title,body)
+        with self._connection(write=True) as c:
+            self._one(c,"projects",project)
+            if c.execute("SELECT 1 FROM project_notes WHERE project_id=? AND title_key=? AND id<>?",(project,title_key,key)).fetchone():
+                raise WorkspaceConflict("NOTE_EXISTS")
+            if create:
+                if (c.execute("SELECT count(*) FROM project_notes").fetchone()[0]>=NOTE_LIMIT
+                    or c.execute("SELECT count(*) FROM project_notes WHERE project_id=?",(project,)).fetchone()[0]>=PROJECT_NOTE_LIMIT):
+                    raise WorkspaceLimit("NOTE_LIMIT")
+                c.execute("INSERT INTO project_notes VALUES (?,?,?,?,?,?,?)",(key,project,title,title_key,body,sha,updated))
+            else:
+                if c.execute("UPDATE project_notes SET title=?,title_key=?,body=?,sha256=?,updated_at=? WHERE project_id=? AND id=? AND sha256=?",
+                             (title,title_key,body,sha,updated,project,key,expected_sha)).rowcount!=1:
+                    raise WorkspaceConflict("NOTE_CHANGED")
+            return {"id":key,"project_id":project,"title":title,"sha256":sha,"updated_at":updated,"body":body,"size":len(body.encode())}
+
+    def delete_note(self,project,key,expected_sha):
+        with self._connection(write=True) as c:
+            if c.execute("DELETE FROM project_notes WHERE project_id=? AND id=? AND sha256=?",(project,key,expected_sha)).rowcount!=1:
+                raise WorkspaceConflict("NOTE_CHANGED")
+
+    def save_summary(self,target,summary,source,updated,expected_sha=None):
+        import hashlib
+        with self._connection(write=True) as c:
+            original=self._one(c,"conversations",target)
+            origin=""
+            if source:
+                branch=self._one(c,"conversations",source)
+                if (not summary or branch["project_id"]!=original["project_id"] or branch["fork_source_id"]!=target or branch["fork_kind"]!="continue"
+                    or branch["fork_count"]<=0 or branch["mode"]=="Work"):
+                    raise WorkspaceConflict("SUMMARY_SOURCE_INVALID")
+                row=c.execute("""SELECT m.content FROM messages m JOIN chat_jobs j ON j.answer_id=m.id
+                    AND j.conversation_id=m.conversation_id AND j.status='completed'
+                    WHERE m.conversation_id=? AND m.role='assistant' ORDER BY m.id DESC LIMIT 1""",(source,)).fetchone()
+                if not row or c.execute("SELECT 1 FROM chat_jobs WHERE conversation_id=? AND status='running'",(source,)).fetchone():
+                    raise WorkspaceConflict("SUMMARY_SOURCE_INVALID")
+                sha=lambda s:hashlib.sha256(s.encode()).hexdigest()
+                if sha(row["content"])!=expected_sha:raise WorkspaceConflict("SUMMARY_SOURCE_INVALID")
+                origin=canonical({"branch_id":source,"answer_sha256":sha(row["content"]),"approved_sha256":sha(summary),"copied_count":branch["fork_count"]})
+            c.execute("UPDATE conversations SET summary=?,summary_origin_json=?,updated_at=? WHERE id=?",(summary,origin,updated,target))
+            return self._one(c,"conversations",target)
+
     def list_templates(self):
         with self._connection() as c:
             return [dict(r) for r in c.execute("SELECT * FROM prompt_templates ORDER BY title COLLATE NOCASE,id")]
@@ -347,6 +420,9 @@ class SQLiteWorkspace:
         for name in ("pinned", "archived"):
             if name in record:
                 record[name] = bool(record[name])
+        if "summary_origin_json" in record:
+            origin=decode_summary_origin(record.pop("summary_origin_json"))
+            if origin is not None:record["summary_origin"]=origin
         if "tags_json" in record:
             record["tags"]=decode_tags(record.pop("tags_json"))
         return record
@@ -451,11 +527,14 @@ class SQLiteWorkspace:
         return self._patch("projects", identifier, patch, {"name","description","summary","pinned","updated_at","instructions","preferred_model"})
 
     def patch_conversation(self, identifier, patch):
-        return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at","tags_json"})
+        if "summary" in patch: patch={**patch,"summary_origin_json":""}
+        return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at","tags_json","summary_origin_json"})
 
     def delete_project(self, identifier):
         with self._connection(write=True) as c:
             self._one(c, "projects", identifier)
+            if c.execute("SELECT 1 FROM project_notes WHERE project_id=?",(identifier,)).fetchone():
+                raise WorkspaceConflict("PROJECT_HAS_NOTES")
             if c.execute("SELECT 1 FROM project_files WHERE project_id=?", (identifier,)).fetchone():
                 raise WorkspaceConflict("PROJECT_HAS_FILES")
             count = c.execute("SELECT count(*) FROM conversations WHERE project_id=?", (identifier,)).fetchone()[0]
@@ -476,12 +555,15 @@ class SQLiteWorkspace:
             # Only metadata from the exact completed turn; no excerpt bytes.
             refs={r["answer_id"]:decode_metadata(r["file_refs_json"]) for r in c.execute(
                 "SELECT answer_id,file_refs_json FROM chat_jobs WHERE conversation_id=? AND status='completed'",(identifier,))}
+            notes={r["answer_id"]:decode_note_refs(r["note_refs_json"]) for r in c.execute("SELECT answer_id,note_refs_json FROM chat_jobs WHERE conversation_id=? AND status='completed'",(identifier,))}
             result=[]
             for i,r in enumerate(rows):
                 value={k:r[k] for k in ("role","content","created_at")}
                 if r["role"]=="user" and i+1<len(rows) and rows[i+1]["role"]=="assistant":
                     selected=refs.get(rows[i+1]["id"],[])
                     if selected:value["file_refs"]=selected
+                    selected_notes=notes.get(rows[i+1]["id"],[])
+                    if selected_notes:value["note_refs"]=selected_notes
                 result.append(value)
             return record,result
 
@@ -532,7 +614,7 @@ class SQLiteWorkspace:
             c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error='JOB_INTERRUPTED'
                 WHERE status='running'""")
 
-    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask", file_selection=()):
+    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask", file_selection=(), note_selection=()):
         # Returns only a server-authoritative recent history snapshot to the host.
         # A replay returns None: no second worker may start.
         with self._connection(write=True) as c:
@@ -584,11 +666,20 @@ class SQLiteWorkspace:
                     if row is None: raise WorkspaceConflict("CHAT_FILE_CHANGED")
                     try: references.append(snapshot_reference(row,selected["sha256"]))
                     except (ValueError,UnicodeError): raise WorkspaceConflict("CHAT_FILE_CHANGED") from None
+            note_refs=[]
+            if note_selection:
+                if requested_mode=="Work" or record["project_id"] is None or len(references)+len(note_selection)>2:
+                    raise WorkspaceConflict("CHAT_FILE_SCOPE_DENIED")
+                for selected in validate_selection(list(note_selection)):
+                    row=c.execute("SELECT * FROM project_notes WHERE id=? AND project_id=?",(selected["id"],record["project_id"])).fetchone()
+                    if row is None:raise WorkspaceConflict("NOTE_CHANGED")
+                    try:note_refs.append(note_snapshot(row,selected["sha256"]))
+                    except (ValueError,UnicodeError):raise WorkspaceConflict("NOTE_CHANGED") from None
             snapshot = ChatContextSnapshot(
                 tuple(dict(row) for row in rows[-14:]) + ({"role":"user","content":question},),
-                custom, project, summary, instructions, tuple(references))
-            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question,file_refs_json)
-                VALUES (?,?,?,'running',?,?)""", (request_id, conversation_id, fingerprint, question,encode_metadata([m for m,_ in references])))
+                custom, project, summary, instructions, tuple(references),tuple(note_refs))
+            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question,file_refs_json,note_refs_json)
+                VALUES (?,?,?,'running',?,?,?)""", (request_id, conversation_id, fingerprint, question,encode_metadata([m for m,_ in references]),encode_note_refs([m for m,_ in note_refs])))
             return snapshot
 
     def fail_chat_job(self, request_id, error):

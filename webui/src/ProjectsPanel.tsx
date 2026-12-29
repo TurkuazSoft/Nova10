@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Project } from "./projectApi";
 import type { ConversationSummary } from "./ChatSidebar";
 import type { ProjectAction } from "./ProjectActionDialog";
+import {ProjectNotes} from "./ProjectNotes";
 import {ProjectFileList} from "./ProjectFiles";
 import { NavIcon } from "./NavIcon";
 import { ProjectMenuIcon } from "./ProjectMenuIcon";
@@ -45,7 +46,7 @@ const shortDate = (value: string) => {
 export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conversations, loading, error,
   modelReady, reasonSupported, workSupported, sending, onCreate, onSelect, onNewChat, onSubmitPrompt, onOpenChat,
   onProjectAction, onProjectPin }: Props) {
-  const [page, setPage] = useState<"chats" | "resources">("chats");
+  const [page, setPage] = useState<"chats" | "resources" | "notes">("chats");
   const [mode, setMode] = useState<ChatMode>("Auto");
   const [prompt, setPrompt] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -195,6 +196,7 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
           className={page === "resources" ? "active" : ""} onClick={() => setPage("resources")}>
           Kaynaklar
         </button>
+        <button type="button" role="tab" aria-selected={page==="notes"} className={page==="notes"?"active":""} onClick={()=>setPage("notes")}>Notlar</button>
       </div>
 
       <div className="nova-project-home-tab-panel" role="tabpanel">
@@ -215,7 +217,7 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
               İlk sohbeti başlat
             </button>
           </div> :
-          filesEnabled?<ProjectFileList key={csrf+selected.id} csrf={csrf} project={selected}/>:
+          page==="notes"?<ProjectNotes key={csrf+selected.id} csrf={csrf} projectId={selected.id}/>:filesEnabled?<ProjectFileList key={csrf+selected.id} csrf={csrf} project={selected}/>:
           <p role="status">Proje kaynakları bu oturumda kullanılamıyor.</p>}
       </div>
     </div>

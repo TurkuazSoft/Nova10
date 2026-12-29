@@ -7,9 +7,10 @@ import { useEffect, useRef, useState } from "react";
 
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
 
-export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
+export function ChatSummaryDialog({ chat, csrf, proposal, onClose, onSaved }: {
   chat: { id: string; title: string };
   csrf: string;
+  proposal?: {text:string;branchId:string;sha:string}|null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -19,6 +20,7 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [originCount,setOriginCount]=useState(0);
   const dialog = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
 
@@ -40,8 +42,9 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
           raw.conversation.summary.length > 1600)
         throw new Error("INVALID_SUMMARY");
       if (!controller.signal.aborted) {
-        setSummary(raw.conversation.summary);
+        setSummary(proposal?proposal.text.slice(0,1600):raw.conversation.summary);
         setInitial(raw.conversation.summary);
+        if("summary_origin" in raw.conversation){const o=raw.conversation.summary_origin as {copied_count?:number};if(Number.isInteger(o?.copied_count)&&o.copied_count!>0)setOriginCount(o.copied_count!);}
         setError("");
         setLoading(false);
       }
@@ -76,14 +79,14 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
   }, [onClose, busy]);
 
   const save = async () => {
-    if (loading || loadFailed || busy || !CHAT_ID.test(chat.id) || summary === initial) return;
+    if (loading || loadFailed || busy || !CHAT_ID.test(chat.id) || (summary === initial && !proposal)) return;
     setBusy(true);
     setError("");
     try {
       const response = await fetch("/api/conversations/" + chat.id, {
         method: "PATCH", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
-        body: JSON.stringify({ summary }),
+        body: JSON.stringify({ summary,...(proposal?{summary_source_id:proposal.branchId,summary_source_sha:proposal.sha}:{}) }),
       });
       if (!response.ok) throw new Error("SUMMARY_WRITE_FAILED");
       const raw: unknown = await response.json();
@@ -113,6 +116,8 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
       </div>
       <p><strong>{chat.title}</strong></p>
       <p>Bu metni yalnızca sen düzenlersin. Sohbetin önemli kararlarını ve sonraki adımlarını yazabilirsin. Özeti silmek için alanı boşaltıp kaydet.</p>
+      {!proposal&&originCount>0&&<p>Bu onaylı özet, kaynak sohbetten kopyalanan {originCount} mesajla hazırlanmış model taslağına dayanır.</p>}
+      {proposal&&<p>Model önerisi yalnız kopyalanan son mesajlardan üretildi. Doğruluğunu kontrol et ve düzenle; kaydetmeden eski özet değişmez.{proposal.text.length>1600?" Taslak 1600 karakterle sınırlıdır.":""}</p>}
       <label htmlFor="nova-chat-summary">Onaylı sohbet özeti</label>
       <textarea id="nova-chat-summary" ref={editor} value={summary}
         rows={8} maxLength={1600} disabled={loading || loadFailed || busy}
@@ -123,7 +128,7 @@ export function ChatSummaryDialog({ chat, csrf, onClose, onSaved }: {
       {error && <p role="alert" className="nova-project-dialog-error">{error}</p>}
       <div className="nova-confirm-actions">
         <button type="button" disabled={busy} onClick={onClose}>Vazgeç</button>
-        <button type="button" disabled={loading || loadFailed || busy || summary === initial}
+        <button type="button" disabled={loading || loadFailed || busy || (summary === initial && !proposal) || (!!proposal && !summary.trim())}
           onClick={() => { void save(); }}>{busy ? "Kaydediliyor…" : "Özeti kaydet"}</button>
       </div>
     </div>

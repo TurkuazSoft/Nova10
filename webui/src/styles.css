@@ -1370,3 +1370,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-chat-file-panel{width:100%;max-height:220px;overflow:auto;border:1px solid var(--nova-border);border-radius:8px;background:var(--nova-card);padding:8px}
 .nova-chat-file-panel label{display:block;margin:6px 0;overflow-wrap:anywhere}
 .nova-chat-file-picker span,.nova-chat-file-labels span{border:1px solid var(--nova-border);border-radius:6px;padding:4px;overflow-wrap:anywhere}
+
+.nova-project-files[aria-label="Proje notları"] form{display:grid;gap:8px;max-width:600px}
+.nova-project-files[aria-label="Proje notları"] input,.nova-project-files[aria-label="Proje notları"] textarea{display:block;width:100%;color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:8px;padding:8px;font:inherit}
+.nova-project-files[aria-label="Proje notları"] button{color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:8px;margin:3px;padding:6px 9px;font:inherit}

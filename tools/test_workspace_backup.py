@@ -116,7 +116,7 @@ class WorkspaceBackupTests(unittest.TestCase):
             if rehash:
                 data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
             variants.append(_json(data))
-        mutate(lambda d:d["manifest"].update(schema=11))
+        mutate(lambda d:d["manifest"].update(schema=12))
         mutate(lambda d:d["manifest"].update(version=True))
         mutate(lambda d:d["data"]["projects"][0].update(name="Changed"),rehash=False)
         mutate(lambda d:d["data"]["projects"][0].update(sql="DROP TABLE projects"))
@@ -142,6 +142,10 @@ class WorkspaceBackupTests(unittest.TestCase):
     def test_schema5_backup_defaults_prompt_without_rewriting_source(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=5
+        for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
+        del bundle["data"]["project_notes"]
+        del bundle["manifest"]["counts"]["project_notes"]
         for row in bundle["data"]["chat_jobs"]: del row["file_refs_json"]
         for row in bundle["data"]["conversations"]:
             for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"): del row[column]
@@ -163,6 +167,10 @@ class WorkspaceBackupTests(unittest.TestCase):
     def test_schema6_backup_defaults_library_and_keeps_user_prompt(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=6
+        for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
+        del bundle["data"]["project_notes"]
+        del bundle["manifest"]["counts"]["project_notes"]
         for row in bundle["data"]["chat_jobs"]: del row["file_refs_json"]
         for row in bundle["data"]["conversations"]:
             for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"): del row[column]
@@ -180,6 +188,10 @@ class WorkspaceBackupTests(unittest.TestCase):
     def test_schema7_backup_defaults_project_profile_and_preserves_library(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=7
+        for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
+        del bundle["data"]["project_notes"]
+        del bundle["manifest"]["counts"]["project_notes"]
         for row in bundle["data"]["chat_jobs"]: del row["file_refs_json"]
         for row in bundle["data"]["conversations"]:
             for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"): del row[column]
@@ -213,6 +225,10 @@ class WorkspaceBackupTests(unittest.TestCase):
         for r in old["data"]["conversations"]:
             for col in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):del r[col]
         old["manifest"]["schema"]=8
+        for row in old["data"]["conversations"]: del row["summary_origin_json"]
+        for row in old["data"]["chat_jobs"]: del row["note_refs_json"]
+        del old["data"]["project_notes"]
+        del old["manifest"]["counts"]["project_notes"]
         for row in old["data"]["chat_jobs"]: del row["file_refs_json"]
         old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()
         restored,_,_=parse_bundle(_json(old))
@@ -238,10 +254,46 @@ class WorkspaceBackupTests(unittest.TestCase):
         with self.assertRaises(ValueError):parse_bundle(_json(bundle))
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy9.db")).backup_snapshot()))
         old["manifest"]["schema"]=9
+        for row in old["data"]["conversations"]: del row["summary_origin_json"]
+        for row in old["data"]["chat_jobs"]: del row["note_refs_json"]
+        del old["data"]["project_notes"]
+        del old["manifest"]["counts"]["project_notes"]
         for j in old["data"]["chat_jobs"]: del j["file_refs_json"]
         old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()
         old_rows,_,_=parse_bundle(_json(old))
         self.assertTrue(all(j["file_refs_json"]=="[]" for j in old_rows["chat_jobs"]))
+
+    def test_notes_and_summary_origin_exact_backup_schema10(self):
+        src=self.sample();project="p"*32
+        n=src.save_note(project,"n"*32,"QA","Source note","now",create=True)
+        cid="v"*32; branch="b"*32
+        src.create_conversation({"id":cid,"mode":"Ask","project_id":project,"title":"Note summary","updated_at":"now"})
+        src.reserve_chat_job(cid,"q"*32,"a"*64,"Question",note_selection=[{"id":n["id"],"sha256":n["sha256"]}])
+        src.finish_chat_job("q"*32,"Answer","now")
+        src.fork_conversation(cid,branch,"continue",1,2,"now")
+        src.reserve_chat_job(branch,"s"*32,"b"*64,"Summarize")
+        src.finish_chat_job("s"*32,"Summary draft","now")
+        sha=hashlib.sha256(b"Summary draft").hexdigest()
+        src.save_summary(cid,"Approved",branch,"now",expected_sha=sha)
+        # Historical note metadata survives explicit editing and removal.
+        src.save_note(project,n["id"],"QA","Edited","later",create=False,expected_sha=n["sha256"])
+        raw=export_bundle(src.backup_snapshot());rows,_,_=parse_bundle(raw)
+        self.repo.restore_backup(rows)
+        self.assertEqual(self.repo.backup_snapshot(),src.backup_snapshot())
+        self.assertEqual(self.repo.read_conversation(cid)[0]["summary_origin"]["branch_id"],branch)
+        self.assertEqual(self.repo.read_conversation(cid)[1][0]["note_refs"][0]["sha256"],n["sha256"])
+        bundle=json.loads(raw)
+        record=next(c for c in bundle["data"]["conversations"] if c["id"]==cid)
+        record["summary"]="Tampered"
+        bundle["manifest"]["payload_sha256"]=hashlib.sha256(_json(bundle["data"])).hexdigest()
+        with self.assertRaises(ValueError):parse_bundle(_json(bundle))
+        old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy10.db")).backup_snapshot()))
+        old["manifest"]["schema"]=10
+        for r in old["data"]["conversations"]:del r["summary_origin_json"]
+        for r in old["data"]["chat_jobs"]:del r["note_refs_json"]
+        del old["data"]["project_notes"];del old["manifest"]["counts"]["project_notes"]
+        old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()
+        restored,_,_=parse_bundle(_json(old));self.assertEqual(restored["project_notes"],[])
 
     def test_export_busy_and_atomic_rollback(self):
         src=self.sample();raw=export_bundle(src.backup_snapshot());rows,_,_=parse_bundle(raw)

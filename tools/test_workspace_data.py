@@ -170,6 +170,9 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("DROP TABLE project_files")
             connection.execute("DROP TABLE workspace_settings")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            connection.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            connection.execute("DROP TABLE project_notes")
             connection.execute("PRAGMA user_version=3")
         self.repo.initialize()
         self.repo.initialize()
@@ -255,6 +258,9 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("DROP TABLE project_files")
             connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            connection.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            connection.execute("DROP TABLE project_notes")
             connection.execute("PRAGMA user_version=4")
             connection.execute("UPDATE workspace_settings SET display_name='Existing'")
             connection.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','old','old')",(c["id"],))
@@ -278,13 +284,16 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=5")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"")
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],10)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],11)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
@@ -298,6 +307,9 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=6")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"Persisted setting")
@@ -346,6 +358,9 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=7")
         self.repo.initialize();self.repo.initialize()
         path="/api/projects/"+p["id"]
@@ -363,6 +378,9 @@ class WorkspaceDataTests(unittest.TestCase):
             for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):
                 db.execute("ALTER TABLE conversations DROP COLUMN "+column)
             db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            db.execute("DROP TABLE project_notes")
             db.execute("PRAGMA user_version=8")
         self.repo.initialize();self.repo.initialize()
         record=self.repo.read_conversation(c["id"])[0]
@@ -381,10 +399,40 @@ class WorkspaceDataTests(unittest.TestCase):
         self.repo.finish_chat_job("q"*32,"old answer","now")
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            db.execute("DROP TABLE project_notes")
             db.execute("PRAGMA user_version=9")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.backup_snapshot()["chat_jobs"][0]["file_refs_json"],"[]")
         self.assertNotIn("file_refs",self.repo.read_conversation(key)[1][0])
+
+    def test_project_notes_crud_stale_scope_and_schema10_migration(self):
+        p,_=self.create();other=self.call("POST","/api/projects",{"name":"Other"})[1]["project"]
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DROP TABLE project_notes")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
+            db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("PRAGMA user_version=10")
+        self.repo.initialize();self.repo.initialize()
+        path="/api/projects/"+p["id"]+"/notes"
+        self.assertEqual(self.call("GET",path)[1]["notes"],[])
+        status,result=self.call("POST",path,{"title":"QA Notu","body":"Not içeriği"})
+        self.assertEqual(status,201);n=result["note"];url=path+"/"+n["id"]
+        self.assertNotIn("body",self.call("GET",path)[1]["notes"][0])
+        self.assertEqual(self.call("GET",url)[1]["note"]["body"],"Not içeriği")
+        self.assertEqual(self.call("GET","/api/projects/"+other["id"]+"/notes/"+n["id"])[0],404)
+        self.assertEqual(self.call("POST",path,{"title":"qa notu","body":"Duplicate"})[0],409)
+        self.assertEqual(self.call("POST",path,{"title":"Long","body":"ş"*4097})[0],400)
+        from controllers.web_workspace_controller import workspace_body_limit,MAX_BODY
+        self.assertEqual(workspace_body_limit("POST",path),65536)
+        self.assertEqual(workspace_body_limit("POST","/api/chat"),MAX_BODY)
+        self.assertEqual(self.call("POST","/api/projects/delete",{"id":p["id"],"confirm":True})[1]["error"],"PROJECT_HAS_NOTES")
+        self.assertEqual(self.call("PATCH",url,{"title":"New","body":"Updated","expected_sha256":"a"*64})[0],409)
+        updated=self.call("PATCH",url,{"title":"New","body":"Updated","expected_sha256":n["sha256"]})[1]["note"]
+        self.assertEqual(self.call("POST",url+"/delete",{"confirm":True,"expected_sha256":n["sha256"]})[0],409)
+        self.assertEqual(self.call("POST",url+"/delete",{"confirm":False,"expected_sha256":updated["sha256"]})[0],400)
+        self.assertEqual(self.call("POST",url+"/delete",{"confirm":True,"expected_sha256":updated["sha256"]})[0],200)
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

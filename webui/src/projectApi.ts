@@ -79,7 +79,7 @@ export async function deleteProject(csrf: string, id: string): Promise<number> {
     body: JSON.stringify({ id, confirm: true }),
   });
   if (!response.ok) {
-    if(response.status===409 && (await response.json()).error==="PROJECT_HAS_FILES") throw new Error("PROJECT_HAS_FILES");
+    if(response.status===409){const error=(await response.json()).error;if(error==="PROJECT_HAS_FILES"||error==="PROJECT_HAS_NOTES")throw new Error(error);}
     throw new Error("PROJECT_DELETE_FAILED");
   }
   const raw: unknown = await response.json();

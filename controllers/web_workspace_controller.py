@@ -32,6 +32,8 @@ BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 def workspace_body_limit(method, path):
     if method=="POST" and path in BACKUP_UPLOAD_PATHS:
         return BACKUP_MAX
+    if method in ("POST","PATCH") and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/notes(?:/[A-Za-z0-9_-]{32})?",path):
+        return 65536  # bounded JSON escaping overhead; note body remains 8192 UTF-8 bytes
     return UPLOAD_BODY_LIMIT if method == "POST" and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/files",path) else MAX_BODY
 
 MAX_LOGIN_BODY = 256
@@ -215,7 +217,7 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
-            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS","CHAT_FILE_CHANGED","CHAT_FILE_SCOPE_DENIED"}:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS","CHAT_FILE_CHANGED","CHAT_FILE_SCOPE_DENIED","NOTE_EXISTS","NOTE_CHANGED","PROJECT_HAS_NOTES","SUMMARY_SOURCE_INVALID"}:
                 return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
         except WorkspaceLimit as exc:
@@ -302,6 +304,18 @@ class WebWorkspaceController:
             if method=="POST" and key and remove:
                 data.delete_template(key,self._body(headers,body))
                 return _json(200,{"ok":True})
+            return denied(404)
+        notes=re.fullmatch(r"/api/projects/([A-Za-z0-9_-]{32})/notes(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
+        if notes:
+            project,key,remove=notes.groups()
+            if method=="GET" and not remove and not body:
+                return _json(200,{"ok":True,"note":data.read_note(project,key)} if key else {"ok":True,"notes":data.list_notes(project)})
+            if method=="POST" and key is None:
+                return _json(201,{"ok":True,"note":data.save_note(project,self._body(headers,body))})
+            if method=="PATCH" and key and not remove:
+                return _json(200,{"ok":True,"note":data.save_note(project,self._body(headers,body),key)})
+            if method=="POST" and key and remove:
+                data.delete_note(project,key,self._body(headers,body));return _json(200,{"ok":True})
             return denied(404)
         files = re.fullmatch(r"/api/projects/([A-Za-z0-9_-]{32})/files(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
         if files:

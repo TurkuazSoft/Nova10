@@ -57,6 +57,23 @@ class WorkspaceData:
             raise ValueError("PROMPT_CONFIRM_REQUIRED")
         self.repo.delete_template(identifier(key))
 
+    def list_notes(self,project):
+        return self.repo.list_notes(identifier(project))
+    def read_note(self,project,key):
+        return self.repo.read_note(identifier(project),identifier(key))
+    def save_note(self,project,data,key=None):
+        expected={"title","body"} if key is None else {"title","body","expected_sha256"}
+        if set(data)!=expected:raise ValueError("NOTE_FIELDS_INVALID")
+        sha=data.get("expected_sha256")
+        if key is not None and (type(sha) is not str or not re.fullmatch(r"[a-f0-9]{64}",sha)):
+            raise ValueError("NOTE_CHANGED")
+        return self.repo.save_note(identifier(project),uuid4().hex if key is None else identifier(key),
+            data["title"],data["body"],_now(),create=key is None,expected_sha=sha)
+    def delete_note(self,project,key,data):
+        if set(data)!={"confirm","expected_sha256"} or data["confirm"] is not True or type(data["expected_sha256"]) is not str:
+            raise ValueError("NOTE_CONFIRM_REQUIRED")
+        self.repo.delete_note(identifier(project),identifier(key),data["expected_sha256"])
+
     def list_files(self, project):
         return self.repo.list_files(identifier(project))
 
@@ -164,6 +181,12 @@ class WorkspaceData:
                                           data["index"],data["expected_count"],_now())
 
     def patch_conversation(self, key, data):
+        if set(data) in ({"summary"},{"summary","summary_source_id","summary_source_sha"}):
+            value=_text(data["summary"],1600,empty=True)
+            source=identifier(data["summary_source_id"]) if "summary_source_id" in data else None
+            sha=data.get("summary_source_sha")
+            if source and (type(sha) is not str or not re.fullmatch(r"[a-f0-9]{64}",sha)):raise ValueError("SUMMARY_SOURCE_INVALID")
+            return self.repo.save_summary(identifier(key),value,source,_now(),expected_sha=sha)
         if len(data)!=1 or not set(data) <= {"title","summary","pinned","archived","project_id","tags"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         k,v=next(iter(data.items()))

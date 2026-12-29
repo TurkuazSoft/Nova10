@@ -659,6 +659,58 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         and file_saved["messages"][1]["content"]==attached["answer"],"QA_DESKTOP_ATTACHMENT_METADATA")
                 model_result["file_attachments"]={"actual_model_response":"PASS","scoped_denial":"PASS",
                     "source_label":"PASS","question_exact":"PASS"}
+                # Project notes are explicitly selected, never automatic
+                # memory. Verify independent note data in a real model reply.
+                note_record,_=request("POST","/api/projects/"+file_pid+"/notes",201,
+                    {"title":"QA note","body":"The selected note codeword is COBALT."},headers)
+                note=note_record["note"]
+                note_chat,_=request("POST","/api/conversations",201,{"mode":"Ask","project_id":file_pid},headers)
+                note_cid=note_chat["conversation"]["id"]; note_rid=uuid.uuid4().hex
+                note_q="What is the codeword in the selected note? Reply with just the codeword."
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":note_cid,
+                    "request_id":note_rid,"messages":[{"role":"user","content":note_q}],
+                    "note_refs":[{"id":note["id"],"sha256":note["sha256"]}]},headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    note_answer,_=request("GET","/api/chat/"+note_rid,200,headers=headers)
+                    if note_answer["status"]=="completed":break
+                    if note_answer["status"]=="failed":raise RuntimeError("QA_DESKTOP_NOTE_MODEL_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_NOTE_MODEL_TIMEOUT")
+                match=bool(re.search(r"\bcobalt\b",note_answer.get("answer",""),re.IGNORECASE))
+                print("QA_DESKTOP_NOTE_RESULT",json.dumps({"provider":note_answer.get("provider")=="ollama-local","token_match":match}),flush=True)
+                require(note_answer.get("provider")=="ollama-local" and match,"QA_DESKTOP_NOTE_ACTUAL_RESPONSE")
+                note_saved,_=request("GET","/api/conversations/"+note_cid,200,headers=headers)
+                require(note_saved["messages"][0]["content"]==note_q and note_saved["messages"][0]["note_refs"][0]["sha256"]==note["sha256"],
+                        "QA_DESKTOP_NOTE_SOURCE")
+                # Existing bounded continuation, explicit inference, then
+                # separately approved summary with exact source answer hash.
+                summary_branch,_=request("POST","/api/conversations/continue",201,
+                    {"source_id":note_cid,"kind":"continue","index":1,"expected_count":2},headers)
+                summary_cid=summary_branch["conversation"]["id"];summary_rid=uuid.uuid4().hex
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":summary_cid,
+                    "request_id":summary_rid,"messages":[{"role":"user","content":"Summarize the visible conversation in one short sentence."}]},headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    summary_result,_=request("GET","/api/chat/"+summary_rid,200,headers=headers)
+                    if summary_result["status"]=="completed":break
+                    if summary_result["status"]=="failed":raise RuntimeError("QA_DESKTOP_SUMMARY_MODEL_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_SUMMARY_MODEL_TIMEOUT")
+                proposal=summary_result.get("answer","")
+                require(summary_result.get("provider")=="ollama-local" and bool(proposal.strip()),"QA_DESKTOP_SUMMARY_REAL_MODEL")
+                still,_=request("GET","/api/conversations/"+note_cid,200,headers=headers)
+                require(still==note_saved,"QA_DESKTOP_SUMMARY_NOT_AUTO_SAVED")
+                digest=hashlib.sha256(proposal.encode()).hexdigest()
+                reviewed=proposal[:1200].strip()
+                request("PATCH","/api/conversations/"+note_cid,200,{"summary":reviewed,
+                    "summary_source_id":summary_cid,"summary_source_sha":digest},headers)
+                approved,_=request("GET","/api/conversations/"+note_cid,200,headers=headers)
+                require(approved["messages"]==note_saved["messages"] and approved["conversation"]["summary"]==reviewed
+                        and approved["conversation"]["summary_origin"]["answer_sha256"]==digest
+                        and approved["conversation"]["summary_origin"]["branch_id"]==summary_cid,"QA_DESKTOP_SUMMARY_APPROVAL")
+                model_result["notes_compaction"]={"actual_note_response":"PASS","note_source":"PASS",
+                    "actual_summary_draft":"PASS","approval_provenance":"PASS","history_preserved":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

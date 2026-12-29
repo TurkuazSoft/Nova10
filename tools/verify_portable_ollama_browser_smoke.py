@@ -7,6 +7,7 @@
 
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
@@ -243,6 +244,18 @@ def main():
                     page.get_by_label("Dosya seç",exact=True).set_input_files({"name":"qa-attachment.txt","mimeType":"text/plain","buffer":b"SYNTHETIC FILE REFERENCE ORCHID"})
                     page.get_by_role("button",name="Projeye kopyala").click()
                     expect(page.get_by_text("qa-attachment.txt",exact=True)).to_be_visible()
+                    page.get_by_role("tab",name="Notlar",exact=True).click()
+                    page.get_by_role("button",name="Yeni not").click()
+                    page.get_by_label("Not başlığı").fill("QA note")
+                    page.get_by_label("Not metni").fill("SYNTHETIC NOTE DATA COBALT")
+                    page.get_by_role("button",name="Notu kaydet").click()
+                    expect(page.get_by_text("QA note",exact=True)).to_be_visible()
+                    page.get_by_role("button",name="Notu düzenle").click()
+                    expect(page.get_by_label("Not metni")).to_have_value("SYNTHETIC NOTE DATA COBALT")
+                    page.get_by_label("Not başlığı").fill("QA note revised")
+                    page.get_by_role("button",name="Notu kaydet").click()
+                    expect(page.get_by_text("QA note revised",exact=True)).to_be_visible()
+
                     page.get_by_role("tab",name="Sohbetler").click()
 
                     page.get_by_role("button",name="Sohbet",exact=True).click()
@@ -298,6 +311,35 @@ def main():
                     expect(page.get_by_text("Sentetik Ollama HTTP: 6 mesaj.",exact=True)).to_be_visible(timeout=20000)
                     require("SYNTHETIC FILE REFERENCE ORCHID" not in json.dumps(provider.requests[-1]),
                             "file content is not silently reused")
+                    count_before_note=len(provider.requests)
+                    page.get_by_role("button",name="Bu mesaja not ekle").click()
+                    page.get_by_role("checkbox",name="QA note revised").check()
+                    require(len(provider.requests)==count_before_note,"note selection not inference")
+                    field.fill("Selected note question")
+                    field.press("Enter")
+                    expect(page.get_by_label("Bu mesajın not kaynakları")).to_contain_text("QA note revised",timeout=20000)
+                    require("SYNTHETIC NOTE DATA COBALT" in provider.requests[-1]["messages"][-1]["content"]
+                            and "SYNTHETIC NOTE DATA COBALT" not in provider.requests[-1]["messages"][0]["content"],
+                            "selected note user-side reference")
+                    before_summary=len(provider.requests)
+                    page.get_by_role("button",name="Son mesajlardan özet taslağı oluştur").click()
+                    expect(field).to_have_value(re.compile("Yalnızca yukarıdaki.*"))
+                    require(len(provider.requests)==before_summary,"summary proposal does not auto-send")
+                    field.press("Enter")
+                    use_summary=page.get_by_role("button",name="Yanıtı kaynak sohbet özeti olarak düzenle")
+                    expect(use_summary).to_be_visible(timeout=20000)
+                    require(len(provider.requests)==before_summary+1 and "SYNTHETIC NOTE DATA COBALT" not in json.dumps(provider.requests[-1]),
+                            "summary uses visible copied turns only")
+                    use_summary.click()
+                    approval=page.get_by_role("dialog",name="Sohbet özetini düzenle")
+                    expect(approval.get_by_label("Onaylı sohbet özeti")).to_have_value(re.compile("Sentetik Ollama HTTP.*"))
+                    approval.get_by_label("Onaylı sohbet özeti").fill("Approved summary edited by user")
+                    approval.get_by_role("button",name="Özeti kaydet").click()
+                    expect(approval).not_to_be_visible()
+                    page.get_by_role("button",name="Kaynak sohbeti aç").click()
+                    expect(page.locator(".chat-transcript article")).to_have_count(8)
+                    require(len(provider.requests)==before_summary+1,"approval does not infer or mutate source turns")
+
 
 
 

@@ -166,14 +166,14 @@ assert.match(sidebar, /searchResults\.map/);
 assert.match(app, /csrf=\{csrf\}/);
 assert.match(stylesheet, /\.nova-history-search-results/);
 assert.match(app, /<ChatSummaryDialog/);
-assert.match(app, /onEditSummary=\{setSummaryTarget\}/);
+assert.match(app, /onEditSummary=\{chat=>\{setSummaryProposal\(null\);setSummaryTarget\(chat\);\}\}/);
 assert.match(projectActions, /Onaylı proje özeti/);
 assert.match(projectApi, /summary: string/);
 assert.match(projectApi, /name: string; description: string; summary: string/);
 assert.match(chatSummary, /method: "PATCH"/);
 assert.match(chatSummary, /"X-Nova10-CSRF": csrf/);
 assert.match(chatSummary, /role="dialog" aria-modal="true"/);
-assert.match(chatSummary, /disabled=\{loading \|\| loadFailed \|\| busy \|\| summary === initial\}/);
+assert.match(chatSummary, /disabled=\{loading \|\| loadFailed \|\| busy \|\| \(summary === initial && !proposal\) \|\| \(!!proposal && !summary\.trim\(\)\)\}/);
 assert.doesNotMatch(chatSummary, /localStorage|sessionStorage|dangerouslySetInnerHTML/);
 
 assert.match(sidebar, /onMoveToProject\(chat\)/);

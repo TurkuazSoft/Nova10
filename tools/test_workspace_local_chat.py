@@ -383,6 +383,45 @@ class LocalChatTests(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"mode":"Work","file_refs":refs})[0],400)
         self.assertEqual(self.ollama.requests,[])
 
+    def test_note_reference_and_approved_summary_provenance(self):
+        import hashlib
+        p=self.data.create_project({"name":"Note project"})["id"]
+        self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
+        note=self.repo.save_note(p,"n"*32,"QA title","NOTE ONLY TOKEN","now",create=True)
+        other=self.data.create_project({"name":"Other"})["id"]
+        secret=self.repo.save_note(other,"o"*32,"Other","OTHER NOTE","now",create=True)
+        ref=[{"id":note["id"],"sha256":note["sha256"]}]
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"note_refs":[{"id":secret["id"],"sha256":secret["sha256"]}]})[0],409)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"note_refs":ref*2})[0],400)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"note_refs":ref})[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed");self.chat._worker.join(3)
+        payload=self.ollama.requests[-1]["messages"]
+        self.assertIn("NOTE ONLY TOKEN",payload[-1]["content"]);self.assertNotIn("NOTE ONLY TOKEN",payload[0]["content"])
+        original=self.cid; before=self.repo.read_conversation(original)
+        self.assertEqual(before[1][0]["note_refs"][0]["title"],"QA title")
+        self.assertNotIn("NOTE ONLY TOKEN",json.dumps(before))
+        self.repo.save_note(p,note["id"],"QA title","Changed note","later",create=False,expected_sha=note["sha256"])
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"note_refs":ref})[0],409)
+        # New summary draft copies original visible turns, not hidden raw notes.
+        branch,_=self.repo.fork_conversation(original,"z"*32,"continue",1,2,"now")
+        self.cid=branch["id"]
+        self.assertEqual(self.call("POST","/api/chat",self.fields("c"*32,question="Summarize these messages"))[0],202)
+        self.assertEqual(self.wait_result("c"*32)["status"],"completed")
+        self.assertNotIn("NOTE ONLY TOKEN",json.dumps(self.ollama.requests[-1]))
+        self.assertEqual(self.repo.read_conversation(original),before)
+        answer=self.repo.read_conversation(self.cid)[1][-1]["content"]
+        sha=hashlib.sha256(answer.encode()).hexdigest()
+        path="/api/conversations/"+original
+        proposed={"summary":"Reviewed summary","summary_source_id":self.cid,"summary_source_sha":sha}
+        self.assertEqual(self.call("PATCH",path,{**proposed,"summary_source_sha":"a"*64})[0],409)
+        self.assertEqual(self.call("PATCH",path,proposed)[0],200)
+        approved=self.repo.read_conversation(original)
+        self.assertEqual(approved[1],before[1])
+        self.assertEqual(approved[0]["summary_origin"]["answer_sha256"],sha)
+        self.assertEqual(approved[0]["summary_origin"]["copied_count"],2)
+        self.assertEqual(self.call("PATCH",path,{"summary":"Manual edit"})[0],200)
+        self.assertNotIn("summary_origin",self.repo.read_conversation(original)[0])
+
     def test_fork_edit_regenerate_preserve_original_and_only_explicit_send(self):
         p=self.data.create_project({"name":"Branch QA"})["id"]
         self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
@@ -624,6 +663,8 @@ class LocalChatTests(unittest.TestCase):
             c.execute("DROP TABLE project_files")
             c.execute("DROP TABLE workspace_settings")
             c.execute("DROP TABLE chat_jobs")
+            c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=2")
         self.repo.initialize()
         self.assertEqual(fixture.poll("a"*32)["status"],"completed")

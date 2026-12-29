@@ -6,6 +6,8 @@
 // Bagimli Oldugu Katman: View
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChatNotePicker,parseNoteRefs } from "./ProjectNotes";
+import type { NoteMeta, NoteRef } from "./ProjectNotes";
 import { ChatFilePicker, parseFileRefs } from "./ChatFilePicker";
 import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
@@ -37,7 +39,7 @@ import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
-type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[] };
+type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[] };
 type LocalModelsState = "loading" | "ready" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null; tags: string[]; fork_source_id: string | null; fork_kind: string; fork_start: number; fork_count: number };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
@@ -123,7 +125,7 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
   models: string[];
   modelState: LocalModelsState;
   busy: boolean;
-  onSend: (files: Resource[]) => void;
+  onSend: (files: Resource[], notes: NoteMeta[]) => void;
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
@@ -132,8 +134,9 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
   landing?: boolean;
 }) {
   const [selectedFiles,setSelectedFiles]=useState<Resource[]>([]);
+  const [selectedNotes,setSelectedNotes]=useState<NoteMeta[]>([]);
   const canAttach=!!projectId && filesEnabled && mode!=="Work" && model!=="FIXTURE - AI modeli değil";
-  const submit=()=>{onSend(canAttach?selectedFiles:[]);setSelectedFiles([]);};
+  const submit=()=>{onSend(canAttach?selectedFiles:[],canAttach?selectedNotes:[]);setSelectedFiles([]);setSelectedNotes([]);};
   const fixture = model === "FIXTURE - AI modeli değil";
   const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
@@ -213,7 +216,8 @@ function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode,
           </div>
         </div>}
       </form>
-      {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy}/>}
+      {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
+      {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
       <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
@@ -265,6 +269,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [deleteTarget, setDeleteTarget] = useState<StoredConversation | null>(null);
   const [moveTarget, setMoveTarget] = useState<StoredConversation | null>(null);
   const [summaryTarget, setSummaryTarget] = useState<StoredConversation | null>(null);
+  const [summaryProposal,setSummaryProposal]=useState<{text:string;branchId:string;sha:string}|null>(null);
   const [moveProjectId, setMoveProjectId] = useState("");
   const [moveError, setMoveError] = useState("");
   const [movingConversation, setMovingConversation] = useState(false);
@@ -435,7 +440,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         (item.inference_mode === "Ask" || item.inference_mode === "Reason") ?
         item.inference_mode : conversationMode;
       parsed.push({ role: item.role as "user" | "assistant", content: item.content,
-        mode: actualMode, autoSelected: conversationMode === "Auto", ...(item.role==="user" && "file_refs" in item ? {fileRefs:parseFileRefs(item.file_refs)} : {}) });
+        mode: actualMode, autoSelected: conversationMode === "Auto", ...(item.role==="user" && "file_refs" in item ? {fileRefs:parseFileRefs(item.file_refs)} : {}), ...(item.role==="user" && "note_refs" in item ? {noteRefs:parseNoteRefs(item.note_refs)} : {}) });
     }
     return parsed;
   };
@@ -584,7 +589,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setProjectDialog(null);
   };
 
-  const forkConversation = async (kind: "fork" | "edit" | "regenerate" | "continue", index: number) => {
+  const forkConversation = async (kind: "fork" | "edit" | "regenerate" | "continue", index: number, summaryDraft=false) => {
     if (sending || !CHAT_ID.test(activeConversationId) || mode==="Work") return;
     if (draft.trim()) { setChatError("Mevcut taslağını önce gönder veya temizle. Eski sohbet korunuyor."); return; }
     setSending(true); setChatError("");
@@ -606,7 +611,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       if (copied.length!==branch.fork_count) throw new Error("FORK_UNVERIFIED");
       setConversations(fresh);
       setActiveConversationId(branch.id);setActiveProjectId(branch.project_id??"");setSelectedProjectId(branch.project_id??"");
-      setMode(branch.mode);setMessages(copied);setDraft(raw.draft);setCopiedIndex(null);
+      setMode(branch.mode);setMessages(copied);setDraft(summaryDraft?"Yalnızca yukarıdaki son sohbet mesajlarından, kararları, kısıtları ve açık işleri içeren en fazla 1200 karakterlik kısa bir özet öner. Yeni bilgi uydurma.":raw.draft);setCopiedIndex(null);
       setChatError("");setSection("Sohbet");
     } catch {
       setChatError(created?"Yeni sohbet açılışı doğrulanamadı; geçmişi kontrol et. Eski sohbet korunuyor.":"Yeni sohbet oluşturma doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
@@ -614,6 +619,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     } finally {setSending(false);}
   };
 
+  const useSummaryResponse=async(index:number)=>{
+    const branch=conversations.find(c=>c.id===activeConversationId);
+    const source=conversations.find(c=>c.id===branch?.fork_source_id);
+    if(!source||branch?.fork_kind!=="continue"||index!==messages.length-1||messages[index]?.role!=="assistant")return;
+    try{
+      const text=messages[index].content;
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
+      setSummaryProposal({text,branchId:branch.id,sha:digest});setSummaryTarget(source);
+    }catch{setChatError("Özet kaynağı doğrulanamadı.");}
+  };
   const continueInNewConversation=()=>forkConversation("continue",messages.length-1);
 
   const moveConversationToProject = async () => {
@@ -737,13 +752,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => window.clearInterval(ticker);
   }, [sending]);
 
-  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = []) => {
+  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = []) => {
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
     if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
-    if(selectedFiles.length&&(sendMode==="Work"||selectedFiles.some(f=>f.project_id!==projectId))) {setChatError("Dosya seçimi bu projeye ait değil.");return;}
+    if((selectedFiles.length||selectedNotes.length)&&(sendMode==="Work"||[...selectedFiles,...selectedNotes].some(f=>f.project_id!==projectId)||selectedFiles.length+selectedNotes.length>2)) {setChatError("Dosya veya not seçimi bu projeye ait değil ya da seçim sınırı aşıldı.");return;}
     const initialMessages = projectStart ? [] : messages;
     const model = selectedModel;
     let conversationId = projectStart ? "" : activeConversationId;
@@ -793,11 +808,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
           body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
             request_id: requestId,
-            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}) }),
+            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}), ...(selectedNotes.length ? {note_refs:selectedNotes.map(({id,sha256})=>({id,sha256}))} : {}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
-          if (response.status === 409 && selectedFiles.length) throw new Error("Dosya seçimi artık geçerli değil. Proje kaynaklarını kontrol edip dosyaları yeniden seç.");
+          if (response.status === 409 && (selectedFiles.length||selectedNotes.length)) throw new Error("Dosya veya not seçimi artık geçerli değil. Proje kaynaklarını kontrol edip yeniden seç.");
           if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
           if (response.status === 403 || response.status === 503) {
             setModelState("loading"); setReloadModels(old => old + 1);
@@ -901,9 +916,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           try {
             const saved = await readConversationList();
             setConversations(saved);
-            if(selectedFiles.length) setMessages(await readConversationMessages(conversationId,sendMode));
+            if(selectedFiles.length||selectedNotes.length) setMessages(await readConversationMessages(conversationId,sendMode));
           } catch {
-            if(selectedFiles.length) setChatError("Yanıt kaydedildi; dosya kaynak etiketlerini doğrulamak için sohbeti yeniden aç.");
+            if(selectedFiles.length||selectedNotes.length) setChatError("Yanıt kaydedildi; kaynak etiketlerini doğrulamak için sohbeti yeniden aç.");
             // Inference is already durable, do not turn a successful answer
             // into an error because sidebar history refresh failed.
             setMemoryStatus("failed");
@@ -1014,7 +1029,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         setSettingsTab("Genel"); setSection("Ayarlar");
       } else setReloadModels((old) => old + 1);
     }}
-    onSend={(files) => { void sendMessage(undefined,files); }}
+    onSend={(files,notes) => { void sendMessage(undefined,files,notes); }}
   />;
 
   return (
@@ -1031,7 +1046,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onArchive={async (chat) => { await updateConversation(chat, { archived: !chat.archived }); }}
         onExport={async (chat) => { await exportConversation(chat); }}
         onDelete={(chat) => { setDeleteError(""); setDeleteTarget(chat); }}
-        onEditSummary={setSummaryTarget}
+        onEditSummary={chat=>{setSummaryProposal(null);setSummaryTarget(chat);}}
         onMoveToProject={(chat) => {
           setMoveTarget(chat);
           setMoveProjectId(chat.project_id ?? "");
@@ -1155,6 +1170,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                         "Otomatik → " + (message.mode === "Ask" ? "Sohbet" : message.mode === "Reason" ? "Reason" : "Seçiliyor") :
                         message.mode === "Ask" ? "Sohbet" : message.mode === "Auto" ? "Otomatik" : message.mode}</small></div>
                     </div>
+                    {!!message.noteRefs?.length&&<div className="nova-chat-file-labels" aria-label="Bu mesajın not kaynakları">{message.noteRefs.map(n=><span key={n.id}>{n.title} · {n.excerpt_bytes} bayt{n.truncated?" (kısmi referans)":""}</span>)}</div>}
                     {!!message.fileRefs?.length&&<div className="nova-chat-file-labels" aria-label="Bu mesajın dosya kaynakları">{message.fileRefs.map(f=><span key={f.id}>{f.name} · {f.excerpt_bytes} bayt{f.truncated?" (kısmi referans)":""}</span>)}</div>}
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
@@ -1171,6 +1187,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                       {message.role==="user" ? <button type="button" onClick={()=>void forkConversation("edit",index)}>Yeni dalda düzenle</button> : <>
                         <button type="button" onClick={()=>void forkConversation("regenerate",index-1)}>Yeni dalda yeniden yanıtla</button>
                         <button type="button" onClick={()=>void forkConversation("fork",index)}>Buradan dallandır</button>
+                        {index===messages.length-1&&conversations.find(c=>c.id===activeConversationId)?.fork_kind==="continue"&&<button type="button" onClick={()=>void useSummaryResponse(index)}>Yanıtı kaynak sohbet özeti olarak düzenle</button>}
                       </>}
                     </div>}
                   </article>
@@ -1186,6 +1203,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 <div ref={lastMessageRef} />
               </div>
             )}
+            {activeConversationId&&mode!=="Work"&&messages.length>=2&&messages.length%2===0&&!sending&&<div className="nova-variant-tools"><button type="button" onClick={()=>void forkConversation("continue",messages.length-1,true)}>Son mesajlardan özet taslağı oluştur</button><span>Son 14 mesajı yeni sohbete kopyalar; seçili modelle gönder ve onayla. Geçmiş silinmez.</span></div>}
             {activeConversationId && mode!=="Work" && messages.length >= 24 && (
               <div className="chat-error" role="status">
                 <strong>Uzun sohbet</strong> · Sohbeti yeni bir konuşmada sürdürebilirsin.
@@ -1259,7 +1277,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onSave={(name, description, summary, instructions, preferredModel) => saveProjectDetails(projectDialog.project, name, description, summary, instructions, preferredModel)}
         onDelete={() => deleteProjectFolder(projectDialog.project)} />}
       {summaryTarget && <ChatSummaryDialog key={summaryTarget.id}
-        chat={{ id: summaryTarget.id, title: summaryTarget.title }} csrf={csrf}
+        chat={{ id: summaryTarget.id, title: summaryTarget.title }} csrf={csrf} proposal={summaryProposal}
         onClose={() => setSummaryTarget(null)}
         onSaved={() => { void readConversationList().then(setConversations)
           .catch(() => setMemoryStatus("failed")); }} />}

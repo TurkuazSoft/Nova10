@@ -18,7 +18,7 @@ export function parseFileRefs(raw:unknown):FileRef[]{
   });
 }
 
-export function ChatFilePicker({csrf,projectId,selected,onChange,busy}:{csrf:string;projectId:string;selected:Resource[];onChange:(r:Resource[])=>void;busy:boolean}){
+export function ChatFilePicker({csrf,projectId,selected,onChange,busy,maxCount=2}:{csrf:string;projectId:string;selected:Resource[];onChange:(r:Resource[])=>void;busy:boolean;maxCount?:number}){
   const [open,setOpen]=useState(false),[rows,setRows]=useState<Resource[]>([]),[error,setError]=useState(""),[loading,setLoading]=useState(false);
   useEffect(()=>{
     if(!open)return;
@@ -38,7 +38,7 @@ export function ChatFilePicker({csrf,projectId,selected,onChange,busy}:{csrf:str
       {loading&&<p role="status">Dosyalar yükleniyor…</p>}{error&&<p role="alert">{error}</p>}
       {!loading&&!error&&!rows.length&&<p>Önce proje kaynaklarına dosya kopyala.</p>}
       {rows.map(r=>{const checked=selected.some(x=>x.id===r.id&&x.sha256===r.sha256);
-        return <label key={r.id}><input type="checkbox" checked={checked} disabled={busy||(!checked&&selected.length>=2)} onChange={e=>onChange(e.target.checked?[...selected,r]:selected.filter(x=>x.id!==r.id))}/>{r.name} · {r.size} bayt</label>})}
+        return <label key={r.id}><input type="checkbox" checked={checked} disabled={busy||(!checked&&selected.length>=maxCount)} onChange={e=>onChange(e.target.checked?[...selected,r]:selected.filter(x=>x.id!==r.id))}/>{r.name} · {r.size} bayt</label>})}
       <button type="button" onClick={()=>setOpen(false)}>Dosya seçimini kapat</button>
     </section>}
   </div>;

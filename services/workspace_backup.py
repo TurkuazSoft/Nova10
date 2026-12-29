@@ -14,6 +14,7 @@ from services.assistant_prompt import validate_custom_prompt
 from services.local_model_identity import validate_profile_model
 from services.conversation_variants import decode_tags, KINDS
 from services.chat_file_context import decode_metadata, snapshot_reference
+from services.project_notes import validate_note,note_snapshot,decode_note_refs,decode_summary_origin,NOTE_LIMIT,PROJECT_NOTE_LIMIT
 from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.workspace_files import (validate_file, decode_upload, PROJECT_FILE_COUNT,
                                       PROJECT_BYTES, TOTAL_BYTES)
@@ -22,19 +23,20 @@ BACKUP_MAX = 128 * 1024 * 1024
 BACKUP_FORMAT = "nova10-workspace-backup"
 BACKUP_VERSION = 1
 
-WORKSPACE_SCHEMA = 10
+WORKSPACE_SCHEMA = 11
 TABLES = {
     "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"),
     "projects": ("id","name","pinned","description","summary","updated_at","instructions","preferred_model"),
-    "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at","tags_json","fork_source_id","fork_kind","fork_start","fork_count"),
+    "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at","tags_json","fork_source_id","fork_kind","fork_start","fork_count","summary_origin_json"),
     "messages": ("id","conversation_id","role","content","created_at"),
     "chat_results": ("request_id","conversation_id","fingerprint","answer_id"),
-    "chat_jobs": ("request_id","conversation_id","fingerprint","status","question","answer_id","error","file_refs_json"),
+    "chat_jobs": ("request_id","conversation_id","fingerprint","status","question","answer_id","error","file_refs_json","note_refs_json"),
     "prompt_templates": ("id","title","shortcut","body","updated_at"),
+    "project_notes": ("id","project_id","title","title_key","body","sha256","updated_at"),
     "project_files": ("id","project_id","name","name_key","size","sha256","created_at","content"),
 }
 LIMITS = {"workspace_settings":1,"projects":100,"conversations":200,
-          "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200,"prompt_templates":PROMPT_LIMIT}
+          "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200,"prompt_templates":PROMPT_LIMIT,"project_notes":NOTE_LIMIT}
 
 def _check(ok):
     if not ok:
@@ -76,17 +78,22 @@ def _counts(data):
 def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     # Validate and reconstruct only the fixed schema's typed data. Returns rows
     # with decoded BLOBs; never initializes a schema from imported content.
-    _check(schema in (5,6,7,8,9,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==(set(TABLES) if schema>=7 else set(TABLES)-{"prompt_templates"}))
+    _check(schema in (5,6,7,8,9,10,WORKSPACE_SCHEMA) and type(data) is dict)
+    expected=set(TABLES)-({"project_notes"} if schema<11 else set())-({"prompt_templates"} if schema<7 else set())
+    _check(set(data)==expected)
     valid={}
     for table,columns in TABLES.items():
         if schema==5 and table=="workspace_settings":
             columns=columns[:-1]
         if schema<8 and table=="projects":
             columns=columns[:-2]
-        if schema<9 and table=="conversations":
-            columns=columns[:-5]
-        if schema<10 and table=="chat_jobs": columns=columns[:-1]
-        rows=[] if schema<7 and table=="prompt_templates" else data[table]
+        if table=="conversations":
+            if schema<11:columns=columns[:-1]
+            if schema<9:columns=columns[:-5]
+        if table=="chat_jobs":
+            if schema<11:columns=columns[:-1]
+            if schema<10:columns=columns[:-1]
+        rows=[] if table not in expected else data[table]
         _check(type(rows) is list and len(rows)<=LIMITS[table])
         for row in rows:
             _check(type(row) is dict and set(row)==set(columns))
@@ -123,6 +130,9 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     for row in valid["conversations"]:
         key=_id(row["id"]);_check(key not in conversations);conversations[key]=row
         if schema<9: row.update(tags_json="[]",fork_source_id=None,fork_kind="",fork_start=0,fork_count=0)
+        if schema<11:row["summary_origin_json"]=""
+        origin=decode_summary_origin(row["summary_origin_json"])
+        if origin:_check(origin["approved_sha256"]==hashlib.sha256(row["summary"].encode()).hexdigest())
         decode_tags(row["tags_json"])
         start=_integer(row["fork_start"],0,200); count=_integer(row["fork_count"],0,198)
         _check(start%2==0 and count%2==0 and start+count<=200)
@@ -174,8 +184,10 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
                 fixtures.add(cid)
             else:
                 if schema<10: row["file_refs_json"]="[]"
+                if schema<11:row["note_refs_json"]="[]"
                 refs=decode_metadata(row["file_refs_json"])
-                _check(not refs or conversations[cid]["mode"]!="Work")
+                note_refs=decode_note_refs(row["note_refs_json"])
+                _check(len(refs)+len(note_refs)<=2 and (not (refs or note_refs) or conversations[cid]["mode"]!="Work"))
                 job_counts[cid]+=1;_check(job_counts[cid]<=300 and cid not in fixtures)
                 _check(row["status"] in ("completed","failed") and row["question"] is None)
                 if row["status"]=="failed":
@@ -205,6 +217,25 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
             if ref["id"] in stored_files:
                 expected,_=snapshot_reference(stored_files[ref["id"]],ref["sha256"])
                 _check(expected==ref)
+    notes={};names=set();counts=defaultdict(int)
+    for row in valid["project_notes"]:
+        key=_id(row["id"]);pid=_id(row["project_id"])
+        _check(key not in notes and pid in projects)
+        title,title_key,body,digest=validate_note(row["title"],row["body"])
+        _check((title,title_key,body,digest)==(row["title"],row["title_key"],row["body"],row["sha256"]))
+        _check((pid,title_key) not in names);names.add((pid,title_key));counts[pid]+=1
+        _check(counts[pid]<=PROJECT_NOTE_LIMIT);_string(row["updated_at"],64,required=True);notes[key]=row
+    for job in valid["chat_jobs"]:
+        for ref in decode_note_refs(job["note_refs_json"]):
+            if ref["id"] in notes and notes[ref["id"]]["sha256"]==ref["sha256"]:
+                _check(note_snapshot(notes[ref["id"]],ref["sha256"])[0]==ref)
+    for cid,row in conversations.items():
+        origin=decode_summary_origin(row["summary_origin_json"])
+        if origin and origin["branch_id"] in conversations:
+            branch=conversations[origin["branch_id"]]
+            _check(branch["fork_source_id"]==cid and branch["fork_kind"]=="continue" and branch["fork_count"]==origin["copied_count"])
+            _check(any(hashlib.sha256(messages[j["answer_id"]]["content"].encode()).hexdigest()==origin["answer_sha256"]
+                       for j in valid["chat_jobs"] if j["conversation_id"]==origin["branch_id"] and j["status"]=="completed"))
     return valid
 
 def export_bundle(data):
@@ -231,7 +262,7 @@ def parse_bundle(raw):
         _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
         _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
                and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
-               and manifest["schema"] in (5,6,7,8,9,WORKSPACE_SCHEMA))
+               and manifest["schema"] in (5,6,7,8,9,10,WORKSPACE_SCHEMA))
         # Validate before indexing or canonicalizing the untrusted document.
         rows=validate_data(data,schema=manifest["schema"])
         counts=manifest["counts"]
