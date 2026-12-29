@@ -284,8 +284,8 @@ class LocalChatTests(unittest.TestCase):
     def test_owner_approved_context_is_scoped_snapshotted_and_clearable(self):
         p=self.data.create_project({"name":"A"})["id"]
         other=self.data.create_project({"name":"B"})["id"]
-        self.data.patch_project(p,{"summary":"Project A reference"})
-        self.data.patch_project(other,{"summary":"SECRET OTHER PROJECT"})
+        self.data.patch_project(p,{"summary":"Project A reference","instructions":"Project A style"})
+        self.data.patch_project(other,{"summary":"SECRET OTHER PROJECT","instructions":"SECRET OTHER STYLE"})
         self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
         self.data.patch_conversation(self.cid,{"summary":"Chat A reference"})
         self.assertEqual(self.call("PATCH","/api/settings",{"assistant_prompt":"Türkçe"})[0],200)
@@ -295,9 +295,10 @@ class LocalChatTests(unittest.TestCase):
         self.assertTrue(self.ollama.entered.wait(3))
         prompt=self.ollama.requests[-1]["messages"][0]["content"]
         self.assertEqual(prompt,chat_system_prompt("Türkçe",model=MODEL,project_summary="Project A reference",
-                                                 conversation_summary="Chat A reference"))
+                                                 conversation_summary="Chat A reference",project_instructions="Project A style"))
         self.assertNotIn("SECRET OTHER PROJECT",prompt)
-        self.data.patch_project(p,{"summary":"New project A"})
+        self.assertNotIn("SECRET OTHER STYLE",prompt)
+        self.data.patch_project(p,{"summary":"New project A","instructions":"New project style"})
         self.data.patch_conversation(self.cid,{"summary":"New chat A"})
         self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
         self.ollama.release.set();self.wait_result("a"*32)
@@ -307,9 +308,11 @@ class LocalChatTests(unittest.TestCase):
         self.wait_result("b"*32)
         self.assertIn("New project A",self.ollama.requests[-1]["messages"][0]["content"])
         self.assertIn("New chat A",self.ollama.requests[-1]["messages"][0]["content"])
+        self.assertIn("New project style",self.ollama.requests[-1]["messages"][0]["content"])
+        self.assertNotIn("Project A style",self.ollama.requests[-1]["messages"][0]["content"])
         self.assertNotIn("Project A reference",self.ollama.requests[-1]["messages"][0]["content"])
         self.chat._worker.join(3)
-        self.data.patch_project(p,{"summary":""})
+        self.data.patch_project(p,{"summary":"","instructions":""})
         self.data.patch_conversation(self.cid,{"summary":""})
         self.assertEqual(self.call("POST","/api/chat",self.fields("c"*32))[0],202)
         self.wait_result("c"*32)
@@ -323,7 +326,7 @@ class LocalChatTests(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/chat",self.fields("d"*32))[0],202)
         self.wait_result("d"*32)
         self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],
-            chat_system_prompt("Türkçe",model=MODEL,project_summary="SECRET OTHER PROJECT"))
+            chat_system_prompt("Türkçe",model=MODEL,project_summary="SECRET OTHER PROJECT",project_instructions="SECRET OTHER STYLE"))
         self.chat._worker.join(3)
         self.cid=self.data.create_conversation({"mode":"Ask"})["id"]
         self.assertEqual(self.call("POST","/api/chat",self.fields("e"*32))[0],202)
@@ -333,7 +336,7 @@ class LocalChatTests(unittest.TestCase):
     def test_work_summary_excluded_even_in_project(self):
         fields=self._qualified_work()
         p=self.data.create_project({"name":"Work project"})["id"]
-        self.data.patch_project(p,{"summary":"Never send project summary to planner"})
+        self.data.patch_project(p,{"summary":"Never send project summary to planner","instructions":"Never send instructions to planner"})
         self.data.patch_conversation(self.cid,{"project_id":p})
         self.data.patch_conversation(self.cid,{"summary":"Never send chat summary to planner"})
         self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
@@ -510,6 +513,8 @@ class LocalChatTests(unittest.TestCase):
         with self.assertRaises(WorkspaceConflict):
             self.chat.submit(self.fields("b"*32))
         with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("ALTER TABLE projects DROP COLUMN instructions")
+            c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("DROP TABLE project_files")
             c.execute("DROP TABLE workspace_settings")
@@ -555,6 +560,27 @@ class LocalModelSelectionTests(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],403)
         self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],403)
         self.assertEqual(len(self.ollama.requests),1)
+
+    def test_project_profile_remembers_verified_model_without_activation(self):
+        p=self.data.create_project({"name":"Profile"})["id"]
+        path="/api/projects/"+p
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":MODEL})[0],403)
+        self.assertEqual(self.ollama.tag_reads,0)
+        self.assertEqual(self.call("POST","/api/models/local/list",{})[0],200)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":MODEL})[0],403)
+        self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":"other:latest"})[0],403)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":MODEL,"instructions":"Project style"})[0],200)
+        self.assertEqual(self.call("GET","/api/projects")[1]["projects"][0]["preferred_model"],MODEL)
+        self.assertEqual(self.ollama.requests,[])
+        self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
+        self.origin,self.code=self.server.issue_workspace_pairing(); self.origin=self.origin.rstrip("/")
+        self.cookie=self.login()
+        self.assertEqual(self.call("GET","/api/models")[0],404)
+        self.assertEqual(self.call("GET","/api/projects")[1]["projects"][0]["preferred_model"],MODEL)
+        self.assertEqual(self.call("PATCH",path,{"instructions":"Changed"})[0],200)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":""})[0],200)
+        self.assertEqual(self.ollama.requests,[])
 
     def test_reject_remote_duplicate_forged_and_changed_digest(self):
         self.ollama.extra_tags=[{"name":"remote:latest","digest":"b"*64,"remote_host":"https://example.invalid"},

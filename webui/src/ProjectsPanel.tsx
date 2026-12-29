@@ -155,6 +155,7 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
         </div>
       </div>
       {selected.description && <p className="nova-project-home-description">{selected.description}</p>}
+      {selected.preferred_model && <p className="nova-project-home-description">Model tercihi: {selected.preferred_model}. Model merkezinden açıkça etkinleştir.</p>}
 
       <form className="nova-project-quick-composer"
         onSubmit={(event) => { event.preventDefault(); submit(); }}>

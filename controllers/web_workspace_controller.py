@@ -423,6 +423,11 @@ class WebWorkspaceController:
             if match:
                 values=self._body(headers,body)
                 if match[1]=="projects":
-                    return _json(200,{"ok":True,"project":data.patch_project(match[2],values)})
+                    verified=""
+                    if values.get("preferred_model") and self._local_chat is not None and self._local_chat.selectable:
+                        if self._local_chat.busy(): raise WorkspaceConflict("CHAT_BUSY")
+                        ready=self._local_chat.models(binding)
+                        if len(ready)==1: verified=ready[0]["name"]
+                    return _json(200,{"ok":True,"project":data.patch_project(match[2],values,verified_model=verified)})
                 return _json(200,{"ok":True,"conversation":data.patch_conversation(match[2],values)})
         return denied(404)

@@ -42,7 +42,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -67,6 +67,10 @@ class SQLiteWorkspace:
                     self._create_template_schema(c)
                 else:
                     c.execute("SELECT id,title,shortcut,body,updated_at FROM prompt_templates LIMIT 0")
+                if version < 8:
+                    self._create_project_profile_schema(c)
+                else:
+                    c.execute("SELECT instructions,preferred_model FROM projects LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -94,6 +98,7 @@ class SQLiteWorkspace:
         self._create_file_schema(c)
         self._create_prompt_schema(c)
         self._create_template_schema(c)
+        self._create_project_profile_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -212,6 +217,12 @@ class SQLiteWorkspace:
             body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 4096),
             updated_at TEXT NOT NULL)""")
         c.execute("PRAGMA user_version=7")
+
+    @staticmethod
+    def _create_project_profile_schema(c):
+        c.execute("ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '' CHECK(length(CAST(instructions AS BLOB))<=2048)")
+        c.execute("ALTER TABLE projects ADD COLUMN preferred_model TEXT NOT NULL DEFAULT '' CHECK(length(preferred_model)<=256)")
+        c.execute("PRAGMA user_version=8")
 
     def list_templates(self):
         with self._connection() as c:
@@ -358,7 +369,7 @@ class SQLiteWorkspace:
             return self._one(c, table, identifier)
 
     def patch_project(self, identifier, patch):
-        return self._patch("projects", identifier, patch, {"name","description","summary","pinned","updated_at"})
+        return self._patch("projects", identifier, patch, {"name","description","summary","pinned","updated_at","instructions","preferred_model"})
 
     def patch_conversation(self, identifier, patch):
         return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at"})
@@ -466,15 +477,17 @@ class SQLiteWorkspace:
             # Read only the selected conversation and its actual linked project
             # inside the same reservation transaction. No client-selected context,
             # unrelated projects, file/memory repository or Work planner data.
-            custom = project = summary = ""
+            custom = project = summary = instructions = ""
             if requested_mode != "Work":
                 custom = self._settings(c)["assistant_prompt"]
                 summary = validate_summary_context(record["summary"])
                 if record["project_id"] is not None:
-                    project = validate_summary_context(self._one(c,"projects",record["project_id"])["summary"])
+                    scoped = self._one(c,"projects",record["project_id"])
+                    project = validate_summary_context(scoped["summary"])
+                    instructions = validate_custom_prompt(scoped["instructions"])
             snapshot = ChatContextSnapshot(
                 tuple(dict(row) for row in rows[-14:]) + ({"role":"user","content":question},),
-                custom, project, summary)
+                custom, project, summary, instructions)
             c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question)
                 VALUES (?,?,?,'running',?)""", (request_id, conversation_id, fingerprint, question))
             return snapshot

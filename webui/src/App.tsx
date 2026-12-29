@@ -531,7 +531,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const submitProject = async (name: string) => {
     const id = await createProject(csrf, name);
-    setProjects((existing) => [{ id, name, pinned: false, description: "", summary: "", updated_at: new Date().toISOString() }, ...existing]);
+    setProjects((existing) => [{ id, name, pinned: false, description: "", summary: "", instructions: "", preferred_model: "", updated_at: new Date().toISOString() }, ...existing]);
     setProjectsError("");
     setSelectedProjectId(id);
     setProjectCreateOpen(false);
@@ -549,9 +549,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     }
   };
 
-  const saveProjectDetails = async (project: Project, name: string, description: string, summary: string) => {
-    if (name !== project.name || description !== project.description || summary !== project.summary) {
-      const updated = await patchProject(csrf, project.id, { name, description, summary });
+  const saveProjectDetails = async (project: Project, name: string, description: string, summary: string, instructions: string, preferredModel: string) => {
+    if (name !== project.name || description !== project.description || summary !== project.summary || instructions !== project.instructions || preferredModel !== project.preferred_model) {
+      const updated = await patchProject(csrf, project.id, { name, description, summary, instructions, ...(preferredModel !== project.preferred_model ? { preferred_model: preferredModel } : {}) });
       setProjects((items) => items.map((item) => item.id === updated.id ? updated : item));
     }
     setProjectDialog(null);
@@ -1061,6 +1061,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               {activeProjectId && <>
                 <span aria-hidden="true">·</span>
                 <span>Proje: {projects.find((project) => project.id === activeProjectId)?.name ?? "Proje"}</span>
+                {projects.find(p=>p.id===activeProjectId)?.preferred_model && <span>Tercih: {projects.find(p=>p.id===activeProjectId)?.preferred_model} · Etkin: {selectedModel||"Yok"}</span>}
               </>}
               <span aria-hidden="true">·</span>
               <span>{memoryStatus === "ready" ? "yerel veritabanına kaydedilir" :
@@ -1207,10 +1208,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       {projectCreateOpen && <ProjectCreateDialog onClose={() => setProjectCreateOpen(false)}
         onCreate={submitProject} />}
       {projectDialog && <ProjectActionDialog key={projectDialog.project.id + projectDialog.action}
-        project={projectDialog.project} action={projectDialog.action}
+        project={projectDialog.project} action={projectDialog.action} activeModel={chatReady && permissions.includes("models.select") ? selectedModel : ""}
         conversationCount={conversations.filter((chat) => chat.project_id === projectDialog.project.id).length}
         onClose={() => setProjectDialog(null)}
-        onSave={(name, description, summary) => saveProjectDetails(projectDialog.project, name, description, summary)}
+        onSave={(name, description, summary, instructions, preferredModel) => saveProjectDetails(projectDialog.project, name, description, summary, instructions, preferredModel)}
         onDelete={() => deleteProjectFolder(projectDialog.project)} />}
       {summaryTarget && <ChatSummaryDialog key={summaryTarget.id}
         chat={{ id: summaryTarget.id, title: summaryTarget.title }} csrf={csrf}

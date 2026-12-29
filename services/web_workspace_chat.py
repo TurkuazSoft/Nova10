@@ -183,7 +183,7 @@ class WorkspaceLocalChat:
         try:
             answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
-                                      conversation_summary=snapshot.conversation_summary)
+                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions)
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:

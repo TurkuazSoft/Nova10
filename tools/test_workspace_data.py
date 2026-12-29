@@ -159,6 +159,8 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_settings_migration_v3_preserves_project_and_conversation(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("ALTER TABLE projects DROP COLUMN instructions")
+            connection.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("DROP TABLE workspace_settings")
@@ -236,6 +238,8 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_file_v4_migration_preserves_settings_and_history(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection,connection:
+            connection.execute("ALTER TABLE projects DROP COLUMN instructions")
+            connection.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
@@ -252,6 +256,8 @@ class WorkspaceDataTests(unittest.TestCase):
         self.repo.create_file("f"*32,p["id"],"note.txt",b"old bytes","now")
         self.repo.patch_settings({"display_name":"Existing"})
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE projects DROP COLUMN instructions")
+            c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             c.execute("PRAGMA user_version=5")
@@ -260,11 +266,13 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],7)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],8)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE projects DROP COLUMN instructions")
+            c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("PRAGMA user_version=6")
         self.repo.initialize();self.repo.initialize()
@@ -302,6 +310,22 @@ class WorkspaceDataTests(unittest.TestCase):
             self.repo.save_template("0"*32,"Title","t1","Body","now",create=False)
         self.assertEqual(len(self.repo.list_templates()),PROMPT_LIMIT)
         self.assertEqual(self.repo.list_templates()[0]["shortcut"],"t0")
+
+    def test_project_profile_v7_upgrade_and_bounded_data(self):
+        p,_=self.create()
+        with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE projects DROP COLUMN instructions")
+            c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
+            c.execute("PRAGMA user_version=7")
+        self.repo.initialize();self.repo.initialize()
+        path="/api/projects/"+p["id"]
+        self.assertEqual(self.repo.list_projects()[0]["instructions"],"")
+        self.assertEqual(self.call("PATCH",path,{"instructions":"ş"*1025})[0],400)
+        self.assertEqual(self.call("PATCH",path,{"instructions":"x\x00y"})[0],400)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":"https://other.test"})[0],400)
+        self.assertEqual(self.call("PATCH",path,{"preferred_model":"qwen3:1.7b"})[0],403)
+        self.assertEqual(self.call("PATCH",path,{"instructions":"Türkçe cevap"})[0],200)
+        self.assertEqual(self.repo.list_projects()[0]["instructions"],"Türkçe cevap")
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

@@ -233,14 +233,17 @@ def main():
                     project_action(page,"Proje ayarları")
                     dialog=page.get_by_role("dialog",name="Proje ayarları")
                     dialog.get_by_label("Onaylı proje özeti").fill("Project Context QA: turquoise")
+                    dialog.get_by_label("Proje talimatları").fill("QA project style")
+                    dialog.get_by_role("button",name="Etkin modeli tercih olarak kaydet",exact=False).click()
                     dialog.get_by_role("button",name="Kaydet",exact=True).click()
                     expect(dialog).not_to_be_visible()
+                    expect(page.get_by_text("Model tercihi: "+QUALIFIED_MODEL.id,exact=False)).to_be_visible()
                     page.get_by_role("button",name="Sohbet",exact=True).click()
                     page.locator("#nova-project-quick-prompt").fill("Project context QA")
                     page.get_by_role("button",name="Projeye mesaj gönder").click()
                     expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
                     require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt(
-                        "Kısa Türkçe cevap.",model=QUALIFIED_MODEL.id,project_summary="Project Context QA: turquoise"),
+                        "Kısa Türkçe cevap.",model=QUALIFIED_MODEL.id,project_summary="Project Context QA: turquoise",project_instructions="QA project style"),
                         "approved project summary via actual UI and synthetic local transport")
                 finally:
                     context.close()

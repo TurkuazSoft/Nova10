@@ -15,6 +15,7 @@ class ChatContextSnapshot:
     custom_prompt: str = field(default="", repr=False)
     project_summary: str = field(default="", repr=False)
     conversation_summary: str = field(default="", repr=False)
+    project_instructions: str = field(default="", repr=False)
 
 class WorkspaceRepository(Protocol):
     def initialize(self) -> None: ...

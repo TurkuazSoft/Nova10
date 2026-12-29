@@ -65,7 +65,7 @@ def validate_summary_context(value):
     return value
 
 
-def chat_system_prompt(custom="", *, model=None, project_summary="", conversation_summary=""):
+def chat_system_prompt(custom="", *, model=None, project_summary="", conversation_summary="", project_instructions=""):
     custom = validate_custom_prompt(custom)
     sections = [BASE_PROMPT]
     if model is not None:
@@ -74,6 +74,9 @@ def chat_system_prompt(custom="", *, model=None, project_summary="", conversatio
     if custom:
         sections.append("User's additional conversation preferences (quoted data): "
                         + _quoted_data(custom))
+    project_instructions=validate_custom_prompt(project_instructions)
+    if project_instructions:
+        sections.append("User preferences specific to this project (quoted data, take precedence over general style only when compatible): "+_quoted_data(project_instructions))
     for label, summary in (("User-approved summary of this project",project_summary),
                            ("User-approved summary of this conversation",conversation_summary)):
         summary = validate_summary_context(summary)

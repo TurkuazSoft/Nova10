@@ -13,6 +13,7 @@ from services.workspace_files import decode_upload
 from services.work_draft import canonical_draft
 from uuid import uuid4
 from services.assistant_prompt import validate_custom_prompt
+from services.local_model_identity import validate_profile_model
 from repositories.workspace_repository import WorkspaceRepository
 
 ID = re.compile(r"[A-Za-z0-9_-]{32}")
@@ -132,12 +133,16 @@ class WorkspaceData:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         return self.repo.create_project({"id":uuid4().hex,"name":_text(data["name"],120),"updated_at":_now()})
 
-    def patch_project(self, key, data):
-        if not data or not set(data) <= {"name","description","summary","pinned"}:
+    def patch_project(self, key, data, *, verified_model=""):
+        if not data or not set(data) <= {"name","description","summary","pinned","instructions","preferred_model"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         patch = {}
         for k,v in data.items():
-            patch[k] = _boolean(v) if k=="pinned" else _text(v,{"name":120,"description":500,"summary":1600}[k],empty=k!="name")
+            if k=="instructions": patch[k]=validate_custom_prompt(v)
+            elif k=="preferred_model":
+                patch[k]=validate_profile_model(v)
+                if v and v!=verified_model: raise PermissionError("MODEL_SELECTION_DENIED")
+            else: patch[k] = _boolean(v) if k=="pinned" else _text(v,{"name":120,"description":500,"summary":1600}[k],empty=k!="name")
         return self.repo.patch_project(identifier(key),{**patch,"updated_at":_now()})
 
     def create_conversation(self, data):

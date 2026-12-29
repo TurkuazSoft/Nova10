@@ -122,3 +122,32 @@ compatibility; real Chromium create/search/edit/slash insertion with zero
 inference until explicit send; Windows QA source export/restore receipt with
 template bytes and old native schema4→7 migration. Exact CI and Windows
 artifact acceptance still required.
+
+### P0.38 acceptance (29 Dec 2026)
+
+Exact candidate `3814c513e8254e14fe44aeb31584f40b71c91455`, tree
+`8c1cecc3429c97ea556fc55e181f190f2cc9feba`, CI run 52532231572: 4/4 PASS.
+696 Python PASS (1 pre-existing skip), 48 Node, actual Chromium with synthetic
+transport, native Windows prompt library CRUD/export/restore/reopen and
+schema4→7 actual migration/rollback PASS. Artifact 18149431628; outer SHA256
+`6d7bf5ae4b5cc9de2de175987e17f928b863ac46a075f4fbb71875f28413d9d2`.
+442 package payloads independently checked; ZIP SHA256
+`a22a9af876a05fc3a4ea65e0cb873b26a37eb6a0d18a877e0146003463f1d132`.
+QA delivered; physical owner PC NOT_RUN. Next P0.39.
+
+## P0.39 candidate: project profile
+
+Dedicated project instructions (2048 UTF-8 bytes) are separate from the
+global preference, immutable product identity and approved reference summary.
+The active conversation's linked project is read transactionally; compatible
+project preferences guide style before global preferences. Work planning is
+unchanged. Moving/clearing affects only next accepted turn. No file or memory
+grant is implied. Model profile is an explicitly saved hint from the currently
+verified and active local model, not routing authority or a silent activation.
+Project and chat views display the hint; the existing explicit model-center
+activation and exact digest validation remain required. Stale stored hints
+survive restart but confer no permission. Schema8 migrates old project rows
+and schema5–7 backups add empty profile values after validating source bytes.
+Actual browser profile save, model selection boundary, scoped payload and
+Windows real-model project reply, source backup/restore, migration/rollback
+are acceptance gates.

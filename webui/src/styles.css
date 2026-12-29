@@ -887,7 +887,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-project-context-menu button>span{display:inline-flex;align-items:center;justify-content:center;width:17px;flex:none;color:var(--nova-muted);font-size:15px}
 .nova-project-context-menu .nova-project-context-danger,.nova-project-context-menu .nova-project-context-danger>span{color:var(--nova-danger)}
 .nova-project-context-divider{height:1px;background:var(--nova-border);margin:4px 5px}
-.nova-project-action-dialog{width:min(100%,455px);border-radius:16px;padding:22px 20px 18px;background:var(--nova-card);color:var(--nova-text);border:1px solid var(--nova-border);box-shadow:0 22px 80px rgba(0,0,0,.25)}
+.nova-project-action-dialog{width:min(100%,455px);max-height:90dvh;overflow-y:auto;border-radius:16px;padding:22px 20px 18px;background:var(--nova-card);color:var(--nova-text);border:1px solid var(--nova-border);box-shadow:0 22px 80px rgba(0,0,0,.25)}
 .nova-project-action-dialog:focus{outline:none}
 .nova-project-action-dialog p{color:var(--nova-text-2);font-size:12px;line-height:1.65}
 .nova-project-action-dialog p strong{color:var(--nova-text)}
@@ -1353,3 +1353,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .prompt-library-panel li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--nova-border); }
 .prompt-library-panel li span { flex: 1 1 140px; overflow-wrap: anywhere; }
 .prompt-library-panel textarea { min-height: 75px; resize: vertical; width: 100%; }
+
+.nova-project-profile-actions{display:flex;flex-wrap:wrap;gap:8px}
+.nova-project-profile-actions button{color:var(--nova-text);background:var(--nova-recessed);border:1px solid var(--nova-border);border-radius:8px;padding:8px;font:inherit;font-size:12px;overflow-wrap:anywhere;max-width:100%}
+.nova-project-profile-actions button:disabled{opacity:.5}

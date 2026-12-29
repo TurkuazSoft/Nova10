@@ -11,6 +11,7 @@ import re
 
 from repositories.workspace_repository import WorkspaceLimit
 from services.assistant_prompt import validate_custom_prompt
+from services.local_model_identity import validate_profile_model
 from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.workspace_files import (validate_file, decode_upload, PROJECT_FILE_COUNT,
                                       PROJECT_BYTES, TOTAL_BYTES)
@@ -19,10 +20,10 @@ BACKUP_MAX = 128 * 1024 * 1024
 BACKUP_FORMAT = "nova10-workspace-backup"
 BACKUP_VERSION = 1
 
-WORKSPACE_SCHEMA = 7
+WORKSPACE_SCHEMA = 8
 TABLES = {
     "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"),
-    "projects": ("id","name","pinned","description","summary","updated_at"),
+    "projects": ("id","name","pinned","description","summary","updated_at","instructions","preferred_model"),
     "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at"),
     "messages": ("id","conversation_id","role","content","created_at"),
     "chat_results": ("request_id","conversation_id","fingerprint","answer_id"),
@@ -73,11 +74,13 @@ def _counts(data):
 def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     # Validate and reconstruct only the fixed schema's typed data. Returns rows
     # with decoded BLOBs; never initializes a schema from imported content.
-    _check(schema in (5,6,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==(set(TABLES) if schema==7 else set(TABLES)-{"prompt_templates"}))
+    _check(schema in (5,6,7,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==(set(TABLES) if schema>=7 else set(TABLES)-{"prompt_templates"}))
     valid={}
     for table,columns in TABLES.items():
         if schema==5 and table=="workspace_settings":
             columns=columns[:-1]
+        if schema<8 and table=="projects":
+            columns=columns[:-2]
         rows=[] if schema<7 and table=="prompt_templates" else data[table]
         _check(type(rows) is list and len(rows)<=LIMITS[table])
         for row in rows:
@@ -107,6 +110,9 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
         key=_id(row["id"]);_check(key not in projects);projects.add(key)
         _field(row["name"],120,required=True);_integer(row["pinned"],0,1)
         _field(row["description"],500);_field(row["summary"],1600)
+        if schema<8: row.update(instructions="",preferred_model="")
+        _check(validate_custom_prompt(row["instructions"])==row["instructions"])
+        _check(validate_profile_model(row["preferred_model"])==row["preferred_model"])
         _string(row["updated_at"],64,required=True)
     conversations={}
     for row in valid["conversations"]:
@@ -185,7 +191,7 @@ def parse_bundle(raw):
         _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
         _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
                and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
-               and manifest["schema"] in (5,6,WORKSPACE_SCHEMA))
+               and manifest["schema"] in (5,6,7,WORKSPACE_SCHEMA))
         # Validate before indexing or canonicalizing the untrusted document.
         rows=validate_data(data,schema=manifest["schema"])
         counts=manifest["counts"]

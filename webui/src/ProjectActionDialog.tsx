@@ -8,17 +8,20 @@ import { NavIcon } from "./NavIcon";
 
 export type ProjectAction = "rename" | "settings" | "delete" | "share";
 
-export function ProjectActionDialog({ project, action, conversationCount, onClose, onSave, onDelete }: {
+export function ProjectActionDialog({ project, action, conversationCount, activeModel, onClose, onSave, onDelete }: {
   project: Project;
   action: ProjectAction;
   conversationCount: number;
+  activeModel: string;
   onClose: () => void;
-  onSave: (name: string, description: string, summary: string) => Promise<void>;
+  onSave: (name: string, description: string, summary: string, instructions: string, preferredModel: string) => Promise<void>;
   onDelete: () => Promise<void>;
 }) {
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [summary, setSummary] = useState(project.summary);
+  const [instructions, setInstructions] = useState(project.instructions);
+  const [preferredModel, setPreferredModel] = useState(project.preferred_model);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -50,7 +53,7 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
     setBusy(true); setError("");
     try {
       if (action === "delete") await onDelete();
-      else await onSave(name.trim(), description, summary);
+      else await onSave(name.trim(), description, summary, instructions, preferredModel);
     } catch (e) {
       setError(e instanceof Error && e.message==="PROJECT_HAS_FILES" ? "Önce proje kaynaklarındaki dosya kopyalarını kaldır. Proje korunuyor." : "İşlem tamamlanamadı. Proje kayıtları korunuyor; bağlantıyı kontrol et.");
     } finally { setBusy(false); }
@@ -73,7 +76,7 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
       {action === "delete" ? <>
         <p><strong>{project.name}</strong> projesi kaldırılacak.</p>
         <p>Bu projeye bağlı {conversationCount} sohbet silinmeyecek; proje klasöründen ayrılarak normal sohbet geçmişinde korunacak.</p>
-        <p>Bu klasörün adı, açıklaması ve onaylı özeti geri alınamaz. Sohbet kayıtları korunur.</p>
+        <p>Bu klasörün adı, açıklaması, onaylı özeti ve proje tercihleri geri alınamaz. Sohbet kayıtları korunur.</p>
         <div className="nova-project-dialog-footer">
           <button type="button" className="nova-project-secondary" disabled={busy} onClick={onClose}>Vazgeç</button>
           <button type="button" className="nova-project-danger" disabled={busy}
@@ -113,11 +116,24 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
             onChange={(event) => setSummary(event.target.value)}
             placeholder="Önemli kararlar, teknoloji seçimleri ve sonraki adımlar. Yalnızca sen kaydedersin." />
           <p className="nova-project-settings-notice">Bu özeti sen düzenlersin. Bu projeye bağlı Auto, Sohbet ve Reason mesajlarına referans olarak eklenir. Work planları, başka projeler ve ayrı hafıza kayıtları etkilenmez. Alanı boşaltıp kaydetmek sonraki yanıtlardan kaldırır.</p>
+          <label htmlFor="nova-project-instructions">Proje talimatları</label>
+          <textarea id="nova-project-instructions" className="nova-project-description" value={instructions}
+            maxLength={2048} rows={4} disabled={busy} onChange={e=>setInstructions(e.target.value)}
+            placeholder="Örn. Bu projede Türkçe, kısa ve örnekli cevap ver."/>
+          <p className="nova-project-settings-notice">Yalnız bu projenin sohbetleri için tercih. Nova10 kimliği, araç yetkileri ve Work planı değişmez.</p>
+          <label>Tercih edilen yerel model</label>
+          <p>{preferredModel || "Belirlenmedi"}</p>
+          <div className="nova-project-profile-actions">
+          <button type="button" disabled={busy || !activeModel || activeModel===preferredModel}
+            onClick={()=>setPreferredModel(activeModel)}>Etkin modeli tercih olarak kaydet{activeModel ? ": "+activeModel : ""}</button>
+          <button type="button" disabled={busy || !preferredModel} onClick={()=>setPreferredModel("")}>Model tercihini kaldır</button>
+          </div>
+          <p className="nova-project-settings-notice">Model tercihi yalnız hatırlatmadır. Oturumun etkin modeli değişmez. Model merkezinde doğrulayıp açıkça etkinleştir.</p>
         </>}
         <div className="nova-project-dialog-footer">
           <button type="button" className="nova-project-secondary" disabled={busy} onClick={onClose}>Vazgeç</button>
           <button type="submit" disabled={busy || !name.trim() ||
-            (name.trim() === project.name && description === project.description && summary === project.summary)}>
+            (name.trim() === project.name && description === project.description && summary === project.summary && instructions === project.instructions && preferredModel === project.preferred_model) || new TextEncoder().encode(instructions.trim()).length > 2048}>
             {busy ? "Kaydediliyor…" : "Kaydet"}
           </button>
         </div>

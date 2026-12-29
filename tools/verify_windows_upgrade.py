@@ -2,7 +2,7 @@
 # Amac: Eski gercek portable paket ile yeni surum arasinda izole QA
 # Modul - Python Test
 # Version: 0.1.0
-# Aciklama: P0.22 schema4 -> schema7, salt okunur snapshot ve geri donus
+# Aciklama: P0.22 schema4 -> schema8, salt okunur snapshot ve geri donus
 # Bagimli Oldugu Katman: Tool | CLI | Repository
 """Native cross-version acceptance, using only generated hosted QA profiles."""
 import http.client
@@ -240,7 +240,8 @@ def actual_chat(headers, project, prompt):
 
 def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
     got,_=request("GET","/api/projects",200,headers=headers)
-    require(got==projects,"QA_UPGRADE_PROJECTS")
+    expected_projects={**projects,"projects":[{**row,"instructions":"","preferred_model":""} for row in projects["projects"]]} if upgraded else projects
+    require(got==expected_projects,"QA_UPGRADE_PROJECTS")
     got,_=request("GET","/api/settings",200,headers=headers)
     expected={**settings,"settings":{**settings["settings"],"assistant_prompt":""}} if upgraded else settings
     require(got==expected,"QA_UPGRADE_SETTINGS")
@@ -249,9 +250,9 @@ def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
 
 
 def verify_preserved_rows(old_rows,new_rows):
-    """Pure schema4->7 comparison, separate from engine byte inventory."""
+    """Pure schema4->8 comparison, separate from engine byte inventory."""
     for table,rows in old_rows.items():
-        expected_rows=[(*row,"") for row in rows] if table=="workspace_settings" else rows
+        expected_rows=[(*row,"") for row in rows] if table=="workspace_settings" else [(*row,"","") for row in rows] if table=="projects" else rows
         require(all(row in new_rows[table] for row in expected_rows),"QA_UPGRADE_DATA_LOSS")
 
 
@@ -339,7 +340,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
         require(files["files"]==[],"QA_UPGRADE_FILES_SCHEMA")
         new_phases=prepare_reused(headers)
         actual_chat(headers,pid,"Say goodbye in one short sentence.")
-    new_rows=snapshot(workspace(upgraded),7)
+    new_rows=snapshot(workspace(upgraded),8)
     verify_preserved_rows(old_rows,new_rows)
     require(new_rows["prompt_templates"]==[] and new_rows["project_files"]==[] and len(new_rows["messages"])==4,
             "QA_UPGRADE_NEW_DATA")
@@ -360,7 +361,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     require(verify_original_payload(candidate_root,candidate_manifest_sha)==candidate_manifest,
             "QA_UPGRADE_CANDIDATE_PAYLOAD_CHANGED")
     return {"baseline_commit":OLD_COMMIT,"baseline_artifact":OLD_ARTIFACT,"baseline_archive_sha256":OLD_OUTER_SHA,
-            "source_schema":4,"target_schema":7,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
+            "source_schema":4,"target_schema":8,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
             "old_rows_preserved":"PASS","new_data":"PASS","rollback_old_schema":"PASS",
             "untouched_snapshot":"PASS","snapshot_scope":"WORKSPACE_SQLITE_ONLY",
             "native_credentials_copied":False,"reused_engine_model_bytes":"PASS","model_download":"NOT_RUN",

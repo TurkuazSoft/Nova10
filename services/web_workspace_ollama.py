@@ -14,30 +14,7 @@ from threading import Timer
 from services.assistant_prompt import chat_system_prompt
 from services.work_draft import QUALIFIED_MODEL, SYSTEM_PROMPT, draft_schema, canonical_draft
 
-# Ollama short tags, namespaced models and already-installed HF GGUF tags.
-# Identifiers are data only; HTTP always targets the fixed loopback server.
-MODEL_NAME_MAX = 256
-MODEL_PATTERN = re.compile(
-    r"(?:(?P<registry>hf\.co|registry\.ollama\.ai)/)?"
-    r"(?:(?P<namespace>[A-Za-z0-9][A-Za-z0-9_-]{0,63})/)?"
-    r"(?P<model>[A-Za-z0-9][A-Za-z0-9_.-]{0,127})"
-    r"(?::(?P<tag>[A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?",
-    re.IGNORECASE,
-)
-
-
-def model_identity(value):
-    """Validate and normalize aliases solely for identity comparisons."""
-    if type(value) is not str or len(value) > MODEL_NAME_MAX or "cloud" in value.lower():
-        return None
-    match = MODEL_PATTERN.fullmatch(value)
-    if match is None:
-        return None
-    registry, namespace, model, tag = match.group("registry", "namespace", "model", "tag")
-    if registry is not None and namespace is None:
-        return None
-    return ((registry or "registry.ollama.ai").lower(), (namespace or "library").lower(),
-            model.lower(), (tag or "latest").lower())
+from services.local_model_identity import model_identity
 
 MAX_BODY = 262144
 MAX_CONTEXT = 32768
@@ -184,14 +161,14 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary=""):
+    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary="", project_instructions=""):
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         # Work has its own fixed structured planner contract. User prompt
         # preferences never enter it or native decision/authority flows.
         system_prompt = SYSTEM_PROMPT if work else chat_system_prompt(
             custom_prompt, model=self.model, project_summary=project_summary,
-            conversation_summary=conversation_summary)
+            conversation_summary=conversation_summary, project_instructions=project_instructions)
         # Validate every input before dropping history; never hide malformed rows.
         sizes = []
         for i, message in enumerate(messages):

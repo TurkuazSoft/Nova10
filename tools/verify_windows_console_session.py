@@ -519,11 +519,11 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 ctx_project,_=request("POST","/api/projects",201,{"name":"QA context project"},headers)
                 ctx_pid=ctx_project["project"]["id"]
                 request("PATCH","/api/projects/"+ctx_pid,200,
-                    {"summary":"The test project's codeword is MAGENTA."},headers)
+                    {"summary":"The test project's codeword is MAGENTA.","instructions":"For the project codeword, include the additional word AQUA in the reply.","preferred_model":reasoning.id},headers)
                 ctx_record,_=request("POST","/api/conversations",201,
                     {"mode":"Ask","project_id":ctx_pid},headers)
                 ctx_cid=ctx_record["conversation"]["id"];ctx_rid=uuid.uuid4().hex
-                question="What is the test project's codeword? Reply with just the codeword."
+                question="What is the test project's codeword? Use the project reply format."
                 request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":ctx_cid,
                     "request_id":ctx_rid,"messages":[{"role":"user","content":question}]},headers)
                 deadline=time.monotonic()+95
@@ -536,7 +536,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                     time.sleep(.5)
                 else:raise RuntimeError("QA_DESKTOP_PROJECT_CONTEXT_RESPONSE_TIMEOUT")
                 require(ctx_answer.get("provider")=="ollama-local" and
-                        "magenta" in ctx_answer.get("answer","").casefold(),
+                        "magenta" in ctx_answer.get("answer","").casefold() and "aqua" in ctx_answer.get("answer","").casefold(),
                         "QA_DESKTOP_PROJECT_CONTEXT_ACTUAL_RESPONSE")
                 ctx_saved,_=request("GET","/api/conversations/"+ctx_cid,200,headers=headers)
                 require([m["role"] for m in ctx_saved["messages"]]==["user","assistant"]
@@ -545,6 +545,10 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         "QA_DESKTOP_PROJECT_CONTEXT_PERSISTENCE")
                 model_result["approved_project_context"]={"actual_model_response":"PASS","model":reasoning.id,
                     "reference_only":"PASS","system_not_persisted":"PASS"}
+                profiles,_=request("GET","/api/projects",200,headers=headers)
+                profile=next(p for p in profiles["projects"] if p["id"]==ctx_pid)
+                require(profile["preferred_model"]==reasoning.id and "AQUA" in profile["instructions"],"QA_DESKTOP_PROJECT_PROFILE")
+                model_result["project_profile"]={"actual_model_response":"PASS","verified_model_hint":"PASS","system_not_persisted":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

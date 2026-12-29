@@ -42,6 +42,8 @@ class CrossVersionTests(unittest.TestCase):
         data.patch_settings({"display_name":"Fixture"})
         # Fixture only. Native gate seeds true schema4 with actual older EXE.
         with closing(sqlite3.connect(db)) as c:
+            c.execute("ALTER TABLE projects DROP COLUMN instructions")
+            c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("DROP TABLE project_files")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
@@ -53,10 +55,10 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(len(rows["conversations"]),1)
         target=self.root/"new";shutil.copytree(before,target)
         SQLiteWorkspace(target/db.name).initialize()
-        new=snapshot(target/db.name,7)
+        new=snapshot(target/db.name,8)
         self.assertEqual(new["project_files"],[])
         self.assertEqual(new["prompt_templates"],[])
-        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]]}
+        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]]}
         self.assertEqual({k:v for k,v in new.items() if k not in ("project_files","prompt_templates")},expected)
         verify_preserved_rows(rows,new)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_DATA_LOSS"):
