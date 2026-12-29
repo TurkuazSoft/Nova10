@@ -659,6 +659,27 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.finish_stage()
         self.stage="native-windows-tray"
+        # Isolate icon load and shell registration from the full default
+        # launch/console handoff. A fixed owned tray is created and removed
+        # using the exact embedded interpreter; safe codes survive errors.
+        tray_probe="""from tools.windows_tray import WindowsTray
+from threading import Event
+try:
+    stop=Event()
+    tray=WindowsTray(lambda:True,stop.set)
+    tray.start()
+    tray.close()
+    print("NOVA10_TRAY_BRANDING_PREFLIGHT_PASS")
+except RuntimeError as exc:
+    import re
+    code=str(exc)
+    print(code if re.fullmatch(r"NOVA10_TRAY_[A-Z0-9_]+",code) else "NOVA10_TRAY_PREFLIGHT_FAILED")
+    raise SystemExit(1)
+"""
+        tray_output=self.command("embedded-native-tray-branding-preflight",
+                    [python,"-E","-s","-B","-c",tray_probe],cwd=extracted,env=smoke_env,timeout=25)
+        need(b"NOVA10_TRAY_BRANDING_PREFLIGHT_PASS" in tray_output,"QA_DESKTOP_TRAY_BRANDING_PREFLIGHT")
+        self.receipt["native_tray_branding_preflight"]="PASS"
         from tools.verify_windows_console_session import verify_native_tray
         tray_local=state/"TrayLocal"
         tray_local.mkdir()

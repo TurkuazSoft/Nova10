@@ -35,21 +35,14 @@ def _api(dll, name, result, *args):
     return f
 
 
-def load_brand_icon(user32, shell32):
-    """Return an owned icon from the portable EXE, not the Windows generic one."""
+def load_brand_icon(user32, shell32=None):
+    """Load the canonical local ICO (native QA proves equality with the PE icon)."""
     app = Path(__file__).resolve().parents[1]
-    exe = app.parent / "nova10.exe"
-    expected_python=app.parent / "runtime/python/python.exe"
-    if app.name=="app" and expected_python.is_file() and Path(sys.executable).resolve()==expected_python.resolve():
-        if not exe.is_file():
-            return None
-        handle = W.HANDLE()
-        extract = _api(shell32, "ExtractIconExW", W.UINT, W.LPCWSTR, C.c_int,
-                       C.POINTER(W.HANDLE), C.POINTER(W.HANDLE), W.UINT)
-        return handle.value if extract(str(exe), 0, None, C.byref(handle), 1) == 1 else None
-    # Source checkout only; the signed portable package always uses the PE
-    # resource, and a missing package icon is not silently disguised.
-    source = app / "assets/branding/nova10.ico"
+    if app.name.casefold()=="app" and (app.parent/"package-manifest.json").is_file():
+        source=app.parent/"nova10.ico"
+    else:
+        # Source checkout only, with the same authored asset.
+        source=app/"assets/branding/nova10.ico"
     if not source.is_file():
         return None
     size = _api(user32, "GetSystemMetrics", C.c_int, C.c_int)
@@ -82,6 +75,7 @@ class WindowsTray:
         self._hwnd = None
         self._registered = False
         self._failed = False
+        self._startup_error = "NOVA10_TRAY_UNAVAILABLE"
 
     def start(self):
         if sys.platform != "win32" or self._thread is not None:
@@ -90,7 +84,7 @@ class WindowsTray:
         self._thread.start()
         if not self._ready.wait(8) or not self._registered:
             self.close()
-            raise RuntimeError("NOVA10_TRAY_UNAVAILABLE")
+            raise RuntimeError(self._startup_error)
 
     def mark_startup_complete(self):
         """Non-sensitive lifecycle marker; not a capability or readiness proof."""
@@ -234,20 +228,24 @@ class WindowsTray:
         try:
             brand_icon = load_brand_icon(u, shell)
             if not brand_icon:
+                self._startup_error="NOVA10_TRAY_BRAND_ICON_LOAD_FAILED"
                 return
             klass = WindowClass()
             klass.lpfnWndProc, klass.hInstance, klass.lpszClassName = wndproc, module, CLASS_NAME
             klass.hIcon = brand_icon
             registered_class = bool(_api(u, "RegisterClassW", W.WORD, C.POINTER(WindowClass))(C.byref(klass)))
             if not registered_class:
+                self._startup_error="NOVA10_TRAY_CLASS_REGISTER_FAILED"
                 return
             hwnd = _api(u, "CreateWindowExW", W.HWND, W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD,
                         C.c_int, C.c_int, C.c_int, C.c_int, W.HWND, W.HMENU, W.HINSTANCE, C.c_void_p)(
                             0, CLASS_NAME, WINDOW_NAME, 0, 0, 0, 0, 0, None, None, module, None)
             if not hwnd:
+                self._startup_error="NOVA10_TRAY_WINDOW_CREATE_FAILED"
                 return
             self._hwnd = hwnd
             if not add_icon(hwnd):
+                self._startup_error="NOVA10_TRAY_NOTIFY_ICON_FAILED"
                 destroy(hwnd)
                 return
             self._ready.set()

@@ -270,10 +270,16 @@ Paket kökünde `nova10.exe`, `nova10.ico` (16–256 px, dokuz boyut)
 ve `nova10.svg` bulunur. Mevcut Nova10 yıldız işaretinden türetilen
 tek özgün turkuaz kimlik kullanılır. EXE'deki Windows ikon kaynağı
 MSVC/Windows SDK ile gerçek PE kaynağı olarak derlenir; paketleme
-sırasında tekrar oluşturulmaz. Sistem tepsisi EXE kaynağındaki ikonu
-kullanır, varsayılan Windows ikonuna sessizce düşmez. WebUI favicon,
+sırasında tekrar oluşturulmaz. Sistem tepsisi aynı kanonik yerel ICO dosyasını yükler; gerçek EXE
+ikonuyla piksel eşitliği native testte doğrulanır. Varsayılan Windows
+ikonuna sessizce düşmez. WebUI favicon,
 sidebar ve sohbet avatarı aynı yerel SVG'yi kullanır. Paket ve kaynak
 dosyalar hash envanterine dahil edilir. Native Windows kabulünde
 PE ikonu, bağımsız ICO dosyası ve tepsi pencere sınıfının ikon
 pikselleri karşılaştırılır. Kullanıcının fiziksel PC'sinde Explorer
 ikon önbelleği davranışı ayrıca manuel kabul gerektirir.
+
+Windows metin satır sonları kanonik SVG'ye dönüştürülür; içerik
+değişikliği reddedilir. Tepsi başlangıcında ayrıca paketlenmiş Python
+ile gerçek yerel ikon yükleme ve kayıt ön kontrolü, ardından tam EXE
+başlatma ve piksel karşılaştırması yapılır.
