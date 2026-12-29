@@ -22,6 +22,7 @@ from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.workspace_repository import WorkspaceConflict
 from services.web_workspace_chat import WorkspaceLocalChat, WorkspaceFixtureChat, FIXTURE_MODEL
 from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
+from services.work_draft import QUALIFIED_MODEL, canonical_draft
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -89,6 +90,12 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if "format" in data:
+                    result["message"]["content"] = json.dumps({"objective":"QA plan","steps":[
+                        {"action":"Inspect test workspace","proposed_capability":"Read only"}],
+                        "prerequisites":["Test input"]})
+                    if outer.behavior == "invalid_plan":
+                        result["message"]["content"] = '{"objective":"x","steps":[],"prerequisites":[],"approved":true}'
                 if data.get("think") is True or type(data.get("think")) is str:
                     result["message"]["thinking"] = "Synthetic internal scratchpad never serialized"
                 if outer.behavior == "length":
@@ -217,7 +224,69 @@ class LocalChatTests(unittest.TestCase):
         self.assertEqual(len(reopened.read_conversation(self.cid)[1]),2)
         self.assertNotIn("scratchpad",json.dumps(reopened.read_conversation(self.cid)))
         self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],409)
-        self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"mode":"Work"})[0],400)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"mode":"Work"})[0],409)
+
+    def _qualified_work(self):
+        self.ollama.model = QUALIFIED_MODEL.id
+        self.ollama.tag = {"name":QUALIFIED_MODEL.id,"digest":QUALIFIED_MODEL.digest}
+        self.ollama.show = {"capabilities":["completion","thinking"],
+                            "thinking":{"values":[False,True],"default":True}}
+        self.chat._provider = LocalOllamaProvider(QUALIFIED_MODEL.id,port=self.provider_port,
+                                                  expected_digest=QUALIFIED_MODEL.digest)
+        self.cid = self.data.create_conversation({"mode":"Work"})["id"]
+        return {**self.fields(),"model":QUALIFIED_MODEL.id,"mode":"Work"}
+
+    def test_work_draft_revision_and_restart(self):
+        fields = self._qualified_work()
+        self.assertIs(self.call("GET","/api/models")[1]["models"][0]["work_supported"],True)
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        result = self.wait_result("a"*32)
+        self.assertEqual(result["inference_mode"],"Work")
+        self.assertEqual(json.loads(result["answer"])["objective"],"QA plan")
+        payload = self.ollama.requests[-1]
+        self.assertEqual(payload["messages"][0]["role"],"system")
+        self.assertEqual(payload["messages"][1]["content"],"Merhaba")
+        self.assertIs(payload["think"],False)
+        self.assertNotIn("tools",payload)
+        revised = {**fields,"request_id":"b"*32,"messages":[{"role":"user","content":"Revise plan"}]}
+        self.assertEqual(self.call("POST","/api/chat",revised)[0],202)
+        self.assertEqual(self.wait_result("b"*32)["status"],"completed")
+        self.assertEqual(len(self.ollama.requests[-1]["messages"]),4)
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
+        self.assertEqual(reopened.read_chat_job("a"*32)["answer"],result["answer"])
+        self.assertEqual(self.call("POST","/api/chat",revised)[0],202)
+        self.assertEqual(len(self.ollama.requests),2)
+
+    def test_work_draft_invalid_unsupported_and_mode_denied(self):
+        fields = self._qualified_work()
+        self.ollama.behavior = "invalid_plan"
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(self.wait_result("a"*32)["error"],"WORK_DRAFT_INVALID")
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"request_id":"b"*32,"mode":"Ask"})[0],409)
+        self.ollama.show = {}
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"request_id":"c"*32})[0],202)
+        self.assertEqual(self.wait_result("c"*32)["error"],"MODEL_WORK_UNSUPPORTED")
+        self.assertEqual(len(self.ollama.requests),1)
+        for value in ('{"objective":"a","objective":"b","steps":[],"prerequisites":[]}',
+                      '{"objective":"x","steps":[{"action":"y","proposed_capability":"z","payload":{}}],"prerequisites":[]}',
+                      '{"objective":"x","steps":[{"action":"y","proposed_capability":"z"}],"prerequisites":[],"authorized":true}'):
+            with self.assertRaises(ValueError):
+                canonical_draft(value)
+
+    def test_work_cancel_late_reply_never_persists(self):
+        fields=self._qualified_work()
+        self.ollama.release.clear()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        unauthorized,_,_=self.request("POST","/api/chat/"+"a"*32+"/cancel",{},{"Origin":self.origin})
+        self.assertEqual(unauthorized,403)
+        self.assertEqual(self.call("POST","/api/chat/"+"a"*32+"/cancel",{})[1]["error"],"WORK_CANCELLED")
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"request_id":"b"*32})[0],429)
+        self.ollama.release.set();self.chat._worker.join(3)
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+        self.assertEqual(self.wait_result("a"*32)["error"],"WORK_CANCELLED")
 
     def test_reason_unsupported_remote_malformed_or_no_final(self):
         self.cid=self.data.create_conversation({"mode":"Reason"})["id"]

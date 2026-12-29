@@ -322,6 +322,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 # Real Reason acceptance uses an existing pinned catalogue entry.
                 # This is isolated QA only, never automatic user model acquisition.
                 inventory,_=request("GET","/api/models",200,headers=headers)
+                require(inventory["models"][0].get("work_supported") is False,"QA_DESKTOP_WORK_UNQUALIFIED")
                 require(inventory["models"][0].get("reason_supported") is False,
                         "QA_DESKTOP_REASON_UNSUPPORTED_METADATA")
                 record,_=request("POST","/api/conversations",201,{"mode":"Reason"},headers)
@@ -379,6 +380,29 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         "QA_DESKTOP_REASON_ACTUAL_PERSISTENCE")
                 model_result["reason_model"]={"actual_reason":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "unsupported_denied":"PASS","final_only_persisted":"PASS","capability":"PASS"}
+                require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
+                record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
+                work_cid=record["conversation"]["id"]
+                work_id=uuid.uuid4().hex
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Work","conversation_id":work_cid,
+                    "request_id":work_id,"messages":[{"role":"user","content":"Create a two-step plan for organizing a test document. Do not execute anything."}]},headers)
+                deadline=time.monotonic()+185
+                while time.monotonic()<deadline:
+                    draft,_=request("GET","/api/chat/"+work_id,200,headers=headers)
+                    if draft["status"]=="completed":break
+                    if draft["status"]=="failed":
+                        print("QA_DESKTOP_WORK_FAILURE",draft.get("error"),flush=True)
+                        raise RuntimeError("QA_DESKTOP_WORK_ACTUAL_RESPONSE_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_WORK_ACTUAL_RESPONSE_TIMEOUT")
+                from services.work_draft import canonical_draft
+                require(draft.get("inference_mode")=="Work" and draft.get("provider")=="ollama-local"
+                        and canonical_draft(draft["answer"])==draft["answer"],"QA_DESKTOP_WORK_DRAFT")
+                saved,_=request("GET","/api/conversations/"+work_cid,200,headers=headers)
+                require(saved["conversation"]["mode"]=="Work" and len(saved["messages"])==2
+                        and saved["messages"][1]["content"]==draft["answer"],"QA_DESKTOP_WORK_PERSISTENCE")
+                model_result["work_model"]={"actual_draft":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
+                                             "structured":"PASS","persisted":"PASS","execution":"NOT_ENABLED"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")

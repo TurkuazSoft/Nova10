@@ -59,7 +59,23 @@ const suggestions = [
   { title: "Fikir üret", symbol: "◉", prompt: "Yaratıcı bir kişisel proje fikri önerir misin?" },
 ] as const;
 
-function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selected: WorkTab; onSelect: (tab: WorkTab) => void; modelReady: boolean; latestWorkPlan: string }) {
+function DraftContent({ content }: { content: string }) {
+  try {
+    const plan = JSON.parse(content);
+    if (!plan || typeof plan.objective !== "string" || !Array.isArray(plan.steps)
+        || !Array.isArray(plan.prerequisites) || !plan.steps.length || plan.steps.length > 8
+        || plan.steps.some((step: any) => !step || typeof step.action !== "string" || typeof step.proposed_capability !== "string")
+        || plan.prerequisites.some((item: unknown) => typeof item !== "string")) throw new Error("INVALID_DRAFT");
+    return <div className="work-draft"><p><strong>Amaç:</strong> {plan.objective}</p>
+      <h4>Önerilen adımlar</h4><ol>{plan.steps.map((step: {action:string;proposed_capability:string}, index: number) =>
+        <li key={index}>{step.action}<br/><small>Önerilen yetenek: {step.proposed_capability}</small></li>)}</ol>
+      <h4>Ön koşullar</h4>{plan.prerequisites.length ? <ul>{plan.prerequisites.map((item: string,index: number) => <li key={index}>{item}</li>)}</ul> : <p>Belirtilmedi.</p>}
+      <p className="work-plan-warning">Taslak · çalıştırılmadı, onaylanmadı; hiçbir araç yetkisi verilmedi.</p></div>;
+  } catch {
+    return <p>Eski veya doğrulanmamış plan kaydı (yürütülemez): {content}</p>;
+  }
+}
+function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan, onRevise, busy }: { selected: WorkTab; onSelect: (tab: WorkTab) => void; modelReady: boolean; latestWorkPlan: string; onRevise: () => void; busy: boolean }) {
   return (
     <aside className="work-panel" aria-label="İş paneli">
       <div className="work-heading"><div><h2>İş Paneli</h2><p>Workspace görünümü</p></div><span className="panel-icon" aria-hidden="true">◫</span></div>
@@ -86,16 +102,16 @@ function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan }: { selecte
               <StatusRow text={modelReady ? "Yerel Ollama modelleri bağlı" : "Yerel model bekleniyor"} />
               <StatusRow text="Proje ve sohbet kayıtları bağlı; görev yürütme kapalı" />
             </div>
-            <div className="panel-card"><h3>GÖREVLER</h3><p>Henüz etkin bir Run veya Goal yok. Görevler yalnızca doğrulanmış oturum ve operatör yetkisiyle yönetilecek.</p></div>
-            <div className="safe-note"><span aria-hidden="true">◇</span> <span>Kontrollü önizleme<br /><small>Bu ekran komut çalıştırmaz.</small></span></div>
+            <div className="panel-card"><h3>GÖREVLER</h3><p>Bu plan taslağı Run veya Goal oluşturmaz. Yürütme ve yetkilendirme ayrı bir aşamadır.</p></div>
+            <div className="safe-note"><span aria-hidden="true">◇</span> <span>Kaydedilen plan taslağı<br /><small>Bu ekran komut çalıştırmaz.</small></span></div>
           </>
         ) : selected === "Plan" ? (
           <div className="panel-card"><h3>WORK · PLAN TASLAĞI</h3>{latestWorkPlan ?
-            <><p className="work-plan-preview">{latestWorkPlan}</p>
+            <><DraftContent content={latestWorkPlan}/><button type="button" disabled={busy || !modelReady} onClick={onRevise}>Revizyon iste</button>
               <small className="work-plan-warning">Sadece öneri · hiçbir görev çalıştırılmadı veya dosya değiştirilmedi.</small></> :
-            <p>Bu kayıt için plan yok. Yeni Work planı üretimi bu sürümde bağlı değil.</p>}</div>
+            <p>Bu kayıt için tamamlanmış bir plan taslağı yok.</p>}</div>
         ) : (
-          <div className="panel-card"><h3>AKTİVİTE</h3><p>Güvenilir sunucu bağlantısı olmadığı için gerçek etkinlik akışı gösterilmiyor.</p></div>
+          <div className="panel-card"><h3>AKTİVİTE</h3><p>Taslak oluşturma ve revizyonlar sohbet kaydında görünür. Yürütme etkinliği bu aşamada gösterilmez.</p></div>
         )}
       </div>
     </aside>
@@ -106,7 +122,7 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, landing = false }: {
+function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
   draft: string;
   onDraft: (text: string) => void;
   mode: ConversationMode;
@@ -120,10 +136,11 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
   reasonSupported: boolean;
+  workSupported: boolean;
   landing?: boolean;
 }) {
   const fixture = model === "FIXTURE - AI modeli değil";
-  const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported);
+  const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
@@ -140,10 +157,10 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
               if (canSend) onSend();
             }
           }}
-          placeholder={!canSendMode(mode, reasonSupported) ? "Bu mod için etkin ve desteklenen model gerekli." : modelState === "ready" ? "Nova10'a mesaj gönder…" : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
+          placeholder={!canSendMode(mode, reasonSupported, workSupported) ? "Bu mod için etkin ve desteklenen model gerekli." : modelState === "ready" ? "Nova10'a mesaj gönder…" : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
           rows={landing ? 1 : 2}
           maxLength={CHAT_MAX_BYTES}
-          disabled={busy || !canSendMode(mode, reasonSupported)}
+          disabled={busy || !canSendMode(mode, reasonSupported, workSupported)}
           aria-describedby="composer-message"
         />
         {landing ? <div className="nova-home-composer-actions">
@@ -154,7 +171,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
             <option value="Auto">Otomatik</option>
             <option value="Ask">Sohbet</option>
             <option value="Reason" disabled={!reasonSupported}>Reason{!reasonSupported && " (model desteği gerekli)"}</option>
-            <option value="Work" disabled>Çalışma (hazırlanıyor)</option>
+            <option value="Work" disabled={!workSupported}>Çalışma (plan taslağı)</option>
           </select>
           {modelState === "ready" && models.length ? <>
             <label className="sr-only" htmlFor="nova-home-model">Yerel model</label>
@@ -175,8 +192,8 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
                 key={value}
                 type="button"
                 onClick={() => onMode(value)}
-                disabled={busy || !canSendMode(value, reasonSupported)}
-                title={!canSendMode(value, reasonSupported) ? "Bu konuşma modu veya model desteği mevcut değil" : value === "Auto" ? "Yerel otomatik metin sohbeti" : value === "Reason" ? "Desteklenen yerel model ile akıl yürütme; araç yetkisi yok" : "Yerel soru-cevap"}
+                disabled={busy || !canSendMode(value, reasonSupported, workSupported)}
+                title={!canSendMode(value, reasonSupported, workSupported) ? "Bu konuşma modu veya model desteği mevcut değil" : value === "Auto" ? "Yerel otomatik metin sohbeti" : value === "Reason" ? "Desteklenen yerel model ile akıl yürütme; araç yetkisi yok" : value === "Work" ? "Yerel plan taslağı; yürütme yok" : "Yerel soru-cevap"}
                 aria-pressed={mode === value}
                 className={mode === value ? "mode is-selected" : "mode"}
               >
@@ -202,9 +219,10 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
         </div>}
       </form>
       <p id="composer-message" className="composer-caption" role="status">
-        {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported) ? "Bu konuşma modu etkin değil. Reason için destekleyen yerel model gerekli; Çalışma henüz bağlı değil." : modelState === "ready" && model ? (
+        {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
           mode === "Auto" ? "Otomatik: Şu anda yerel metin sohbeti kullanılır; araç yetkisi yok." :
+          mode === "Work" ? "Çalışma: yalnızca yerel plan taslağı üretir; yürütme kapalıdır." :
           mode === "Reason" ? "Reason: Modelin akıl yürütme desteği doğrulandı; sadece son yanıt kaydedilir." :
           "Yanıtlar yanlış olabilir. Sohbet geçmişi yerel veritabanında saklanır."
         ) : "Model etkin değil. Ayarlar → Genel → Model Merkezi bölümünden kurulu modeli seç. Görev ve dosya işlemleri kapalı."}
@@ -257,12 +275,15 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [selectedModel, setSelectedModel] = useState("");
   const [reasonModels, setReasonModels] = useState<string[]>([]);
   const reasonSupported = reasonModels.includes(selectedModel);
+  const [workModels, setWorkModels] = useState<string[]>([]);
+  const workSupported = workModels.includes(selectedModel);
   const [modelState, setModelState] = useState<LocalModelsState>("loading");
   const [reloadModels, setReloadModels] = useState(0);
   const [sending, setSending] = useState(false);
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [chatError, setChatError] = useState("");
-  const [latestWorkPlan, setLatestWorkPlan] = useState("");
+  const latestWorkPlan = mode === "Work" ? [...messages].reverse().find(item => item.role === "assistant")?.content ?? "" : "";
+  const [workJobId, setWorkJobId] = useState("");
   const lastMessageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -424,8 +445,6 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setMessages(parsed);
       setDraft("");
       setChatError("");
-      setLatestWorkPlan(conversation.mode === "Work"
-        ? [...parsed].reverse().find((x) => x.role === "assistant")?.content ?? "" : "");
       setSection("Sohbet");
     } catch {
       setSidebarNotice("Kayıtlı sohbet yerel veritabanından okunamadı.");
@@ -489,7 +508,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   };
 
   const createEmptyConversation = async (projectId: string, requestedMode: ConversationMode) => {
-    if (sending || !canSendMode(requestedMode, reasonSupported)) return;
+    if (sending || !canSendMode(requestedMode, reasonSupported, workSupported)) return;
     setSending(true);
     try {
       const response = await fetch("/api/conversations", {
@@ -509,7 +528,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setMessages([]);
       setDraft("");
       setChatError("");
-      setLatestWorkPlan("");
+
       setSection("Sohbet");
       try { setConversations(await readConversationList()); } catch { setMemoryStatus("failed"); }
     } catch {
@@ -579,7 +598,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       setMessages([]);
       setDraft("");
       setChatError("");
-      setLatestWorkPlan("");
+
       setCopiedIndex(null);
       setConversations(await readConversationList());
     } catch {
@@ -623,7 +642,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         setActiveConversationId("");
         setMessages([]);
         setDraft("");
-        setLatestWorkPlan("");
+
       }
       setConversations(await readConversationList());
       setDeleteTarget(null);
@@ -661,6 +680,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         }
         const names: string[] = [];
         const reasoning: string[] = [];
+        const working: string[] = [];
         for (const item of data.models) {
           if (typeof item !== "object" || item === null || !("name" in item) ||
               typeof item.name !== "string" || item.name.length > 256) {
@@ -668,10 +688,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           }
           names.push(item.name);
           if ("reason_supported" in item && item.reason_supported === true) reasoning.push(item.name);
+          if ("work_supported" in item && item.work_supported === true) working.push(item.name);
         }
         if (active) {
           setModels(names);
           setReasonModels(reasoning);
+          setWorkModels(working);
           setSelectedModel((old) => names.includes(old) ? old : (names[0] ?? ""));
           setModelState("ready");
         }
@@ -681,6 +703,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           setSelectedModel("");
           setModels([]);
           setReasonModels([]);
+          setWorkModels([]);
         }
       } finally {
         window.clearTimeout(timeout);
@@ -708,7 +731,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
-    if (!canSendMode(sendMode, reasonSupported)) return;
+    if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     const initialMessages = projectStart ? [] : messages;
     const model = selectedModel;
@@ -782,6 +805,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         setChatError("Gönderim yanıtı kesildi; aynı işlem kimliğiyle yanıt aranıyor. Soru tekrar gönderilmiyor.");
       }
       const jobId = requestId;
+      if (sendMode === "Work") setWorkJobId(jobId);
       let transientFailures = 0;
       let missingJobPolls = 0;
 
@@ -834,6 +858,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         if (state.status === "completed" && "ok" in state && state.ok === true &&
             "answer" in state && typeof state.answer === "string" && state.answer.trim()) {
           const answer = state.answer as string;
+          if (sendMode === "Work" && (!("inference_mode" in state) || state.inference_mode !== "Work")) throw new Error("Plan taslağı doğrulanamadı.");
           if (sendMode === "Reason" && (!("inference_mode" in state) || state.inference_mode !== "Reason")) {
             throw new Error("Reason yanıt modu doğrulanamadı.");
           }
@@ -842,6 +867,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 (state.inference_mode !== "Ask" && state.inference_mode !== "Reason"))) {
             throw new Error("Otomatik mod yanıtında seçilen mod doğrulanamadı.");
           }
+          if (sendMode === "Work") setTab("Plan");
           const actualMode = sendMode === "Auto" && "inference_mode" in state ?
             state.inference_mode as "Ask" | "Reason" : sendMode;
           setMessages((old) => [
@@ -862,6 +888,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           break;
         }
         if (state.status === "failed") {
+          if ("error" in state && state.error === "WORK_CANCELLED") throw new Error("Plan taslağı iptal edildi; kaydedilmedi. Model işlemi tamamlanana kadar yeni istek bekleyebilir.");
+          if ("error" in state && state.error === "WORK_DRAFT_INVALID") throw new Error("Model geçerli bir plan taslağı üretmedi; hiçbir öneri kaydedilmedi.");
+          if ("error" in state && state.error === "MODEL_WORK_UNSUPPORTED") throw new Error("Bu model doğrulanmış Çalışma taslağı desteğine sahip değil. Qwen3 1.7B modelini etkinleştir.");
           if ("error" in state && state.error === "JOB_INTERRUPTED") {
             throw new Error("Model servisi yeniden başlatıldı; tamamlanmayan soru ve yanıt sohbet geçmişine eklenmedi.");
           }
@@ -923,18 +952,19 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       }
     } finally {
       window.clearTimeout(timeout);
+      setWorkJobId("");
       setSending(false);
     }
   };
 
   const chatReady = modelState === "ready" && models.length > 0;
   const changeConversationMode = (next: ConversationMode) => {
-    if (sending || next === mode || !canSendMode(next, reasonSupported)) return;
+    if (sending || next === mode || !canSendMode(next, reasonSupported, workSupported)) return;
     setMode(next);
     if (!activeConversationId && messages.length === 0) return;
     setActiveConversationId("");
     setMessages([]);
-    setLatestWorkPlan("");
+
   };
   const renderComposer = (landing = false) => <Composer
     landing={landing}
@@ -948,7 +978,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     busy={sending}
     onSelectModel={setSelectedModel}
     canOpenModelCenter={permissions.includes("models.select")}
-    reasonSupported={reasonSupported}
+    reasonSupported={reasonSupported} workSupported={workSupported}
     onRetryModels={() => {
       if (permissions.includes("models.select") && settingsGranted) {
         setSettingsTab("Genel"); setSection("Ayarlar");
@@ -1003,7 +1033,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               aria-pressed={mode !== "Work"} disabled={sending}
               onClick={() => changeConversationMode("Auto")}>Sohbet</button>
             <button type="button" className={mode === "Work" ? "active" : ""}
-              aria-pressed={mode === "Work"} disabled title="Çalışma modu henüz bağlı değil">Çalışma</button>
+              aria-pressed={mode === "Work"} disabled={sending || !workSupported} onClick={() => changeConversationMode("Work")} title="Plan taslağı; yürütme kapalı">Çalışma</button>
           </div>
         )}
         <header className={`top-bar ow-top-bar${section === "Sohbet" ? " ow-chat-top-bar" : ""}`}>
@@ -1084,7 +1114,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     </div>
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
-                    <RichMessage content={message.content} />
+                    {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} />}
                     <button type="button" className="ow-copy" title="Mesajı kopyala"
                       aria-label={message.role === "user" ? "Soruyu kopyala" : "Yanıtı kopyala"}
                       onClick={() => {
@@ -1095,6 +1125,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                       }}>{copiedIndex === index ? "✓ Kopyalandı" : "⧉ Kopyala"}</button>
                   </article>
                 ))}
+                {workJobId && <button type="button" onClick={async () => {
+                    try {
+                      const res = await fetch("/api/chat/"+workJobId+"/cancel", {method:"POST",credentials:"same-origin",
+                        headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},body:"{}"});
+                      if (!res.ok) throw new Error();
+                    } catch { setChatError("İptal doğrulanamadı. İşlem durumu izleniyor."); }
+                  }}>Plan taslağını iptal et</button>}
                 {sending && <div className="chat-thinking" role="status">Model yükleniyor veya yanıt üretiyor · {waitSeconds} sn. İşlem devam ediyor…</div>}
                 <div ref={lastMessageRef} />
               </div>
@@ -1114,11 +1151,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         ) : section === "Projeler" ? (
           <ProjectsPanel projects={projects} selectedId={selectedProjectId}
             conversations={conversations} loading={projectsLoading} error={projectsError}
-            modelReady={chatReady} reasonSupported={reasonSupported} sending={sending}
+            modelReady={chatReady} reasonSupported={reasonSupported} workSupported={workSupported} sending={sending}
             onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
             onNewChat={newProjectConversation}
             onSubmitPrompt={(id, question, messageMode) => {
-              if (sending || !chatReady || !selectedModel || !canSendMode(messageMode, reasonSupported) || !fitsChatMessage(question)) return false;
+              if (sending || !chatReady || !selectedModel || !canSendMode(messageMode, reasonSupported, workSupported) || !fitsChatMessage(question)) return false;
               void sendMessage({ projectId: id, question, messageMode });
               return true;
             }}
@@ -1136,7 +1173,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}
             appearance={appearance}
             username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
-            available={preferencesReady} models={models} reasonSupported={reasonSupported} permissions={permissions}
+            available={preferencesReady} models={models} reasonSupported={reasonSupported} workSupported={workSupported} permissions={permissions}
             modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
@@ -1208,7 +1245,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         </div>
       </div>}
       {section === "Sohbet" && mode === "Work" && messages.length > 0 &&
-        <WorkPanel selected={tab} onSelect={setTab} modelReady={chatReady} latestWorkPlan={latestWorkPlan} />}
+        <WorkPanel selected={tab} onSelect={setTab} modelReady={chatReady} latestWorkPlan={latestWorkPlan} busy={sending || !workSupported} onRevise={() => { setDraft("Planı şu şekilde güncelle: "); document.getElementById("nova10-draft")?.focus(); }} />}
     </div>
   );
 }

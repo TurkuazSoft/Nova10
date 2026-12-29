@@ -11,6 +11,8 @@ import re
 import socket
 from threading import Timer
 
+from services.work_draft import QUALIFIED_MODEL, SYSTEM_PROMPT, draft_schema, canonical_draft
+
 # Ollama short tags, namespaced models and already-installed HF GGUF tags.
 # Identifiers are data only; HTTP always targets the fixed loopback server.
 MODEL_NAME_MAX = 256
@@ -172,7 +174,16 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False):
+    def work_supported(self, reason_supported=None):
+        # Only the pinned locally installed model qualified for structured Work drafts.
+        try:
+            return (model_identity(self.model) == model_identity(QUALIFIED_MODEL.id)
+                    and self._installed() == QUALIFIED_MODEL.digest
+                    and (self.reason_supported() if reason_supported is None else reason_supported is True))
+        except LocalModelError:
+            return False
+
+    def respond(self, messages, *, reason=False, work=False):
         if not 1 <= len(messages) <= 15 or len(messages)%2 != 1:
             raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         total = 0
@@ -186,21 +197,34 @@ class LocalOllamaProvider:
                 raise LocalModelError("MESSAGE_CONTEXT_TOO_LONG")
         self._installed()
         payload = {"model": self.model, "messages": messages, "stream": False,
-                   "options": {"num_predict": 2048 if reason else 512}}
+                   "options": {"num_predict": 2048 if reason or work else 512}}
         if reason:
             # Re-qualify with current digest and current descriptor before any inference.
             payload["think"] = self._reason_control()
-        result = self._request("POST", "/api/chat", payload, timeout=170 if reason else 90)
+        if work:
+            if not self.work_supported():
+                raise LocalModelError("MODEL_WORK_UNSUPPORTED")
+            payload["messages"] = [{"role":"system","content":SYSTEM_PROMPT}, *messages]
+            payload["format"] = draft_schema()
+            payload["think"] = False
+            payload["truncate"] = False
+            payload["shift"] = False
+        result = self._request("POST", "/api/chat", payload, timeout=170 if reason or work else 90)
         message = result.get("message")
         if (model_identity(result.get("model")) != model_identity(self.model) or result.get("done") is not True
                 or type(message) is not dict or message.get("role") != "assistant"
                 or message.get("tool_calls") or message.get("images")):
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
         answer = message.get("content")
-        if reason and result.get("done_reason") == "length":
+        if (reason or work) and result.get("done_reason") == "length":
             raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if (answer is None or answer == "" or (type(answer) is str and not answer.strip())) and message.get("thinking"):
             raise LocalModelError("MODEL_NO_FINAL_ANSWER")
         if type(answer) is not str or not answer.strip() or len(answer.encode("utf-8")) > MAX_RESPONSE:
             raise LocalModelError("PROVIDER_RESPONSE_INVALID")
+        if work:
+            try:
+                return canonical_draft(answer)
+            except ValueError:
+                raise LocalModelError("WORK_DRAFT_INVALID") from None
         return answer

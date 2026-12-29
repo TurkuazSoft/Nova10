@@ -1297,3 +1297,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  .nova-settings-content .download-bottom{border-top:1px solid var(--nova-border);padding:11px 0 0;
  flex-direction:row;align-items:center;justify-content:space-between;gap:6px;text-align:left;flex-wrap:wrap}
 }
+
+/* Work drafts are plain, untrusted proposal text. */
+.work-draft{overflow-wrap:anywhere;line-height:1.55;color:var(--nova-text)}
+.work-draft h4{margin:1em 0 .45em;font-weight:650}
+.work-draft ol,.work-draft ul{padding-inline-start:1.35em;margin:.4em 0 .75em}
+.work-draft li{margin-bottom:.55em}
+.work-draft small{color:var(--nova-muted);font-size:.9em}

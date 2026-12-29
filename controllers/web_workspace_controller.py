@@ -266,6 +266,11 @@ class WebWorkspaceController:
                 if self._acquire is not None and self._acquire.busy():
                     raise WorkspaceConflict("CHAT_BUSY")
                 return _json(200, {"ok":True,"models":self._local_chat.activate(binding,self._body(headers,body))})
+            cancel_work = re.fullmatch(r"/api/chat/([A-Za-z0-9_-]{32})/cancel",path)
+            if cancel_work and self._local_chat is not None:
+                if self._body(headers,body) != {}:
+                    raise ValueError("WORK_CANCEL_FIELDS")
+                return _json(200,self._local_chat.cancel_work(cancel_work[1]))
             if path == "/api/chat" and self._chat is not None:
                 if self._acquire is not None and self._acquire.busy():
                     raise WorkspaceConflict("CHAT_BUSY")

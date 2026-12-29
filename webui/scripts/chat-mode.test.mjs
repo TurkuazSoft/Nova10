@@ -7,6 +7,7 @@ test("only actually implemented send modes are available", () => {
   for (const mode of ["Reason","Work"]) assert.equal(canSendMode(mode),false);
   assert.equal(canSendMode("Reason",true),true);
   assert.equal(canSendMode("Work",true),false);
+  assert.equal(canSendMode("Work",false,true),true);
 });
 test("shared client limit is UTF-8 bytes, not UTF-16 code units", () => {
   assert.equal(CHAT_MAX_BYTES,4096);

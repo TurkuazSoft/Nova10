@@ -270,9 +270,10 @@ class SQLiteWorkspace:
                     raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
                 return None
             record = self._one(c, "conversations", conversation_id)
-            if (record["archived"] or requested_mode not in ("Auto","Ask","Reason")
+            if (record["archived"] or requested_mode not in ("Auto","Ask","Reason","Work")
                     or (record["mode"] == "Reason") != (requested_mode == "Reason")
-                    or record["mode"] not in ("Ask","Auto","Reason")):
+                    or (record["mode"] == "Work") != (requested_mode == "Work")
+                    or record["mode"] not in ("Ask","Auto","Reason","Work")):
                 raise WorkspaceConflict("CHAT_MODE_DENIED")
             if c.execute("SELECT 1 FROM chat_jobs WHERE status='running'").fetchone():
                 raise WorkspaceConflict("CHAT_BUSY")

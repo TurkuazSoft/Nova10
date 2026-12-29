@@ -27,7 +27,7 @@ def _fixture_reply(history, question):
 def _validate_turn(fields, model, *, allow_reason=False):
     if set(fields) != {"model", "mode", "conversation_id", "request_id", "messages"}:
         raise ValueError("CHAT_FIELDS_INVALID")
-    if fields["model"] != model or fields["mode"] not in (("Auto","Ask","Reason") if allow_reason else ("Auto","Ask")):
+    if fields["model"] != model or fields["mode"] not in (("Auto","Ask","Reason","Work") if allow_reason else ("Auto","Ask")):
         raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
     conversation_id, request_id = identifier(fields["conversation_id"]), identifier(fields["request_id"])
     messages = fields["messages"]
@@ -74,6 +74,7 @@ class WorkspaceLocalChat:
         self._inventory_binding = None
         self._inventory = {}
         self._reason_supported = None
+        self._work_supported = None
         self._lock = Lock()
         self._worker = None
         self._stopped = False
@@ -115,7 +116,8 @@ class WorkspaceLocalChat:
             provider._installed()
             self._provider, self._binding = provider, binding
             self._reason_supported = provider.reason_supported()
-            return [{"name": model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported}]
+            self._work_supported = provider.work_supported(self._reason_supported)
+            return [{"name": model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported, "work_supported":self._work_supported}]
 
     def models(self, binding=None):
         with self._lock:
@@ -123,7 +125,8 @@ class WorkspaceLocalChat:
                 return []
             if not self.selectable or self._reason_supported is None:
                 self._reason_supported = self._provider.reason_supported()
-            return [{"name": self._provider.model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported}]
+                self._work_supported = self._provider.work_supported(self._reason_supported)
+            return [{"name": self._provider.model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported, "work_supported":self._work_supported}]
 
     def submit(self, fields, binding=None):
         with self._lock:
@@ -155,7 +158,7 @@ class WorkspaceLocalChat:
 
     def _run(self, request_id, history, requested_mode):
         try:
-            answer = self._provider.respond(history, reason=requested_mode == "Reason")
+            answer = self._provider.respond(history, reason=requested_mode == "Reason", work=requested_mode == "Work")
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:
@@ -181,10 +184,22 @@ class WorkspaceLocalChat:
         result = self._repo.read_chat_job(identifier(request_id))
         if result["status"] == "completed" and result["answer"] is not None:
             return {"ok": True, "status": "completed", "answer": result["answer"],
-                    "inference_mode": "Reason" if result["conversation_mode"] == "Reason" else "Ask", "provider": "ollama-local"}
+                    "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": "ollama-local"}
         if result["status"] == "failed":
             return {"ok": False, "status": "failed", "error": result["error"]}
         return {"ok": True, "status": "running"}
+
+    def cancel_work(self, request_id):
+        request_id = identifier(request_id)
+        with self._lock:
+            result = self._repo.read_chat_job(request_id)
+            if result["conversation_mode"] != "Work":
+                raise PermissionError("WORK_CANCEL_DENIED")
+            if result["status"] == "running":
+                # Reject a late result atomically. Provider thread drains within
+                # existing bounded deadline; no second inference until it exits.
+                self._repo.fail_chat_job(request_id, "WORK_CANCELLED")
+            return self.poll(request_id)
 
     def stop(self):
         with self._lock:

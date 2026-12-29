@@ -18,6 +18,7 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.portable_ollama_runtime import PortableOllamaRuntime
 from services.web_workspace_chat import WorkspaceLocalChat
+from services.work_draft import QUALIFIED_MODEL
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -110,6 +111,47 @@ def main():
                     require(provider.requests[-1].get("think") is True and "tools" not in provider.requests[-1],"actual Reason UI request")
                     expect(page.get_by_text("Synthetic internal scratchpad never serialized",exact=False)).to_have_count(0)
                     expect(page.get_by_role("button",name="Work",exact=True)).to_be_disabled()
+                    # Paired real browser, synthetic pinned model identity and output.
+                    provider.model=QUALIFIED_MODEL.id
+                    provider.tag={"name":QUALIFIED_MODEL.id,"digest":QUALIFIED_MODEL.digest}
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("button",name="Kurulu modelleri listele").click()
+                    page.get_by_label("Yerel model seç").select_option(QUALIFIED_MODEL.id)
+                    page.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.locator(".settings-active-model strong")).to_have_text(QUALIFIED_MODEL.id)
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    page.get_by_role("button",name="Work",exact=True).click()
+                    page.get_by_label("Nova10'a soru sor").fill("Work QA")
+                    page.get_by_label("Nova10'a soru sor").press("Enter")
+                    expect(page.locator(".chat-transcript .work-draft")).to_contain_text("QA plan")
+                    expect(page.locator(".chat-transcript .work-draft")).to_contain_text("çalıştırılmadı")
+                    require("format" in provider.requests[-1] and "tools" not in provider.requests[-1],"bounded Work request")
+                    page.get_by_role("tab",name="Plan",exact=True).click()
+                    expect(page.locator(".work-panel .work-draft")).to_contain_text("QA plan")
+                    page.get_by_role("button",name="Revizyon iste").click()
+                    expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Planı şu şekilde güncelle: ")
+                    page.get_by_label("Nova10'a soru sor").fill("Add a check")
+                    page.get_by_label("Nova10'a soru sor").press("Enter")
+                    expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
+                    require(len(provider.requests[-1]["messages"])==4,"durable revision uses previous draft")
+                    # Cancel accepted job while model is still in flight. The
+                    # draft stays in the composer; existing revisions stay saved.
+                    provider.release.clear()
+                    provider.entered.clear()
+                    page.get_by_label("Nova10'a soru sor").fill("Cancelled draft")
+                    page.get_by_label("Nova10'a soru sor").press("Enter")
+                    require(provider.entered.wait(3),"Work inference started")
+                    page.get_by_role("button",name="Plan taslağını iptal et").click()
+                    expect(page.get_by_role("alert")).to_contain_text("Plan taslağı iptal edildi")
+                    provider.release.set()
+                    expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Cancelled draft")
+                    expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
+                    page.locator(".ow-new-chat").click()
+                    page.locator(".ow-history-item").filter(has=page.locator(".ow-history-mode",has_text="Work")).click()
+                    expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
+
+
                 finally:
                     context.close()
             finally:
