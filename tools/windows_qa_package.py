@@ -611,6 +611,11 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
                 "exact_round_trip":"PASS","nonempty_denied":"PASS","replay_denied":"PASS","reopened_db":"PASS"},
                  "QA_DESKTOP_BACKUP_RESTORE")
             self.receipt["real_backup"]="PASS"
+            need(self.receipt["native_windows_model_pull"]["skills"]==
+                {"catalog":"PASS","reference_integrity":"PASS","registry_default":"PASS",
+                 "scope_default_denied":"PASS","proof_denied":"PASS","no_lifecycle":"PASS"},
+                 "QA_DESKTOP_SKILLS")
+            self.receipt["real_skills"]="PASS"
             self.receipt["real_model"]="PASS"
         except RuntimeError as exc:
             code=str(exc)

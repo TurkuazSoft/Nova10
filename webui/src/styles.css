@@ -442,6 +442,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  border:1px solid var(--nova-border-strong);border-radius:8px;padding:10px 11px;font-size:12px}
 .ow-sidebar-scroll{flex:1;min-height:0;display:flex;flex-direction:column;gap:18px;overflow-y:auto;
  padding:0 11px 15px;scrollbar-width:thin;scrollbar-color:var(--nova-border-strong) transparent}
+/* Preserve section heights inside the scrolling sidebar, including when
+   another navigation item/popup is present at 125% or narrow viewport. */
+.ow-sidebar-scroll > nav, .ow-sidebar-scroll > section { flex-shrink:0; }
 .ow-conversations{display:flex;flex-direction:column;min-height:0}
 .ow-section-heading{display:flex;justify-content:space-between;color:var(--nova-subtle);
  font-size:10px;letter-spacing:1.1px;font-weight:800;padding:8px 12px 10px}
@@ -1329,3 +1332,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-backup button { margin:.3rem .5rem .3rem 0; }
 .nova-backup-preview { margin-top:.8rem; padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; }
 .nova-backup-preview small { overflow-wrap:anywhere; }
+
+.nova-skill-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap:.8rem; max-width:76rem; }
+.nova-skill-card, .nova-skills-scope { margin:.8rem 0; padding:.9rem; overflow-wrap:anywhere; }
+.nova-skill-card ul { padding-left:1.2rem; }
+.nova-skill-card li { margin:.4rem 0; }
+.nova-skill-card small { color:var(--nova-muted); }

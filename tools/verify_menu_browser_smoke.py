@@ -47,7 +47,7 @@ def main():
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="nova10-menu-qa-") as state,sync_playwright() as driver:
         env=dict(os.environ,XDG_DATA_HOME=state,NOVA10_WEBUI_ENABLED="1",NOVA10_WEBUI_CHAT_FIXTURE="1")
-        for key in ("NOVA10_WEBUI_MEMORY_GRANT","NOVA10_WEBUI_MEMORY_STORAGE","NOVA10_WEBUI_OLLAMA_MODEL","NOVA10_WEBUI_TASK_GRANT"):
+        for key in ("NOVA10_WEBUI_MEMORY_GRANT","NOVA10_WEBUI_MEMORY_STORAGE","NOVA10_WEBUI_OLLAMA_MODEL","NOVA10_WEBUI_TASK_GRANT","NOVA10_WEBUI_SKILL_GRANT"):
             env.pop(key,None)
         browser=driver.chromium.launch(executable_path=str(args.chromium.resolve(strict=True)),headless=True)
         try:
@@ -58,8 +58,14 @@ def main():
                     expect(page.get_by_text("Test modu: gerçek AI yanıtı değildir.",exact=False)).to_be_visible()
                     expect(page.get_by_role("button",name="Çalışma",exact=True)).to_be_disabled()
                     nav=page.get_by_role("navigation",name="Nova10 bölümleri")
-                    for label in ("Skills","Admin Paneli","Hafıza"):
+                    for label in ("Admin Paneli","Hafıza"):
                         expect(nav.get_by_role("button",name=label,exact=True)).to_have_count(0)
+                    nav.get_by_role("button",name="Skills",exact=True).click()
+                    expect(page.get_by_role("heading",name="Skills · Beceriler")).to_be_visible()
+                    expect(page.locator(".nova-skill-card")).to_have_count(5)
+                    expect(page.get_by_text("Kurulu değil",exact=True)).to_have_count(5)
+                    expect(page.get_by_text("Yerel sahip onayı yok; hiçbir beceri seçili değil.")).to_be_visible()
+                    expect(page.get_by_role("button",name="Oturum kapsamına ekle")).to_have_count(0)
                     nav.get_by_role("button",name="Görevler",exact=True).click()
                     expect(page.get_by_text("Henüz kaydedilmiş çalışma taslağı yok.")).to_be_visible()
                     expect(page.get_by_text("Motor görevleri için yetkili yerel bağlantı yok.")).to_be_visible()

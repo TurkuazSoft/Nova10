@@ -29,7 +29,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nova10-backup-browser-") as tmp,sync_playwright() as driver:
         source=Path(tmp)/"source";target=Path(tmp)/"target";source.mkdir();target.mkdir()
         env=dict(os.environ,NOVA10_WEBUI_ENABLED="1",NOVA10_WEBUI_CHAT_FIXTURE="1")
-        for key in ("NOVA10_WEBUI_MEMORY_GRANT","NOVA10_WEBUI_MEMORY_STORAGE","NOVA10_WEBUI_OLLAMA_MODEL","NOVA10_WEBUI_TASK_GRANT"):
+        for key in ("NOVA10_WEBUI_MEMORY_GRANT","NOVA10_WEBUI_MEMORY_STORAGE","NOVA10_WEBUI_OLLAMA_MODEL","NOVA10_WEBUI_TASK_GRANT","NOVA10_WEBUI_SKILL_GRANT"):
             env.pop(key,None)
         browser=driver.chromium.launch(executable_path=str(a.chromium.resolve(strict=True)),headless=True)
         try:

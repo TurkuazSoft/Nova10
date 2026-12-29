@@ -18,6 +18,7 @@ import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
 import { startDesktopHandoff } from "./DesktopHandoff";
 import { ChatSidebar } from "./ChatSidebar";
 import {FilesPanel} from "./ProjectFiles";
+import { SkillsPanel } from "./SkillsPanel";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
@@ -36,24 +37,6 @@ type ChatMessage = { role: "user" | "assistant"; content: string; mode: Conversa
 type LocalModelsState = "loading" | "ready" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
-
-const emptyStates: Record<Exclude<Section, "Sohbet" | "Projeler" | "Hafıza" | "Ayarlar" | "Admin Paneli">, { heading: string; detail: string; symbol: string }> = {
-  Görevler: {
-    heading: "Görev çalışma alanı",
-    detail: "Gerçek Run ve Goal durumları burada görünecek. Backend WebSession bağlanmadan görev başlatılamaz.",
-    symbol: "▦",
-  },
-  Dosyalar: {
-    heading: "Dosyalar ve çıktılar",
-    detail: "Workspace dosyaları ve sürümlü artifact kayıtları için güvenli API bağlantısı henüz etkin değil.",
-    symbol: "▤",
-  },
-  Skills: {
-    heading: "Onaylı beceriler",
-    detail: "Skill listesi yalnızca yetkili oturumdan okunacak. Bu önizlemede hiçbir beceriye yetki verilmez.",
-    symbol: "◇",
-  },
-};
 
 const suggestions = [
   { title: "Bir konuyu açıkla", symbol: "◇", prompt: "Yapay zekâ modellerinin nasıl çalıştığını basitçe açıklar mısın?" },
@@ -1173,6 +1156,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
         ) : section === "Dosyalar" ? (
           permissions.includes("files.preview") ? <FilesPanel csrf={csrf} projects={projects}/> : <div role="alert">Dosya erişimi yok.</div>
+        ) : section === "Skills" ? (
+          permissions.includes("skills.preview") ? <SkillsPanel key={csrf} csrf={csrf}/> : <div role="alert">Beceri kataloğu erişimi yok.</div>
         ) : section === "Görevler" ? (
           <TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
             onCreate={()=>{void createEmptyConversation("", "Work");}}
@@ -1199,14 +1184,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 <h2>Yönetici erişimi reddedildi</h2>
                 <p>Bu oturum için sunucu tarafından admin yetkisi verilmemiş.</p>
               </div>
-        ) : (
-          <div className="empty-page">
-            <div className="hero-symbol" aria-hidden="true">{emptyStates[section].symbol}</div>
-            <h2>{emptyStates[section].heading}</h2>
-            <p>{emptyStates[section].detail}</p>
-            <span className="coming-soon">Gerçek OWNER/Goal WebSession yetkisi bekleniyor</span>
-          </div>
-        )}
+        ) : null}
       </main>
       {projectCreateOpen && <ProjectCreateDialog onClose={() => setProjectCreateOpen(false)}
         onCreate={submitProject} />}

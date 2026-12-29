@@ -193,6 +193,25 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         request("GET", "/api/models", 404, headers=headers)
         require({"settings.personal","models.select","models.portable","models.acquire"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
                 "QA_DESKTOP_SETTINGS_SCOPE")
+        from services.web_workspace_skills import REFERENCES
+        require("skills.preview" in status["permissions"],"QA_DESKTOP_SKILLS_PERMISSION")
+        catalog,_=request("GET","/api/skills",200,headers=headers)
+        expected={pid:digest for pid,digest in REFERENCES.values()}
+        require(len(catalog["skills"])==5 and sum(len(s["capabilities"]) for s in catalog["skills"])==9
+                and {s["id"]:s["reference_sha256"] for s in catalog["skills"]}==expected,
+                "QA_DESKTOP_SKILLS_CATALOG")
+        require(all(s["reference_verified"] and s["registry_state"]=="NOT_REGISTERED"
+                    and not s["adapter_registered"] and not s["worker_ready"] for s in catalog["skills"]),
+                "QA_DESKTOP_SKILLS_REFERENCE_STATE")
+        require(catalog["scope"]=={"owner_approved":False,"capability_id":None,"eligible_ready":False,
+                 "selected":False,"execution_allowed":False,"lifecycle_available":False},"QA_DESKTOP_SKILLS_DEFAULT_DENY")
+        request("GET","/api/skills",403,headers={"Cookie":headers["Cookie"]})
+        request("POST","/api/skills/scope",403,{"capability_id":"windows.list","selected":True,"confirm":True},headers)
+        request("POST","/api/skills/install",404,{"path":"not-permitted"},headers)
+        again,_=request("GET","/api/skills",200,headers=headers)
+        require(again==catalog,"QA_DESKTOP_SKILLS_UNCHANGED")
+        skills_result={"catalog":"PASS","reference_integrity":"PASS","registry_default":"PASS",
+                       "scope_default_denied":"PASS","proof_denied":"PASS","no_lifecycle":"PASS"}
         backup_result={}
         restored_rows=None
         if backup_restore is not None:
@@ -523,7 +542,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result}
     finally:
         terminate_exact_tree(proc)
 

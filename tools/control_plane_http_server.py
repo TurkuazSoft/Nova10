@@ -77,6 +77,7 @@ class ControlPlaneHttpServer:
         web_workspace: WebWorkspaceController | None = None,
         workspace_memory_access: WorkspaceMemoryAccess | None = None,
         workspace_task_access=None,
+        workspace_skills_access=None,
     ) -> None:
         if bind_host not in CONTROL_PLANE_LOOPBACK_HOSTS:
             raise ValueError(self.ERROR_BIND_HOST)
@@ -89,6 +90,7 @@ class ControlPlaneHttpServer:
         self._web_workspace = web_workspace
         self._workspace_memory_access = workspace_memory_access
         self._workspace_task_access = workspace_task_access
+        self._workspace_skills_access=workspace_skills_access
         self._web_origin = None
         self._controller = controller
         self._bind_host = bind_host
@@ -199,6 +201,7 @@ class ControlPlaneHttpServer:
             self._web_workspace.stop_chat()
         self.revoke_workspace_memory()
         self.revoke_workspace_tasks()
+        self.revoke_workspace_skills()
         self._web_origin = None
         server.shutdown()
         server.server_close()
@@ -253,13 +256,24 @@ class ControlPlaneHttpServer:
         )
 
     def issue_workspace_pairing(self, *, memory_grant: WorkspaceMemoryGrant | None = None,
-                                approve_memory=None, task_grant: TaskReadGrant | None = None, approve_tasks=None):
+                                approve_memory=None, task_grant: TaskReadGrant | None = None, approve_tasks=None,
+                                skill_grant=None, approve_skills=None):
         """Trusted host handoff; no route accepts grant parameters from a browser."""
         if self._server is None or self._web_workspace is None or self._web_origin is None:
             raise RuntimeError("WEB_WORKSPACE_NOT_RUNNING")
         session = self._web_workspace.session
         access = self._workspace_memory_access
         self.revoke_workspace_tasks()
+        self.revoke_workspace_skills()
+        if skill_grant is not None:
+            if (memory_grant is not None or approve_memory is not None or task_grant is not None
+                    or approve_tasks is not None or self._workspace_skills_access is None):
+                raise PermissionError("SKILL_SCOPE_DENIED")
+            self.revoke_workspace_memory()
+            code=self._workspace_skills_access.issue_pairing(session,skill_grant,approve=approve_skills)
+            return self._web_origin+"/",code
+        if approve_skills is not None:
+            raise ValueError("SKILL_SCOPE_INVALID")
         if task_grant is not None:
             if memory_grant is not None or approve_memory is not None or self._workspace_task_access is None:
                 raise PermissionError("TASK_SCOPE_DENIED")
@@ -279,6 +293,10 @@ class ControlPlaneHttpServer:
                 access.revoke()
             code = session.issue()
         return self._web_origin + "/", code
+
+    def revoke_workspace_skills(self):
+        if self._workspace_skills_access is not None:
+            self._workspace_skills_access.revoke()
 
     def revoke_workspace_tasks(self):
         if self._workspace_task_access is not None:

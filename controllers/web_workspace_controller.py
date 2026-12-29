@@ -73,13 +73,14 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
         self._backup_preview = None
         self._memory = memory
         self._task_access = task_access
+        self._skills_access=skills_access
         if fixture_chat is not None and local_chat is not None:
             raise ValueError("CHAT_PROVIDER_CONFLICT")
         self._chat = fixture_chat or local_chat
@@ -128,6 +129,8 @@ class WebWorkspaceController:
                 status["desktop_handoff"] = True
             if status["authenticated"] and self._data is not None:
                 permissions = ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"]
+                if self._skills_access is not None:
+                    permissions.append("skills.preview")
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -166,6 +169,7 @@ class WebWorkspaceController:
         if method == 'POST' and path == LOGOUT and not body:
             if self.session.logout(token, headers.get(CSRF_HEADER)):
                 self._backup_preview=None
+                if self._skills_access is not None: self._skills_access.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
         if path in MEMORY_READ_PATHS + MEMORY_WRITE_PATHS:
@@ -233,6 +237,12 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        if path=="/api/skills" and method=="GET" and not body:
+            if self._skills_access is None:return denied()
+            return _json(200,{"ok":True,**self._skills_access.catalog(binding)})
+        if path=="/api/skills/scope" and method=="POST":
+            if self._skills_access is None:return denied()
+            return _json(200,{"ok":True,**self._skills_access.select(binding,self._body(headers,body))})
         if method=="GET" and path=="/api/workspace/backup/export" and not body:
             if self._local_chat is not None and self._local_chat.busy():
                 raise WorkspaceConflict("BACKUP_CHAT_BUSY")

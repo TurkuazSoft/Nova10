@@ -29,6 +29,7 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
 from services.web_workspace_tasks import WorkspaceTaskAccess
+from services.web_workspace_skills import WorkspaceSkills
 from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from services.local_memory_enrollment import LocalMemoryEnrollment
 from tools.webui_assets import load_webui_assets
@@ -325,6 +326,7 @@ class RuntimeCompositionRoot:
         web_workspace = None
         workspace_memory_access = None
         workspace_task_access = None
+        workspace_skills_access = None
         workspace_memory_catalog = None
         workspace_memory_enrollment = None
         if workspace_memory_storage and (
@@ -538,6 +540,8 @@ class RuntimeCompositionRoot:
         id_generator = IdGenerator()
         checksum_tool = ChecksumTool()
         adapter_registry = ActionAdapterRegistry()
+        manifest_loader=PluginManifestLoader()
+        plugin_query_service=PluginQueryService(plugin_repository,manifest_loader)
         driver_registry = DriverRegistry()
         driver_provider_status_registry = (
             DriverProviderStatusRegistry()
@@ -648,11 +652,14 @@ class RuntimeCompositionRoot:
                 principal_repository, goal_repository, action_repository, goal_assignment_repository,
                 scheduler_repository, open_windows=lambda principal: WindowsMemorySession(
                     principal_repository, principal, observe=read_windows_account))
+            workspace_skills_access=WorkspaceSkills(config_directory,plugin_query_service,plugin_repository,
+                manifest_loader,adapter_registry,worker_repository,principal_repository,
+                open_windows=lambda principal: WindowsMemorySession(principal_repository,principal,observe=read_windows_account))
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
-                desktop_handoff=desktop_handoff, task_access=workspace_task_access)
+                desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)
@@ -979,7 +986,6 @@ class RuntimeCompositionRoot:
             list_limit=config.control_plane.list_limit,
         )
 
-        manifest_loader = PluginManifestLoader()
         plugin_capability_service = PluginCapabilityService(
             repository=plugin_repository,
             manifest_loader=manifest_loader,
@@ -1156,10 +1162,6 @@ class RuntimeCompositionRoot:
         runtime_health_service = RuntimeHealthService(
             worker_repository=worker_repository,
             resource_adapter=resource_adapter,
-        )
-        plugin_query_service = PluginQueryService(
-            repository=plugin_repository,
-            manifest_loader=manifest_loader,
         )
         startup_recovery_service = StartupRecoveryService(
             action_recovery=action_recovery_service,
@@ -1350,6 +1352,7 @@ class RuntimeCompositionRoot:
             memory_web=memory_web,
             web_workspace=web_workspace,
             workspace_memory_access=workspace_memory_access, workspace_task_access=workspace_task_access,
+            workspace_skills_access=workspace_skills_access,
         )
 
         return RuntimeComposition(

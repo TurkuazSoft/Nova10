@@ -28,7 +28,7 @@ class PortableQATests(unittest.TestCase):
     def test_isolated_persistent_state_and_no_inherited_grants(self):
         env = {"LOCALAPPDATA":str(self.local), "NOVA10_WEBUI_CHAT_FIXTURE":"1",
                "NOVA10_WEBUI_OLLAMA_MODEL":"example", "NOVA10_WEBUI_MEMORY_STORAGE":"1",
-               "NOVA10_WEBUI_MEMORY_GRANT":"enroll", "NOVA10_WEBUI_TASK_GRANT":"example", "NOVA10_NATIVE_WORKER_HOST":"example"}
+               "NOVA10_WEBUI_MEMORY_GRANT":"enroll", "NOVA10_WEBUI_TASK_GRANT":"example", "NOVA10_WEBUI_SKILL_GRANT":"example", "NOVA10_NATIVE_WORKER_HOST":"example"}
         initial = dict(env)
         first = configure_portable_environment(env, app_root=self.app)
         second = configure_portable_environment(initial, app_root=self.app)
