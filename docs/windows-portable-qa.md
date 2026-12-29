@@ -42,6 +42,20 @@ manual diagnostic mode. Test data persists in the separate
 No downloaded model, memory grant, native worker permission or execution
 permission is inherited.
 
+## İzole Python çalışma alanı (isteğe bağlı kodlama QA paketi)
+
+Yalnız paket manifestinde `coding_runtime` kaydı ve `runtime/coding-wasi`
+bulunan, doğrulanmış QA paketinde etkinleşir. Python/Wasmtime konuk çalışma
+zamanı ve upstream lisans bildirimleri pakete dahildir; bu test için sistem
+Python veya ek kurulum gerekmez. Paket normal EXE ile açılır. Sohbette
+kaydedilmiş kod paketini açın, Python giriş dosyasını seçin, önizlemeyi ve
+kaynak içeriğini kontrol edin, ardından çalıştırmayı açıkça onaylayın.
+Her onay tek kullanımlıktır; kaynak dosyası değişmez. Çıktı ve çıkış kodu
+sonuç olarak gösterilir. Konuk salt okunur ve sınırlı WASI ortamındadır;
+host komutu, ağ, yönetici veya otomatik model yürütme yetkisi verilmez.
+Eksik/değiştirilmiş runtime veya bildirim arşivinde menü etkinleşmez.
+Bu özellik test-only kabul kapsamındadır; üretim sürümü değildir.
+
 ## İsteğe bağlı yerel hafıza (P0.27)
 
 Normal çift tıklama ve tray kullanımı değişmez. İlk kez hafıza açmak veya

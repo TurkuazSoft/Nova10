@@ -286,7 +286,7 @@ def verify_extracted(root, expected_manifest_sha):
 
 
 class Build:
-    def __init__(self, root: Path, work: Path, expected: str, baseline: Path):
+    def __init__(self, root: Path, work: Path, expected: str, baseline: Path, *, coding_guest=None, coding_notices=None):
         self.root=root
         self.work=work
         self.expected=expected
@@ -300,6 +300,9 @@ class Build:
         for key in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"):
             value=os.environ.get(key,"")
             if value.isdigit():self.receipt[key.lower()]=value
+        self.coding_guest=coding_guest
+        self.coding_notices=coding_notices
+        self.coding_runtime=None
         self.out=work/"out"
 
     def command(self,label,args,*,cwd=None,env=None,timeout=240):
@@ -399,10 +402,43 @@ class Build:
         self.receipt["toolchain"]={"node":nver,"npm":npmver,"rust":rver}
         self.finish_stage()
         self.stage="build"
-        self.command("default-cli-release",["rustup","run",RUST,"cargo","build","--locked","--release","-p","nova10-cli","--target",TARGET],env=build_env,timeout=600)
-        # Default shipment links only project workspace crates, not opt-in experimental dependencies.
-        deps=self.command("default-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,"--edges","normal","--prefix","none"],env=build_env).decode()
-        need(all(line.startswith(("nova10-cli ","nova10-core ","nova10-runtime ","nova10-ipc ")) for line in deps.splitlines() if line.strip()),"QA_RUST_UNREVIEWED_DEPENDENCY")
+        cli_features=[]
+        if self.coding_guest is not None or self.coding_notices is not None:
+            need(self.coding_guest is not None and self.coding_notices is not None,"QA_CODING_INPUTS")
+            from tools import build_coding_runtime as coding_pack
+            from tools.verify_python_readonly import GUEST_SHA256
+            from tools.collect_coding_notices import verify as verify_notices, LOCK as NOTICE_LOCK
+            from tools.verify_fixed_wasi import download as download_sdk
+            expected_notice="c80090986c0fe2a1a6d6bc6114f4839d2eedd80a701f11c67a7cf246fc306ffc"
+            need(self.coding_guest.is_file() and plain(self.coding_guest) and digest(self.coding_guest)==GUEST_SHA256
+                 and self.coding_notices.is_file() and plain(self.coding_notices) and digest(self.coding_notices)==expected_notice,"QA_CODING_INPUT_HASH")
+            verify_notices(self.coding_notices,expected_notice)
+            sdk_dir=self.work/"coding-sdk";sdk_dir.mkdir()
+            self.coding_runtime=self.work/"coding-wasi"
+            runtime=coding_pack.build(self.coding_guest,download_sdk(sdk_dir,"Windows"),self.coding_runtime,
+                                      notice_archive=self.coding_notices,notice_sha256=expected_notice)
+            build_env.update(NOVA10_CODING_RUNTIME_MANIFEST_SHA256=runtime["manifest_sha256"],
+                             NOVA10_CODING_RUNTIME_INVENTORY_SHA256=runtime["runtime_inventory_sha256"])
+            cli_features=["--features","coding-wasi-app-qa"]
+            self.receipt["coding_runtime"]=runtime
+            deps=self.command("coding-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,*cli_features,"--edges","normal,build","--prefix","none","--format","{p}|{l}"],env=build_env).decode()
+            lock=json.loads(NOTICE_LOCK.read_text(encoding="utf-8"))["nova10_host"]
+            need(digest(self.root/"Cargo.lock")==lock["cargo_lock_sha256"],"QA_CODING_HOST_LOCK")
+            expected={(p["name"],p["version"],p["license"]) for p in lock["packages"] if "windows" in p["targets"]}
+            actual=set()
+            for line in deps.splitlines():
+                m=re.fullmatch(r"([\w-]+) v([^ ]+)(?: \(.*\))?\|(.*?)(?: \(\*\))?",line)
+                need(m is not None,"QA_CODING_HOST_GRAPH")
+                if m[1] not in ("nova10-cli","nova10-core","nova10-runtime","nova10-ipc"):actual.add((m[1],m[2],m[3]))
+            need(actual==expected,"QA_CODING_HOST_UNREVIEWED_DEPENDENCY")
+        else:
+            # Default shipment links only project workspace crates; the
+            # opt-in coding candidate above keeps its own strict notice gate.
+            for key in ("NOVA10_CODING_RUNTIME_MANIFEST_SHA256","NOVA10_CODING_RUNTIME_INVENTORY_SHA256"):
+                build_env.pop(key,None)
+            deps=self.command("default-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,"--edges","normal","--prefix","none"],env=build_env).decode()
+            need(all(line.startswith(("nova10-cli ","nova10-core ","nova10-runtime ","nova10-ipc ")) for line in deps.splitlines() if line.strip()),"QA_RUST_UNREVIEWED_DEPENDENCY")
+        self.command("default-cli-release",["rustup","run",RUST,"cargo","build","--locked","--release","-p","nova10-cli","--target",TARGET,*cli_features],env=build_env,timeout=600)
         exe=self.work/"target"/TARGET/"release/nova10.exe"
         need(exe.is_file(),"QA_CLI_MISSING")
         for label,args in (("npm-locked-ci",["ci","--ignore-scripts","--no-audit","--no-fund"]),
@@ -430,6 +466,10 @@ class Build:
         self.receipt["source_file_count"]=len(copied)
         py=stage/"runtime/python"
         extract_verified_zip(inputs["cpython"],py)
+        if self.coding_runtime is not None:
+            shutil.copytree(self.coding_runtime,stage/"runtime/coding-wasi")
+            from tools.build_coding_runtime import verify as verify_coding_runtime
+            verify_coding_runtime(stage/"runtime/coding-wasi",self.receipt["coding_runtime"]["manifest_sha256"])
         site=py/"Lib/site-packages"
         wheel_metadata(inputs["PyYAML"],"cp314-cp314-win_amd64")
         wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
@@ -484,6 +524,8 @@ class Build:
                   "repository":REPOSITORY,"source_commit":self.receipt["source_commit"],"source_tree":self.receipt["source_tree"],
                   "runtime_inputs":self.receipt["inputs"],"toolchain":self.receipt["toolchain"],
                   "files":sha_inventory(stage)}
+        if self.coding_runtime is not None:
+            manifest["coding_runtime"]=self.receipt["coding_runtime"]
         manifest_path=stage/"package-manifest.json"
         manifest_path.write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
         manifest_sha=digest(manifest_path)
@@ -506,6 +548,20 @@ class Build:
                          TEMP=str(state/"Temp"),TMP=str(state/"Temp"),HOME=str(state/"Home"))
         smoke_env["PATH"]=os.pathsep.join(map(str,(system32,Path(systemroot),extracted,extracted/"runtime/python")))
         python=extracted/"runtime/python/python.exe";nova=extracted/"nova10.exe"
+        if self.coding_runtime is not None:
+            self.command("coding-extracted-runtime-status",[nova,"--coding-app-status-qa"],env=smoke_env,timeout=45)
+            self.command("coding-extracted-native-fixed",[nova,"--coding-runtime-fixed-qa"],env=smoke_env,timeout=90)
+            # The HTTP test writes only in a disposable exact package clone,
+            # leaving the delivered archive and extracted tree byte-identical.
+            clone=self.work/"coding-owner-smoke"
+            shutil.copytree(extracted,clone)
+            output=self.command("coding-extracted-owner-http",[sys.executable,"-B","-m","tools.verify_coding_owner_bridge","--package",clone],env=smoke_env,timeout=240)
+            match=re.search(rb"^NOVA10_OWNER_BRIDGE_HTTP_PASS (\{.*\})$",output,re.M)
+            need(match is not None,"QA_CODING_OWNER_RECEIPT")
+            proof=json.loads(match[1])
+            need(proof.get("execution")=="real-native" and proof.get("source_unchanged") is True and proof.get("replay")=="refused","QA_CODING_OWNER_ACCEPTANCE")
+            self.receipt["coding_extracted_owner"]=proof
+
         probe="""import json,sys,sqlite3,yaml,psutil,tzdata
 from datetime import datetime,timezone
 from services.time_profile import iana_zone
@@ -722,7 +778,12 @@ except RuntimeError as exc:
         try:
             self.receipt["native_windows_model_pull"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(model_local)),
-                prepare_engine=True,reuse_engine=True,download_model=True,backup_export=backup_export)
+                prepare_engine=True,reuse_engine=True,download_model=True,backup_export=backup_export,
+                expect_coding_runtime=self.coding_runtime is not None)
+            if self.coding_runtime is not None:
+                observed=self.receipt["native_windows_model_pull"]["local_model_acceptance"].get("coding_native",{})
+                need(observed.get("native_execution")=="PASS" and observed.get("runtime_sha256")==self.receipt["coding_runtime"]["manifest_sha256"],
+                     "QA_CODING_ACTUAL_APP_COMPOSITION")
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"
@@ -871,12 +932,15 @@ def main():
     p.add_argument("--expected-sha",required=True)
     p.add_argument("--work-root",required=True,type=Path)
     p.add_argument("--baseline-artifact",required=True,type=Path)
+    p.add_argument("--coding-guest-archive",type=Path)
+    p.add_argument("--coding-notices",type=Path)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     work=args.work_root
     need(work.is_absolute() and work.resolve()==work and not work.exists(),"QA_WORK_ROOT_INVALID")
     work.mkdir()
-    b=Build(root,work,args.expected_sha,args.baseline_artifact)
+    b=Build(root,work,args.expected_sha,args.baseline_artifact,coding_guest=args.coding_guest_archive,
+            coding_notices=args.coding_notices)
     b.out.mkdir()
     code=1
     try:

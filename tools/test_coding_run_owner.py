@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.workspace_repository import WorkspaceConflict
-from services.coding_run_owner import CodingRunOwner,parse_result
+from services.coding_run_owner import CodingRunOwner,InstalledCodingCandidate,parse_result
 from services.coding_workspace import CodingWorkspace
 from services.web_workspace_data import WorkspaceData
 
@@ -69,3 +69,14 @@ class CodingRunOwnerTests(unittest.TestCase):
         self.assertEqual(parse_result(raw)["stderr"],"err")
         for bad in (raw+b"x",raw.replace(b"exit=1",b"exit=256"),raw.replace(b"stderr=3",b"stderr=9"),raw.replace(b"fuel=2",b"fuel=2000000000")):
             with self.assertRaises(WorkspaceConflict):parse_result(bad)
+
+
+    def test_installed_app_requires_special_native_status(self):
+        bridge=InstalledCodingCandidate(self.root)
+        bridge._run=Mock(return_value=b"NOVA10_CODING_RUNTIME_VERIFIED manifest="+b"a"*64+b" inventory="+b"b"*64+b" adapter="+b"c"*64+b" files=779 execution_admitted=false distribution_ready=false\n")
+        self.assertTrue(bridge.app_available())
+        bridge._run.assert_called_once_with("--coding-app-status-qa",timeout=30)
+        bridge._run.return_value=b"arbitrary stdout"
+        self.assertFalse(bridge.app_available())
+        bridge._run.side_effect=WorkspaceConflict("CODING_RUN_NATIVE_UNAVAILABLE")
+        self.assertFalse(bridge.app_available())

@@ -661,13 +661,23 @@ class RuntimeCompositionRoot:
                 manifest_loader,adapter_registry,worker_repository,principal_repository,
                 open_windows=lambda principal: WindowsMemorySession(principal_repository,principal,observe=read_windows_account))
             from services.coding_workspace import CodingWorkspace
+            coding_workspace = CodingWorkspace(Path(__file__).resolve().parents[2],workspace_data.repo) if portable_ollama and not fixture_enabled else None
+            coding_runner = None
+            if coding_workspace is not None:
+                package_root=Path(__file__).resolve().parents[2]
+                candidate_root=package_root/"runtime"/"coding-wasi"
+                if (candidate_root/"runtime-manifest.json").is_file() and (candidate_root/"licenses"/"THIRD-PARTY-NOTICES.zip").is_file():
+                    from services.coding_run_owner import CodingRunOwner, InstalledCodingCandidate
+                    bridge=InstalledCodingCandidate(package_root)
+                    if bridge.app_available():
+                        coding_runner=CodingRunOwner(coding_workspace,bridge)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
-                coding_workspace=CodingWorkspace(Path(__file__).resolve().parents[2],workspace_data.repo) if portable_ollama and not fixture_enabled else None,time_context=time_context)
+                coding_workspace=coding_workspace,time_context=time_context,coding_runner=coding_runner)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

@@ -135,7 +135,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -542,6 +542,34 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 model_result["coding_bundle"]={"preview_no_write":"PASS","exact_manifest":"PASS","scope_denial":"PASS",
                                                  "overlay_revision":"PASS","immutable_parent":"PASS","history":"PASS",
                                                  "execution":"NOT_RUN","actual_model_proposal":"NOT_RUN"}
+                if expect_coding_runtime:
+                    require("coding.run.qa" in status["permissions"],"QA_DESKTOP_CODING_NATIVE_PERMISSION")
+                    run_api=f"/api/conversations/{conversation}/coding/run/"
+                    current=saved["bundle"]
+                    before_run={p.relative_to(new).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                                for p in new.rglob("*") if p.is_file()}
+                    selection={"revision":current["revision"],"manifest_sha256":current["manifest_sha256"]}
+                    inspected,_=request("POST",run_api+"inspect",200,selection,headers)
+                    require(inspected["entrypoints"]==["src/main.py"],"QA_DESKTOP_CODING_NATIVE_ENTRIES")
+                    preview,_=request("POST",run_api+"preview",200,{**selection,"entrypoint":"src/main.py"},headers)
+                    plan=preview["preview"]
+                    require(plan["execution"]=="NOT_RUN" and plan["source"]=="print(4)\n","QA_DESKTOP_CODING_NATIVE_PREVIEW")
+                    approval={"confirmation_token":plan["confirmation_token"],"run_plan_sha256":plan["run_plan_sha256"],"confirm":True}
+                    request("POST",run_api+"confirm",403,approval,{"Origin":URL,"Cookie":headers["Cookie"]})
+                    request("POST",run_api+"confirm",400,{**approval,"confirm":False},headers)
+                    result,_=request("POST",run_api+"confirm",200,approval,headers,timeout=100)
+                    observed=result["result"]
+                    require(observed["kind"]=="EXIT" and observed["exit_code"]==0 and observed["stdout"]=="4\n"
+                            and not observed["stderr"] and observed["run_plan_sha256"]==plan["run_plan_sha256"],
+                            "QA_DESKTOP_CODING_NATIVE_OUTPUT")
+                    request("POST",run_api+"confirm",409,approval,headers)
+                    require(before_run=={p.relative_to(new).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                                        for p in new.rglob("*") if p.is_file()},"QA_DESKTOP_CODING_NATIVE_SOURCE")
+                    model_result["coding_native"]={"native_execution":"PASS","preview":"PASS","csrf":"PASS",
+                                "confirmation":"PASS","replay":"PASS","source_unchanged":"PASS","stdout_bytes":2,
+                                "runtime_sha256":plan["runtime_sha256"],"product_authority":False}
+                else:
+                    require("coding.run.qa" not in status["permissions"],"QA_DESKTOP_CODING_DEFAULT_DENY")
                 # Real Reason acceptance uses an existing pinned catalogue entry.
                 # This is isolated QA only, never automatic user model acquisition.
                 inventory,_=request("GET","/api/models",200,headers=headers)

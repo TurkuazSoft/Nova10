@@ -297,9 +297,13 @@ fn portable_desktop(tray: bool, memory: bool) -> ExitCode {
 
 // Internal read-only package prerequisite; never launches or grants authority.
 #[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
-fn coding_runtime_status() -> ExitCode {
+fn coding_runtime_status(require_notices: bool) -> ExitCode {
     match nova10_runtime::sandbox::coding_runtime::verify_installed_candidate() {
         Ok(runtime) => {
+            if require_notices && runtime.file("licenses/THIRD-PARTY-NOTICES.zip").is_none() {
+                eprintln!("NOVA10_CODING_RUNTIME_UNAVAILABLE MissingNotices");
+                return ExitCode::from(1);
+            }
             println!("NOVA10_CODING_RUNTIME_VERIFIED manifest={} inventory={} adapter={} files={} execution_admitted=false distribution_ready=false",
                 runtime.manifest_sha256(), runtime.inventory_sha256(), runtime.adapter_sha256(), runtime.file_count());
             ExitCode::SUCCESS
@@ -373,7 +377,9 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
         #[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
-        [arg] if arg == "--coding-runtime-status" => coding_runtime_status(),
+        [arg] if arg == "--coding-runtime-status" => coding_runtime_status(false),
+        #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
+        [arg] if arg == "--coding-app-status-qa" => coding_runtime_status(true),
         #[cfg(all(feature = "coding-wasi-qa", any(windows, target_os = "linux")))]
         [arg] if arg == "--coding-runtime-fixed-qa" => coding_runtime_fixed_qa(),
         #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]

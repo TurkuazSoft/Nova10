@@ -3,8 +3,8 @@
 # Modul - Python Service | BURAK DEV STANDARD
 """Owner-only workspace candidate adapter, not a native control-plane grant.
 
-The actual native bridge is enabled only in the separately built installed
-QA candidate. Nothing in the normal product composition activates it yet.
+The actual native bridge is enabled only in a separately built, pin-verified
+portable QA candidate with its notice archive. Default composition stays denied.
 No model message can invoke this service or select a path/executable.
 """
 import hashlib
@@ -94,6 +94,15 @@ class InstalledCodingCandidate:
             return result.stdout
         except (OSError,subprocess.SubprocessError):
             raise WorkspaceConflict("CODING_RUN_NATIVE_UNAVAILABLE") from None
+
+    def app_available(self):
+        # The canonical binary recognizes this separate QA mode only when
+        # compiled with the app bridge, and requires pinned notice bytes.
+        try:
+            match=STATUS.fullmatch(self._run("--coding-app-status-qa",timeout=30))
+            return bool(match and 1<=int(match[4])<=1100)
+        except WorkspaceConflict:
+            return False
 
     def status(self):
         match=STATUS.fullmatch(self._run("--coding-runtime-status",timeout=30))
