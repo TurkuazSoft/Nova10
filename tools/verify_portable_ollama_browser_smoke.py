@@ -482,6 +482,10 @@ def main():
                             and (latest[0]/"files/config.json").read_bytes()==b'{"qa":true}'
                             and (old/"files/src/main.py").read_bytes()==b"print(2)\n","immutable revision and overlay")
                     provider.behavior="good"
+                    brand=page.locator(".ow-sidebar .ow-brand-symbol img").first
+                    expect(brand).to_be_visible()
+                    require(brand.evaluate("(img)=>img.complete && img.naturalWidth>0"),"local Nova10 brand SVG loaded")
+                    expect(page.locator('link[rel="icon"]')).to_have_attribute("href","/assets/nova10.svg")
                     page.get_by_title("Hesap menüsünü aç").click()
                     page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
                     page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()

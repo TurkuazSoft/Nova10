@@ -1205,7 +1205,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 {messages.map((message, index) => (
                   <article key={index} className={message.role === "user" ? "chat-item chat-user" : "chat-item chat-assistant"}>
                     <div className="ow-message-meta">
-                      <span className="ow-message-avatar" aria-hidden="true">{message.role === "user" ? username.slice(0, 1).toUpperCase() : "✦"}</span>
+                      <span className="ow-message-avatar" aria-hidden="true">{message.role === "user" ? username.slice(0, 1).toUpperCase() : <img src="/assets/nova10.svg" alt="" />}</span>
                       <div className="chat-item-label">{message.role === "user" ? "Sen" : "Nova10"} <small>· {message.autoSelected ?
                         "Otomatik → " + (message.mode === "Ask" ? "Sohbet" : message.mode === "Reason" ? "Reason" : "Seçiliyor") :
                         message.mode === "Ask" ? "Sohbet" : message.mode === "Auto" ? "Otomatik" : message.mode}</small></div>

@@ -263,3 +263,17 @@ tam kullanıcı profili yedekleme/geri alma, fiziksel kabulün ayrı parçasıd�
 saklama süresi dolarsa güvenilir aynı baytlarla tekrar sağlanmalıdır; başka
 bir paket veya sentetik DB bu kapının yerine geçmez. Fiziksel kullanıcı
 Windows kabulü, gerçek AURA yürütme, production release ve main merge ayrı.
+
+## Nova10 uygulama kimliği
+
+Paket kökünde `nova10.exe`, `nova10.ico` (16–256 px, dokuz boyut)
+ve `nova10.svg` bulunur. Mevcut Nova10 yıldız işaretinden türetilen
+tek özgün turkuaz kimlik kullanılır. EXE'deki Windows ikon kaynağı
+MSVC/Windows SDK ile gerçek PE kaynağı olarak derlenir; paketleme
+sırasında tekrar oluşturulmaz. Sistem tepsisi EXE kaynağındaki ikonu
+kullanır, varsayılan Windows ikonuna sessizce düşmez. WebUI favicon,
+sidebar ve sohbet avatarı aynı yerel SVG'yi kullanır. Paket ve kaynak
+dosyalar hash envanterine dahil edilir. Native Windows kabulünde
+PE ikonu, bağımsız ICO dosyası ve tepsi pencere sınıfının ikon
+pikselleri karşılaştırılır. Kullanıcının fiziksel PC'sinde Explorer
+ikon önbelleği davranışı ayrıca manuel kabul gerektirir.

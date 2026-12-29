@@ -231,6 +231,23 @@ class AssetsTests(unittest.TestCase):
                 load_webui_assets(root)
 
 
+class BrandAssetsTests(unittest.TestCase):
+    def test_only_fixed_logo_is_added_to_allowlist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            assets=root/"assets";assets.mkdir()
+            (root/"index.html").write_text('<script src="/assets/index-a.js"></script><link href="/assets/index-b.css"><link rel="icon" href="/assets/nova10.svg">')
+            (assets/"index-a.js").write_text("fixture")
+            (assets/"index-b.css").write_text("fixture")
+            logo=assets/"nova10.svg";logo.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            (assets/"unrelated.svg").write_text("<svg/>")
+            result=load_webui_assets(root)
+            self.assertEqual(set(result),{"/","/assets/index-a.js","/assets/index-b.css","/assets/nova10.svg"})
+            self.assertEqual(result["/assets/nova10.svg"][0],"image/svg+xml")
+            logo.unlink()
+            with self.assertRaises(ValueError):load_webui_assets(root)
+
+
 class WorkspaceMemoryTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

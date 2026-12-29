@@ -1003,6 +1003,8 @@ def verify_native_tray(exe, cwd, env):
             str(pid.value),str(proc.pid)],cwd=cwd,env=env,
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
         require(check.returncode==0,"QA_DESKTOP_TRAY_OWNER")
+        from tools.verify_windows_branding import verify_pe_branding
+        branding=verify_pe_branding(exe,hwnd)
         require("Tek kullanimlik esleme kodu" not in last.get("output",""),"QA_DESKTOP_TRAY_CODE_EXPOSED")
         me,_=request("GET","/api/auth/me",200)
         require(me.get("desktop_handoff") is True and me.get("authenticated") is False,
@@ -1019,7 +1021,7 @@ def verify_native_tray(exe, cwd, env):
             require(sock.connect_ex(("127.0.0.1",8766))!=0,"QA_DESKTOP_TRAY_PORT_RESIDUE")
         return {"actual_tray":"PASS","default_launch":"PASS","owned_console_hidden":"PASS",
                 "no_manual_code":"PASS","desktop_handoff_scope":"PASS","exit_cleanup":"PASS",
-                "physical_browser":"NOT_RUN"}
+                "branding":branding,"physical_browser":"NOT_RUN"}
     finally:
         terminate_exact_tree(proc)
 

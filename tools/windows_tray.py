@@ -10,6 +10,7 @@ import ctypes as C
 from ctypes import wintypes as W
 import os
 import sys
+from pathlib import Path
 from threading import Event, Thread
 
 CLASS_NAME = "Nova10DesktopTrayWindow"
@@ -32,6 +33,28 @@ def _api(dll, name, result, *args):
     f = getattr(dll, name)
     f.restype, f.argtypes = result, args
     return f
+
+
+def load_brand_icon(user32, shell32):
+    """Return an owned icon from the portable EXE, not the Windows generic one."""
+    app = Path(__file__).resolve().parents[1]
+    exe = app.parent / "nova10.exe"
+    expected_python=app.parent / "runtime/python/python.exe"
+    if app.name=="app" and expected_python.is_file() and Path(sys.executable).resolve()==expected_python.resolve():
+        if not exe.is_file():
+            return None
+        handle = W.HANDLE()
+        extract = _api(shell32, "ExtractIconExW", W.UINT, W.LPCWSTR, C.c_int,
+                       C.POINTER(W.HANDLE), C.POINTER(W.HANDLE), W.UINT)
+        return handle.value if extract(str(exe), 0, None, C.byref(handle), 1) == 1 else None
+    # Source checkout only; the signed portable package always uses the PE
+    # resource, and a missing package icon is not silently disguised.
+    source = app / "assets/branding/nova10.ico"
+    if not source.is_file():
+        return None
+    size = _api(user32, "GetSystemMetrics", C.c_int, C.c_int)
+    return _api(user32, "LoadImageW", W.HANDLE, W.HINSTANCE, W.LPCWSTR,
+                W.UINT, C.c_int, C.c_int, W.UINT)(None, str(source), 1, size(49), size(50), 0x10)
 
 
 def hide_owned_console():
@@ -121,12 +144,13 @@ class WindowsTray:
         taskbar = _api(u, "RegisterWindowMessageW", W.UINT, W.LPCWSTR)("TaskbarCreated")
         icon = IconData()
         registered_class = False
+        brand_icon = None
 
         def add_icon(hwnd):
             icon.cbSize = C.sizeof(icon)
             icon.hWnd, icon.uID, icon.uFlags = hwnd, 1, 0x1 | 0x2 | 0x4
             icon.uCallbackMessage = WM_TRAY
-            icon.hIcon = _api(u, "LoadIconW", W.HANDLE, W.HINSTANCE, C.c_void_p)(None, C.c_void_p(32512))
+            icon.hIcon = brand_icon
             icon.szTip = "Nova10"
             self._registered = bool(icon.hIcon and notify(0, C.byref(icon)))
             return self._registered
@@ -208,8 +232,12 @@ class WindowsTray:
             return default(hwnd, msg, wp, lp)
 
         try:
+            brand_icon = load_brand_icon(u, shell)
+            if not brand_icon:
+                return
             klass = WindowClass()
             klass.lpfnWndProc, klass.hInstance, klass.lpszClassName = wndproc, module, CLASS_NAME
+            klass.hIcon = brand_icon
             registered_class = bool(_api(u, "RegisterClassW", W.WORD, C.POINTER(WindowClass))(C.byref(klass)))
             if not registered_class:
                 return
@@ -237,6 +265,8 @@ class WindowsTray:
                 self._hwnd = None
             if registered_class:
                 _api(u, "UnregisterClassW", W.BOOL, W.LPCWSTR, W.HINSTANCE)(CLASS_NAME, module)
+            if brand_icon:
+                _api(u, "DestroyIcon", W.BOOL, W.HANDLE)(brand_icon)
             self._ready.set()
             self._closed.set()
             self._quit()

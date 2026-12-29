@@ -46,7 +46,7 @@ export function LocalLogin({ setupRequired, desktopHandoff, onAuthenticated, onR
       {theme === "dark" ? "Açık tema" : "Koyu tema"}
     </button>
     <div className="login-card">
-      <div className="login-brand">✦ <strong>NOVA<span>10</span></strong></div>
+      <div className="login-brand"><img className="nova-login-mark" src="/assets/nova10.svg" alt="" /> <strong>NOVA<span>10</span></strong></div>
       <p className="model-overline">YEREL OPERATÖR OTURUMU</p>
       <h1>{desktopHandoff ? "Nova10'u aç" : "Tarayıcıyı eşleştir"}</h1>
       {desktopHandoff ? <>

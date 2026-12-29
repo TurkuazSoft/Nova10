@@ -30,6 +30,11 @@ def load_webui_assets(root: Path):
     if len(refs) != 2 or {Path(ref).suffix for ref in refs} != {'.js', '.css'}:
         raise ValueError('WEBUI_BUILD_INVALID')
     assets = {'/': ('text/html; charset=utf-8', index)}
+    if b'href="/assets/nova10.svg"' in index:
+        logo = read(root / "assets/nova10.svg")
+        if len(logo) > 65536 or not logo.startswith(b"<svg"):
+            raise ValueError('WEBUI_BRAND_ASSET_INVALID')
+        assets["/assets/nova10.svg"] = ("image/svg+xml", logo)
     for ref in refs:
         content_type = 'text/javascript; charset=utf-8' if ref.endswith('.js') else 'text/css; charset=utf-8'
         assets['/' + ref] = (content_type, read(root / ref))

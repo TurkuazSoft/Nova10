@@ -406,6 +406,11 @@ class Build:
         stage=self.work/"stage"
         stage.mkdir()
         shutil.copyfile(exe,stage/"nova10.exe")
+        # Portable sidecars use the same exact Git blobs as the EXE resource
+        # and the WebUI. They are independently hashed in the package manifest.
+        for source,name in (("assets/branding/nova10.ico","nova10.ico"),
+                            ("webui/public/assets/nova10.svg","nova10.svg")):
+            (stage/name).write_bytes(self.git("cat-file","blob","HEAD:"+source))
         # Source is copied from exact committed Git objects rather than workstation bytes.
         records=[]
         for row in self.git("ls-tree","-rz","HEAD").split(b"\0"):
@@ -508,12 +513,20 @@ expected={py/'python314.zip',py,app,py/'Lib/site-packages'}
 assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
 assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
 assert yaml.__with_libyaml__ and psutil.WINDOWS
-assert len(load_webui_assets(app/'webui/dist'))==3
-print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'signed_crypto':CRYPTO_VERSIONS,'assets':3}))"""
+assert len(load_webui_assets(app/'webui/dist'))==4
+assert load_webui_assets(app/'webui/dist')['/assets/nova10.svg'][1]==(root/'nova10.svg').read_bytes()
+print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'signed_crypto':CRYPTO_VERSIONS,'assets':4}))"""
         observed=json.loads(self.command("embedded-python-import-isolation",
                        [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
         need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL and observed["tzdata"]==TZDATA_VERSION and observed["signed_crypto"]==CRYPTO_VERSIONS,"QA_RUNTIME_VERSION_MISMATCH")
         self.receipt["embedded_runtime"]=observed
+        from tools.verify_windows_branding import verify_pe_branding
+        try:
+            self.receipt["native_windows_branding"]=verify_pe_branding(nova)
+        except (ValueError,RuntimeError) as exc:
+            code=str(exc)
+            raise PackageError(code if re.fullmatch(r"QA_(DESKTOP_BRAND|BRAND)_[A-Z0-9_]+",code)
+                               else "QA_BRAND_NATIVE_ERROR") from None
         need(not (extracted/"python").exists() and not (extracted/"ollama").exists()
              and not (extracted/"nova9.py").exists()
              and {p.name for p in extracted.iterdir() if p.is_dir()} == {"runtime","app"},

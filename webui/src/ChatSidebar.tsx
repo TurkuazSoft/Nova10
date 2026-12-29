@@ -291,7 +291,7 @@ export function ChatSidebar({
         aria-label="Nova10 sohbet ve çalışma menüsü">
         <div className="ow-sidebar-top">
           <button className="ow-brand" type="button" title="Yeni sohbet" onClick={() => { onNew(); onCloseMobile(); }}>
-            <span className="ow-brand-symbol" aria-hidden="true">✦</span>
+            <span className="ow-brand-symbol" aria-hidden="true"><img src="/assets/nova10.svg" alt="" /></span>
             {!collapsed && <strong>nova<span>10</span></strong>}
           </button>
           <div className="ow-sidebar-top-controls">

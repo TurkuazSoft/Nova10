@@ -122,7 +122,7 @@ export function SettingsCenter({
   return (
     <div className="nova-settings-page">
       <header className="nova-settings-header">
-        <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true">✦</span>
+        <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true"><img src="/assets/nova10.svg" alt="" /></span>
           <div><h1>Ayarlar</h1><span>Nova10 · Yerel çalışma alanı</span></div></div>
         <button type="button" className="settings-back" onClick={onClose}><span aria-hidden="true">←</span> Sohbete dön</button>
       </header>
