@@ -541,3 +541,12 @@ döngü FUEL_LIMIT (native Wasmtime trap). Native Rust süreç
 sahipliği ve exact source hash korunur. Çalıştırma raporu
 kaynak dosyalarının veya kayıtlı revizyonun değiştirilmesine
 izin vermez. Ürün API/owner authentication henüz açılmaz.
+
+P0.64 ilk exact aday f3f78ac9820e525b0a1599a1baeef9da91525ab5,
+Linux 52621164776 job162835776009: actual normal EXIT case geçti,
+istisna vakasında trusted Rust result doğrulaması reddetti;
+native Landlock ve seccomp marker'ları var, ham native stderr
+boş. Önceki tanı fixed host frame header'ını göstermiyordu.
+Yeni tanı yalnız kind/exit/fuel/output length header'ını ve
+beklenen sabit exception kategorisinin indekslerini raporlar,
+guest raw text veya host yolu vermez. Güvenlik kapıları değişmez.

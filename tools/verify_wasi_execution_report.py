@@ -27,6 +27,7 @@ def run(archive,sdk_archive=None):
         sdk_path=Path(sdk_archive) if sdk_archive else native.download(Path(sdk_temp),system)
         native.verify_archive(sdk_path,system)
         for name in ("report-normal","report-exception","report-denied","report-output","report-fuel"):
+            print("REPORT_WASI_CASE_START",name,flush=True)
             result=guest.run_fixed(archive,guest.GUEST_SHA256,guest.GUEST_SOURCE,sdk_path,
                                    linux_cage=system=="Linux",landlock=system=="Linux",
                                    windows_cage=system=="Windows",rust_custody=True,report_case=name)

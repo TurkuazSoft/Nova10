@@ -78,6 +78,16 @@ def run(root,exe,system,port,service,cid,base,guest_sha,*,approved_case=None):
                     print("RUST_CUSTODY_QA_DIAGNOSTIC",line.decode("ascii"),flush=True)
         categories=sorted(set(re.findall(rb"(?:WINDOWS_CAGE_QA|PYTHON_WASI_QA|CAGE_QA)_[A-Z_]+(?: [0-9]{1,5})?",child_err)))
         print("RUST_CUSTODY_QA_NATIVE_DIAGNOSTIC",[v.decode("ascii") for v in categories],flush=True)
+        marker=b"NOVA10_WASI_REPORT_V1 "
+        offset=child_out.find(marker)
+        if offset>=0:
+            header,sep,payload=child_out[offset:].partition(b"\n")
+            match=re.fullmatch(rb"NOVA10_WASI_REPORT_V1 kind=(EXIT|FUEL_LIMIT|OUTPUT_LIMIT|TRAP|ENGINE_ERROR) exit=(-1|[0-9]+) fuel=([0-9]+) stdout=([0-9]+) stderr=([0-9]+)",header)
+            if sep and match:
+                print("RUST_CUSTODY_QA_FIXED_REPORT_DIAGNOSTIC",header.decode("ascii"),flush=True)
+                known=(b"ValueError",b"fixed test error",b"Traceback",b"AssertionError",b"ModuleNotFoundError",b"SystemExit",b"MemoryError",b"\x1b[")
+                print("RUST_CUSTODY_QA_FIXED_REPORT_CATEGORIES",
+                      [i for i,token in enumerate(known) if token in payload],flush=True)
         for line in child_out.splitlines()[:4]:
             if re.fullmatch(rb"OUTER_[A-Z_0-9= -]{1,120}|OUTER_APPCONTAINER_FIXED_PASS network=[A-Z_]+",line):
                 print("RUST_CUSTODY_QA_NATIVE_OUTER",line.decode("ascii"),flush=True)
