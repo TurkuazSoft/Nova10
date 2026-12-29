@@ -10,7 +10,11 @@ from tools import collect_coding_notices as qa
 
 class CodingNoticesTests(unittest.TestCase):
     def test_target_closure_and_source_pins(self):
-        lock=json.loads(qa.LOCK.read_bytes())
+        raw=qa.LOCK.read_bytes()
+        self.assertEqual(raw,qa.canonical(json.loads(raw)))
+        lock=json.loads(raw)
+        cargo=qa.LOCK.parents[1]/"Cargo.lock"
+        self.assertEqual(qa.sha_file(cargo),lock["nova10_host"]["cargo_lock_sha256"])
         rows=lock["packages"]
         self.assertEqual(len(rows),239)
         self.assertEqual(sum("crate_sha256" in p for p in rows),200)

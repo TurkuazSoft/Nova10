@@ -412,11 +412,16 @@ class Build:
             expected_notice="c80090986c0fe2a1a6d6bc6114f4839d2eedd80a701f11c67a7cf246fc306ffc"
             need(self.coding_guest.is_file() and plain(self.coding_guest) and digest(self.coding_guest)==GUEST_SHA256
                  and self.coding_notices.is_file() and plain(self.coding_notices) and digest(self.coding_notices)==expected_notice,"QA_CODING_INPUT_HASH")
-            verify_notices(self.coding_notices,expected_notice)
-            sdk_dir=self.work/"coding-sdk";sdk_dir.mkdir()
-            self.coding_runtime=self.work/"coding-wasi"
-            runtime=coding_pack.build(self.coding_guest,download_sdk(sdk_dir,"Windows"),self.coding_runtime,
-                                      notice_archive=self.coding_notices,notice_sha256=expected_notice)
+            try:
+                verify_notices(self.coding_notices,expected_notice)
+                sdk_dir=self.work/"coding-sdk";sdk_dir.mkdir()
+                self.coding_runtime=self.work/"coding-wasi"
+                runtime=coding_pack.build(self.coding_guest,download_sdk(sdk_dir,"Windows"),self.coding_runtime,
+                                          notice_archive=self.coding_notices,notice_sha256=expected_notice)
+            except RuntimeError as exc:
+                code=str(exc)
+                raise PackageError(code if re.fullmatch(r"(?:NOTICE|WASI_QA|PYTHON_WASI|CODING_RUNTIME|READONLY_QA)_[A-Z0-9_]+",code)
+                                   else "QA_CODING_RUNTIME_BUILD") from None
             build_env.update(NOVA10_CODING_RUNTIME_MANIFEST_SHA256=runtime["manifest_sha256"],
                              NOVA10_CODING_RUNTIME_INVENTORY_SHA256=runtime["runtime_inventory_sha256"])
             cli_features=["--features","coding-wasi-app-qa"]
