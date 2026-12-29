@@ -107,12 +107,14 @@ def mediated_save(service,cid,package,base,base_root,original,raw):
     return network
 
 
-def run_fixed(archive,digest,guest_source,sdk_archive=None):
+def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
     system = platform.system()
     check(platform.machine().lower() in ("x86_64","amd64"),"READONLY_QA_PLATFORM")
     native.checked_pin(system)
+    check(not linux_cage or system=="Linux","READONLY_QA_CAGE_PLATFORM")
+    check(not landlock or linux_cage,"READONLY_QA_LANDLOCK_MODE")
     with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
         root = Path(temporary).resolve()
         fixture = root / "fixture"
@@ -131,7 +133,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None):
         pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
         sdk = root/"sdk"
         native.extract_sdk(pinned_sdk,system,sdk)
-        exe = native.compile_fixed(root,sdk,system,readonly_guest=True)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock)
         # Harmless same-process loopback listener: affirmative host control
         # before guest execution, never a real user service or external host.
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
@@ -150,15 +152,41 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None):
                         check(bool(chunk),"READONLY_QA_HOST_LOOPBACK")
                         got.extend(chunk)
                     check(bytes(got)==b"POSITIVE","READONLY_QA_HOST_LOOPBACK")
-            child_env=dict(os.environ,NOVA10_WASI_QA_SYNTHETIC="must-not-be-inherited")
-            result=subprocess.run([str(exe),str(port)],cwd=root,env=child_env,
-                                  capture_output=True,timeout=30)
+            child_env=({"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","NOVA10_WASI_QA_SYNTHETIC":"must-not-be-inherited"}
+                       if linux_cage else dict(os.environ,NOVA10_WASI_QA_SYNTHETIC="must-not-be-inherited"))
+            args=[str(exe),str(port)]
+            if linux_cage:
+                import fcntl
+                with outside.open("rb") as sentinel:
+                    fd=fcntl.fcntl(sentinel.fileno(),fcntl.F_DUPFD,128)
+                    try:
+                        os.set_inheritable(fd,True)
+                        check(os.get_inheritable(fd),"READONLY_QA_HANDLE_POSITIVE")
+                        args.append(str(fd))
+                        result=subprocess.run(args,cwd=root,env=child_env,close_fds=True,
+                                              capture_output=True,timeout=30)
+                    finally:
+                        os.close(fd)
+            else:
+                result=subprocess.run(args,cwd=root,env=child_env,close_fds=True,
+                                      capture_output=True,timeout=30)
             if result.returncode:
-                categories=sorted(set(re.findall(rb"\bPYTHON_WASI_QA_[A-Z_]+(?: [0-9]{1,3})?\b",result.stderr)))
+                categories=sorted(set(re.findall(rb"\b(?:PYTHON_WASI_QA|CAGE_QA)_[A-Z_]+(?: [0-9]{1,3})?\b",result.stderr)))
                 print("READONLY_QA_NATIVE_DIAGNOSTIC",[v.decode("ascii") for v in categories],flush=True)
             check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+128,
                   "READONLY_QA_NATIVE_FAILED")
-            header,sep,raw=result.stdout.partition(b"\n")
+            stdout=result.stdout
+            landlock_abi=None
+            if landlock:
+                line,sep,stdout=stdout.partition(b"\n")
+                abi=re.fullmatch(rb"OUTER_LANDLOCK_FIXED_PASS ABI=(\d+)\r?",line)
+                check(sep and abi and int(abi[1])>=4,"READONLY_QA_LANDLOCK_RECEIPT")
+                landlock_abi=int(abi[1])
+            if linux_cage:
+                line,sep,stdout=stdout.partition(b"\n")
+                check(sep and line.rstrip(b"\r")==b"OUTER_SECCOMP_FIXED_PASS",
+                      "READONLY_QA_CAGE_RECEIPT")
+            header,sep,raw=stdout.partition(b"\n")
             match=re.fullmatch(rb"PYTHON_READONLY_PASS fuel_consumed=(\d+)\r?",header)
             check(sep and match and 0<int(match[1])<FUEL_LIMIT,"READONLY_QA_FUEL_RECEIPT")
             fuel=int(match[1])
@@ -183,7 +211,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None):
                   and python_qa.sha_file(path)==meta["sha256"],"READONLY_QA_RUNTIME_HASH")
         network=mediated_save(service,cid,package,base,base_root,original,raw)
     check(not root.exists(),"READONLY_QA_CLEANUP")
-    return {"status":"PASS","os":system,"guest_source_sha":guest_source,"archive_sha256":digest,
+    receipt={"status":"PASS","os":system,"guest_source_sha":guest_source,"archive_sha256":digest,
             "wasm_sha256":payloads[python_qa.WASM_PATH]["sha256"],"python_version":python_qa.VERSION,
             "fuel_consumed":fuel,"fuel_limit":FUEL_LIMIT,"memory_limit_bytes":128*1024**2,
             "fixed_source_exec":"PASS","readonly_source_runtime":"PASS","synthetic_outside_denial":"PASS",
@@ -194,6 +222,16 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None):
             "actual_guest_connect":"DENIED" if network=="LOOPBACK_CONNECT_DENIED" else "NOT_RUN",
             "external_network_probe":"NOT_RUN","disk_quota":"NOT_RUN","arbitrary_code":"NOT_RUN",
             "product_authority":False,"cleanup":"PASS"}
+    if linux_cage:
+        receipt.update(native_seccomp_tsync="PASS",native_socket_creation_denial="PASS",
+                       native_descendant_denial="PASS",native_exec_denial="PASS",
+                       native_thread_inherited_denial="PASS",native_inherited_fd_denial="PASS",native_environment_allowlist="PASS",
+                       native_active_capabilities_empty="PASS",native_no_new_privileges="PASS",
+                       native_cpu_limit_configured="PASS",native_core_disabled="PASS",
+                       native_cpu_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN",
+                       native_landlock_fixed_paths="PASS" if landlock else "NOT_RUN",
+                       native_landlock_abi=landlock_abi)
+    return receipt
 
 
 def main():

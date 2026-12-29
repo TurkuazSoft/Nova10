@@ -291,3 +291,48 @@ yetkisi **verilmez**.
   Her yeni başlık ürün runner'ı değildir; disk kotası, geniş dış ağ
   yalıtımı ve model kodu deneyi NOT_RUN. Genel ürün yürütme yetkisi
   kapalı, çalışma alanı root `workspace/` olarak kalır.
+
+
+## P0.59: Linux native + WASI savunma katmanı (sabit QA)
+
+P0.58 hem Windows hem Linux gerçek salt okunur Python, onaylı
+çıktı ve değişmeyen kaynak/revizyon testlerini geçti
+([QA 52610565770](https://github.com/TurkuazSoft/Nova10/actions/runs/52610565770),
+[Foundation 52610574520](https://github.com/TurkuazSoft/Nova10/actions/runs/52610574520)).
+P0.59 yalnız aynı pinli QA runtime ile Linux native katmanını sınar.
+
+- Host dışarıdan yalnız yeni sentetik geçici klasör ve kontrol
+  edilen loopback portu alır. Parent'ın gerçekten açık, miras
+  alınabilir sentetik FD'si child içinde EBADF olmalıdır. Etkin,
+  izinli ve miras capability set'leri boş; root kullanıcı reddedilir,
+  no-new-privileges ve dump kapalı, CPU sınırı ayarlanır.
+- Derlenen **sabit güvenilir Wasm** modülünün guest çalıştırılması
+  öncesinde x86_64 native seccomp TSYNC politikası gerçek child'a
+  eklenir. Pozitif native socket önce açılır; sonrasında aynı
+  syscall EPERM, fork ve execve EPERM. Socket, connect,
+  bind/send/receive ve io_uring girişleri filtrelenir. Bu,
+  tam syscall allowlist veya tüm dış ağ protokolleri deneyi değildir.
+- Wasmtime/Tokio normal worker thread ister; tüm clone çağrılarını
+  reddeden ilk yerel deney gerçek OS thread yaratma hatası verdi.
+  Yalnız açık pthread thread bit maskesi (CLONE_THREAD/VM/SIGHAND
+  zorunlu, diğer flag'ler reddedilir); clone3 pointer yapısı
+  incelenemediğinden ENOSYS ile legacy clone fallback. Gerçek
+  thread oluşturulup onun socket reddi de ölçülür. Process fork
+  ve execve engeli korunur. İlk RLIMIT_FSIZE=0 denemesi JIT'in
+  kendisine SIGXFSZ verdi; combined test disk kotası diye
+  sunulmaz, WASI writable preopen hâlâ yoktur.
+- Landlock ABI >=4 varsa, kernel ruleset'i engine yaratılmadan
+  önce yalnız iki sentetik salt okunur ağacın okumasına izin verir;
+  doğrudan native dış dosya okumayı ve kaynak yazmayı reddetmesi
+  gerekir. Yerel geliştirme ortamında ABI sorgusu ENOSYS döndü;
+  bu durumda Linux seccomp+WASI kanıtı ayrı yürür, Landlock
+  açıkça NOT_RUN. Hosted CI'da gerçek destek varsa ayrı Landlock
+  kapısı çalışır; hatada sessiz fallback yok. Tam host metadata
+  yalıtımı veya bütün Linux kernel saldırı yüzeyi iddiası yoktur.
+- Kaynaklar [Linux Landlock](https://docs.kernel.org/userspace-api/landlock.html),
+  [Linux seccomp filtreleri](https://docs.kernel.org/userspace-api/seccomp_filter.html),
+  [Wasmtime güvenlik tasarımı](https://docs.wasmtime.dev/security.html).
+  `[linux-wasi-cage-qa]` mevcut dalda yalnız geçmişte doğrulanmış
+  tam QA artefaktı ile sabit test workflow'udur. Model kodu,
+  Windows outer AppContainer+WASI bileşimi, disk kotası ve tam OS
+  sandbox yetkisi henüz NOT_RUN; ürün adapter'i kapalı kalır.

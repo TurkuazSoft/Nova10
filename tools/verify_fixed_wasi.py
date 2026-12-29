@@ -202,9 +202,11 @@ def windows_compiler():
     return msvc_layout(Path(location),installed/"Windows Kits/10",os.environ)
 
 
-def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False):
+def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False, linux_cage=False, landlock=False):
     # Only the three checked-in static QA fixtures. No caller-selected C source.
-    require(not (python_guest and readonly_guest), "WASI_QA_C_FIXTURE_MODE")
+    require(not (python_guest and readonly_guest) and
+            (not linux_cage or (readonly_guest and system=="Linux")) and
+            (not landlock or linux_cage), "WASI_QA_C_FIXTURE_MODE")
     if readonly_guest:
         fixture = ROOT / "fixtures" / "fixed_python_readonly_probe.c"
     else:
@@ -214,7 +216,9 @@ def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False
         compiler = shutil.which("cc")
         require(compiler is not None, "WASI_QA_CC_MISSING")
         exe = root / "fixed-wasi-probe"
-        command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+        flags = ["-D_GNU_SOURCE","-DNOVA10_QA_LINUX_CAGE","-pthread"] if linux_cage else []
+        if landlock:flags.append("-DNOVA10_QA_LINUX_LANDLOCK")
+        command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
                    "-I" + str(sdk / "include"), str(fixture), "-L" + str(sdk / "lib"),
                    "-lwasmtime", "-Wl,-rpath," + str(sdk / "lib"), "-o", str(exe)]
         env = None

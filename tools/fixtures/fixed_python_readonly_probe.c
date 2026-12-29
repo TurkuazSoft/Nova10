@@ -14,6 +14,9 @@
 
 #define Q(ok, tag) do { if (!(ok)) { fprintf(stderr, "%s\n", tag); exit(1); } } while (0)
 #define FUEL_LIMIT UINT64_C(1500000000)
+#ifdef NOVA10_QA_LINUX_CAGE
+#include "linux_readonly_cage.h"
+#endif
 
 static const char code[] =
 "import os, sys, json\n"
@@ -75,7 +78,15 @@ static bool has_text(const struct out *o, const char *needle) {
 
 int main(int argc, char **argv) {
     /* Fixed loopback fixture port only, no executable/source/path input. */
+#ifdef NOVA10_QA_LINUX_CAGE
+    Q(argc == 3, "CAGE_QA_ARGS");
+    char *fd_end = NULL;
+    long sentinel_fd = strtol(argv[2], &fd_end, 10);
+    Q(fd_end && !*fd_end && sentinel_fd >= 128 && sentinel_fd <= 65535, "CAGE_QA_FD");
+    qa_outer_before_engine((int)sentinel_fd);
+#else
     Q(argc == 2, "PYTHON_WASI_QA_PORT");
+#endif
     char *end = NULL;
     long port = strtol(argv[1], &end, 10);
     Q(end && !*end && port >= 1024 && port <= 65535, "PYTHON_WASI_QA_PORT");
@@ -107,6 +118,9 @@ int main(int argc, char **argv) {
     wasmtime_error_t *error = wasmtime_module_new(engine, buf, (size_t)len, &module);
     free(buf);
     Q(!error && module, "PYTHON_WASI_QA_COMPILE");
+#ifdef NOVA10_QA_LINUX_CAGE
+    qa_outer_before_guest();
+#endif
     wasmtime_store_t *store = wasmtime_store_new(engine, NULL, NULL);
     Q(store, "PYTHON_WASI_QA_STORE");
     wasmtime_store_limiter(store, 128 * 1024 * 1024, 100000, 1, 1, 1);
