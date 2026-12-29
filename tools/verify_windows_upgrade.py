@@ -75,8 +75,73 @@ def snapshot(db, version):
         return {name: conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() for name in tables}
 
 
+def profile_root(local):
+    return local/"Nova10-QA"/"Nova10"
+
+
 def workspace(local):
-    return local/"Nova10-QA"/"Nova10"/"workspace"/"workspace.sqlite3"
+    return profile_root(local)/"workspace"/"workspace.sqlite3"
+
+
+@contextmanager
+def closed_profile(local, *, timeout=20):
+    """Acquire the application's own OS lock before reading durable state.
+
+    Port closure alone does not prove the runtime child is finished. Exclude
+    only its empty coordination lock from snapshots, never any database.
+    """
+    from contextlib import ExitStack
+    from tools.runtime_instance_lock import hold_runtime_instance,RuntimeInstanceBusyError
+    root=profile_root(local)
+    require(root.is_dir() and root.resolve()==root,"QA_UPGRADE_PROFILE_ROOT")
+    deadline=time.monotonic()+timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(hold_runtime_instance(root))
+                break
+            except RuntimeInstanceBusyError:
+                require(time.monotonic()<deadline,"QA_UPGRADE_PROFILE_STILL_LOCKED")
+                time.sleep(.15)
+        yield
+
+
+def profile_inventory(local):
+    from tools.windows_qa_package import digest,plain
+    from tools.runtime_instance_lock import LOCK_FILE_NAME
+    lock=profile_root(local)/LOCK_FILE_NAME
+    result={}
+    for path in sorted(local.rglob("*")):
+        require(plain(path),"QA_UPGRADE_PROFILE_LINK")
+        if path==lock:
+            # OS byte-range lock is a zero-byte coordination file, not state.
+            require(path.is_file() and path.stat().st_size==0,"QA_UPGRADE_LOCK_NOT_EMPTY")
+            continue
+        if path.is_file():
+            name=path.relative_to(local).as_posix()
+            try:
+                result[name]={"size":path.stat().st_size,"sha256":digest(path)}
+            except PermissionError:
+                # Fixed known categories only; never print local filenames.
+                category=("workspace-db" if path==workspace(local) else
+                          "workspace-sidecar" if path.parent==workspace(local).parent else
+                          "other-durable-profile")
+                print("QA_UPGRADE_PROFILE_READ_DENIED",category,flush=True)
+                raise
+    return result
+
+
+def copy_closed_profile(source,destination):
+    from tools.runtime_instance_lock import LOCK_FILE_NAME
+    require(not destination.exists(),"QA_UPGRADE_SNAPSHOT_EXISTS")
+    with closed_profile(source):
+        original=profile_inventory(source)
+        def ignore(directory,names):
+            return [LOCK_FILE_NAME] if Path(directory)==profile_root(source) and LOCK_FILE_NAME in names else []
+        shutil.copytree(source,destination,ignore=ignore)
+        require(profile_inventory(destination)==original and profile_inventory(source)==original,
+                "QA_UPGRADE_SNAPSHOT_COPY")
+    return original
 
 
 def wait_port_closed():
@@ -120,6 +185,10 @@ def paired_console(exe, cwd, env, local):
         require(helper(process.pid,"stop").get("sent") is True,"QA_UPGRADE_STOP")
         require(process.wait(timeout=20) in (0,0xC000013A),"QA_UPGRADE_EXIT")
         wait_port_closed()
+        # Rust launcher may exit on Ctrl+C first; the Python child can still
+        # hold the profile lock after closing HTTP and Ollama listeners.
+        with closed_profile(local):
+            pass
     finally:
         terminate_exact_tree(process)
 
@@ -258,14 +327,11 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     # Untouched pre-upgrade snapshot remains byte-identical; only independent
     # clone is migrated and separate clone is opened for rollback.
     preserved_profile=work/"pre-upgrade-snapshot"
-    original_hashes=sha_inventory(old_local)
-    shutil.copytree(old_local,preserved_profile)
-    preserved_hashes=sha_inventory(preserved_profile)
-    require(preserved_hashes==original_hashes,"QA_UPGRADE_SNAPSHOT_COPY")
+    preserved_hashes=copy_closed_profile(old_local,preserved_profile)
     upgraded=work/"upgraded-local"; rollback=work/"rollback-local"
     shutil.copytree(preserved_profile,upgraded)
     shutil.copytree(preserved_profile,rollback)
-    require(sha_inventory(upgraded)==preserved_hashes and sha_inventory(rollback)==preserved_hashes,
+    require(profile_inventory(upgraded)==preserved_hashes and profile_inventory(rollback)==preserved_hashes,
             "QA_UPGRADE_CLONE_BYTES")
     print("CHECK: upgrade-new-native-migration",flush=True)
     with paired_console(candidate_root/"nova10.exe",cwd,env,upgraded) as headers:
@@ -286,8 +352,9 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     with paired_console(old/"nova10.exe",cwd,env,rollback) as headers:
         preserved(headers,projects,settings,cid,conversation)
     require(snapshot(workspace(rollback),4)==old_rows,"QA_UPGRADE_ROLLBACK_SCHEMA")
-    require(sha_inventory(preserved_profile)==preserved_hashes
-            and sha_inventory(old_local)==preserved_hashes,"QA_UPGRADE_ORIGINAL_CHANGED")
+    with closed_profile(old_local):
+        require(profile_inventory(preserved_profile)==preserved_hashes
+                and profile_inventory(old_local)==preserved_hashes,"QA_UPGRADE_ORIGINAL_CHANGED")
     # Package payloads are still exact, and old archive was never touched.
     print("CHECK: upgrade-unchanged-package-snapshot",flush=True)
     require(digest(artifact)==OLD_OUTER_SHA,"QA_UPGRADE_OLD_ARCHIVE_CHANGED")

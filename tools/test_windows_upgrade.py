@@ -13,7 +13,7 @@ import unittest
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.web_workspace_data import WorkspaceData
-from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse
+from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse, copy_closed_profile, profile_inventory, profile_root, closed_profile
 from tools.windows_qa_package import sha_inventory
 
 
@@ -71,6 +71,50 @@ class CrossVersionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_ENGINE_COPY_PATH"):
             copy_verified_reuse(src,dest,("runtime-v0.40.26","models"))
         self.assertEqual(sha_inventory(src),original)
+
+    def test_profile_copy_requires_closed_lock_and_preserves_all_durable_files(self):
+        from unittest.mock import patch
+        import subprocess
+        import sys
+        local=self.root/"profile";root=profile_root(local);root.mkdir(parents=True)
+        lock=root/"runtime.lock"
+        lock.touch()
+        (root/"workspace").mkdir()
+        (root/"workspace"/"workspace.sqlite3").write_bytes(b"fixture database")
+        # A similarly named file anywhere else is durable and must be hashed.
+        (root/"workspace"/"runtime.lock").write_bytes(b"do not exclude")
+        code=("from pathlib import Path; import sys; "
+              "from tools.runtime_instance_lock import hold_runtime_instance\n"
+              "with hold_runtime_instance(Path(sys.argv[1])):\n"
+              "    print('LOCKED',flush=True); sys.stdin.read()")
+        child=subprocess.Popen([sys.executable,"-B","-c",code,str(root)],stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(),"LOCKED")
+            with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_PROFILE_STILL_LOCKED"):
+                with closed_profile(local,timeout=.01):
+                    self.fail("active profile admitted")
+        finally:
+            child.stdin.close()
+            try:child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill();child.wait()
+            child.stdout.close();child.stderr.close()
+        self.assertEqual(child.returncode,0)
+        from tools.windows_qa_package import digest
+        def locked_digest(path):
+            if path==lock:raise PermissionError("simulated Windows byte-range lock")
+            return digest(path)
+        with patch("tools.windows_qa_package.digest",side_effect=locked_digest):
+            dest=self.root/"snapshot"
+            inventory=copy_closed_profile(local,dest)
+            self.assertEqual(inventory,profile_inventory(local))
+            self.assertEqual(inventory,profile_inventory(dest))
+            self.assertFalse((profile_root(dest)/"runtime.lock").exists())
+            self.assertTrue((profile_root(dest)/"workspace"/"runtime.lock").exists())
+        lock.write_bytes(b"unexpected nonempty lock")
+        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_LOCK_NOT_EMPTY"):
+            profile_inventory(local)
 
     def test_pin_and_exact_read_only_workflow_contract(self):
         wf=(Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text()
