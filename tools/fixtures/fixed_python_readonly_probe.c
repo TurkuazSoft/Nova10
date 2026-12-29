@@ -177,6 +177,23 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); ++i)
             if (has_text(&err, known[i]))
                 fprintf(stderr, "PYTHON_WASI_QA_ERROR_TYPE %zu\n", i);
+        /* Fixed code only: report traceback line numbers, never messages or paths. */
+        const char marker[] = ", line ";
+        for (size_t i = 0; i + sizeof(marker) < err.n; ++i) {
+            if (memcmp(err.data+i, marker, sizeof(marker)-1)) continue;
+            size_t j = i+sizeof(marker)-1;
+            unsigned int number = 0;
+            while (j < err.n && err.data[j] >= '0' && err.data[j] <= '9' && number < 100000U)
+                number = number*10U + (unsigned int)(err.data[j++]-'0');
+            if (number > 0 && number < 100000U)
+                fprintf(stderr,"PYTHON_WASI_QA_LINE %u\n",number);
+        }
+        const char *categories[] = {"Access is denied", "Permission denied", "Not a directory",
+                                    "No such file or directory", "Operation not permitted",
+                                    "Read-only file system", "failed to get the Python codec",
+                                    "init_fs_encoding", "can't open"};
+        for (size_t i=0; i<sizeof(categories)/sizeof(categories[0]); ++i)
+            if (has_text(&err,categories[i])) fprintf(stderr,"PYTHON_WASI_QA_CATEGORY %zu\n",i);
         if (status >= 0 && status <= 255)
             fprintf(stderr, "PYTHON_WASI_QA_EXIT %d\n", status);
     }

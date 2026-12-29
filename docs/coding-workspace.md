@@ -365,3 +365,12 @@ ile durdu, AppContainer çalıştırılmadı. Windows SDK `small` makrosuyla
 çakışabilen yerel değişken adı kaldırıldı; MSVC kaynak dosyası basename,
 satır ve kod teşhisi eklendi. Tekrar yalnız yeni adayda yapılır;
 izolasyon kapıları ve önceki fixture sınırları değiştirilmedi.
+
+İkinci aday e79a3de / 52613884422 (job 162810817692): MSVC
+geçti, native askıdaki token, job, handle reddi ve host loopback
+kontrolleri geçti. Gerçek child içinde Python WASI guest exit
+başarısız oldu; eski diagnostic yalnız hata kategorisi adını
+kaydediyordu. Sonraki tanı adayı sabit script traceback satır
+numaralarını ve izin/encoding/IO kategori indekslerini ekler;
+ham stderr, host yolları veya rastgele veri kaydetmez. Native
+ve guest koruma koşulları azaltılmaz.

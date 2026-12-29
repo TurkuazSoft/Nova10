@@ -738,7 +738,10 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
                 wasi_stdout, wasi_stderr = (p.read_bytes() for p in paths)
                 if exit_code.value:
                     import re
-                    print("WINDOWS_WASI_NATIVE_DIAGNOSTIC", sorted(set(re.findall(rb"(?:WINDOWS_CAGE_QA|PYTHON_WASI_QA)_[A-Z_]+",wasi_stderr))), flush=True)
+                    header=wasi_stdout.splitlines()[:1]
+                    if header and re.fullmatch(rb"OUTER_APPCONTAINER_FIXED_PASS network=(SOCKET_CREATION_DENIED|LOOPBACK_CONNECT_DENIED|TIMEOUT_OBSERVED)",header[0]):
+                        print("WINDOWS_WASI_NATIVE_OUTER_DIAGNOSTIC",header[0].decode("ascii"),flush=True)
+                    print("WINDOWS_WASI_NATIVE_DIAGNOSTIC", sorted(set(re.findall(rb"(?:WINDOWS_CAGE_QA|PYTHON_WASI_QA)_[A-Z_]+(?: [0-9]{1,5})?",wasi_stderr))), flush=True)
                 require(exit_code.value == 0 and not wasi_stderr, "fixed AppContainer WASI execution failed")
                 require_no_pending_connection(listener)
                 loopback_positive_control(listener)
