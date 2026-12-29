@@ -342,3 +342,18 @@ overwritten. No fallback to downgrade anchors even for corrupt or dangling
 V2 entries. Real isolated Linux copy/read-back through the owned engine,
 paired API synthetic regular-index and negative path/hash tests required;
 native Windows actual index runtime inference remains separate.
+
+P0.34 first exact candidate 3a3f3a6, [CI 52508299465](https://github.com/TurkuazSoft/Nova10/actions/runs/52508299465)
+native Windows job 162447291048 failed earlier at native-controlled-execution-fixture,
+before actual portable model acceptance. Build, package, native observation and
+integrity passed. Exact failure artifact 18138678050 SHA256
+`7043e8a05267e20e0e2687e3a32fef45f877c4ed9531f0a134ec23a21d41c466`.
+Prior P0.32 diagnostics now identify the assertion at _run_case line 582:
+one synthetic negative case observed a different terminal error code than expected.
+Which case/error and underlying cause were not yet captured. Do not infer the
+new import code or AURA production fault from this independent fixture.
+Add strictly allowlisted expected/observed errors, fixture-call counters and
+independent binary pin-after status to the negative mismatch diagnostics.
+Flush the newly created disposable fake executable before native pin checks;
+real executable checks and all fail-closed/terminal assertions unchanged.
+One new diagnosed candidate, no blind same-gate repeats if it fails again.

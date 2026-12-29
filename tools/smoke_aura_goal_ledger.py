@@ -420,6 +420,28 @@ def _fixture_completion(request: dict, *, timeout_seconds: int,
     return result
 
 
+def _fixture_error_code(value):
+    # Only project-defined constant error codes; arbitrary strings from an
+    # unexpected adapter result / exception never enter CI receipts.
+    known={FIXTURE_TRANSPORT_DENIED}
+    for owner in (AuraWindowsPluginAdapter,ActionLedgerGoalExecutionHandler,
+                  ActionLedgerService,PluginWorkerBridgeService,PluginWorkerRpcService):
+        known.update(v for k,v in vars(owner).items() if k.startswith("ERROR_")
+                     and type(v) is str and re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}",v))
+    return value if type(value) is str and value in known else "UNKNOWN"
+
+
+def _fixture_negative_mismatch(expected,outcome,adapter,runner,fixture_ipc):
+    print("QA_AURA_FIXTURE_EXPECTED_"+_fixture_error_code(expected))
+    print("QA_AURA_FIXTURE_OBSERVED_"+_fixture_error_code(outcome))
+    # These are fixture counters, not host data or provider payloads.
+    print("QA_AURA_FIXTURE_RUNNER_CALLS_"+str(min(len(runner.calls) if isinstance(runner,FakeRunner) else runner.calls,9)))
+    print("QA_AURA_FIXTURE_IPC_CALLS_"+str(min(len(fixture_ipc.calls) if fixture_ipc is not None else 0,9)))
+    if isinstance(runner,FakeRunner):
+        # Independent diagnostic only; no attempt or authority is reopened.
+        print("QA_AURA_FIXTURE_PIN_AFTER_"+("READY" if adapter._verified_binary() is not None else "REFUSED"))
+
+
 def _run_case(
     executable: Path | None,
     expected_sha256: str | None,
@@ -507,7 +529,12 @@ def _run_case(
 
         if executable is None:
             binary = temporary / "aura-inspect.exe"
-            binary.write_bytes(b"aura-isolated-test-binary")
+            # Flush newly created fixture bytes before native pin comparison;
+            # a real pinned executable's checks remain unchanged.
+            with binary.open("xb") as fixture_file:
+                fixture_file.write(b"aura-isolated-test-binary")
+                fixture_file.flush()
+                os.fsync(fixture_file.fileno())
             runner = fixture_runner if fixture_runner is not None else FakeRunner()
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         else:
@@ -579,7 +606,9 @@ def _run_case(
             # @contract Terminal denial/protocol failure is durable and non-retryable.
             assert executable is None or native_denial
             assert outcome.state is GoalExecutionState.FAILED
-            assert outcome.error_code == expected_error
+            if outcome.error_code != expected_error:
+                _fixture_negative_mismatch(expected_error,outcome.error_code,adapter,runner,fixture_ipc)
+                raise AssertionError("fixture terminal error mismatch")
             failed = ledger.get_action(intent[0].action_id)
             expected_state = (
                 ActionState.EFFECT_UNKNOWN if deny_transport else ActionState.DEAD_LETTER

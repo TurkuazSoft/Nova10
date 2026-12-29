@@ -3,7 +3,7 @@
 # Modul - Python Test | Version: 0.1.0
 # Aciklama: Gercek SQLite ve action ledger; sentetik worker, native admission yok.
 import unittest
-from tools.smoke_aura_goal_ledger import run, hosted_denial_allowed, _NativeDenialRunner, cli
+from tools.smoke_aura_goal_ledger import run, hosted_denial_allowed, _NativeDenialRunner, cli, _fixture_negative_mismatch
 from unittest.mock import patch
 import subprocess
 from contextlib import redirect_stdout
@@ -115,3 +115,18 @@ class ControlledExecutionTests(unittest.TestCase):
         self.assertTrue(any(x.startswith("QA_AURA_FIXTURE_FRAME_") for x in lines))
         self.assertNotIn("private-path-or-payload",output.getvalue())
         self.assertNotIn(str(Path(__file__).resolve().parent),output.getvalue())
+
+    def test_negative_mismatch_safe_expected_observed_and_counts(self):
+        runner=FakeRunner(returncode=4)
+        adapter=unittest.mock.Mock()
+        adapter._verified_binary.return_value=None
+        output=StringIO()
+        with redirect_stdout(output):
+            _fixture_negative_mismatch(AuraWindowsPluginAdapter.ERROR_PERMISSION,
+                "PRIVATE_UPPERCASE_TOKEN_DO_NOT_LEAK",adapter,runner,None)
+        text=output.getvalue()
+        self.assertIn("QA_AURA_FIXTURE_EXPECTED_AURA_BRIDGE_PERMISSION_REQUIRED",text)
+        self.assertIn("QA_AURA_FIXTURE_OBSERVED_UNKNOWN",text)
+        self.assertIn("QA_AURA_FIXTURE_RUNNER_CALLS_0",text)
+        self.assertIn("QA_AURA_FIXTURE_PIN_AFTER_REFUSED",text)
+        self.assertNotIn("PRIVATE_UPPERCASE_TOKEN",text)
