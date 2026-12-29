@@ -94,3 +94,45 @@ açıkça yaklaşık NTP ve bilinmiyor davranışı değişmedi. İmzalı kayna�
 uygulama/Windows kabulü gerçek ağ erişimi olan izole ortam gerektirir;
 sertifika doğrulamasını gevşetme veya imzasız DNS anahtarıyla güven
 kurma yok. Girdi doğrulaması ve canlı kabul farklı kapılardır.
+
+## P0.53: Çevrimdışı imzalı yanıt doğrulama deneyi
+
+- `tools/verify_roughtime.py` yalnız QA aracıdır. Ürün promptuna veya
+  ayarlara bağlı değildir, kendiliğinden ağ isteği atmaz, kullanıcı/cihaz
+  bilgisi veya saat dosyası okumaz. RFC 10049 v1 istek çerçevesi, rastgele
+  nonce ve sabit 32 bayt kök anahtar seçicisiyle oluşturulur. Yanıtın
+  sınırlandırılmış etiketleri, yetki ve yanıt Ed25519 imzaları, zaman
+  aralığı ve tam istek paketinin Merkle kanıtı kontrol edilir.
+- İmzalar, el yapımı kriptografi yerine QA ortamındaki `cryptography`
+  kütüphanesinin Ed25519 uygulamasına verilir. Bu deneyde gerçek
+  imzalar sentetik bağımsız anahtarlarla test edilir. Monotonic geçen
+  süre ve belirsizlik sınırı vardır; duvar saati kullanılmaz. 60 saniye
+  azami kaynak yarıçapı ve 8 saniye azami RTT uygulama deney sınırlarıdır;
+  600 saniye sonrası örnek geçersizdir. Saat doğruluğu tek imzadan
+  çıkarılmaz. Bu sınırlar deneysel, güvenlik kararına uygun değildir.
+- İki yayıncıdan doğrudan duyurulmuş RFC v1 aday kökleri:
+  [time.txryan.com](https://time.txryan.com/) ve
+  [SIDN Labs rough.time.nl](https://nts.time.nl/). DNS'den öğrenilen
+  anahtarlar güven kökü yapılmaz. RFC 10049 bölüm 8'in tam ölçüm
+  yöntemi en az üç bağımsız çalışan sunucuyla iki turlu zincirlenmiş
+  sorgu gerektirir. İki bağımsız geçerli imza bile tam ölçüm değildir.
+- Odaklı deney: `python -B -m unittest -v tools.test_roughtime`.
+  Kripto kütüphanesi yoksa imza testlerinin atlanması NOT_RUN olarak
+  değerlendirilir. Veri üretimi ve imza doğrulaması ayrı tutulur.
+  Bu aşamada ürün bağımlılığı, portable paketi, ağ izni veya sistem
+  saati değişmez. Canlı ağ/Windows kabulü henüz yapılmadı. Ürüne
+  eklemeden önce exact, hash-pinned kripto ve bağımlılıkları, gerçek
+  kaynak erişimini, imza kanıtlarını ve çoklu kaynak politikasını
+  ayrı doğrulamak zorunludur.
+
+Windows deney altyapısı: yalnız `[signed-time-qa]` işaretli adayda,
+paketin orijinal interpreter dosyaları fiziksel ürün klasöründen
+ayrı geçici bir klasöre kopyalanır. PyPI'den doğrulanmış hash ile
+`cryptography==51.0.1`, `cffi==2.1.1`, `pycparser==3.12` Windows
+x64 wheel'leri çekilir; kaynak dağıtım, dependency çözümleme veya
+global kurulum yoktur. Envanter, wheel ABI, hash, metadata ve gerçek
+sentetik imza testleri doğrulanır. İki sabit yayıncıya birer TCP
+denemesi yapılır; DNS dahil işlem süresi sınırlandırılır, özel
+IP'lere bağlanılmaz. Sadece durum, hata kodu, belirsizlik ve gidiş
+dönüş süresi raporlanır. Geçerli tekil imza dahi tam RFC ölçümü veya
+ürün kurulumu değildir. Test bitince geçici çalışma klasörü silinir.
