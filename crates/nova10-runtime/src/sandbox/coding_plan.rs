@@ -63,6 +63,59 @@ impl RunBinding {
     }
 }
 
+/// In-memory one-shot binding check. The caller must already authenticate the
+/// owner's affirmative confirmation; this type cannot grant OS execution.
+#[derive(Debug)]
+pub struct ConfirmedRun {
+    pending: Option<RunBinding>,
+    issued: std::time::Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmationError {
+    Changed,
+    Expired,
+    Consumed,
+}
+
+impl ConfirmedRun {
+    pub const VALID_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+    /// Bind a trusted owner confirmation digest to the current preview.
+    pub fn issue(
+        preview: RunBinding,
+        owner_confirmed_digest: [u8; 32],
+        now: std::time::Instant,
+    ) -> Result<Self, ConfirmationError> {
+        if preview.digest_bytes() != owner_confirmed_digest {
+            return Err(ConfirmationError::Changed);
+        }
+        Ok(Self {
+            pending: Some(preview),
+            issued: now,
+        })
+    }
+
+    /// A stale, expired, changed or successful attempt consumes the permit.
+    /// No wall-clock value, guest message or model output can extend it.
+    pub fn consume(
+        &mut self,
+        current: RunBinding,
+        now: std::time::Instant,
+    ) -> Result<(), ConfirmationError> {
+        let approved = self.pending.take().ok_or(ConfirmationError::Consumed)?;
+        if now
+            .checked_duration_since(self.issued)
+            .is_none_or(|elapsed| elapsed >= Self::VALID_FOR)
+        {
+            return Err(ConfirmationError::Expired);
+        }
+        approved
+            .require_same(&current)
+            .map_err(|_| ConfirmationError::Changed)
+    }
+}
+
 fn id_ok(id: &str) -> bool {
     id.len() == 32
         && id
@@ -382,6 +435,40 @@ mod tests {
                 }]
             ),
             Err(BindingError::Limit)
+        );
+    }
+    #[test]
+    fn one_shot_confirmation_is_bound_and_expires() {
+        use std::time::{Duration, Instant};
+        let original = bind(&scope(), &[file("src/main.py", b"pass")]).unwrap();
+        let changed = bind(&scope(), &[file("src/main.py", b"x=1")]).unwrap();
+        let start = Instant::now();
+        assert!(matches!(
+            ConfirmedRun::issue(original, changed.digest_bytes(), start),
+            Err(ConfirmationError::Changed)
+        ));
+        let mut stale = ConfirmedRun::issue(original, original.digest_bytes(), start).unwrap();
+        assert_eq!(
+            stale.consume(changed, start),
+            Err(ConfirmationError::Changed)
+        );
+        assert_eq!(
+            stale.consume(original, start),
+            Err(ConfirmationError::Consumed)
+        );
+        let mut expired = ConfirmedRun::issue(original, original.digest_bytes(), start).unwrap();
+        assert_eq!(
+            expired.consume(original, start + ConfirmedRun::VALID_FOR),
+            Err(ConfirmationError::Expired)
+        );
+        let mut valid = ConfirmedRun::issue(original, original.digest_bytes(), start).unwrap();
+        assert_eq!(
+            valid.consume(original, start + Duration::from_secs(1)),
+            Ok(())
+        );
+        assert_eq!(
+            valid.consume(original, start + Duration::from_secs(2)),
+            Err(ConfirmationError::Consumed)
         );
     }
 }

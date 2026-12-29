@@ -36,10 +36,25 @@ static const char code[] =
 "assert dict(os.environ) == {'PYTHONHOME': '/runtime'}\n"
 "assert open('/runtime/readonly.txt','rb').read() == b'RO!!'\n"
 "source = open('/input/source.py','rb').read()\n"
+#ifdef NOVA10_QA_APPROVED_SOURCE
+"import hashlib, contextlib, io\n"
+"assert hashlib.sha256(source).hexdigest() == sys.argv[2]\n"
+"class BoundedText(io.StringIO):\n"
+"    size = 0\n"
+"    def write(self, value):\n"
+"        self.size += len(value.encode('utf-8'))\n"
+"        if self.size > 1024: raise ValueError('guest output cap')\n"
+"        return super().write(value)\n"
+"captured, errors = BoundedText(), BoundedText()\n"
+"namespace = {}\n"
+"with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(errors):\n"
+"    exec(compile(source, '/input/source.py', 'exec'), namespace)\n"
+#else
 "assert source == b'result = sum(i*i for i in range(10))\\n'\n"
 "namespace = {}\n"
 "exec(compile(source, '/input/source.py', 'exec'), namespace)\n"
 "assert namespace['result'] == 285\n"
+#endif
 "for path, mode in (('/input/new.txt','xb'),('/input/source.py','wb'),('/runtime/new.txt','xb'),('/scratch/result.txt','xb'),('/outside.txt','wb')):\n"
 "    try:\n"
 "        with open(path,mode) as f: f.write(b'bad')\n"
@@ -70,7 +85,11 @@ static const char code[] =
 "        except OSError: network = 'LOOPBACK_CONNECT_DENIED'\n"
 "        else: raise AssertionError('loopback reached')\n"
 "        finally: sock.close()\n"
+#ifdef NOVA10_QA_APPROVED_SOURCE
+"print(json.dumps({'network':network,'files':[{'path':'result.txt','source':str(namespace['result'])+'\\n'}],'stdout':captured.getvalue(),'stderr':errors.getvalue(),'source_sha256':hashlib.sha256(source).hexdigest()},separators=(',',':')))\n";
+#else
 "print(json.dumps({'network':network,'files':[{'path':'result.txt','source':str(namespace['result'])+'\\n'}]},separators=(',',':')))\n";
+#endif
 struct out { char data[4096]; size_t n; };
 static ptrdiff_t bounded(void *p, const unsigned char *s, size_t n) {
     struct out *o = p;
@@ -149,13 +168,26 @@ int main(int argc, char **argv) {
     qa_native_paths();
 #endif
 #ifdef NOVA10_QA_LINUX_CAGE
+#ifdef NOVA10_QA_APPROVED_SOURCE
+    Q(argc == 4, "CAGE_QA_ARGS");
+#else
     Q(argc == 3, "CAGE_QA_ARGS");
+#endif
     char *fd_end = NULL;
     long sentinel_fd = strtol(argv[2], &fd_end, 10);
     Q(fd_end && !*fd_end && sentinel_fd >= 128 && sentinel_fd <= 65535, "CAGE_QA_FD");
     qa_outer_before_engine((int)sentinel_fd);
 #else
+#ifdef NOVA10_QA_APPROVED_SOURCE
+    Q(argc == 3, "PYTHON_WASI_QA_PORT");
+#else
     Q(argc == 2, "PYTHON_WASI_QA_PORT");
+#endif
+#endif
+#ifdef NOVA10_QA_APPROVED_SOURCE
+    const char *approved_hash = argv[argc-1];
+    Q(strlen(approved_hash)==64 && strspn(approved_hash,"0123456789abcdef")==64,
+      "PYTHON_WASI_QA_APPROVED_HASH");
 #endif
     char *end = NULL;
     long port = strtol(argv[1], &end, 10);
@@ -204,9 +236,13 @@ int main(int argc, char **argv) {
     Q(!wasmtime_context_set_fuel(ctx, FUEL_LIMIT), "PYTHON_WASI_QA_FUEL");
     wasi_config_t *wasi = wasi_config_new();
     Q(wasi, "PYTHON_WASI_QA_CONTEXT");
-    const char *args[] = {"/runtime/python.wasm", "-S", "-B", "-P", "-c", code, argv[1]};
+    const char *args[] = {"/runtime/python.wasm", "-S", "-B", "-P", "-c", code, argv[1]
+#ifdef NOVA10_QA_APPROVED_SOURCE
+      , approved_hash
+#endif
+    };
     const char *names[] = {"PYTHONHOME"}, *vals[] = {"/runtime"};
-    Q(wasi_config_set_argv(wasi, 7, args) && wasi_config_set_env(wasi, 1, names, vals),
+    Q(wasi_config_set_argv(wasi, sizeof(args)/sizeof(args[0]), args) && wasi_config_set_env(wasi, 1, names, vals),
       "PYTHON_WASI_QA_ARGS_ENV");
     Q(wasi_config_preopen_dir(wasi, "fixture/runtime", "/runtime", false) &&
       wasi_config_preopen_dir(wasi, "fixture/input", "/input", false),

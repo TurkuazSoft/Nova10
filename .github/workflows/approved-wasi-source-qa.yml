@@ -1,0 +1,45 @@
+# Dosya Yolu: REPO_ROOT/.github/workflows/approved-wasi-source-qa.yml
+# Amac: Windows sabit Python konuk icin native savunma katmani QA
+# Modul - YAML | BURAK DEV STANDARD
+name: Approved immutable WASI source QA
+on:
+  push:
+    branches: [feat/nova9-revision]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: approved-wasi-source-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fixed-native-cage:
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      github.ref == 'refs/heads/feat/nova9-revision' &&
+      contains(github.event.head_commit.message, '[approved-wasi-source-qa]')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Only the previous verified QA runtime, no product artifact.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: '18182976244'
+          run-id: '52609198860'
+          repository: TurkuazSoft/Nova10
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/approved-wasi-source-qa
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify two approved immutable source cases
+        shell: pwsh
+        run: |
+          python -B -m tools.verify_approved_wasi_source --source-sha "$env:GITHUB_SHA" --archive "$env:RUNNER_TEMP/approved-wasi-source-qa/guest.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

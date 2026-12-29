@@ -483,3 +483,34 @@ Windows native peak, zero-active accounting ve exemption sorguları
 yeni Rust yolunda henüz ölçülmez; eski P0.60 test korunur.
 Bu test yalnız ignored exact CI, ürün API/CLI veya onay değildir.
 Gerçek Windows/Linux job sonucu olmadan başarılı ilan edilmez.
+
+P0.62 exact 366f51a91d5a2a47f8b8f2d0c45f2072b68a2fac
+([Rust-native CI 52618910204](https://github.com/TurkuazSoft/Nova10/actions/runs/52618910204))
+Windows ve Linux gerçek sabit Python işlemi Rust tarafından
+başlatıldı, bekletildi ve kapatıldı. Linux ABI8 ve seccomp;
+Windows creation-time Job/boş capability/exact SID doğrulaması
+engine öncesinde gerçekleşti, doğrudan inherited stdout/stderr
+handle listesi, 512 MiB job ve fazla bellek ret. Exact plan
+hash'i, tam staging envanteri, değişmiş kaynak ret, immutable
+revizyon ve öneri kaydı PASS. Windows native readdir access denied,
+loopback timeout; peak ve job accounting bu yeni yolda NOT_RUN,
+önceki ayrı P0.60 ölçümleri saklı. Rust local fmt/Clippy, Windows
+target cross-check ve Linux Rust140/Python850 geçti.
+
+## P0.63: Onaylı değişik kaynak ve gerçek Python çıktısı
+
+Rust confirmation bağı yalnız güvenilir sahip onayından gelecek
+exact digest'i kabul eder; 120 saniye monotonic expiry, değişmiş
+snapshot/expired/başarılı deneme sonrasında permit tüketilir.
+Hash tek başına sahip kimlik doğrulama veya OS yetkisi değildir.
+İki güvenilir sentetik kaynak (alpha ve beta) ayrı canonical
+immutable çalışma revizyonları ve ayrı planlar olarak kaydedilir.
+Rust actual kaynak baytlarını tekrar hash eder ve trusted C
+adapter'a sadece hash'i verir; guest Python gerçekten açtığı
+source.py baytlarının SHA-256 değerini kontrol eder, sonra WASI
+içinde çalıştırır. Guest stdout/stderr 1 KiB ayrı kayıt, host
+4 KiB cap, actual sonuç önerisi ve ayrı onaylı yeni revision.
+Eski sabit QA korunur; yalnız bu iki derlenmiş test vakası ve
+sentetik confirmation, genel ürün yürütme aktif değil. Yeni
+`approved-wasi-source-qa` workflow'u gerçek Windows/Linux
+gate olmadan PASS sayılmaz.

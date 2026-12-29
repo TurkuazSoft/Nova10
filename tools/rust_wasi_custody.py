@@ -20,7 +20,7 @@ def require(ok,code):
         raise RuntimeError(code)
 
 
-def run(root,exe,system,port,service,cid,base,guest_sha):
+def run(root,exe,system,port,service,cid,base,guest_sha,*,approved_case=None):
     stage=root/"rust-stage"
     stage.mkdir()
     shutil.copytree(root/"fixture",stage/"fixture")
@@ -47,6 +47,15 @@ def run(root,exe,system,port,service,cid,base,guest_sha):
              NOVA10_RUST_QA_GUEST_SHA=guest_sha,NOVA10_RUST_QA_CONVERSATION=cid,
              NOVA10_RUST_QA_REVISION=base["revision"],NOVA10_RUST_QA_MANIFEST_SHA=base["manifest_sha256"],
              NOVA10_RUST_QA_PLAN_SHA=plan["run_plan_sha256"],NOVA10_RUST_QA_PORT=str(port))
+    if approved_case is not None:
+        require(approved_case in ("alpha","beta"),"RUST_CUSTODY_QA_APPROVED_CASE")
+        # Deliberate synthetic owner confirmation of this exact passive plan,
+        # not a product/UI owner authentication or a guest-issued permission.
+        env["NOVA10_RUST_QA_APPROVED_CASE"]=approved_case
+        env["NOVA10_RUST_QA_CONFIRMED_PLAN_SHA"]=plan["run_plan_sha256"]
+    else:
+        env.pop("NOVA10_RUST_QA_APPROVED_CASE",None)
+        env.pop("NOVA10_RUST_QA_CONFIRMED_PLAN_SHA",None)
     cargo=shutil.which("cargo")
     require(cargo is not None,"RUST_CUSTODY_QA_CARGO")
     command=[cargo,"test","--locked","-p","nova10-runtime","--features","experimental-auth",
@@ -77,7 +86,12 @@ def run(root,exe,system,port,service,cid,base,guest_sha):
             and (b"RUST_WASI_WINDOWS_CUSTODY_PASS" if system=="Windows" else b"RUST_WASI_LINUX_CUSTODY_PASS") in stdout,
             "RUST_CUSTODY_QA_NATIVE_FAILED")
     require(child_out and not child_err,"RUST_CUSTODY_QA_CHILD_RECEIPT")
+    approval={}
+    if approved_case is not None:
+        require(b"RUST_WASI_OWNER_ONE_SHOT_PASS" in stdout and
+                b"RUST_WASI_OWNER_CHANGED_REFUSED" in stdout,"RUST_CUSTODY_QA_APPROVAL_RECEIPT")
+        approval={"synthetic_owner_one_shot":"PASS","synthetic_stale_approval_refused":"PASS"}
     return subprocess.CompletedProcess(command,0,child_out,child_err),{
         "rust_custody":"PASS","rust_snapshot_binding":"PASS","rust_tampered_snapshot_refused":"PASS",
         "staged_inventory_sha256":stage_hash,"adapter_composite_sha256":adapter_hash,
-        "rust_plan_sha256":plan["run_plan_sha256"],"rust_custody_exit":"PASS"}
+        "rust_plan_sha256":plan["run_plan_sha256"],"rust_custody_exit":"PASS",**approval}

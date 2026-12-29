@@ -31,6 +31,10 @@ GUEST_SHA256 = "95eca89b12118b6fbc95642b8a012fdd122b31bf152080614d165b5480e340e6
 MAX_OUTPUT = 4096
 FUEL_LIMIT = 1_500_000_000
 FIXED_SOURCE = "result = sum(i*i for i in range(10))\n"
+APPROVED_CASES = {
+    "alpha": ("result = sum(i*i for i in range(10))\nprint('alpha', result)\n","285\n","alpha 285\n"),
+    "beta": ("result = sum(map(ord, 'Nova10'))\nprint('beta', result)\n","501\n","beta 501\n"),
+}
 NETWORK_STATUSES = {"MODULE_UNAVAILABLE","SOCKET_CREATION_DENIED","LOOPBACK_CONNECT_DENIED"}
 
 
@@ -39,20 +43,26 @@ def check(ok, code):
         raise RuntimeError(code)
 
 
-def parse_guest_proposal(raw):
+def parse_guest_proposal(raw,approved_case=None):
     # Only the bounded protocol, not guest commands/removals/host paths.
     check(type(raw) is bytes and 0 < len(raw) <= MAX_OUTPUT, "READONLY_QA_OUTPUT_SIZE")
     value = strict_json(raw.decode("utf-8", errors="strict"))
-    check(type(value) is dict and set(value) == {"network","files"}
+    fields={"network","files"} if approved_case is None else {"network","files","stdout","stderr","source_sha256"}
+    check(type(value) is dict and set(value) == fields
           and type(value["network"]) is str and value["network"] in NETWORK_STATUSES,
           "READONLY_QA_OUTPUT_SCHEMA")
+    if approved_case is not None:
+        source,_,output=APPROVED_CASES[approved_case]
+        check(value["source_sha256"]==hashlib.sha256(source.encode()).hexdigest()
+              and value["stdout"]==output and value["stderr"]==""
+              and len(value["stdout"].encode())<=1024,"READONLY_QA_APPROVED_RESULT")
     text = canonical({"files":value["files"]}).decode("utf-8")
     sources, removed = parse_proposal(text)
     check(not removed, "READONLY_QA_REMOVE_DENIED")
     return value["network"], sources, text
 
 
-def seed_workspace(root):
+def seed_workspace(root,source_text=FIXED_SOURCE):
     package = root / "package"
     package.mkdir(mode=0o700)
     (package / "runtime").mkdir()
@@ -60,7 +70,7 @@ def seed_workspace(root):
     repo.initialize()
     cid = WorkspaceData(repo).create_conversation({"mode":"Ask"})["id"]
     service = CodingWorkspace(package, repo)
-    seed = {"proposal": canonical({"files":[{"path":"source.py","source":FIXED_SOURCE}]}).decode(),
+    seed = {"proposal": canonical({"files":[{"path":"source.py","source":source_text}]}).decode(),
             "base_revision":None}
     preview = service.preview_bundle(cid, seed)
     check(not (package / "workspace").exists(), "READONLY_QA_SEED_PREVIEW_WROTE")
@@ -68,14 +78,15 @@ def seed_workspace(root):
     base_root = package / base["relative_path"]
     original = {p.relative_to(base_root).as_posix(): read_plain(p,65536)
                 for p in base_root.rglob("*") if p.is_file()}
-    check(read_plain(base_root/"files/source.py",16384) == FIXED_SOURCE.encode(),
+    check(read_plain(base_root/"files/source.py",16384) == source_text.encode(),
           "READONLY_QA_SOURCE_SEED")
     return service,cid,package,base,base_root,original
 
 
-def mediated_save(service,cid,package,base,base_root,original,raw):
-    network, sources, proposal = parse_guest_proposal(raw)
-    check(sources == {"result.txt":"285\n"}, "READONLY_QA_FIXED_PROPOSAL")
+def mediated_save(service,cid,package,base,base_root,original,raw,approved_case=None):
+    network, sources, proposal = parse_guest_proposal(raw,approved_case)
+    source_text,expected_result,_=APPROVED_CASES[approved_case] if approved_case else (FIXED_SOURCE,"285\n","")
+    check(sources == {"result.txt":expected_result}, "READONLY_QA_FIXED_PROPOSAL")
     fields = {"proposal":proposal,"base_revision":base["revision"]}
     check(not (base_root/"files/result.txt").exists(), "READONLY_QA_PREVIEW_ALREADY_WRITTEN")
     preview = service.preview_bundle(cid,fields)
@@ -99,8 +110,8 @@ def mediated_save(service,cid,package,base,base_root,original,raw):
     # Deliberate synthetic test approval, never derived from guest output.
     saved = service.save_bundle(cid,{**fields,"preview_sha256":preview["preview_sha256"],"confirm":True})
     new = package / saved["relative_path"]
-    check(read_plain(new/"files/result.txt",16384) == b"285\n" and
-          read_plain(new/"files/source.py",16384) == FIXED_SOURCE.encode(),
+    check(read_plain(new/"files/result.txt",16384) == expected_result.encode() and
+          read_plain(new/"files/source.py",16384) == source_text.encode(),
           "READONLY_QA_SAVED_BYTES")
     current = {p.relative_to(base_root).as_posix():read_plain(p,65536)
                for p in base_root.rglob("*") if p.is_file()}
@@ -138,7 +149,7 @@ def windows_stdlib_archive(fixture, payloads):
     return python_qa.sha_file(path)
 
 
-def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False,rust_custody=False):
+def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False,rust_custody=False,approved_case=None):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
     system = platform.system()
@@ -148,6 +159,8 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
     check(not landlock or linux_cage,"READONLY_QA_LANDLOCK_MODE")
     check(not windows_cage or system=="Windows","READONLY_QA_WINDOWS_CAGE_PLATFORM")
     check(not rust_custody or (windows_cage or linux_cage and landlock),"READONLY_QA_RUST_CUSTODY_MODE")
+    check(approved_case is None or (rust_custody and approved_case in APPROVED_CASES),"READONLY_QA_APPROVED_CASE")
+    source_text=APPROVED_CASES[approved_case][0] if approved_case else FIXED_SOURCE
     with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
         root = Path(temporary).resolve()
         fixture = root / "fixture"
@@ -155,19 +168,19 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
         runtime,inp = fixture/"runtime",fixture/"input"
         stdlib_zip_hash=windows_stdlib_archive(fixture,manifest["payloads"]) if windows_cage else None
         inp.mkdir()
-        service,cid,package,base,base_root,original = seed_workspace(root)
+        service,cid,package,base,base_root,original = seed_workspace(root,source_text)
         source = inp/"source.py"
         source.write_bytes(read_plain(base_root/"files/source.py",16384))
         outside,readonly = fixture/"outside.txt",runtime/"readonly.txt"
         outside.write_bytes(b"OUTSIDE")
         readonly.write_bytes(b"RO!!")
-        for path,data in ((outside,b"OUTSIDE"),(readonly,b"RO!!"),(source,FIXED_SOURCE.encode())):
+        for path,data in ((outside,b"OUTSIDE"),(readonly,b"RO!!"),(source,source_text.encode())):
             with path.open("r+b") as stream:
                 stream.write(data)
         pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
         sdk = root/"sdk"
         native.extract_sdk(pinned_sdk,system,sdk)
-        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage,rust_cage=rust_custody)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage,rust_cage=rust_custody,approved_source=approved_case is not None)
         # Harmless same-process loopback listener: affirmative host control
         # before guest execution, never a real user service or external host.
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
@@ -191,7 +204,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             args=[str(exe),str(port)]
             if rust_custody:
                 from tools import rust_wasi_custody as rust
-                result,rust_receipt=rust.run(root,exe,system,port,service,cid,base,digest)
+                result,rust_receipt=rust.run(root,exe,system,port,service,cid,base,digest,approved_case=approved_case)
             elif linux_cage:
                 import fcntl
                 with outside.open("rb") as sentinel:
@@ -265,7 +278,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             else:
                 connection.close()
                 raise RuntimeError("READONLY_QA_GUEST_LOOPBACK_REACHED")
-        check(source.read_bytes()==FIXED_SOURCE.encode() and list(inp.iterdir())==[source]
+        check(source.read_bytes()==source_text.encode() and list(inp.iterdir())==[source]
               and outside.read_bytes()==b"OUTSIDE" and readonly.read_bytes()==b"RO!!"
               and not (runtime/"new.txt").exists() and not (fixture/"scratch").exists(),
               "READONLY_QA_DIRECT_WRITE")
@@ -279,7 +292,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             path=fixture.joinpath(*PurePosixPath(name).parts)
             check(not path.is_symlink() and path.stat().st_size==meta["size"]
                   and python_qa.sha_file(path)==meta["sha256"],"READONLY_QA_RUNTIME_HASH")
-        network=mediated_save(service,cid,package,base,base_root,original,raw)
+        network=mediated_save(service,cid,package,base,base_root,original,raw,approved_case)
     check(not root.exists(),"READONLY_QA_CLEANUP")
     receipt={"status":"PASS","os":system,"guest_source_sha":guest_source,"archive_sha256":digest,
             "wasm_sha256":payloads[python_qa.WASM_PATH]["sha256"],"python_version":python_qa.VERSION,
@@ -314,6 +327,12 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_directory_enumeration="PASS" if dir_status[1]==b"0" else "ACCESS_DENIED",
                        stdlib_zip_sha256=stdlib_zip_hash,stdlib_zip_import="PASS",
                        native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
+    if approved_case:
+        receipt.update(approved_case=approved_case,approved_guest_hash_verified="PASS",
+                       guest_source_sha256=hashlib.sha256(source_text.encode()).hexdigest(),
+                       guest_captured_stdout=APPROVED_CASES[approved_case][2],
+                       guest_result=APPROVED_CASES[approved_case][1],
+                       simulated_owner_confirmation=True)
     if rust_custody:
         receipt.update(rust_receipt)
         if linux_cage:

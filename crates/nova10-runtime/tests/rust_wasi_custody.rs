@@ -4,7 +4,9 @@
 //! Only an ignored, explicit CI fixture. No product launch entrypoint or model input.
 #![cfg(all(feature = "experimental-auth", any(windows, target_os = "linux")))]
 
-use nova10_runtime::sandbox::coding_plan::{bind, RunScope, SnapshotFile, DEADLINE_MS};
+use nova10_runtime::sandbox::coding_plan::{
+    bind, ConfirmationError, ConfirmedRun, RunScope, SnapshotFile, DEADLINE_MS,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -16,6 +18,8 @@ use std::{
 };
 
 const FIXED_SOURCE: &[u8] = b"result = sum(i*i for i in range(10))\n";
+const ALPHA_SOURCE: &[u8] = b"result = sum(i*i for i in range(10))\nprint('alpha', result)\n";
+const BETA_SOURCE: &[u8] = b"result = sum(map(ord, 'Nova10'))\nprint('beta', result)\n";
 const OUTPUT_LIMIT: u64 = 4608;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL: u64 = 192 * 1024 * 1024;
@@ -159,7 +163,14 @@ fn size_ok(stdout: &Path, stderr: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn run_platform(root: &Path, parent: &Path, port: u16, stdout: &Path, stderr: &Path) {
+fn run_platform(
+    root: &Path,
+    parent: &Path,
+    port: u16,
+    stdout: &Path,
+    stderr: &Path,
+    approved_source: Option<&str>,
+) {
     use win_custody::{current_user_sid_string, SecurityDescriptor};
     use win_custody::{AppContainerProfile, Job, JobLimits, Launch, WaitOutcome};
 
@@ -220,6 +231,9 @@ fn run_platform(root: &Path, parent: &Path, port: u16, stdout: &Path, stderr: &P
         .stdin(&input)
         .stdout(&output)
         .stderr(&error);
+    if let Some(hash) = approved_source {
+        launch.arg(hash);
+    }
     let suspended = launch
         .spawn_suspended_in_job(&job)
         .expect("fixed suspended job child");
@@ -280,7 +294,14 @@ fn run_platform(root: &Path, parent: &Path, port: u16, stdout: &Path, stderr: &P
 }
 
 #[cfg(target_os = "linux")]
-fn run_platform(root: &Path, _parent: &Path, port: u16, stdout: &Path, stderr: &Path) {
+fn run_platform(
+    root: &Path,
+    _parent: &Path,
+    port: u16,
+    stdout: &Path,
+    stderr: &Path,
+    approved_source: Option<&str>,
+) {
     use nova10_runtime::child::OwnedChild;
     use std::{
         os::fd::AsRawFd,
@@ -312,6 +333,9 @@ fn run_platform(root: &Path, _parent: &Path, port: u16, stdout: &Path, stderr: &
         .stdin(Stdio::null())
         .stdout(File::create_new(stdout).expect("fixed stdout"))
         .stderr(File::create_new(stderr).expect("fixed stderr"));
+    if let Some(hash) = approved_source {
+        cmd.arg(hash);
+    }
     let mut child = OwnedChild::adopt(cmd.spawn().expect("fixed C host child"));
     let deadline = Instant::now() + Duration::from_millis(DEADLINE_MS);
     loop {
@@ -346,7 +370,14 @@ fn verified_fixed_guest_rust_owned() -> io::Result<()> {
     let expected = expected_inventory(parent);
     assert_eq!(inventory(&root), expected);
     let source = read_file(&root.join("fixture/input/source.py"), 16384);
-    assert_eq!(source, FIXED_SOURCE);
+    let approved_case = env::var("NOVA10_RUST_QA_APPROVED_CASE").ok();
+    let expected_source = match approved_case.as_deref() {
+        None => FIXED_SOURCE,
+        Some("alpha") => ALPHA_SOURCE,
+        Some("beta") => BETA_SOURCE,
+        _ => panic!("unknown fixed QA case"),
+    };
+    assert_eq!(source, expected_source);
     let exe_hash = expected.get(EXE_NAME).expect("fixed adapter digest");
     #[cfg(windows)]
     let library = "wasmtime.dll";
@@ -405,7 +436,31 @@ fn verified_fixed_guest_rust_owned() -> io::Result<()> {
     let stdout = parent.join("rust-stdout");
     let stderr = parent.join("rust-stderr");
     assert!(!stdout.exists() && !stderr.exists());
-    run_platform(&root, parent, port, &stdout, &stderr);
+    let source_hash = digest(&source);
+    if approved_case.is_some() {
+        // Synthetic, explicit user confirmation of the exact test plan only.
+        assert_eq!(
+            required("NOVA10_RUST_QA_CONFIRMED_PLAN_SHA"),
+            hex_digest(&actual.digest_bytes())
+        );
+        let now = Instant::now();
+        let mut stale = ConfirmedRun::issue(actual, actual.digest_bytes(), now).unwrap();
+        assert_eq!(stale.consume(changed, now), Err(ConfirmationError::Changed));
+        assert_eq!(stale.consume(actual, now), Err(ConfirmationError::Consumed));
+        println!("RUST_WASI_OWNER_CHANGED_REFUSED");
+        let mut confirmed = ConfirmedRun::issue(actual, actual.digest_bytes(), now).unwrap();
+        confirmed
+            .consume(actual, Instant::now())
+            .expect("fixed synthetic owner permit");
+        run_platform(&root, parent, port, &stdout, &stderr, Some(&source_hash));
+        assert_eq!(
+            confirmed.consume(actual, Instant::now()),
+            Err(ConfirmationError::Consumed)
+        );
+        println!("RUST_WASI_OWNER_ONE_SHOT_PASS");
+    } else {
+        run_platform(&root, parent, port, &stdout, &stderr, None);
+    }
     assert_eq!(inventory(&root), expected, "fixed staged tree changed");
     let out = read_file(&stdout, OUTPUT_LIMIT);
     assert!(out
