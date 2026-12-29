@@ -47,6 +47,24 @@ class FixedCodingProbeTests(unittest.TestCase):
                              clock=clock, pause=pause), has_marker)
             self.assertLess(ticks[0], 2)
 
+    def test_tray_marker_does_not_replace_native_gate(self):
+        root = Path(__file__).resolve().parents[1]
+        launcher = (root / "nova9.py").read_text(encoding="utf-8")
+        start = launcher.index("tray.start()")
+        hide = launcher.index("hide_owned_console()", start)
+        browser = launcher.index("if not show_desktop()", start)
+        marker = launcher.index("tray.mark_startup_complete()", start)
+        self.assertLess(start, hide)
+        self.assertLess(hide, browser)
+        self.assertLess(browser, marker)
+        qa = (root / "tools/verify_windows_console_session.py").read_text(encoding="utf-8").split("def verify_native_tray", 1)[1]
+        self.assertLess(qa.index("if startup_complete:"), qa.index('helper(proc.pid,"capture")'))
+        self.assertIn('visible.get("visible") is False', qa)
+        self.assertIn('"QA_DESKTOP_TRAY_OWNER"', qa)
+        self.assertIn('"QA_DESKTOP_TRAY_PORT_RESIDUE"', qa)
+        tray = (root / "tools/windows_tray.py").read_text(encoding="utf-8")
+        self.assertIn('"RemovePropW"', tray)
+
     def test_fixed_result_is_bounded_and_exact(self):
         self.assertEqual(self.probe["RESULT"], b"nova10-fixed-python-pass")
         self.assertEqual(self.probe["SENTINEL"], b"nova10-synthetic-file")

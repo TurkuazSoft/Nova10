@@ -956,7 +956,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
 def verify_native_tray(exe, cwd, env):
     """Real default EXE, shell icon lifecycle and graceful tray exit."""
     from tools.verify_windows_portable_desktop import require, request
-    from tools.windows_tray import CLASS_NAME, WINDOW_NAME, WM_COMMAND, QUIT
+    from tools.windows_tray import CLASS_NAME, WINDOW_NAME, WM_COMMAND, QUIT, STARTUP_COMPLETE_PROP
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
     require(not expected_state.exists(), "QA_DESKTOP_STATE_NOT_FRESH")
@@ -967,23 +967,33 @@ def verify_native_tray(exe, cwd, env):
     window_pid.argtypes,window_pid.restype=[W.HWND,C.POINTER(W.DWORD)],W.DWORD
     post=u.PostMessageW
     post.argtypes,post.restype=[W.HWND,W.UINT,W.WPARAM,W.LPARAM],W.BOOL
+    get_prop=u.GetPropW
+    get_prop.argtypes,get_prop.restype=[W.HWND,W.LPCWSTR],W.HANDLE
     require(not find(CLASS_NAME,WINDOW_NAME),"QA_DESKTOP_TRAY_PREEXISTING")
     proc=subprocess.Popen([str(exe)],cwd=cwd,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
     try:
         deadline=time.monotonic()+45
         hwnd=None
         last={}
+        visible={}
+        startup_complete=False
+        # AttachConsole joins the child's console process list. Reading before
+        # startup completes could itself cause hide_owned_console to refuse.
+        # The window property is only a sequencing signal, never a PASS.
         while time.monotonic()<deadline and proc.poll() is None:
             hwnd=find(CLASS_NAME,WINDOW_NAME)
-            last=helper(proc.pid,"capture")
-            if hwnd:
+            startup_complete=bool(hwnd and get_prop(hwnd,STARTUP_COMPLETE_PROP)==1)
+            if startup_complete:
+                last=helper(proc.pid,"capture")
                 visible=helper(proc.pid,"visibility")
                 if "OBSERVATION_READY" in "".join(last.get("output","").split()) and visible.get("visible") is False:
                     break
             time.sleep(.2)
         else:
             codes=sorted(set(re.findall(r"NOVA10_[A-Z0-9_]+",last.get("output",""))))
-            print("QA_TRAY_READINESS","codes",codes,"hwnd",bool(hwnd),"exit",proc.poll(),flush=True)
+            print("QA_TRAY_READINESS","codes",codes,"hwnd",bool(hwnd),"startup_complete",startup_complete,
+                  "capture_error",last.get("error"),"visible",visible.get("visible"),
+                  "visibility_error",visible.get("error"),"exit",proc.poll(),flush=True)
             raise RuntimeError("QA_DESKTOP_TRAY_NOT_READY")
         pid=W.DWORD()
         window_pid(hwnd,C.byref(pid))

@@ -276,10 +276,14 @@ def run_observation(composition_root, operator_root, readiness_check,
                     return open_local_handoff(url, one_use)
                 tray = WindowsTray(show_desktop, stop_event.set)
                 tray.start()
+                # The icon is registered before the console is hidden; do not
+                # let browser startup or a QA console reader affect ownership.
+                hide_owned_console()
                 if not show_desktop():
                     print("NOVA10: Tarayiciyi sistem tepsisindeki Ac seceneginden tekrar acin.",
                           file=sys.stderr, flush=True)
-                hide_owned_console()
+                if not tray.mark_startup_complete():
+                    print("NOVA10_TRAY_STARTUP_MARKER_UNAVAILABLE",file=sys.stderr,flush=True)
             elif enable_webui:
                 stage = "webui_pairing"
                 # No code in JSON stdout, command-line, URL, log or persistent store.

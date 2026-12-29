@@ -14,6 +14,7 @@ from threading import Event, Thread
 
 CLASS_NAME = "Nova10DesktopTrayWindow"
 WINDOW_NAME = "Nova10"
+STARTUP_COMPLETE_PROP = "Nova10.TrayStartupComplete"
 OPEN = 1001
 QUIT = 1002
 WM_CLOSE = 0x0010
@@ -67,6 +68,15 @@ class WindowsTray:
         if not self._ready.wait(8) or not self._registered:
             self.close()
             raise RuntimeError("NOVA10_TRAY_UNAVAILABLE")
+
+    def mark_startup_complete(self):
+        """Non-sensitive lifecycle marker; not a capability or readiness proof."""
+        hwnd = self._hwnd
+        if sys.platform != "win32" or not hwnd or not self._registered:
+            return False
+        u = C.WinDLL("user32", use_last_error=True)
+        return bool(_api(u, "SetPropW", W.BOOL, W.HWND, W.LPCWSTR, W.HANDLE)(
+            hwnd, STARTUP_COMPLETE_PROP, C.c_void_p(1)))
 
     def close(self):
         if self._thread is None:
@@ -184,6 +194,7 @@ class WindowsTray:
                     destroy(hwnd)
                     return 0
                 if msg == WM_DESTROY:
+                    _api(u, "RemovePropW", W.HANDLE, W.HWND, W.LPCWSTR)(hwnd, STARTUP_COMPLETE_PROP)
                     delete_icon()
                     self._hwnd = None
                     _api(u, "PostQuitMessage", None, C.c_int)(0)

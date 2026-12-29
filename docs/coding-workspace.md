@@ -98,3 +98,20 @@ olarak döndü, winerror 5 bekleyen test sondası bunu tanımadı. Sadece
 belirli EACCES PermissionError (native winerror yoksa) ve native 5
 kabul edilir, diğer hatalar hâlâ reddedilir. Bu düzeltme gerçek sandbox
 kabulü değildir; yeni native çalışma gerekli.
+
+P0.51 `e36e01473296c2c1a55a7b5c86a665b2524c89c6`,
+[CI 52583498740](https://github.com/TurkuazSoft/Nova10/actions/runs/52583498740):
+gerçek sabit CPython sonda PASS (host pozitif loopback kontrolü ve
+AppContainer job üyeliği dahil), ancak mevcut Windows tray kabulü
+`QA_DESKTOP_TRAY_NOT_READY` ile durdu (window var, process canlı).
+Windows Console belgesi AttachConsole istemcisinin process listesine
+katıldığını doğrular. QA okuyucusu çok erken bağlanıp yalnız Nova10'un
+iki süreci bağlı olduğunda konsolu gizleyen sahiplik korumasıyla
+yarışabilir. Tray başlangıcının tamamlanması için sır bilgisi içermeyen
+window property kullanılır, icon kaydından hemen sonra ve tarayıcı
+açılmadan önce gizleme yapılır, QA bu sıraya ulaşana kadar console'a
+bağlanmaz. Property tek başına başarı değildir: gerçek console görünürlüğü,
+readiness, child PID, HTTP handoff ve çıkış/port temizliği kontrolleri korunur.
+[Microsoft AttachConsole](https://learn.microsoft.com/en-us/windows/console/attachconsole),
+[GetConsoleProcessList](https://learn.microsoft.com/en-us/windows/console/getconsoleprocesslist),
+[SetPropW](https://learn.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-setpropw).
