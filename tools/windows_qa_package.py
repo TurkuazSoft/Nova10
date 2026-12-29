@@ -275,6 +275,19 @@ def zip_package(stage, output):
             z.write(stage/name,name)
 
 
+def coding_owner_receipt(output):
+    # Python stdout uses CRLF on Windows; require one exact framed receipt.
+    matches=re.findall(rb"^NOVA10_OWNER_BRIDGE_HTTP_PASS (\{[^\r\n]*\})\r?$",output,re.M)
+    need(len(matches)==1,"QA_CODING_OWNER_RECEIPT")
+    try:
+        proof=json.loads(matches[0])
+    except (ValueError,UnicodeError):
+        raise PackageError("QA_CODING_OWNER_RECEIPT") from None
+    need(isinstance(proof,dict) and proof.get("execution")=="real-native" and proof.get("source_unchanged") is True
+         and proof.get("replay")=="refused","QA_CODING_OWNER_ACCEPTANCE")
+    return proof
+
+
 def verify_extracted(root, expected_manifest_sha):
     manifest=root/"package-manifest.json"
     need(digest(manifest)==expected_manifest_sha,"QA_MANIFEST_HASH")
@@ -561,11 +574,7 @@ class Build:
             clone=self.work/"coding-owner-smoke"
             shutil.copytree(extracted,clone)
             output=self.command("coding-extracted-owner-http",[sys.executable,"-B","-m","tools.verify_coding_owner_bridge","--package",clone],env=smoke_env,timeout=240)
-            match=re.search(rb"^NOVA10_OWNER_BRIDGE_HTTP_PASS (\{.*\})$",output,re.M)
-            need(match is not None,"QA_CODING_OWNER_RECEIPT")
-            proof=json.loads(match[1])
-            need(proof.get("execution")=="real-native" and proof.get("source_unchanged") is True and proof.get("replay")=="refused","QA_CODING_OWNER_ACCEPTANCE")
-            self.receipt["coding_extracted_owner"]=proof
+            self.receipt["coding_extracted_owner"]=coding_owner_receipt(output)
 
         probe="""import json,sys,sqlite3,yaml,psutil,tzdata
 from datetime import datetime,timezone

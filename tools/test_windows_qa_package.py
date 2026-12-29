@@ -14,7 +14,7 @@ import json
 
 from tools.windows_qa_package import (clean_relative, extract_verified_zip, pinned_inputs,
     sha_inventory, zip_package, verify_extracted, digest, stage_source, ROOT_FILES,
-    pe_imports, PackageError, NODE, PYTHON)
+    pe_imports, PackageError, NODE, PYTHON, coding_owner_receipt)
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -93,6 +93,16 @@ class WindowsQAPackageTests(unittest.TestCase):
         p=self.root/"fake.exe";p.write_bytes(b"not-a-PE")
         with self.assertRaisesRegex(PackageError,"PE_INVALID"):
             pe_imports(p)
+
+    def test_real_coding_receipt_windows_newlines(self):
+        proof={"execution":"real-native","source_unchanged":True,"replay":"refused"}
+        row=b"NOVA10_OWNER_BRIDGE_HTTP_PASS "+json.dumps(proof).encode()
+        self.assertEqual(coding_owner_receipt(row+b"\r\n"),proof)
+        self.assertEqual(coding_owner_receipt(row+b"\n"),proof)
+        with self.assertRaisesRegex(PackageError,"QA_CODING_OWNER_RECEIPT"):
+            coding_owner_receipt(row+b"\r\n"+row+b"\r\n")
+        with self.assertRaisesRegex(PackageError,"QA_CODING_OWNER_ACCEPTANCE"):
+            coding_owner_receipt(row.replace(b"real-native",b"synthetic")+b"\r\n")
 
     def test_published_input_lock_and_workflow_scope(self):
         inputs=pinned_inputs(ROOT/"scripts/windows-qa-inputs.json")
