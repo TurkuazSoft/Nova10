@@ -255,8 +255,11 @@ Native CI yükseltme kapısı: P0.22 tam doğrulanmış artifact 18119382463,
 run 52461666574, source 063467121dc714aef2cb3705274ad8db33421224, outer
 SHA256 c76fdfe6557202c9fb1d54b08f2eaadc1cbf30508b7f176cf600b0fd4af1d699.
 İzole eski gerçek EXE ile schema 4 kayıtları ve gerçek küçük model yanıtı,
-yeni gerçek EXE ile kopyada schema 5 geçişi ve yeniden kullanım, ayrı eski
-kopyada geri alma test edilir; asıl snapshot değişmez. Artifact sağlayıcı
+yeni gerçek EXE ile çalışma alanı SQLite dosyasının bağımsız kopyasında
+schema 5 geçişi ve yeniden kullanım, ayrı eski kopyada geri alma test edilir;
+asıl çalışma alanı snapshot'ı değişmez. Yerel native motor kimlik bilgileri,
+yetki kayıtları ve ayrı hafıza deposu bu testte yeni profile kopyalanmaz;
+tam kullanıcı profili yedekleme/geri alma, fiziksel kabulün ayrı parçasıdır. Artifact sağlayıcı
 saklama süresi dolarsa güvenilir aynı baytlarla tekrar sağlanmalıdır; başka
 bir paket veya sentetik DB bu kapının yerine geçmez. Fiziksel kullanıcı
 Windows kabulü, gerçek AURA yürütme, production release ve main merge ayrı.

@@ -13,7 +13,7 @@ import unittest
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.web_workspace_data import WorkspaceData
-from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse, copy_closed_profile, profile_inventory, profile_root, closed_profile
+from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse, copy_closed_workspace, workspace_inventory, profile_root, closed_profile
 from tools.windows_qa_package import sha_inventory
 
 
@@ -72,7 +72,7 @@ class CrossVersionTests(unittest.TestCase):
             copy_verified_reuse(src,dest,("runtime-v0.40.26","models"))
         self.assertEqual(sha_inventory(src),original)
 
-    def test_profile_copy_requires_closed_lock_and_preserves_all_durable_files(self):
+    def test_workspace_copy_requires_closed_lock_and_never_clones_native_credentials(self):
         from unittest.mock import patch
         import subprocess
         import sys
@@ -81,8 +81,11 @@ class CrossVersionTests(unittest.TestCase):
         lock.touch()
         (root/"workspace").mkdir()
         (root/"workspace"/"workspace.sqlite3").write_bytes(b"fixture database")
-        # A similarly named file anywhere else is durable and must be hashed.
-        (root/"workspace"/"runtime.lock").write_bytes(b"do not exclude")
+        # Native credential/registry files are not part of workspace schema
+        # migration and must never be copied to separate runtime identities.
+        (root/"control-plane").mkdir()
+        (root/"control-plane"/"control-plane.token").write_bytes(b"synthetic token")
+        (root/"nova10_goal_registry.db").write_bytes(b"separate synthetic native state")
         code=("from pathlib import Path; import sys; "
               "from tools.runtime_instance_lock import hold_runtime_instance\n"
               "with hold_runtime_instance(Path(sys.argv[1])):\n"
@@ -103,18 +106,22 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(child.returncode,0)
         from tools.windows_qa_package import digest
         def locked_digest(path):
-            if path==lock:raise PermissionError("simulated Windows byte-range lock")
+            if path.parent.name!="workspace" or path.name!="workspace.sqlite3":
+                raise PermissionError("simulated locked separate native state")
             return digest(path)
         with patch("tools.windows_qa_package.digest",side_effect=locked_digest):
             dest=self.root/"snapshot"
-            inventory=copy_closed_profile(local,dest)
-            self.assertEqual(inventory,profile_inventory(local))
-            self.assertEqual(inventory,profile_inventory(dest))
+            inventory=copy_closed_workspace(local,dest)
+            self.assertEqual(inventory,workspace_inventory(local))
+            self.assertEqual(inventory,workspace_inventory(dest))
             self.assertFalse((profile_root(dest)/"runtime.lock").exists())
-            self.assertTrue((profile_root(dest)/"workspace"/"runtime.lock").exists())
-        lock.write_bytes(b"unexpected nonempty lock")
-        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_LOCK_NOT_EMPTY"):
-            profile_inventory(local)
+            self.assertFalse((profile_root(dest)/"control-plane").exists())
+            self.assertFalse((profile_root(dest)/"nova10_goal_registry.db").exists())
+            self.assertTrue((root/"control-plane"/"control-plane.token").is_file())
+            (root/"workspace"/"workspace.sqlite3-wal").write_bytes(b"pending journal")
+            with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_WORKSPACE_NOT_QUIESCENT"):
+                copy_closed_workspace(local,self.root/"refused")
+            self.assertFalse((self.root/"refused").exists())
 
     def test_pin_and_exact_read_only_workflow_contract(self):
         wf=(Path(__file__).resolve().parents[1]/".github/workflows/ci.yml").read_text()

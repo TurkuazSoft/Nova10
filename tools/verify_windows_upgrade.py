@@ -106,40 +106,31 @@ def closed_profile(local, *, timeout=20):
         yield
 
 
-def profile_inventory(local):
+def workspace_inventory(local):
+    """Exact migration scope: the canonical user workspace SQLite data.
+
+    Native registry/worker/control-plane credentials are a separate authority
+    domain and must not be cloned into a fresh QA identity. The source entire
+    profile remains untouched; only the DB being migrated is copied.
+    """
     from tools.windows_qa_package import digest,plain
-    from tools.runtime_instance_lock import LOCK_FILE_NAME
-    lock=profile_root(local)/LOCK_FILE_NAME
-    result={}
-    for path in sorted(local.rglob("*")):
-        require(plain(path),"QA_UPGRADE_PROFILE_LINK")
-        if path==lock:
-            # OS byte-range lock is a zero-byte coordination file, not state.
-            require(path.is_file() and path.stat().st_size==0,"QA_UPGRADE_LOCK_NOT_EMPTY")
-            continue
-        if path.is_file():
-            name=path.relative_to(local).as_posix()
-            try:
-                result[name]={"size":path.stat().st_size,"sha256":digest(path)}
-            except PermissionError:
-                # Fixed known categories only; never print local filenames.
-                category=("workspace-db" if path==workspace(local) else
-                          "workspace-sidecar" if path.parent==workspace(local).parent else
-                          "other-durable-profile")
-                print("QA_UPGRADE_PROFILE_READ_DENIED",category,flush=True)
-                raise
-    return result
+    db=workspace(local)
+    require(db.is_file() and plain(db) and db.resolve()==db
+            and plain(db.parent),"QA_UPGRADE_WORKSPACE_PATH")
+    # Old workspace uses SQLite rollback journal; reject any unexpected
+    # sidecar or extra file rather than silently omitting possible user data.
+    require(set(db.parent.iterdir())=={db},"QA_UPGRADE_WORKSPACE_NOT_QUIESCENT")
+    return {db.relative_to(local).as_posix():{"size":db.stat().st_size,"sha256":digest(db)}}
 
 
-def copy_closed_profile(source,destination):
-    from tools.runtime_instance_lock import LOCK_FILE_NAME
+def copy_closed_workspace(source,destination):
     require(not destination.exists(),"QA_UPGRADE_SNAPSHOT_EXISTS")
     with closed_profile(source):
-        original=profile_inventory(source)
-        def ignore(directory,names):
-            return [LOCK_FILE_NAME] if Path(directory)==profile_root(source) and LOCK_FILE_NAME in names else []
-        shutil.copytree(source,destination,ignore=ignore)
-        require(profile_inventory(destination)==original and profile_inventory(source)==original,
+        original=workspace_inventory(source)
+        target=workspace(destination)
+        target.parent.mkdir(parents=True)
+        shutil.copy2(workspace(source),target)
+        require(workspace_inventory(destination)==original and workspace_inventory(source)==original,
                 "QA_UPGRADE_SNAPSHOT_COPY")
     return original
 
@@ -324,14 +315,14 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     old_rows=snapshot(workspace(old_local),4)
     require(len(old_rows["projects"])==1 and len(old_rows["conversations"])==1
             and len(old_rows["messages"])==2 and len(old_rows["chat_jobs"])==1,"QA_UPGRADE_SEED")
-    # Untouched pre-upgrade snapshot remains byte-identical; only independent
-    # clone is migrated and separate clone is opened for rollback.
+    # Untouched pre-upgrade user workspace remains byte-identical; only an
+    # isolated copy is migrated, and a separate copy is opened for rollback.
     preserved_profile=work/"pre-upgrade-snapshot"
-    preserved_hashes=copy_closed_profile(old_local,preserved_profile)
+    preserved_hashes=copy_closed_workspace(old_local,preserved_profile)
     upgraded=work/"upgraded-local"; rollback=work/"rollback-local"
     shutil.copytree(preserved_profile,upgraded)
     shutil.copytree(preserved_profile,rollback)
-    require(profile_inventory(upgraded)==preserved_hashes and profile_inventory(rollback)==preserved_hashes,
+    require(workspace_inventory(upgraded)==preserved_hashes and workspace_inventory(rollback)==preserved_hashes,
             "QA_UPGRADE_CLONE_BYTES")
     print("CHECK: upgrade-new-native-migration",flush=True)
     with paired_console(candidate_root/"nova10.exe",cwd,env,upgraded) as headers:
@@ -353,8 +344,8 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
         preserved(headers,projects,settings,cid,conversation)
     require(snapshot(workspace(rollback),4)==old_rows,"QA_UPGRADE_ROLLBACK_SCHEMA")
     with closed_profile(old_local):
-        require(profile_inventory(preserved_profile)==preserved_hashes
-                and profile_inventory(old_local)==preserved_hashes,"QA_UPGRADE_ORIGINAL_CHANGED")
+        require(workspace_inventory(preserved_profile)==preserved_hashes
+                and workspace_inventory(old_local)==preserved_hashes,"QA_UPGRADE_ORIGINAL_CHANGED")
     # Package payloads are still exact, and old archive was never touched.
     print("CHECK: upgrade-unchanged-package-snapshot",flush=True)
     require(digest(artifact)==OLD_OUTER_SHA,"QA_UPGRADE_OLD_ARCHIVE_CHANGED")
@@ -364,5 +355,6 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     return {"baseline_commit":OLD_COMMIT,"baseline_artifact":OLD_ARTIFACT,"baseline_archive_sha256":OLD_OUTER_SHA,
             "source_schema":4,"target_schema":5,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
             "old_rows_preserved":"PASS","new_data":"PASS","rollback_old_schema":"PASS",
-            "untouched_snapshot":"PASS","reused_engine_model_bytes":"PASS","model_download":"NOT_RUN",
+            "untouched_snapshot":"PASS","snapshot_scope":"WORKSPACE_SQLITE_ONLY",
+            "native_credentials_copied":False,"reused_engine_model_bytes":"PASS","model_download":"NOT_RUN",
             "old_engine_phases":old_phases,"new_engine_phases":new_phases,"physical_user_pc":"NOT_RUN"}
