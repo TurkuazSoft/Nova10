@@ -414,3 +414,44 @@ türetilmiş ZIP ayrıca hash doğrulanır. Dizinin listeleme
 sonucu 2 ise ACCESS_DENIED olarak açık raporlanır;
 çok dosyalı import/dizin gezme desteği bu QA ile kabul
 edilmiş değildir. Önceki profil yolu deneyi kaldırıldı.
+
+P0.60 altıncı aday 46f384b64ccc9b03f4541653a61bee00f3e4d358
+([Windows gerçek QA 52615292656](https://github.com/TurkuazSoft/Nova10/actions/runs/52615292656))
+başarılı: AppContainer token/Job, kaynak/sibling/descendant/handle
+denial, memory cap, gerçek CPython ZIP import, 1.193.602.093 fuel
+(1,5 milyar limit), 302.477.312 byte peak (512 MiB job cap),
+salt-okunur guest ve onaylı yeni revision. Directory enumeration
+ACCESS_DENIED, native loopback TIMEOUT_OBSERVED; guest socket creation
+DENIED. 128 MiB Wasm memory, 4 KiB guest output. ZIP SHA-256
+cc697c6881c444ddf36f5275af3ccbe316f34ae99f34e0e0eacdc130d1b9fc06.
+Gerçek sabit source testi, bütünlük ve temizleme PASS; dış ağ,
+tam Windows filesystem, arbitrary code, native timeout probe ve
+disk quota NOT_RUN. Ürün yürütme yetkisi verilmedi.
+
+## P0.61: Rust çalışma isteği kimliği
+
+Rust tarafında bağımsız olarak doğrulanmış revizyon snapshot'ı,
+conversation/revision, manifest SHA, seçilen Python giriş dosyası,
+runtime ve adapter hash'leri ve sabit kaynak sınırı politikası
+bir alan-uzunluklu SHA-256 ile bağlanır. Kaynak dosya sırasından
+bağımsız, bayt içeriği/hedef/kimlik değişirse yeni onay gerekir.
+En fazla 8 dosya, 64 KiB toplam, 16 KiB/dosya; traversal, Windows
+aygıt adı/alias, büyük veri, yanlış entrypoint ve case collision ret.
+Rust modülü dosya veya süreç açmaz; hash gerçek kullanıcı onayı,
+yetki, güvenli snapshot kaynağı veya native sandbox kanıtı değildir.
+Sıradaki ürün katmanı doğrulanmış runtime/adapter paket kimliği,
+tek kullanımlık gerçek sahip onayı ve aynı snapshot'tan native
+sabit runner; rastgele host executable, shell, host path veya
+modelin kendine izin vermesi yok. Windows import için ZIP stdlib
+gerekir, directory enumeration kabulü hâlâ açık. Kullanıcıya
+çalışmayan bir menü eklenmez; mevcut Rust AdapterUnqualified
+ve ürün yürütme kapalı kalır.
+
+Python yerel workspace adapteri aynı uzunluk-önekli kimliği
+bağımsız hesaplar; gerçek kayıtlı revizyonun canonical manifest
+hash'i ve kaynak baytları tekrar doğrulanır. Rust ve Python
+aynı sabit golden vektörü (f6a374e43f1dd94c933c58bb32cdce1dee18e10c1fe4b2bca5150eb6d9614486)
+üzerinde uyuşur. Son kullanıcıya false PASS verilmez:
+`execution=NOT_RUN`, `product_authority=false`. Yerel Rust
+1.85.1 tam workspace testi ve experimental-auth Clippy geçmiştir;
+native Windows için exact CI ayrı izlenir.
