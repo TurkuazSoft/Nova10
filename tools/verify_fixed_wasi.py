@@ -202,9 +202,13 @@ def windows_compiler():
     return msvc_layout(Path(location),installed/"Windows Kits/10",os.environ)
 
 
-def compile_fixed(root, sdk, system, *, python_guest=False):
-    # Only the two checked-in static QA fixtures. No caller-selected C source.
-    fixture = ROOT / "fixtures" / "fixed_python_wasi_probe.c" if python_guest else C_FIXTURE
+def compile_fixed(root, sdk, system, *, python_guest=False, readonly_guest=False):
+    # Only the three checked-in static QA fixtures. No caller-selected C source.
+    require(not (python_guest and readonly_guest), "WASI_QA_C_FIXTURE_MODE")
+    if readonly_guest:
+        fixture = ROOT / "fixtures" / "fixed_python_readonly_probe.c"
+    else:
+        fixture = ROOT / "fixtures" / "fixed_python_wasi_probe.c" if python_guest else C_FIXTURE
     require(fixture.is_file(), "WASI_QA_C_FIXTURE_MISSING")
     if system == "Linux":
         compiler = shutil.which("cc")

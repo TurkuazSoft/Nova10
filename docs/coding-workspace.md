@@ -239,3 +239,55 @@ bu aşama hâlâ ürün veya genel kod yürütme yetkisi değildir.
   workflow receipt'i ile başarılı sayılır. Gerçek ağ denemesi,
   disk kotası, modelden üretilen kod ve genel yürütme yetkisi henüz
   NOT_RUN. Ürün paketi değişmez.
+
+
+## P0.58: Salt okunur çalışma alanı ve onaylı çıktı önerisi
+
+P0.57 gerçek CPython konuk testinde aynı kaynak ve arşiv ile Linux
+ve Windows native receipt'leri PASS:
+[CI 52609198860](https://github.com/TurkuazSoft/Nova10/actions/runs/52609198860),
+[3913673](https://github.com/TurkuazSoft/Nova10/commit/39136732918f3b5000c457d0ad8cb9d4fe5e4def).
+QA artefaktı 18182976244, 771 payload, `guest.zip` SHA-256
+`95eca89b12118b6fbc95642b8a012fdd122b31bf152080614d165b5480e340e6`.
+Bu arşiv yalnız test amaçlıdır; süresi dolarsa yeniden güvenilir kaynak
+derlemesi ve tam platform kanıtı gerekir, başka arşive sessiz geçiş yok.
+
+Bu yeni sabit deney doğrudan yazılabilir bir guest disk eşlemesi
+yapmaz. Böylece test kodu çıktı dosyası önerebilir, ama doğrudan
+disk doldurma veya mevcut kullanıcı kaynak dosyalarını değiştirme
+yetkisi **verilmez**.
+
+- Gerçek yeni, yapay SQLite sohbeti ve mevcut çalışma alanı servisi ile
+  açık test onayından sonra sabit `source.py` revizyonu oluşturulur.
+  Tam UTF-8 dosyası özel geçici input dizinine kopyalanır; konuk yalnız
+  `/input` ve `/runtime` salt okunur preopen alır, yazılabilir scratch
+  eşlemesi yoktur. Sabit konuk, yalnız önceden bilinen kaynak
+  baytlarını doğrulayıp hesaplama yapar (285).
+- Konuk mevcut kaynağa yazmayı/silmeyi/yeniden adlandırmayı,
+  runtime'a yazmayı, klasör oluşturmayı ve eşleme dışındaki yapay
+  dosyayı okumayı dener: tümü reddedilmelidir. Host kaynak, runtime
+  payload'ları ve yapay kardeş dosyanın birebir değişmediğini doğrular.
+- Konuk 4 KiB ile sınırlı JSON çıktı önerisi sunar. Var olan
+  `coding_bundle` doğrulayıcısı dosya yolu, boyut, UTF-8 içerik,
+  mükerrer/büyük-küçük harf benzerliği ve traversal kontrolü yapar;
+  konuk silme/host komut yetkisi veremez. Önizleme yazmaz.
+  Onaysız kaydetme ve değişmiş önizleme özeti reddedilir; ayrı,
+  açık **yapay QA onayı** ile `result.txt` yeni revizyona yazılır,
+  önceki revizyon korunur. Bu test gerçek kullanıcı onayı yerine
+  geçmez; ürün kapısı değildir.
+- Host yalnız sentetik dinleyiciye yerel loopback pozitif kontrolü
+  yapar. Konuk `socket` açma dener; modül yoksa veya socket oluşturma
+  reddedilirse gerçek bağlantı denemesi ayrı NOT_RUN yazılır.
+  Socket oluşturulabilirse yalnız kontrol edilen loopback porta
+  bağlantı dener; erişirse test FAIL. Dış ağ probe NOT_RUN.
+- Gerçek Python import/derleme/hesaplama daha yüksek fuel gerektirir:
+  bu sabit deneyde 1,5 milyar fuel; 128 MiB doğrusal bellek; 4 KiB
+  çıktı; 30 saniye host bekleme sınırı. Önceki P0.57 500M sınırı
+  değiştirilmez. İlk yerel deney 500M ile doğru OUT_OF_FUEL (11)
+  trap verdi; ayrı kapsam için sonlu yeni limit ölçüldü.
+- `[readonly-python-wasi-qa]` işareti aynı repo/dalda P0.57'nin
+  tam QA arşivini (run/artefakt kimliği, iç hash ve kaynak commit)
+  salt okunur indirip gerçek Windows ve Linux sabit testini yapar.
+  Her yeni başlık ürün runner'ı değildir; disk kotası, geniş dış ağ
+  yalıtımı ve model kodu deneyi NOT_RUN. Genel ürün yürütme yetkisi
+  kapalı, çalışma alanı root `workspace/` olarak kalır.

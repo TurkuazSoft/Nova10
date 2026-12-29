@@ -1,0 +1,222 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_python_readonly.py
+# Amac: Salt-okunur WASI Python sabit görev + host öneri onay sınırı
+# Modul - Python Test | BURAK DEV STANDARD
+"""QA only: fixed read-only source, fixed guest, explicit synthetic host revision approval."""
+import argparse
+import json
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+
+from repositories.sqlite_workspace import SQLiteWorkspace
+from repositories.workspace_repository import WorkspaceConflict
+from services.coding_bundle import canonical, parse_proposal, read_plain, strict_json
+from services.coding_workspace import CodingWorkspace
+from services.web_workspace_data import WorkspaceData
+from tools import verify_fixed_wasi as native
+from tools import verify_python_wasi as python_qa
+
+# On the real CI run these are pinned to the successful P0.57 source and
+# artifact; do not use an arbitrary caller-selected guest archive/digest.
+GUEST_SOURCE = "39136732918f3b5000c457d0ad8cb9d4fe5e4def"
+GUEST_SHA256 = "95eca89b12118b6fbc95642b8a012fdd122b31bf152080614d165b5480e340e6"
+MAX_OUTPUT = 4096
+FUEL_LIMIT = 1_500_000_000
+FIXED_SOURCE = "result = sum(i*i for i in range(10))\n"
+NETWORK_STATUSES = {"MODULE_UNAVAILABLE","SOCKET_CREATION_DENIED","LOOPBACK_CONNECT_DENIED"}
+
+
+def check(ok, code):
+    if not ok:
+        raise RuntimeError(code)
+
+
+def parse_guest_proposal(raw):
+    # Only the bounded protocol, not guest commands/removals/host paths.
+    check(type(raw) is bytes and 0 < len(raw) <= MAX_OUTPUT, "READONLY_QA_OUTPUT_SIZE")
+    value = strict_json(raw.decode("utf-8", errors="strict"))
+    check(type(value) is dict and set(value) == {"network","files"}
+          and type(value["network"]) is str and value["network"] in NETWORK_STATUSES,
+          "READONLY_QA_OUTPUT_SCHEMA")
+    text = canonical({"files":value["files"]}).decode("utf-8")
+    sources, removed = parse_proposal(text)
+    check(not removed, "READONLY_QA_REMOVE_DENIED")
+    return value["network"], sources, text
+
+
+def seed_workspace(root):
+    package = root / "package"
+    package.mkdir(mode=0o700)
+    (package / "runtime").mkdir()
+    repo = SQLiteWorkspace(package / "workspace.sqlite3")
+    repo.initialize()
+    cid = WorkspaceData(repo).create_conversation({"mode":"Ask"})["id"]
+    service = CodingWorkspace(package, repo)
+    seed = {"proposal": canonical({"files":[{"path":"source.py","source":FIXED_SOURCE}]}).decode(),
+            "base_revision":None}
+    preview = service.preview_bundle(cid, seed)
+    check(not (package / "workspace").exists(), "READONLY_QA_SEED_PREVIEW_WROTE")
+    base = service.save_bundle(cid, {**seed, "preview_sha256":preview["preview_sha256"], "confirm":True})
+    base_root = package / base["relative_path"]
+    original = {p.relative_to(base_root).as_posix(): read_plain(p,65536)
+                for p in base_root.rglob("*") if p.is_file()}
+    check(read_plain(base_root/"files/source.py",16384) == FIXED_SOURCE.encode(),
+          "READONLY_QA_SOURCE_SEED")
+    return service,cid,package,base,base_root,original
+
+
+def mediated_save(service,cid,package,base,base_root,original,raw):
+    network, sources, proposal = parse_guest_proposal(raw)
+    check(sources == {"result.txt":"285\n"}, "READONLY_QA_FIXED_PROPOSAL")
+    fields = {"proposal":proposal,"base_revision":base["revision"]}
+    check(not (base_root/"files/result.txt").exists(), "READONLY_QA_PREVIEW_ALREADY_WRITTEN")
+    preview = service.preview_bundle(cid,fields)
+    check(len(service.list_bundles(cid)["revisions"]) == 1 and
+          not (base_root/"files/result.txt").exists(), "READONLY_QA_PREVIEW_WROTE")
+    try:
+        service.save_bundle(cid,{**fields,"preview_sha256":preview["preview_sha256"],"confirm":False})
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("READONLY_QA_CONFIRMATION_BYPASS")
+    check(len(service.list_bundles(cid)["revisions"]) == 1, "READONLY_QA_CONFIRMATION_WROTE")
+    changed = {**fields,"proposal":canonical({"files":[{"path":"result.txt","source":"changed"}]}).decode()}
+    try:
+        service.save_bundle(cid,{**changed,"preview_sha256":preview["preview_sha256"],"confirm":True})
+    except WorkspaceConflict as error:
+        check(str(error)=="CODING_PREVIEW_CHANGED","READONLY_QA_PREVIEW_ERROR")
+    else:
+        raise RuntimeError("READONLY_QA_STALE_APPROVAL_BYPASS")
+    check(len(service.list_bundles(cid)["revisions"]) == 1,"READONLY_QA_STALE_APPROVAL_WROTE")
+    # Deliberate synthetic test approval, never derived from guest output.
+    saved = service.save_bundle(cid,{**fields,"preview_sha256":preview["preview_sha256"],"confirm":True})
+    new = package / saved["relative_path"]
+    check(read_plain(new/"files/result.txt",16384) == b"285\n" and
+          read_plain(new/"files/source.py",16384) == FIXED_SOURCE.encode(),
+          "READONLY_QA_SAVED_BYTES")
+    current = {p.relative_to(base_root).as_posix():read_plain(p,65536)
+               for p in base_root.rglob("*") if p.is_file()}
+    check(current == original and not (package/"runtime/workspace").exists()
+          and len(service.list_bundles(cid)["revisions"]) == 2,
+          "READONLY_QA_BASE_CHANGED")
+    return network
+
+
+def run_fixed(archive,digest,guest_source,sdk_archive=None):
+    # Internally usable for local research with previously verified QA bytes.
+    # CLI is separately bound to the one exact successful CI archive.
+    system = platform.system()
+    check(platform.machine().lower() in ("x86_64","amd64"),"READONLY_QA_PLATFORM")
+    native.checked_pin(system)
+    with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
+        root = Path(temporary).resolve()
+        fixture = root / "fixture"
+        manifest = python_qa.verify_and_extract(archive,digest,guest_source,fixture)
+        runtime,inp = fixture/"runtime",fixture/"input"
+        inp.mkdir()
+        service,cid,package,base,base_root,original = seed_workspace(root)
+        source = inp/"source.py"
+        source.write_bytes(read_plain(base_root/"files/source.py",16384))
+        outside,readonly = fixture/"outside.txt",runtime/"readonly.txt"
+        outside.write_bytes(b"OUTSIDE")
+        readonly.write_bytes(b"RO!!")
+        for path,data in ((outside,b"OUTSIDE"),(readonly,b"RO!!"),(source,FIXED_SOURCE.encode())):
+            with path.open("r+b") as stream:
+                stream.write(data)
+        pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
+        sdk = root/"sdk"
+        native.extract_sdk(pinned_sdk,system,sdk)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True)
+        # Harmless same-process loopback listener: affirmative host control
+        # before guest execution, never a real user service or external host.
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1",0))
+            listener.listen(1)
+            listener.settimeout(2)
+            port=listener.getsockname()[1]
+            with socket.create_connection(("127.0.0.1",port),timeout=2) as client:
+                connection,_=listener.accept()
+                with connection:
+                    connection.settimeout(2)
+                    client.sendall(b"POSITIVE")
+                    got=bytearray()
+                    while len(got)<8:
+                        chunk=connection.recv(8-len(got))
+                        check(bool(chunk),"READONLY_QA_HOST_LOOPBACK")
+                        got.extend(chunk)
+                    check(bytes(got)==b"POSITIVE","READONLY_QA_HOST_LOOPBACK")
+            child_env=dict(os.environ,NOVA10_WASI_QA_SYNTHETIC="must-not-be-inherited")
+            result=subprocess.run([str(exe),str(port)],cwd=root,env=child_env,
+                                  capture_output=True,timeout=30)
+            if result.returncode:
+                categories=sorted(set(re.findall(rb"\bPYTHON_WASI_QA_[A-Z_]+(?: [0-9]{1,3})?\b",result.stderr)))
+                print("READONLY_QA_NATIVE_DIAGNOSTIC",[v.decode("ascii") for v in categories],flush=True)
+            check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+128,
+                  "READONLY_QA_NATIVE_FAILED")
+            header,sep,raw=result.stdout.partition(b"\n")
+            match=re.fullmatch(rb"PYTHON_READONLY_PASS fuel_consumed=(\d+)\r?",header)
+            check(sep and match and 0<int(match[1])<FUEL_LIMIT,"READONLY_QA_FUEL_RECEIPT")
+            fuel=int(match[1])
+            listener.settimeout(.2)
+            try:
+                connection,_=listener.accept()
+            except TimeoutError:
+                pass
+            else:
+                connection.close()
+                raise RuntimeError("READONLY_QA_GUEST_LOOPBACK_REACHED")
+        check(source.read_bytes()==FIXED_SOURCE.encode() and list(inp.iterdir())==[source]
+              and outside.read_bytes()==b"OUTSIDE" and readonly.read_bytes()==b"RO!!"
+              and not (runtime/"new.txt").exists() and not (fixture/"scratch").exists(),
+              "READONLY_QA_DIRECT_WRITE")
+        payloads=manifest["payloads"]
+        observed={p.relative_to(fixture).as_posix() for p in runtime.rglob("*") if p.is_file()}
+        check(observed==set(payloads)|{"runtime/readonly.txt"},"READONLY_QA_RUNTIME_COUNT")
+        for name,meta in payloads.items():
+            path=fixture.joinpath(*PurePosixPath(name).parts)
+            check(not path.is_symlink() and path.stat().st_size==meta["size"]
+                  and python_qa.sha_file(path)==meta["sha256"],"READONLY_QA_RUNTIME_HASH")
+        network=mediated_save(service,cid,package,base,base_root,original,raw)
+    check(not root.exists(),"READONLY_QA_CLEANUP")
+    return {"status":"PASS","os":system,"guest_source_sha":guest_source,"archive_sha256":digest,
+            "wasm_sha256":payloads[python_qa.WASM_PATH]["sha256"],"python_version":python_qa.VERSION,
+            "fuel_consumed":fuel,"fuel_limit":FUEL_LIMIT,"memory_limit_bytes":128*1024**2,
+            "fixed_source_exec":"PASS","readonly_source_runtime":"PASS","synthetic_outside_denial":"PASS",
+            "guest_direct_write_denied":"PASS","writable_preopen":False,"stdout_cap_bytes":MAX_OUTPUT,
+            "guest_proposal":"PASS","preview_no_write":"PASS","confirmation_required":"PASS","changed_preview_refused":"PASS",
+            "new_revision_exact":"PASS","immutable_parent":"PASS","payloads_unchanged":"PASS",
+            "host_loopback_positive":"PASS","guest_network_stage":network,"guest_reached_listener":False,
+            "actual_guest_connect":"DENIED" if network=="LOOPBACK_CONNECT_DENIED" else "NOT_RUN",
+            "external_network_probe":"NOT_RUN","disk_quota":"NOT_RUN","arbitrary_code":"NOT_RUN",
+            "product_authority":False,"cleanup":"PASS"}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-sha",required=True)
+    parser.add_argument("--archive",type=Path,required=True)
+    args=parser.parse_args()
+    try:
+        python_qa.source_sha(args.source_sha)
+        check(os.environ.get("GITHUB_ACTIONS")=="true"
+              and os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10"
+              and os.environ.get("GITHUB_REF")=="refs/heads/feat/nova9-revision"
+              and os.environ.get("GITHUB_SHA")==args.source_sha
+              and python_qa.hex_sha(GUEST_SHA256),"READONLY_QA_CI_SCOPE")
+        receipt=run_fixed(args.archive,GUEST_SHA256,GUEST_SOURCE)
+        receipt["host_source_sha"]=args.source_sha
+        print("PYTHON_READONLY_QA_RECEIPT",json.dumps(receipt,sort_keys=True))
+    except (RuntimeError,OSError,ValueError,subprocess.TimeoutExpired) as exc:
+        code=str(exc)
+        print("PYTHON_READONLY_QA_FAILED",code if re.fullmatch(r"(?:READONLY_QA|PYTHON_WASI_QA|WASI_QA)_[A-Z_]+",code) else type(exc).__name__)
+        return 1
+    return 0
+
+
+if __name__=="__main__":
+    sys.exit(main())

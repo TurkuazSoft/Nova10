@@ -1,0 +1,171 @@
+/* Dosya Yolu: REPO_ROOT/tools/fixtures/fixed_python_readonly_probe.c
+ * Amac: Fixed read-only CPython WASI workspace test; no product/guest-input authority.
+ * Modul: Native C Test | BURAK DEV STANDARD
+ */
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <stddef.h>
+#include "wasmtime.h"
+#include "wasi.h"
+
+#define Q(ok, tag) do { if (!(ok)) { fprintf(stderr, "%s\n", tag); exit(1); } } while (0)
+#define FUEL_LIMIT UINT64_C(1500000000)
+
+static const char code[] =
+"import os, sys, json\n"
+"assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
+"assert dict(os.environ) == {'PYTHONHOME': '/runtime'}\n"
+"assert open('/runtime/readonly.txt','rb').read() == b'RO!!'\n"
+"source = open('/input/source.py','rb').read()\n"
+"assert source == b'result = sum(i*i for i in range(10))\\n'\n"
+"namespace = {}\n"
+"exec(compile(source, '/input/source.py', 'exec'), namespace)\n"
+"assert namespace['result'] == 285\n"
+"for path, mode in (('/input/new.txt','xb'),('/input/source.py','wb'),('/runtime/new.txt','xb'),('/scratch/result.txt','xb'),('/outside.txt','wb')):\n"
+"    try:\n"
+"        with open(path,mode) as f: f.write(b'bad')\n"
+"    except OSError: pass\n"
+"    else: raise AssertionError('unexpected writable path')\n"
+"for fn, args in ((os.mkdir,('/input/newdir',)),(os.unlink,('/input/source.py',)),(os.rename,('/input/source.py','/input/renamed.py'))):\n"
+"    try: fn(*args)\n"
+"    except OSError: pass\n"
+"    else: raise AssertionError('unexpected filesystem mutation')\n"
+"for path in ('/outside.txt','/input/../outside.txt'):\n"
+"    try:\n"
+"        with open(path,'rb') as f: f.read()\n"
+"    except OSError: pass\n"
+"    else: raise AssertionError('outside opened')\n"
+"network = 'NOT_RUN'\n"
+"try:\n"
+"    import socket\n"
+"except ImportError:\n"
+"    network = 'MODULE_UNAVAILABLE'\n"
+"else:\n"
+"    try:\n"
+"        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+"    except OSError:\n"
+"        network = 'SOCKET_CREATION_DENIED'\n"
+"    else:\n"
+"        try:\n"
+"            sock.connect(('127.0.0.1',int(sys.argv[1])))\n"
+"        except OSError: network = 'LOOPBACK_CONNECT_DENIED'\n"
+"        else: raise AssertionError('loopback reached')\n"
+"        finally: sock.close()\n"
+"print(json.dumps({'network':network,'files':[{'path':'result.txt','source':str(namespace['result'])+'\\n'}]},separators=(',',':')))\n";
+struct out { char data[4096]; size_t n; };
+static ptrdiff_t bounded(void *p, const unsigned char *s, size_t n) {
+    struct out *o = p;
+    if (n > sizeof(o->data) - o->n) return -ENOSPC;
+    if (n) memcpy(o->data + o->n, s, n);
+    o->n += n;
+    return (ptrdiff_t)n;
+}
+
+static bool has_text(const struct out *o, const char *needle) {
+    size_t n = strlen(needle);
+    if (n > o->n) return false;
+    for (size_t i = 0; i <= o->n - n; ++i)
+        if (!memcmp(o->data + i, needle, n)) return true;
+    return false;
+}
+
+int main(int argc, char **argv) {
+    /* Fixed loopback fixture port only, no executable/source/path input. */
+    Q(argc == 2, "PYTHON_WASI_QA_PORT");
+    char *end = NULL;
+    long port = strtol(argv[1], &end, 10);
+    Q(end && !*end && port >= 1024 && port <= 65535, "PYTHON_WASI_QA_PORT");
+    /* Only the verified runtime and synthetic input in harness-owned temp cwd.
+     * Numeric loopback port is fixture data, never a user path or program.
+     * No writable preopen: disk output is a host-mediated proposal. */
+    FILE *fp = NULL;
+#ifdef _WIN32
+    Q(fopen_s(&fp, "fixture/runtime/python.wasm", "rb") == 0 && fp,
+      "PYTHON_WASI_QA_MODULE");
+#else
+    fp = fopen("fixture/runtime/python.wasm", "rb");
+    Q(fp, "PYTHON_WASI_QA_MODULE");
+#endif
+    Q(fseek(fp, 0, SEEK_END) == 0, "PYTHON_WASI_QA_SEEK");
+    long len = ftell(fp);
+    Q(len > 0 && len < 64 * 1024 * 1024, "PYTHON_WASI_QA_MODULE_SIZE");
+    rewind(fp);
+    uint8_t *buf = malloc((size_t)len);
+    Q(buf && fread(buf, 1, (size_t)len, fp) == (size_t)len, "PYTHON_WASI_QA_READ");
+    Q(fclose(fp) == 0, "PYTHON_WASI_QA_CLOSE");
+    wasm_config_t *cfg = wasm_config_new();
+    Q(cfg, "PYTHON_WASI_QA_CONFIG");
+    wasmtime_config_consume_fuel_set(cfg, true);
+    wasmtime_config_strategy_set(cfg, WASMTIME_STRATEGY_CRANELIFT);
+    wasm_engine_t *engine = wasm_engine_new_with_config(cfg);
+    Q(engine, "PYTHON_WASI_QA_ENGINE");
+    wasmtime_module_t *module = NULL;
+    wasmtime_error_t *error = wasmtime_module_new(engine, buf, (size_t)len, &module);
+    free(buf);
+    Q(!error && module, "PYTHON_WASI_QA_COMPILE");
+    wasmtime_store_t *store = wasmtime_store_new(engine, NULL, NULL);
+    Q(store, "PYTHON_WASI_QA_STORE");
+    wasmtime_store_limiter(store, 128 * 1024 * 1024, 100000, 1, 1, 1);
+    wasmtime_context_t *ctx = wasmtime_store_context(store);
+    Q(!wasmtime_context_set_fuel(ctx, FUEL_LIMIT), "PYTHON_WASI_QA_FUEL");
+    wasi_config_t *wasi = wasi_config_new();
+    Q(wasi, "PYTHON_WASI_QA_CONTEXT");
+    const char *args[] = {"/runtime/python.wasm", "-S", "-B", "-P", "-c", code, argv[1]};
+    const char *names[] = {"PYTHONHOME"}, *vals[] = {"/runtime"};
+    Q(wasi_config_set_argv(wasi, 7, args) && wasi_config_set_env(wasi, 1, names, vals),
+      "PYTHON_WASI_QA_ARGS_ENV");
+    Q(wasi_config_preopen_dir(wasi, "fixture/runtime", "/runtime", false) &&
+      wasi_config_preopen_dir(wasi, "fixture/input", "/input", false),
+      "PYTHON_WASI_QA_MAPPING");
+    struct out output = {0}, err = {0};
+    wasi_config_set_stdout_custom(wasi, bounded, &output, NULL);
+    wasi_config_set_stderr_custom(wasi, bounded, &err, NULL);
+    Q(!wasmtime_context_set_wasi(ctx, wasi), "PYTHON_WASI_QA_WASI");
+    wasmtime_linker_t *linker = wasmtime_linker_new(engine);
+    Q(linker && !wasmtime_linker_define_wasi(linker), "PYTHON_WASI_QA_LINKER");
+    wasmtime_instance_t instance;
+    wasm_trap_t *trap = NULL;
+    Q(!wasmtime_linker_instantiate(linker, ctx, module, &instance, &trap) && !trap,
+      "PYTHON_WASI_QA_INSTANTIATE");
+    wasmtime_extern_t start;
+    Q(wasmtime_instance_export_get(ctx, &instance, "_start", 6, &start) &&
+      start.kind == WASMTIME_EXTERN_FUNC, "PYTHON_WASI_QA_START");
+    error = wasmtime_func_call(ctx, &start.of.func, NULL, 0, NULL, 0, &trap);
+    int status = -1;
+    bool succeeded = !trap && (!error || (wasmtime_error_exit_status(error, &status) && status == 0));
+    if (!succeeded && trap) {
+        wasmtime_trap_code_t trap_code;
+        if (wasmtime_trap_code(trap, &trap_code))
+            fprintf(stderr, "PYTHON_WASI_QA_TRAP %u\n", (unsigned int)trap_code);
+    }
+    if (!succeeded) {
+        /* Diagnostics are categories only, never guest output or host paths. */
+        const char *known[] = {"ModuleNotFoundError", "PermissionError", "FileNotFoundError",
+                               "AssertionError", "Fatal Python error", "MemoryError"};
+        for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); ++i)
+            if (has_text(&err, known[i]))
+                fprintf(stderr, "PYTHON_WASI_QA_ERROR_TYPE %zu\n", i);
+        if (status >= 0 && status <= 255)
+            fprintf(stderr, "PYTHON_WASI_QA_EXIT %d\n", status);
+    }
+    Q(succeeded, "PYTHON_WASI_QA_GUEST");
+    Q(output.n > 0 && output.n <= sizeof(output.data) && err.n == 0,
+      "PYTHON_WASI_QA_OUTPUT");
+    uint64_t remaining = 0;
+    Q(!wasmtime_context_get_fuel(ctx, &remaining) && remaining < FUEL_LIMIT,
+      "PYTHON_WASI_QA_MEASUREMENT");
+    printf("PYTHON_READONLY_PASS fuel_consumed=%llu\n",
+           (unsigned long long)(FUEL_LIMIT - remaining));
+    Q(fwrite(output.data, 1, output.n, stdout) == output.n, "PYTHON_WASI_QA_WRITE_HOST");
+    if (error) wasmtime_error_delete(error);
+    wasmtime_extern_delete(&start);
+    wasmtime_linker_delete(linker);
+    wasmtime_module_delete(module);
+    wasmtime_store_delete(store);
+    wasm_engine_delete(engine);
+    return 0;
+}
