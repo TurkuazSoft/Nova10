@@ -53,6 +53,7 @@ type Props = {
   onSave: (patch: Partial<UserPreferences>) => Promise<boolean>;
   onPasswordChanged: () => void;
   onBackupRestored: () => void;
+  onRefreshPermissions: () => void;
 };
 
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
@@ -68,7 +69,7 @@ const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
 
 export function SettingsCenter({
   tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models, reasonSupported, workSupported,
-  conversations, onSave, onPasswordChanged, onBackupRestored, permissions, modelBusy, onModelActivated,
+  conversations, onSave, onPasswordChanged, onBackupRestored, permissions, modelBusy, onModelActivated, onRefreshPermissions,
 }: Props) {
   const modelAbort = useRef<AbortController | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -316,8 +317,8 @@ export function SettingsCenter({
                 onChange={(event) => setConfirm(event.target.value)} required />
               <button type="submit" className="nova-settings-primary" disabled={saving}>Parolayı güncelle</button>
               <small>Başarılı değişiklik bütün yerel oturumları kapatır; tekrar giriş yapılır.</small>
-            </form> : <p className="nova-settings-muted">Parola yönetimi bu yerel eşleştirme sürümünde henüz bağlı değil.</p>}
-            {permissions.includes("account.recovery") ? <RecoveryEmailSettings csrf={csrf} /> : <p className="nova-settings-muted">E-posta kurtarma henüz bağlı değil.</p>}
+            </form> : <p className="nova-settings-muted">Yerel masaüstü oturumu parola gerektirmez. Ayrı hesap parolası yönetimi etkin değil.</p>}
+            {permissions.includes("account.recovery") ? <RecoveryEmailSettings csrf={csrf} /> : <p className="nova-settings-muted">E-posta kurtarma isteğe bağlıdır; bu yerel oturumda etkin değil.</p>}
           </div>}
           {tab === "Veriler" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Veriler</h2><p>Yerel çalışma alanının kayıtlarını ve dışa aktarma seçeneklerini gösterir.</p></div>
@@ -329,7 +330,12 @@ export function SettingsCenter({
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Kişiselleştirme</h2>
             <p>Kalıcı proje hafızası ve yerel erişim izinleri.</p></div>
-            {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} /> : <p className="nova-settings-muted">Hafıza için ayrı yerel onay gerekir; bu oturumda erişim verilmedi.</p>}
+            {permissions.includes("memory.view") ? <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} /> :
+              <section className="settings-card">
+                <h3>Hafıza erişimi kapalı</h3>
+                <p>Normal Nova10 oturumu hafıza izni istemez. Açmak için Nova10'u kapat, paket klasöründe PowerShell'den <code>.\nova10.exe --memory</code> çalıştır. Yerel Windows hesabını, projeyi ve kayıt izinlerini ayrı ayrı onayla. Tarayıcı otomatik açılır.</p>
+                <p>Hafıza yalnız seçtiğin proje ve kayıtlarla sınırlıdır; model, yönetici veya görev yürütme izni vermez. Normal açılışta yeniden izin verilmez.</p>
+              </section>}
           </div>}
           {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}
           {tab === "Hakkında" && <div className="nova-settings-panel">

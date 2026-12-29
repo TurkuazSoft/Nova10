@@ -518,7 +518,8 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         fixture_root=self.work/"controlled-fixture-runtime"
         extract_verified_zip(package,fixture_root)
         verify_extracted(fixture_root,manifest_sha)
-        fixtures=("tools/smoke_aura_goal_ledger.py","tools/smoke_aura_windows_bridge.py")
+        fixtures=("tools/smoke_aura_goal_ledger.py","tools/smoke_aura_windows_bridge.py",
+                  "tools/test_local_memory_enrollment.py","tools/test_web_workspace.py","tools/test_portable_qa.py")
         for rel in fixtures:
             with (fixture_root/"app"/rel).open("xb") as f:
                 f.write(self.git("cat-file","blob","HEAD:"+rel))
@@ -529,6 +530,18 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(b"AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=7 transport=synthetic" in output
                  and b"AURA_NATIVE_SCOPE_OBSERVATION_PASS eligible_not_grant revoked_denied native_unassigned" in output,
                  "QA_CONTROLLED_FIXTURE")
+            # Actual packaged runtime and SQLite, isolated synthetic Windows
+            # identity. This does not qualify a physical account enrollment.
+            memory_code=("import unittest; suite=unittest.defaultTestLoader.loadTestsFromNames("
+                         "['tools.test_local_memory_enrollment','tools.test_web_workspace','tools.test_portable_qa']); "
+                         "result=unittest.TextTestRunner().run(suite); "
+                         "assert result.wasSuccessful() and result.testsRun >= 54; "
+                         "print('NOVA10_MEMORY_FIXTURE_PASS',result.testsRun)")
+            memory_output=self.command("memory-fixture-embedded-python",
+                [fixture_root/"runtime/python/python.exe","-E","-s","-B","-c",memory_code],
+                cwd=fixture_root,env=smoke_env,timeout=120)
+            need(b"NOVA10_MEMORY_FIXTURE_PASS" in memory_output,"QA_MEMORY_FIXTURE")
+            self.receipt["memory_fixture"]={"status":"PASS","identity":"SYNTHETIC","physical_account":"NOT_RUN"}
         finally:
             for rel in fixtures:
                 (fixture_root/"app"/rel).unlink()
@@ -550,6 +563,10 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             code=str(exc)
             raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
                                else "QA_DESKTOP_RUNTIME_ERROR") from None
+        need(self.receipt["native_windows_desktop_console"]["memory"]==
+             {"default_denied":"PASS","noninteractive_denied":"PASS","physical_account":"NOT_RUN"},
+             "QA_DESKTOP_MEMORY_DEFAULT_DENY")
+        self.receipt["real_memory_default_deny"]="PASS"
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.finish_stage()

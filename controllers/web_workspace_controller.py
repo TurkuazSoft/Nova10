@@ -168,11 +168,25 @@ class WebWorkspaceController:
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
                          _cookie(cookie, SESSION_SECONDS))
         if method == 'POST' and path == LOGOUT and not body:
-            if self.session.logout(token, headers.get(CSRF_HEADER)):
+            if self.session.logout(token, headers.get(CSRF_HEADER),
+                                   revoke=self._memory.revoke_binding if self._memory else None):
                 self._backup_preview=None
                 if self._skills_access is not None: self._skills_access.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
+        if path == "/api/memories/revoke":
+            if method != "POST" or self._memory is None:
+                return denied()
+            try:
+                if self._body(headers, body) != {}:
+                    return denied(400)
+                return self.session.run_bound_write(token, headers.get(CSRF_HEADER),
+                    lambda binding: _json(200, {"ok": True, "revoked": True})
+                    if self._memory.revoke_binding(binding) else denied())
+            except PermissionError:
+                return denied()
+            except (ValueError, UnicodeError):
+                return denied(400)
         if path in MEMORY_READ_PATHS + MEMORY_WRITE_PATHS:
             if method != "POST" or self._memory is None:
                 return denied()

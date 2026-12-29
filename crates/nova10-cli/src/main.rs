@@ -14,7 +14,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       Windows portable QA: nova10.exe (tray), nova10.exe --console (diagnostic)\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       Windows portable QA: nova10.exe (tray), nova10.exe --console (diagnostic), nova10.exe --memory (optional local memory)\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
@@ -252,7 +252,7 @@ fn dispatch_detail(
 // @contract No arguments in a packaged default Windows build use the same
 // canonical observation lifecycle; never infer a Python executable from PATH.
 #[cfg(all(windows, not(feature = "experimental-auth")))]
-fn portable_desktop(tray: bool) -> ExitCode {
+fn portable_desktop(tray: bool, memory: bool) -> ExitCode {
     use std::io::{self, IsTerminal};
     let status = (|| {
         let exe = env::current_exe().ok()?.canonicalize().ok()?;
@@ -273,7 +273,9 @@ fn portable_desktop(tray: bool) -> ExitCode {
             );
             return Some(ExitCode::from(2));
         }
-        let mode = if tray {
+        let mode = if memory {
+            "--portable-memory"
+        } else if tray {
             "--portable-tray"
         } else {
             "--portable-qa"
@@ -295,9 +297,11 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [] => portable_desktop(true),
+        [] => portable_desktop(true, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [arg] if arg == "--console" => portable_desktop(false),
+        [arg] if arg == "--console" => portable_desktop(false, false),
+        #[cfg(all(windows, not(feature = "experimental-auth")))]
+        [arg] if arg == "--memory" => portable_desktop(false, true),
         #[cfg(not(all(windows, not(feature = "experimental-auth"))))]
         [] => {
             println!("{HELP}");

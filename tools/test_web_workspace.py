@@ -388,6 +388,39 @@ class WorkspaceMemoryGrantHttpTests(unittest.TestCase):
         self.assertEqual(status()["permissions"], ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview", "workspace.backup"])
         self.assertEqual(self.query("list", {})[0],403)
 
+    def test_current_binding_revoke_is_one_way_and_preserves_data(self):
+        self.pair(memory=False)
+        self.assertEqual(self.query("revoke", {})[0], 403)
+        self.pair()
+        self.assertEqual(self.query("revoke", {"project_id": "other"})[0], 400)
+        self.assertEqual(self.request("POST","/api/memories/revoke", {},
+            {"Origin":self.origin,"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.query("list", {})[0],200)
+        self.assertFalse(self.access.revoke_binding(object()))
+        status, _, payload = self.query("revoke", {})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(payload),{"ok":True,"revoked":True})
+        self.assertEqual(self.query("list", {})[0],403)
+        self.assertEqual(self.query("revoke", {})[0],403)
+        self.assertEqual(self.query("grant", {})[0],404)
+        self.assertEqual(self.repo.get(self.member.project_id,self.a.record_id),self.a)
+        status = json.loads(self.request("GET","/api/auth/me",headers={"Cookie":self.cookie,
+            "X-Nova10-CSRF":self.proof})[2])
+        self.assertTrue(status["authenticated"])
+        self.assertNotIn("memory.view",status["permissions"])
+
+    def test_logout_closes_exact_scope_and_preserves_data(self):
+        self.pair()
+        binding = self.session.current_binding()
+        self.assertIsNotNone(self.access.resolve_scope(binding))
+        self.assertEqual(self.request("POST","/api/auth/logout",headers={
+            "Origin":self.origin,"Cookie":self.cookie,"X-Nova10-CSRF":self.proof})[0],200)
+        self.assertIsNone(self.access.resolve_scope(binding))
+        self.assertEqual(self.repo.get(self.member.project_id,self.a.record_id),self.a)
+        self.pair()
+        self.assertFalse(self.access.revoke_binding(binding))
+        self.assertEqual(self.query("list", {})[0],200)
+
     def test_explicit_grant_reads_metadata_and_independently_allowed_detail(self):
         self.pair(memory=False)
         self.assertEqual(self.query("list", {})[0], 403)

@@ -42,6 +42,37 @@ manual diagnostic mode. Test data persists in the separate
 No downloaded model, memory grant, native worker permission or execution
 permission is inherited.
 
+## İsteğe bağlı yerel hafıza (P0.27)
+
+Normal çift tıklama ve tray kullanımı değişmez. İlk kez hafıza açmak veya
+yeni bir kapsam seçmek için Nova10'u tamamen kapatıp paket klasöründe
+PowerShell'den çalıştırın:
+
+```powershell
+.\nova10.exe --memory
+```
+
+Yalnız gerçek yerel Windows konsol hesabı kabul edilir; yönlendirilmiş
+girdi, RDP, servis hesabı ve miras alınan izin değişkenleri yetki vermez.
+Önce depolamayı, ilk kullanımda boş hafıza hesabı/projesini, ardından
+seçilen proje ve kesin kayıt izinlerini ayrı ayrı onaylayın. Örnek boş
+proje: proje numarası `1`, yeni yuvalar `user/tema,project/hedef`;
+anlamsal arama için boş bırakın (yerel sözcük araması mevcuttur).
+Son kapsamı onayladıktan sonra tarayıcı otomatik eşleşir. İzin verilmediyse
+normal sohbet erişimi hafızasız açılır; depolama onayı reddedilirse normal
+EXE'yi açın. Terminalde Ctrl+C ile çıkın.
+
+Hafıza menüsünde açıkça izin verilen kayıtlar görüntülenir, düzenlenir veya
+unutturulur; her yazma işlemi ayrı onay ister. Kişiselleştirme ekranındaki
+**Hafıza erişimini kapat** yalnız mevcut oturumun iznini iptal eder, kayıtları
+silmez. Oturum kapatma veya runtime kapanışı da kapsamı kaldırır. Normal
+tray yeniden açılışında eski izin geri gelmez. Hafıza ayrı yerel SQLite
+dosyasında saklanır; çalışma alanı JSON yedeği bu depoyu içermez. Parola,
+API anahtarı veya gizli bilgi eklemeyin. Otomatik model kullanımı, yönetici,
+SMTP ve gerçek görev yürütme yetkisi verilmez. Fiziksel Windows hesabında
+ilk kullanım kabulü ayrıca yapılmalıdır; CI sentetik kimlik ve yerel
+varsayılan-ret kanıtlarını ayrı raporlar.
+
 For explicit advanced/manual tests in a separate, disposable state,
 enter the verified extracted application directory in PowerShell:
 

@@ -14,6 +14,24 @@ from services.local_memory_enrollment import EnrollmentPreview
 MAX_GRANT_BYTES = 160_000
 
 
+def confirm_portable_memory_storage(*, source: TextIO, output: TextIO, observe=None) -> bool:
+    """Explicit local storage choice before composition; never a browser grant."""
+    from services.project_memory_session import WindowsAccountObservation
+    from tools.windows_memory_account import read_windows_account
+    observe = read_windows_account if observe is None else observe
+    if not source.isatty() or not output.isatty():
+        return False
+    before = observe()
+    if not isinstance(before, WindowsAccountObservation):
+        return False
+    print("NOVA10 — İsteğe bağlı yerel hafıza", file=output)
+    print("Yalnızca bu Windows hesabı için mevcut yerel hafıza deposu açılır. "
+          "Veriler diskte kalır; herhangi bir kayıt, proje veya model izni verilmez. "
+          "Sonraki adımlarda hesap ve proje kapsamını ayrıca onaylayacaksınız.", file=output)
+    print("Depoyu açmak için EVET yaz: ", end="", file=output, flush=True)
+    return source.readline(16) == "EVET\n" and observe() == before
+
+
 def confirm_memory_enrollment(preview: EnrollmentPreview, *, source: TextIO, output: TextIO) -> bool:
     """Separate durable enrollment confirmation; this is not a browser grant."""
     if not source.isatty() or not output.isatty() or not isinstance(preview, EnrollmentPreview):

@@ -83,7 +83,8 @@ class WorkspaceMemoryAccess:
             approve_named=self._approve_intent, authorize_named_storage=self._approve_intent,
             enabled=True)
         self.reader = WorkspaceMemoryReader(self._management, resolve_scope=self.resolve_scope,
-            capabilities=self.capabilities, mutate=self.mutate, search=self.search)
+            capabilities=self.capabilities, mutate=self.mutate, search=self.search,
+            revoke=self.revoke_binding)
 
     def _clear(self):
         if self._active is not None:
@@ -94,6 +95,14 @@ class WorkspaceMemoryAccess:
     def revoke(self):
         with self._lock:
             self._clear()
+
+    def revoke_binding(self, binding):
+        with self._lock:
+            active = self._active
+            if binding is None or active is None or active.binding is not binding:
+                return False
+            self._clear()
+            return True
 
     def _live(self, windows, request):
         try:

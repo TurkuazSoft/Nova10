@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(ARG_CHECK_CONFIG, action="store_true")
     mode.add_argument("--portable-qa", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--portable-tray", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--portable-memory", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         ARG_NATIVE_HOST_OBSERVATION, action="store_true", help=argparse.SUPPRESS
     )
@@ -71,7 +72,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_config and args.native_host_observation:
         parser.error("native host observation requires the runtime lifecycle")
-    if args.portable_qa or args.portable_tray:
+    if args.portable_qa or args.portable_tray or args.portable_memory:
         from tools.portable_qa import configure_portable_environment
 
         if (sys.platform != "win32" or args.native_host_observation
@@ -165,6 +166,15 @@ def main() -> int:
         except (OSError, ValueError, RuntimeError):
             failure("instance_lock", "NOVA10_INSTANCE_LOCK_FAILED")
             return EXIT_STARTUP_FAILED
+        if args.portable_memory:
+            from tools.workspace_memory_handoff import confirm_portable_memory_storage
+            if not confirm_portable_memory_storage(source=sys.stdin, output=sys.stderr):
+                print("Hafıza deposu açılmadı; yerel Windows konsolu ve açık onay gerekli. "
+                      "Normal kullanım için nova10.exe'yi açın.", file=sys.stderr, flush=True)
+                return EXIT_OK
+            # The sanitized portable environment is never itself consent.
+            # Only this explicit native console path may request storage.
+            webui_memory_grant, memory_storage_request = "enroll", "1"
         return run_observation(
             RuntimeCompositionRoot, OperatorCliCompositionRoot,
             verify_observation_ready, args.config_dir, args.once,
@@ -173,7 +183,8 @@ def main() -> int:
             webui_memory_grant=webui_memory_grant, webui_task_grant=webui_task_grant,
             webui_skill_grant=webui_skill_grant,
             workspace_memory_storage=memory_storage_request == "1",
-            portable_qa=args.portable_qa or args.portable_tray,
+            portable_qa=args.portable_qa or args.portable_tray or args.portable_memory,
+            portable_memory=args.portable_memory,
             portable_tray=args.portable_tray,
         )
 
@@ -186,7 +197,7 @@ def run_observation(composition_root, operator_root, readiness_check,
                     webui_task_grant: str | None = None,
                     webui_skill_grant: str | None = None,
                     workspace_memory_storage: bool = False,
-                    portable_qa: bool = False, portable_tray: bool = False) -> int:
+                    portable_qa: bool = False, portable_tray: bool = False, portable_memory: bool = False) -> int:
     if stop_event is None:
         stop_event = threading.Event()
 
@@ -324,14 +335,27 @@ def run_observation(composition_root, operator_root, readiness_check,
                               file=sys.stderr, flush=True)
                         url, code = composition.control_plane_server.issue_workspace_pairing()
                 stage = "webui_pairing"
-                print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
-                      file=sys.stderr, flush=True)
-                del code
-                if portable_qa:
-                    from tools.portable_qa import open_local_browser
-                    if not open_local_browser(url):
-                        print("Tarayicida yukaridaki yerel adresi acin.",
+                if portable_memory:
+                    from tools.portable_qa import open_local_handoff
+                    if not open_local_handoff(url, code):
+                        composition.control_plane_server.revoke_workspace_memory()
+                        # Invalidate the unconsumed pairing; do not print its secret.
+                        composition.control_plane_server.issue_workspace_pairing()
+                        stop_event.set()
+                        print("Tarayıcı açılamadı; hafıza izni iptal edildi.", file=sys.stderr, flush=True)
+                    else:
+                        print("NOVA10 yerel tarayıcı açıldı. Ctrl+C ile kapatın.",
                               file=sys.stderr, flush=True)
+                    del code
+                else:
+                    print(f"NOVA10 WebUI: {url}\nTek kullanimlik esleme kodu: {code}",
+                          file=sys.stderr, flush=True)
+                    del code
+                    if portable_qa:
+                        from tools.portable_qa import open_local_browser
+                        if not open_local_browser(url):
+                            print("Tarayicida yukaridaki yerel adresi acin.",
+                                  file=sys.stderr, flush=True)
             stage = "runtime_tick"
             if once:
                 emit(composition.controller.tick())

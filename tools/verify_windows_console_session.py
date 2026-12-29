@@ -153,6 +153,14 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
     require(denied.returncode != 0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in denied.stdout,
             "QA_DESKTOP_NONINTERACTIVE_DENIAL")
     require(not expected_state.exists(), "QA_DESKTOP_DENIED_STATE_WRITE")
+    # Optional memory is a distinct explicit console mode, never a redirected
+    # command or an inherited environment grant.
+    if not any((prepare_engine,download_model,import_source,backup_export,backup_restore)):
+        memory_denied=subprocess.run([str(exe),"--memory"],cwd=cwd,env=env,stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+        require(memory_denied.returncode!=0 and b"NOVA10_PORTABLE_INTERACTIVE_REQUIRED" in memory_denied.stdout,
+                "QA_DESKTOP_MEMORY_NONINTERACTIVE_DENIAL")
+        require(not expected_state.exists(),"QA_DESKTOP_MEMORY_DENIED_STATE_WRITE")
     # Explicit diagnostic mode retains the original console acceptance.
     # The no-argument application is verified separately through its native tray.
     proc = subprocess.Popen([str(exe), "--console"], cwd=cwd, env=env,
@@ -189,6 +197,10 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         headers = {**origin, "Cookie":cookie.split(";", 1)[0], "X-Nova10-CSRF":login["csrf"]}
         status, _ = request("GET", "/api/auth/me", 200, headers=headers)
         require(status["authenticated"] and status["workspace_ready"], "QA_DESKTOP_SESSION")
+        require("memory.view" not in status["permissions"] and not (expected_state/"memory").exists(),
+                "QA_DESKTOP_MEMORY_DEFAULT_DENY")
+        request("POST","/api/memories/revoke",403,{},headers)
+        request("POST","/api/memories/list",403,{},headers)
         request("GET", "/api/projects", 403, headers={"Cookie":headers["Cookie"]})
         request("GET", "/api/models", 404, headers=headers)
         require({"settings.personal","models.select","models.portable","models.acquire"} <= set(status["permissions"]) and "admin.panel.view" not in status["permissions"],
@@ -551,6 +563,8 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         return {"console":"Windows CREATE_NEW_CONSOLE", "console_diagnostic_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
+                "memory":{"default_denied":"PASS","noninteractive_denied":"PASS" if not any((prepare_engine,download_model,import_source,backup_export,backup_restore)) else "NOT_RUN",
+                          "physical_account":"NOT_RUN"},
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
                 "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result}
     finally:

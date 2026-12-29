@@ -20,12 +20,13 @@ class WorkspaceMemoryReader:
     """
     def __init__(self, management: MemoryManagement,
                  *, resolve_scope: Callable[[object], ManagementScope | None],
-                 capabilities=None, mutate=None, search=None):
+                 capabilities=None, mutate=None, search=None, revoke=None):
         self._management = management
         self._resolve_scope = resolve_scope
         self._capabilities = capabilities
         self._mutate = mutate
         self._search = search
+        self._revoke = revoke
 
     # @dev-id NOVA10-WEB-004
     # @contract A workspace login is not a memory principal. Only the trusted
@@ -100,3 +101,9 @@ class WorkspaceMemoryReader:
         if self._mutate is None:
             raise PermissionError("WEB_MEMORY_DENIED")
         return self._mutate(binding, action, fields)
+
+    def revoke_binding(self, binding):
+        """One-way removal of only this session's grant; never a grant API."""
+        if self._revoke is None:
+            return False
+        return self._revoke(binding) is True

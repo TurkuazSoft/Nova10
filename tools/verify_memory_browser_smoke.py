@@ -86,8 +86,14 @@ def verify_first_use(browser, checkpoint=lambda _:None):
             _,code=composition.control_plane_server.issue_workspace_pairing(
                 memory_grant=grant, approve_memory=lambda scope:confirm_memory_grant(
                     scope, source=Terminal("EVET\n"), output=output))
-            context,page=pair(browser,code)
+            context = browser.new_context()
+            origin = "http://127.0.0.1:8766/"
+            context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin) else route.abort())
+            page=context.new_page()
             try:
+                page.goto(origin+"#nova10-pair="+code,wait_until="domcontentloaded")
+                expect(page.locator(".app-shell")).to_be_visible()
+                require(page.url==origin,"pairing fragment not removed")
                 page.get_by_role("button",name="Hafıza",exact=True).click()
                 panel=page.get_by_role("region",name="Proje hafızası")
                 expect(panel).to_be_visible()
@@ -123,9 +129,15 @@ def verify_first_use(browser, checkpoint=lambda _:None):
                 expect(page.get_by_text("Admin Paneli",exact=True)).to_have_count(0)
                 checkpoint("enrollment.revoke")
                 row.get_by_role("button",name="Detayı kapat").click()
-                composition.control_plane_server.revoke_workspace_memory()
-                row.get_by_role("button",name="Detayı göster").click()
+                with page.expect_response(lambda response:response.url.endswith("/api/memories/revoke")
+                        and response.status==200):
+                    panel.get_by_role("button",name="Hafıza erişimini kapat").click()
                 expect(page.get_by_role("button",name="Hafıza",exact=True)).to_have_count(0)
+                expect(page.locator(".app-shell")).to_be_visible()
+                require(composition.project_memory_repository.get(grant.project_id,rid).draft.text
+                        == "İlk kurulum sonrası tercih","revocation removed data")
+                # No native/OS credentials are provided by the synthetic observer.
+
             finally:
                 context.close()
         require(observation.sid_sha256 not in output.getvalue(),"raw account digest leaked")

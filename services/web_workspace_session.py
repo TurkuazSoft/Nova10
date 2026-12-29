@@ -154,10 +154,12 @@ class WorkspaceSession:
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return operation(self._binding)
 
-    def logout(self, token, csrf):
+    def logout(self, token, csrf, *, revoke=None):
         with self._lock:
             now = self._now()
             if (not self._active(token, now) or not _matches(csrf, self._csrf)):
                 return False
+            if revoke is not None:
+                revoke(self._binding)
             self._session = self._csrf = self._binding = None
             return True

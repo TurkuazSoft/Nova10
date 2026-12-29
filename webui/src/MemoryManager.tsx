@@ -61,7 +61,7 @@ function parseDetail(value: unknown, project: string, rid: string): Detail {
 
 class MemoryDenied extends Error {}
 
-async function query(csrf: string, action: "list" | "detail" | "create" | "correct" | "forget" | "search", body: object, signal: AbortSignal) {
+async function query(csrf: string, action: "list" | "detail" | "create" | "correct" | "forget" | "search" | "revoke", body: object, signal: AbortSignal) {
   const response = await fetch("/api/memories/" + action, {
     method: "POST", credentials: "same-origin", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
@@ -87,6 +87,7 @@ function MemoryReader({ csrf, onPermissionCheck }: { csrf: string; onPermissionC
   const [editText, setEditText] = useState("");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [revoked, setRevoked] = useState(false);
   const [notice, setNotice] = useState("");
   const [kind, setKind] = useState("");
   const [evidence, setEvidence] = useState("");
@@ -146,8 +147,27 @@ function MemoryReader({ csrf, onPermissionCheck }: { csrf: string; onPermissionC
       setSaving(false);
     }
   };
+  const revoke = async () => {
+    if (saving) return;
+    setSaving(true); setError("");
+    try {
+      const result = await query(csrf, "revoke", {}, new AbortController().signal);
+      if (!isObject(result) || result.ok !== true || result.revoked !== true)
+        throw new Error("İzin iptali doğrulanamadı.");
+      setRevoked(true); setDetail(null); setPage(null); setScope(null);
+      setNewText(""); setEditText(""); onPermissionCheck?.();
+    } catch (err) {
+      if (err instanceof MemoryDenied) onPermissionCheck?.();
+      setError(err instanceof Error ? err.message : "İzin iptali doğrulanamadı.");
+    } finally { setSaving(false); }
+  };
+  if (revoked) return <p role="status">Bu oturumun hafıza erişimi kapatıldı. Kayıtlar silinmedi.</p>;
   return <div className="nova-memory-manager">
     <p>Yalnızca bu oturum için yerel operatörün yetkilendirdiği proje hafızasını inceleyebilirsin. Liste ve içerik erişimi birbirinden ayrıdır.</p>
+    <div className="nova-memory-actions">
+      <button type="button" disabled={saving} onClick={() => { void revoke(); }}>Hafıza erişimini kapat</button>
+    </div>
+    <p className="nova-settings-muted">Bu işlem yalnız bu oturumun iznini iptal eder; kayıtlar silinmez. Sohbet ve model otomatik olarak hafızaya erişemez.</p>
     {scope && <div className="nova-memory-add">
       <small>Kullanıcı: {scope.principal_id} · Proje: {scope.project_id}</small>
       <form className="nova-memory-add" onSubmit={event => {

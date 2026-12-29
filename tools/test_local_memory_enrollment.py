@@ -33,7 +33,7 @@ from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from tools.application_paths import default_config_directory
 from tools.runtime_composition_root import RuntimeCompositionRoot
 from tools.system_clock import SystemClock
-from tools.workspace_memory_handoff import confirm_memory_enrollment, confirm_memory_grant, prepare_memory_scope
+from tools.workspace_memory_handoff import confirm_memory_enrollment, confirm_memory_grant, prepare_memory_scope, confirm_portable_memory_storage
 
 
 class Terminal(StringIO):
@@ -213,6 +213,21 @@ class LocalMemoryEnrollmentTests(unittest.TestCase):
         self.assertFalse(confirm_memory_grant(grant, source=Terminal("HAYIR\n"), output=output))
         self.assertTrue(confirm_memory_grant(grant, source=Terminal("EVET\n"), output=output))
         self.assertEqual(self.count("principals"),1)
+
+    def test_portable_storage_requires_local_interactive_consent_and_unchanged_account(self):
+        output = Terminal()
+        for source, observe in (
+            (StringIO("EVET\n"), self.observe),
+            (Terminal("HAYIR\n"), self.observe),
+            (Terminal("EVET"), self.observe),
+            (Terminal("EVET\n"), lambda: None),
+            (Terminal("EVET\n"), Mock(side_effect=[self.original, None])),
+        ):
+            self.assertFalse(confirm_portable_memory_storage(source=source, output=output, observe=observe))
+        self.assertTrue(confirm_portable_memory_storage(source=Terminal("EVET\n"),
+            output=output, observe=self.observe))
+        self.assertNotIn(self.original.sid_sha256, output.getvalue())
+        self.assert_empty()
 
     def test_noninteractive_no_enrollment(self):
         present = EnrollmentPreview("mem-local-"+"a"*32,"mem-project-"+"b"*32)

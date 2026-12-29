@@ -1175,7 +1175,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
-            onBackupRestored={()=>setWorkspaceEpoch(n=>n+1)} onPasswordChanged={onReauthRequired} />
+            onRefreshPermissions={onRefreshPermissions} onBackupRestored={()=>setWorkspaceEpoch(n=>n+1)} onPasswordChanged={onReauthRequired} />
         ) : section === "Admin Paneli" ? (
           canAdmin
             ? <AdminPanel csrf={csrf}
