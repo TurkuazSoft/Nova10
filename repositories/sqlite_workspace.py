@@ -12,6 +12,7 @@ from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, 
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
+from services.prompt_library import validate_template, PROMPT_LIMIT
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -41,7 +42,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -62,6 +63,10 @@ class SQLiteWorkspace:
                     c.execute("SELECT id,project_id,name,name_key,size,sha256,created_at,content FROM project_files LIMIT 0")
                 if version < 6:
                     self._create_prompt_schema(c)
+                if version < 7:
+                    self._create_template_schema(c)
+                else:
+                    c.execute("SELECT id,title,shortcut,body,updated_at FROM prompt_templates LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -88,6 +93,7 @@ class SQLiteWorkspace:
         self._create_settings_schema(c)
         self._create_file_schema(c)
         self._create_prompt_schema(c)
+        self._create_template_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -196,7 +202,40 @@ class SQLiteWorkspace:
     @staticmethod
     def _create_prompt_schema(c):
         c.execute("ALTER TABLE workspace_settings ADD COLUMN assistant_prompt TEXT NOT NULL DEFAULT '' CHECK(length(CAST(assistant_prompt AS BLOB))<=2048)")
-        c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        c.execute("PRAGMA user_version=6")
+
+    @staticmethod
+    def _create_template_schema(c):
+        c.execute("""CREATE TABLE prompt_templates (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 120),
+            shortcut TEXT NOT NULL UNIQUE CHECK(length(shortcut) BETWEEN 1 AND 40),
+            body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 4096),
+            updated_at TEXT NOT NULL)""")
+        c.execute("PRAGMA user_version=7")
+
+    def list_templates(self):
+        with self._connection() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM prompt_templates ORDER BY title COLLATE NOCASE,id")]
+
+    def save_template(self, key, title, shortcut, body, updated_at, *, create):
+        title,shortcut,body=validate_template(title,shortcut,body)
+        with self._connection(write=True) as c:
+            if c.execute("SELECT 1 FROM prompt_templates WHERE shortcut=? AND id<>?",(shortcut,key)).fetchone():
+                raise WorkspaceConflict("PROMPT_SHORTCUT_EXISTS")
+            if create:
+                if c.execute("SELECT count(*) FROM prompt_templates").fetchone()[0]>=PROMPT_LIMIT:
+                    raise WorkspaceLimit("PROMPT_LIMIT")
+                c.execute("INSERT INTO prompt_templates VALUES (?,?,?,?,?)",(key,title,shortcut,body,updated_at))
+            else:
+                if c.execute("UPDATE prompt_templates SET title=?,shortcut=?,body=?,updated_at=? WHERE id=?",
+                             (title,shortcut,body,updated_at,key)).rowcount!=1:
+                    raise WorkspaceMissing("PROMPT_MISSING")
+            return dict(c.execute("SELECT * FROM prompt_templates WHERE id=?",(key,)).fetchone())
+
+    def delete_template(self,key):
+        with self._connection(write=True) as c:
+            if c.execute("DELETE FROM prompt_templates WHERE id=?",(key,)).rowcount!=1:
+                raise WorkspaceMissing("PROMPT_MISSING")
 
     _FILE_META = "id,project_id,name,size,sha256,created_at"
 

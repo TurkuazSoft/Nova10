@@ -100,3 +100,25 @@ ZIP SHA256 `3ac080ace4bfb7eac955261253c387354414b0a8c941dd89c1e0c4b989b38c95`,
 receipt `73e31f56157394b6d93b051c30a6534a2cea6852b54f1290a252bacc8d802d6d`.
 P0.37 complete; next P0.38 reusable local named prompt library. Keep
 the code-owned base and user prompt separate, no new model/tool authority.
+
+
+## P0.38 candidate: local reusable prompts
+
+The same authenticated workspace stores up to 100 named prompts with a
+unique case-insensitive ASCII shortcut (1–40 characters), title (120 characters)
+and nonempty UTF-8 body (4096 bytes). Schema7 is additive and migrates schema1–6
+transactionally; validated backup schema5/6 loads with an empty prompt library.
+Backups retain original byte/hash verification before defaulting the new table.
+No template is sent to a model by saving it. From the chat composer, select
+**Prompt kütüphanesi**, create or search a template, or type a slash shortcut.
+Selecting a template replaces only a slash query or appends to existing text;
+normal chat send remains explicit. No extra system, project, model or native
+authority. Edit and delete affect future insertions only; deletion asks for
+confirmation. User preferences and historical messages are unchanged.
+
+Acceptance plan: HTTP CRUD and negative validation + quota tests; existing
+schema migration fixtures from 1 through 6; backup round-trip and old-schema
+compatibility; real Chromium create/search/edit/slash insertion with zero
+inference until explicit send; Windows QA source export/restore receipt with
+template bytes and old native schema4→7 migration. Exact CI and Windows
+artifact acceptance still required.

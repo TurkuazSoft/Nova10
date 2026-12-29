@@ -1342,3 +1342,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* Persistent local assistant preferences; reuse existing neutral theme tokens. */
 .nova-assistant-prompt{width:100%;min-height:112px;resize:vertical;padding:10px 12px;border:1px solid var(--nova-border);border-radius:8px;background:var(--nova-card);color:var(--nova-text);font:inherit;box-sizing:border-box}
 .nova-prompt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+/* Local prompt library: uses the existing theme tokens. */
+.prompt-library { margin: 6px 0; text-align: left; }
+.prompt-library button,.prompt-library input,.prompt-library textarea { font: inherit; color: var(--nova-text); background: var(--nova-surface); border: 1px solid var(--nova-border); border-radius: 6px; padding: 6px 10px; }
+.prompt-library button:disabled { opacity: .55; }
+.prompt-library-panel { margin-top: 6px; padding: 12px; border: 1px solid var(--nova-border); background: var(--nova-card); border-radius: 10px; max-height: 45vh; overflow-y: auto; }
+.prompt-library-panel label { display: grid; gap: 4px; margin: 6px 0; }
+.prompt-library-panel ul { list-style: none; padding: 0; margin: 6px 0; }
+.prompt-library-panel li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--nova-border); }
+.prompt-library-panel li span { flex: 1 1 140px; overflow-wrap: anywhere; }
+.prompt-library-panel textarea { min-height: 75px; resize: vertical; width: 100%; }

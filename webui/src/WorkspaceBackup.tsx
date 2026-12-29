@@ -7,7 +7,7 @@ import {useState} from "react";
 const limit = 128 * 1024 * 1024;
 const labels: Record<string,string> = {
   projects:"Proje",conversations:"Sohbet",messages:"Mesaj",chat_jobs:"Sohbet/çalışma görevi",
-  chat_results:"Eski sohbet sonucu",project_files:"Proje dosyası",workspace_settings:"Ayar kaydı",
+  prompt_templates:"Prompt taslağı",chat_results:"Eski sohbet sonucu",project_files:"Proje dosyası",workspace_settings:"Ayar kaydı",
 };
 type Preview={counts:Record<string,number>;sha256:string;restore_ready:boolean;receipt:string|null};
 function parsePreview(raw:unknown):Preview {

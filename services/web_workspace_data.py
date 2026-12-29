@@ -44,6 +44,17 @@ class WorkspaceData:
     def __init__(self, repository: WorkspaceRepository):
         self.repo = repository
 
+    def save_template(self, data, key=None):
+        if set(data)!={"title","shortcut","body"}:
+            raise ValueError("PROMPT_FIELDS_INVALID")
+        return self.repo.save_template(uuid4().hex if key is None else identifier(key),
+                                       data["title"],data["shortcut"],data["body"],_now(),create=key is None)
+
+    def delete_template(self,key,data):
+        if data!={"confirm":True} or data["confirm"] is not True:
+            raise ValueError("PROMPT_CONFIRM_REQUIRED")
+        self.repo.delete_template(identifier(key))
+
     def list_files(self, project):
         return self.repo.list_files(identifier(project))
 

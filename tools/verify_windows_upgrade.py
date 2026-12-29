@@ -2,7 +2,7 @@
 # Amac: Eski gercek portable paket ile yeni surum arasinda izole QA
 # Modul - Python Test
 # Version: 0.1.0
-# Aciklama: P0.22 schema4 -> schema6, salt okunur snapshot ve geri donus
+# Aciklama: P0.22 schema4 -> schema7, salt okunur snapshot ve geri donus
 # Bagimli Oldugu Katman: Tool | CLI | Repository
 """Native cross-version acceptance, using only generated hosted QA profiles."""
 import http.client
@@ -69,7 +69,7 @@ def snapshot(db, version):
                 "QA_UPGRADE_SCHEMA")
         require(conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 and not conn.execute("PRAGMA foreign_key_check").fetchall(), "QA_UPGRADE_DB_INTEGRITY")
-        tables = OLD_TABLES + (("project_files",) if version >= 5 else ())
+        tables = OLD_TABLES + (("project_files",) if version >= 5 else ()) + (("prompt_templates",) if version >= 7 else ())
         actual = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         require(actual == set(tables), "QA_UPGRADE_TABLES")
         return {name: conn.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() for name in tables}
@@ -249,7 +249,7 @@ def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
 
 
 def verify_preserved_rows(old_rows,new_rows):
-    """Pure schema4->6 comparison, separate from engine byte inventory."""
+    """Pure schema4->7 comparison, separate from engine byte inventory."""
     for table,rows in old_rows.items():
         expected_rows=[(*row,"") for row in rows] if table=="workspace_settings" else rows
         require(all(row in new_rows[table] for row in expected_rows),"QA_UPGRADE_DATA_LOSS")
@@ -339,9 +339,9 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
         require(files["files"]==[],"QA_UPGRADE_FILES_SCHEMA")
         new_phases=prepare_reused(headers)
         actual_chat(headers,pid,"Say goodbye in one short sentence.")
-    new_rows=snapshot(workspace(upgraded),6)
+    new_rows=snapshot(workspace(upgraded),7)
     verify_preserved_rows(old_rows,new_rows)
-    require(new_rows["project_files"]==[] and len(new_rows["messages"])==4,
+    require(new_rows["prompt_templates"]==[] and new_rows["project_files"]==[] and len(new_rows["messages"])==4,
             "QA_UPGRADE_NEW_DATA")
     require({part:sha_inventory(current_engine/part) for part in pieces}==expected
             and (current_engine/pieces[0]/"ollama.exe").stat().st_mtime_ns==engine_mtime,
@@ -360,7 +360,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
     require(verify_original_payload(candidate_root,candidate_manifest_sha)==candidate_manifest,
             "QA_UPGRADE_CANDIDATE_PAYLOAD_CHANGED")
     return {"baseline_commit":OLD_COMMIT,"baseline_artifact":OLD_ARTIFACT,"baseline_archive_sha256":OLD_OUTER_SHA,
-            "source_schema":4,"target_schema":6,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
+            "source_schema":4,"target_schema":7,"old_actual_model":"PASS","upgraded_actual_model":"PASS",
             "old_rows_preserved":"PASS","new_data":"PASS","rollback_old_schema":"PASS",
             "untouched_snapshot":"PASS","snapshot_scope":"WORKSPACE_SQLITE_ONLY",
             "native_credentials_copied":False,"reused_engine_model_bytes":"PASS","model_download":"NOT_RUN",

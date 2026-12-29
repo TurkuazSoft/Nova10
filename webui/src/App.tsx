@@ -6,6 +6,7 @@
 // Bagimli Oldugu Katman: View
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PromptLibrary } from "./PromptLibrary";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
 import { ProjectActionDialog } from "./ProjectActionDialog";
@@ -107,7 +108,8 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
+function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
+  csrf: string;
   draft: string;
   onDraft: (text: string) => void;
   mode: ConversationMode;
@@ -203,6 +205,7 @@ function Composer({ draft, onDraft, mode, onMode, model, models, modelState, bus
           </div>
         </div>}
       </form>
+      <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
@@ -968,6 +971,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   };
   const renderComposer = (landing = false) => <Composer
     landing={landing}
+    csrf={csrf}
     draft={draft}
     onDraft={setDraft}
     mode={mode}

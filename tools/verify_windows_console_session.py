@@ -585,17 +585,28 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 model_result["work_model"]={"actual_draft":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "structured":"PASS","persisted":"PASS","execution":"NOT_ENABLED"}
         if backup_export is not None:
+            template_path="/api/prompt-templates"
+            template_fields={"title":"QA template","shortcut":"qa-test","body":"Synthetic prompt body"}
+            created,_=request("POST",template_path,201,template_fields,headers)
+            template_id=created["template"]["id"]
+            request("GET",template_path,403,headers={"Cookie":headers["Cookie"]})
+            request("POST",template_path,409,template_fields,headers)
+            modified,_=request("PATCH",template_path+"/"+template_id,200,{**template_fields,"title":"QA template edited"},headers)
+            listed,_=request("GET",template_path,200,headers=headers)
+            require(listed["templates"]==[modified["template"]],"QA_DESKTOP_PROMPT_LIBRARY")
+            request("POST",template_path+"/"+template_id+"/delete",400,{"confirm":False},headers)
             from services.workspace_backup import parse_bundle
             raw_backup,_=request("GET","/api/workspace/backup/export",200,headers=headers,raw_response=True)
             rows,counts,source_sha=parse_bundle(raw_backup)
-            require(counts["project_files"]>=1 and counts["chat_jobs"]>=1 and counts["messages"]>=2,
+            require(counts["project_files"]>=1 and counts["chat_jobs"]>=1 and counts["messages"]>=2
+                    and rows["prompt_templates"]==[modified["template"]],
                     "QA_DESKTOP_BACKUP_SOURCE_SCOPE")
             request("GET","/api/workspace/backup/export",403,headers={"Cookie":headers["Cookie"]})
             current,_=request("GET","/api/workspace/backup/export",200,headers=headers,raw_response=True)
             require(current==raw_backup,"QA_DESKTOP_BACKUP_SOURCE_CHANGED")
             with backup_export.open("xb") as f:
                 f.write(raw_backup)
-            backup_result={"export":"PASS","exact_sha256":source_sha,"source_preserved":"PASS","proof_denied":"PASS"}
+            backup_result={"export":"PASS","exact_sha256":source_sha,"source_preserved":"PASS","proof_denied":"PASS","prompt_library":"PASS"}
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")

@@ -11,13 +11,15 @@ import re
 
 from repositories.workspace_repository import WorkspaceLimit
 from services.assistant_prompt import validate_custom_prompt
+from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.workspace_files import (validate_file, decode_upload, PROJECT_FILE_COUNT,
                                       PROJECT_BYTES, TOTAL_BYTES)
 
 BACKUP_MAX = 128 * 1024 * 1024
 BACKUP_FORMAT = "nova10-workspace-backup"
 BACKUP_VERSION = 1
-WORKSPACE_SCHEMA = 6
+
+WORKSPACE_SCHEMA = 7
 TABLES = {
     "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"),
     "projects": ("id","name","pinned","description","summary","updated_at"),
@@ -25,10 +27,11 @@ TABLES = {
     "messages": ("id","conversation_id","role","content","created_at"),
     "chat_results": ("request_id","conversation_id","fingerprint","answer_id"),
     "chat_jobs": ("request_id","conversation_id","fingerprint","status","question","answer_id","error"),
+    "prompt_templates": ("id","title","shortcut","body","updated_at"),
     "project_files": ("id","project_id","name","name_key","size","sha256","created_at","content"),
 }
 LIMITS = {"workspace_settings":1,"projects":100,"conversations":200,
-          "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200}
+          "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200,"prompt_templates":PROMPT_LIMIT}
 
 def _check(ok):
     if not ok:
@@ -70,12 +73,12 @@ def _counts(data):
 def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     # Validate and reconstruct only the fixed schema's typed data. Returns rows
     # with decoded BLOBs; never initializes a schema from imported content.
-    _check(schema in (5,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==set(TABLES))
+    _check(schema in (5,6,WORKSPACE_SCHEMA) and type(data) is dict and set(data)==(set(TABLES) if schema==7 else set(TABLES)-{"prompt_templates"}))
     valid={}
     for table,columns in TABLES.items():
         if schema==5 and table=="workspace_settings":
             columns=columns[:-1]
-        rows=data[table]
+        rows=[] if schema<7 and table=="prompt_templates" else data[table]
         _check(type(rows) is list and len(rows)<=LIMITS[table])
         for row in rows:
             _check(type(row) is dict and set(row)==set(columns))
@@ -93,6 +96,12 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
         # rows receive the new empty preference.
         settings["assistant_prompt"]=""
     _check(validate_custom_prompt(settings["assistant_prompt"])==settings["assistant_prompt"])
+    prompt_ids=set(); shortcuts=set()
+    for row in valid["prompt_templates"]:
+        key=_id(row["id"]); _check(key not in prompt_ids); prompt_ids.add(key)
+        fields=(row["title"],row["shortcut"],row["body"])
+        _check(validate_template(*fields)==fields and row["shortcut"] not in shortcuts)
+        shortcuts.add(row["shortcut"]); _string(row["updated_at"],64,required=True)
     projects=set()
     for row in valid["projects"]:
         key=_id(row["id"]);_check(key not in projects);projects.add(key)
@@ -176,12 +185,12 @@ def parse_bundle(raw):
         _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
         _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
                and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
-               and manifest["schema"] in (5,WORKSPACE_SCHEMA))
+               and manifest["schema"] in (5,6,WORKSPACE_SCHEMA))
         # Validate before indexing or canonicalizing the untrusted document.
         rows=validate_data(data,schema=manifest["schema"])
         counts=manifest["counts"]
         _check(type(counts) is dict and all(type(v) is int for v in counts.values()) and counts==_counts(data))
         _check(_digest(manifest["payload_sha256"])==hashlib.sha256(_json(data)).hexdigest())
-        return rows,counts,hashlib.sha256(raw).hexdigest()
+        return rows,_counts(rows),hashlib.sha256(raw).hexdigest()
     except (TypeError,KeyError,RecursionError,OverflowError,UnicodeError,ValueError):
         raise ValueError("BACKUP_INVALID") from None

@@ -215,7 +215,7 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
-            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY"}:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS"}:
                 return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
         except WorkspaceLimit as exc:
@@ -290,6 +290,19 @@ class WebWorkspaceController:
             rows,counts,_=parse_bundle(body)
             data.repo.restore_backup(rows)
             return _json(200,{"ok":True,"restored":counts})
+        templates=re.fullmatch(r"/api/prompt-templates(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
+        if templates:
+            key,remove=templates.groups()
+            if method=="GET" and key is None and not body:
+                return _json(200,{"ok":True,"templates":data.repo.list_templates()})
+            if method=="POST" and key is None:
+                return _json(201,{"ok":True,"template":data.save_template(self._body(headers,body))})
+            if method=="PATCH" and key and not remove:
+                return _json(200,{"ok":True,"template":data.save_template(self._body(headers,body),key)})
+            if method=="POST" and key and remove:
+                data.delete_template(key,self._body(headers,body))
+                return _json(200,{"ok":True})
+            return denied(404)
         files = re.fullmatch(r"/api/projects/([A-Za-z0-9_-]{32})/files(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
         if files:
             project,key,remove = files.groups()

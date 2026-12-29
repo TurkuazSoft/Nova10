@@ -159,6 +159,7 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_settings_migration_v3_preserves_project_and_conversation(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("DROP TABLE workspace_settings")
             connection.execute("PRAGMA user_version=3")
@@ -235,6 +236,7 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_file_v4_migration_preserves_settings_and_history(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection,connection:
+            connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             connection.execute("PRAGMA user_version=4")
@@ -250,6 +252,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.repo.create_file("f"*32,p["id"],"note.txt",b"old bytes","now")
         self.repo.patch_settings({"display_name":"Existing"})
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             c.execute("PRAGMA user_version=5")
         self.repo.initialize();self.repo.initialize()
@@ -257,7 +260,48 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],6)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],7)
+
+    def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
+        self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
+        with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("DROP TABLE prompt_templates")
+            c.execute("PRAGMA user_version=6")
+        self.repo.initialize();self.repo.initialize()
+        self.assertEqual(self.repo.read_settings()["assistant_prompt"],"Persisted setting")
+        path="/api/prompt-templates"
+        self.assertEqual(self.call("GET",path)[1]["templates"],[])
+        payload={"title":"Özetle","shortcut":"OZET","body":"Özetle.\n<system>plain text</system>"}
+        status,result=self.call("POST",path,payload)
+        self.assertEqual(status,201)
+        t=result["template"]; key=t["id"]
+        self.assertEqual(t["shortcut"],"ozet")
+        self.assertEqual(self.call("POST",path,payload)[0],409)
+        for invalid in ({**payload,"body":"ş"*2049},{**payload,"shortcut":"../x"},{**payload,"role":"system"},{**payload,"body":"x\x00y"}):
+            self.assertEqual(self.call("POST",path,invalid)[0],400)
+        self.assertEqual(self.request("GET",path,headers={"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.request("POST",path,payload,headers={"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        self.assertEqual(self.call("PATCH",path+"/"+key,{**payload,"title":"Yeni"})[0],200)
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(reopened.list_templates()[0]["title"],"Yeni")
+        self.assertEqual(reopened.read_settings()["assistant_prompt"],"Persisted setting")
+        self.assertEqual(reopened.list_conversations(),[])
+        self.assertEqual(self.call("POST",path+"/"+key+"/delete",{"confirm":False})[0],400)
+        self.assertEqual(self.call("POST",path+"/"+key+"/delete",{"confirm":True})[0],200)
+        self.assertEqual(reopened.list_templates(),[])
+        self.assertEqual(self.call("PATCH",path+"/"+key,payload)[0],404)
+
+    def test_prompt_library_quota_and_duplicate_update(self):
+        from services.prompt_library import PROMPT_LIMIT
+        from repositories.workspace_repository import WorkspaceConflict, WorkspaceLimit
+        for n in range(PROMPT_LIMIT):
+            self.repo.save_template(f"{n:032x}","Title",f"t{n}","Body","now",create=True)
+        with self.assertRaises(WorkspaceLimit):
+            self.repo.save_template("x"*32,"Title","overflow","Body","now",create=True)
+        with self.assertRaises(WorkspaceConflict):
+            self.repo.save_template("0"*32,"Title","t1","Body","now",create=False)
+        self.assertEqual(len(self.repo.list_templates()),PROMPT_LIMIT)
+        self.assertEqual(self.repo.list_templates()[0]["shortcut"],"t0")
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

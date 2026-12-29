@@ -382,3 +382,9 @@ assert.equal((login.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.equal((inventory.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.doesNotMatch(app + sidebar + richMessage + settings + admin + memories + login + inventory + downloads + hub + discovery + entry, /\bWebSocket\s*\(|\blocalStorage\b|\bsessionStorage\b|dangerouslySetInnerHTML|\binnerHTML\b/);
 console.log("NOVA10_WEBUI_STATIC_CONTRACT_OK");
+
+const promptLibrary = read("src/PromptLibrary.tsx");
+assert.equal((promptLibrary.match(/fetch\s*\(/g) ?? []).length,1);
+assert.match(promptLibrary,/fetch\("\/api\/prompt-templates" \+ path/);
+assert.doesNotMatch(promptLibrary,/onSend|localStorage|sessionStorage|dangerouslySetInnerHTML/);
+assert.match(app,/<PromptLibrary csrf=\{csrf\}/);
