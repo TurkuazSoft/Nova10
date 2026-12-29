@@ -116,7 +116,7 @@ class WorkspaceBackupTests(unittest.TestCase):
             if rehash:
                 data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
             variants.append(_json(data))
-        mutate(lambda d:d["manifest"].update(schema=12))
+        mutate(lambda d:d["manifest"].update(schema=13))
         mutate(lambda d:d["manifest"].update(version=True))
         mutate(lambda d:d["data"]["projects"][0].update(name="Changed"),rehash=False)
         mutate(lambda d:d["data"]["projects"][0].update(sql="DROP TABLE projects"))
@@ -143,6 +143,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=5
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
         for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
         del bundle["data"]["project_notes"]
         del bundle["manifest"]["counts"]["project_notes"]
@@ -168,6 +169,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=6
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
         for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
         del bundle["data"]["project_notes"]
         del bundle["manifest"]["counts"]["project_notes"]
@@ -189,6 +191,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
         bundle["manifest"]["schema"]=7
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
+        for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
         for row in bundle["data"]["chat_jobs"]: del row["note_refs_json"]
         del bundle["data"]["project_notes"]
         del bundle["manifest"]["counts"]["project_notes"]
@@ -226,6 +229,7 @@ class WorkspaceBackupTests(unittest.TestCase):
             for col in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):del r[col]
         old["manifest"]["schema"]=8
         for row in old["data"]["conversations"]: del row["summary_origin_json"]
+        for row in old["data"]["chat_jobs"]: del row["answer_source"]
         for row in old["data"]["chat_jobs"]: del row["note_refs_json"]
         del old["data"]["project_notes"]
         del old["manifest"]["counts"]["project_notes"]
@@ -255,6 +259,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy9.db")).backup_snapshot()))
         old["manifest"]["schema"]=9
         for row in old["data"]["conversations"]: del row["summary_origin_json"]
+        for row in old["data"]["chat_jobs"]: del row["answer_source"]
         for row in old["data"]["chat_jobs"]: del row["note_refs_json"]
         del old["data"]["project_notes"]
         del old["manifest"]["counts"]["project_notes"]
@@ -290,6 +295,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy10.db")).backup_snapshot()))
         old["manifest"]["schema"]=10
         for r in old["data"]["conversations"]:del r["summary_origin_json"]
+        for r in old["data"]["chat_jobs"]:del r["answer_source"]
         for r in old["data"]["chat_jobs"]:del r["note_refs_json"]
         del old["data"]["project_notes"];del old["manifest"]["counts"]["project_notes"]
         old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()

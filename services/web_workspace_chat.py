@@ -16,6 +16,7 @@ from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 from services.web_workspace_data import identifier, _now, _text
 from services.chat_file_context import validate_selection
 from services.chat_generation_options import validate_generation_options
+from services.time_context import LOCAL_CONTEXT_MODEL, direct_clock_answer, is_local_clock_question
 
 FIXTURE_MODEL = "FIXTURE - AI modeli değil"
 
@@ -170,13 +171,24 @@ class WorkspaceLocalChat:
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
-            if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
-                raise PermissionError("MODEL_SELECTION_DENIED")
-            if self._selection_guard is not None:
-                self._selection_guard()
-            conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model, allow_reason=True)
+            sentinel = fields.get("model") == LOCAL_CONTEXT_MODEL
+            if sentinel:
+                if binding is None:
+                    raise PermissionError("CHAT_LOCAL_CONTEXT_DENIED")
+                conversation_id, request_id, fingerprint, question = _validate_turn(fields, LOCAL_CONTEXT_MODEL)
+            else:
+                if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
+                    raise PermissionError("MODEL_SELECTION_DENIED")
+                if self._selection_guard is not None:
+                    self._selection_guard()
+                conversation_id, request_id, fingerprint, question = _validate_turn(fields, self._provider.model, allow_reason=True)
             requested_mode = fields["mode"]
             generation=validate_generation_options(fields["generation_options"]) if "generation_options" in fields else None
+            local = (requested_mode in ("Auto","Ask") and not fields.get("file_refs") and not fields.get("note_refs")
+                     and generation is None and is_local_clock_question(question))
+            if sentinel and not local:
+                raise ValueError("CHAT_LOCAL_CONTEXT_DENIED")
+            source = "local-time-context" if local else "ollama-local"
             if self._worker is not None and self._worker.is_alive():
                 # An identical request still returns its receipt; a different
                 # request must not reserve a job while this worker is alive.
@@ -184,9 +196,9 @@ class WorkspaceLocalChat:
                     self._repo.read_chat_job(request_id)
                 except WorkspaceMissing:
                     raise WorkspaceConflict("CHAT_BUSY") from None
-            snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]))
+            snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]),answer_source=source)
             if snapshot is not None:
-                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding),
+                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -195,12 +207,17 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, snapshot, requested_mode, generation, binding):
+    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False):
         provider = self._provider
         try:
             context = self._time_context.context_for_turn(binding) if self._time_context is not None and requested_mode != "Work" else None
             if context is not None and not context.get("configured"):context=None
-            answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
+            if local:
+                answer = direct_clock_answer(snapshot.history[-1]["content"], context)
+                if answer is None:
+                    raise ValueError("CHAT_LOCAL_CONTEXT_DENIED")
+            else:
+                answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
                                       conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation,**({"time_context":context} if context is not None else {}))
             # Finalization is transactional. A stopped, deleted, or interrupted
@@ -232,7 +249,7 @@ class WorkspaceLocalChat:
         result = self._repo.read_chat_job(identifier(request_id))
         if result["status"] == "completed" and result["answer"] is not None:
             return {"ok": True, "status": "completed", "answer": result["answer"],
-                    "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": "ollama-local"}
+                    "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": result["answer_source"]}
         if result["status"] == "failed":
             return {"ok": False, "status": "failed", "error": result["error"]}
         return {"ok": True, "status": "running"}

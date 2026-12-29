@@ -133,6 +133,14 @@ def main():
                     expect(page.locator(".ow-sidebar")).not_to_have_class(re.compile("mobile-open"))
                     page.set_viewport_size(desktop_viewport)
 
+                    local_field=page.get_by_label("Nova10'a soru sor")
+                    local_field.fill("Saat kaç?")
+                    expect(page.get_by_text("Yerel zaman ve konum bilgisi; yapay zekâ modeli gerekmez.",exact=True)).to_be_visible()
+                    local_field.press("Enter")
+                    expect(page.get_by_text("Güncel ağ saati doğrulanamadı.",exact=False)).to_be_visible(timeout=10000)
+                    require(installer.prepare.call_count==0 and provider.tag_reads==0 and not provider.requests,
+                            "model-free clock does not prepare or call Ollama")
+                    page.locator(".ow-new-chat").click()
                     page.get_by_label("Nova10'a soru sor").fill("Taslak korunur")
                     page.get_by_role("button",name="Model seç",exact=True).click()
                     require(installer.prepare.call_count==0 and provider.tag_reads==0,"opening inline model chooser has no side effect")
@@ -503,13 +511,19 @@ def main():
                     expect(tc.get_by_text("Ağ saati (son durum)",exact=False)).to_be_visible()
                     require(time_sample.call_count==2,"two explicit time samples")
                     page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    before_clock=len(provider.requests)
                     field.fill("Saat kaç?")
                     field.press("Enter")
                     expect(page.get_by_text("Kaynak: iki ağ saati sunucusunun karşılaştırması",exact=False)).to_be_visible(timeout=20000)
+                    require(len(provider.requests)==before_clock,"exact clock never invokes model")
+                    field.fill("Zaman bağlamını kullanarak kısa bir merhaba yaz.")
+                    field.press("Enter")
+                    expect(field).to_be_enabled(timeout=20000)
+                    require(len(provider.requests)==before_clock+1,"ordinary question invokes model")
                     require("crosschecked_unauthenticated_ntp" in provider.requests[-1]["messages"][0]["content"]
                             and "İstanbul" in provider.requests[-1]["messages"][0]["content"]
                             and "Frankfurt" in provider.requests[-1]["messages"][0]["content"]
-                            and provider.requests[-1]["messages"][-1]["content"]=="Saat kaç?" and time_sample.call_count==2,
+                            and provider.requests[-1]["messages"][-1]["content"]=="Zaman bağlamını kullanarak kısa bir merhaba yaz." and time_sample.call_count==2,
                             "context in system and clock response deterministic")
                     field.fill("Sunucuda saat kaç?")
                     field.press("Enter")
@@ -524,9 +538,15 @@ def main():
                     expect(tc.get_by_text("İmzalı ağ saati:",exact=False)).to_be_visible(timeout=10000)
                     require(signed_sample.call_count==1 and time_sample.call_count==2,"explicit signed choice only")
                     page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    before_signed=len(provider.requests)
                     field.fill("Saat kaç?")
                     field.press("Enter")
                     expect(page.get_by_text("üç bağımsız imzalı ağ kaynağı",exact=False)).to_be_visible(timeout=20000)
+                    require(len(provider.requests)==before_signed,"signed exact clock never invokes model")
+                    field.fill("İmzalı zaman bağlamını kullanarak selam ver.")
+                    field.press("Enter")
+                    expect(field).to_be_enabled(timeout=20000)
+                    require(len(provider.requests)==before_signed+1,"ordinary signed context question invokes model")
                     require("signed_roughtime_three_sources" in provider.requests[-1]["messages"][0]["content"]
                             and "uncertainty_seconds" in provider.requests[-1]["messages"][0]["content"]
                             and signed_sample.call_count==1 and time_sample.call_count==2,

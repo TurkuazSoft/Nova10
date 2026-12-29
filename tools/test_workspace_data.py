@@ -199,6 +199,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("DROP TABLE workspace_settings")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             connection.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             connection.execute("DROP TABLE project_notes")
             connection.execute("PRAGMA user_version=3")
@@ -287,6 +288,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             connection.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             connection.execute("DROP TABLE project_notes")
             connection.execute("PRAGMA user_version=4")
@@ -313,6 +315,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=5")
@@ -321,7 +324,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],11)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],12)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
@@ -336,6 +339,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=6")
@@ -387,6 +391,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
             c.execute("PRAGMA user_version=7")
@@ -407,6 +412,7 @@ class WorkspaceDataTests(unittest.TestCase):
                 db.execute("ALTER TABLE conversations DROP COLUMN "+column)
             db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("DROP TABLE project_notes")
             db.execute("PRAGMA user_version=8")
@@ -428,6 +434,7 @@ class WorkspaceDataTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("DROP TABLE project_notes")
             db.execute("PRAGMA user_version=9")
@@ -439,6 +446,7 @@ class WorkspaceDataTests(unittest.TestCase):
         p,_=self.create();other=self.call("POST","/api/projects",{"name":"Other"})[1]["project"]
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("DROP TABLE project_notes")
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
             db.execute("PRAGMA user_version=10")

@@ -36,6 +36,7 @@ import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { AppearanceDialog } from "./AppearanceSettings";
 import { useAppearance } from "./useAppearance";
 import type { AppearanceControls } from "./useAppearance";
+import {isLocalClock,LOCAL_CONTEXT_MODEL} from "./localClock";
 import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES, chatModeLabel } from "./chatMode";
 
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
@@ -167,7 +168,8 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
     onSend(canAttach?selectedFiles:[],canAttach?selectedNotes:[],Object.keys(generation).length?generation:undefined);
     setSelectedFiles([]);setSelectedNotes([]);setGenerationInput(EMPTY_GENERATION);
   };
-  const canSend = generation!==null && !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
+  const clockReady=!fixture && isLocalClock(draft,mode) && !selectedFiles.length && !selectedNotes.length && generation!==null && !Object.keys(generation).length;
+  const canSend = generation!==null && !busy && (clockReady || (modelState === "ready" && model !== "")) && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
@@ -274,7 +276,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
         <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       </div>
       <p id="composer-message" className="composer-caption" role="status">
-        {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
+        {clockReady ? "Yerel zaman ve konum bilgisi; yapay zekâ modeli gerekmez." : tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
           fixture ? "Test modu: gerçek AI yanıtı değildir. Yalnız Sohbet ve Otomatik modları açık." :
           mode === "Auto" ? "Otomatik: Şu anda yerel metin sohbeti kullanılır; araç yetkisi yok." :
           mode === "Work" ? "Çalışma: yalnızca yerel plan taslağı üretir; yürütme kapalıdır." :
@@ -814,14 +816,15 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = [], generation?: GenerationOptions) => {
     const question = (projectStart?.question ?? draft).trim();
-    if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
+    const localClock=selectedModel!=="FIXTURE - AI modeli değil" && isLocalClock(question,sendMode) && !selectedFiles.length && !selectedNotes.length && !generation;
+    if (sending || (!localClock && (modelState !== "ready" || !selectedModel)) || !fitsChatMessage(question)) return;
     if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
     if(generation&&(sendMode==="Work"||selectedModel==="FIXTURE - AI modeli değil")) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     if((selectedFiles.length||selectedNotes.length)&&(sendMode==="Work"||[...selectedFiles,...selectedNotes].some(f=>f.project_id!==projectId)||selectedFiles.length+selectedNotes.length>2)) {setChatError("Dosya veya not seçimi bu projeye ait değil ya da seçim sınırı aşıldı.");return;}
     const initialMessages = projectStart ? [] : messages;
-    const model = selectedModel;
+    const model = localClock ? LOCAL_CONTEXT_MODEL : selectedModel;
     let conversationId = projectStart ? "" : activeConversationId;
     if (projectStart) {
       setActiveProjectId(projectId);
@@ -1263,7 +1266,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
             onNewChat={newProjectConversation}
             onSubmitPrompt={(id, question, messageMode) => {
-              if (sending || !chatReady || !selectedModel || !canSendMode(messageMode, reasonSupported, workSupported) || !fitsChatMessage(question)) return false;
+              if (sending || (!isLocalClock(question,messageMode) && (!chatReady || !selectedModel)) || !canSendMode(messageMode, reasonSupported, workSupported) || !fitsChatMessage(question)) return false;
               void sendMessage({ projectId: id, question, messageMode });
               return true;
             }}

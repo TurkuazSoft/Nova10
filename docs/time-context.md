@@ -217,3 +217,27 @@ Linux ortamında aynı sürümler yoksa özellik güvenli biçimde
 kullanılamaz; kendiliğinden kurulum yapılmaz. Canlı paket kabulü
 `[signed-time-product-qa]` işaretli tam kaynak adayında yapılır;
 başarısız canlı ölçüm geçerli paket kabulü olarak raporlanmaz.
+
+
+## P0.55b: Modelden bağımsız saat ve konum sohbeti
+
+- Açıkça tanımlı Türkçe/İngilizce saat, tarih ve konum soruları
+  (ör. “Saat kaç?”, “Sunucuda saat kaç?”, “Neredeyim?”) Otomatik/Sohbet
+  modunda doğrudan yerel bağlam hizmetine gider. Ollama kurulu veya etkin
+  olmak zorunda değildir; model yükleme, model listesi ya da çıkarım yapılmaz.
+- Bu özel yol yalnız geçerli eşleştirilmiş oturum ve sohbet yetkisiyle,
+  tam eşleşen sorular için kullanılabilir. Dosya/not ekli, özel üretim
+  ayarlı, Reason veya Çalışma talepleri normal model kapısından geçer.
+  Zaman ölçüm izni veya kullanıcı/makine profili yoksa doğru değer
+  uydurulmaz. Önceden açıkça verilmiş, oturuma özel ağ izni dışında ağ
+  ölçümü başlatılmaz.
+- Kullanıcı ve makine dönüşümleri ayrı; geçerli imzalı tahmin yanıtında
+  belirsizlik belirtilir. Yerel yanıt normal sohbet geçmişinde atomik
+  saklanır, aynı istek kimliği yeniden çalışmaz. Şema 12, kaynak
+  bilgisini (`local-time-context` veya `ollama-local`) ekler; şema 11
+  ve önceki mantıksal yedekler eski kayıtları koruyarak okunur.
+- Logo: Nova10 simgesi gerçek Windows PE kaynağı, yerel ICO/SVG ve
+  sistem tepsisi ile web arayüzünde ortak; 16–256 piksel dokuz
+  ICO çerçevesi, gerçek native piksel karşılaştırması ve dosya hash'i.
+  Önceki ayrı logo adayı native CI 4/4 doğrulanmıştır; fiziksel kullanıcı
+  bilgisayarı kabulü ayrı kalır.

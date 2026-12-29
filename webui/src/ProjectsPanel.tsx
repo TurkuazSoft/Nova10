@@ -5,6 +5,7 @@
 // Aciklama: Kullanici secili dosya kopyalari; otomatik model aktarimi yok.
 // Bagimli Oldugu Katman: App | projectApi | PostgreSQL history
 
+import {isLocalClock} from "./localClock";
 import { useEffect, useRef, useState } from "react";
 import type { Project } from "./projectApi";
 import type { ConversationSummary } from "./ChatSidebar";
@@ -107,7 +108,7 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
 
   const submit = () => {
     const text = prompt.trim();
-    if (!fitsChatMessage(text) || !modelReady || sending || !canSendMode(mode, reasonSupported, workSupported)) return;
+    if (!fitsChatMessage(text) || (!modelReady && !isLocalClock(text,mode)) || sending || !canSendMode(mode, reasonSupported, workSupported)) return;
     if (onSubmitPrompt(selected.id, text, mode)) setPrompt("");
   };
 
@@ -175,8 +176,8 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
             placeholder={selected.name + " içinde yeni sohbet"} />
           <span className="nova-project-quick-mode">{mode === "Auto" ? "Otomatik" : mode === "Ask" ? "Sohbet" : mode === "Reason" ? "Reason" : "Çalışma"}</span>
           <button type="submit" className="nova-project-quick-send"
-            disabled={!modelReady || !fitsChatMessage(prompt) || !canSendMode(mode, reasonSupported, workSupported) || sending}
-            aria-label="Projeye mesaj gönder" title={!modelReady ? "Önce yerel modelin bağlanması gerekiyor" : "Gönder"}>
+            disabled={(!modelReady && !isLocalClock(prompt,mode)) || !fitsChatMessage(prompt) || !canSendMode(mode, reasonSupported, workSupported) || sending}
+            aria-label="Projeye mesaj gönder" title={!modelReady && !isLocalClock(prompt,mode) ? "Önce yerel modelin bağlanması gerekiyor" : "Gönder"}>
             ↑
           </button>
         </div>
@@ -184,7 +185,7 @@ export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conver
       {error && <p className="nova-projects-error" role="alert">{error}</p>}
       {!!prompt.trim() && !fitsChatMessage(prompt) && <p className="nova-project-quick-status" role="status">Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt.</p>}
       {!modelReady && <p className="nova-project-quick-status" role="status">
-        Yerel model hazır değil. Projede yeni sohbet açabilirsin, mesaj göndermek için model bağlantısı gerekli.
+        {isLocalClock(prompt,mode) ? "Bu saat veya konum sorusu yerel olarak yanıtlanacak; model gerekmez." : "Yerel model hazır değil. Saat ve konum soruları dışında model bağlantısı gerekli."}
       </p>}
 
       <div className="nova-project-home-tabs" role="tablist" aria-label="Proje içeriği">

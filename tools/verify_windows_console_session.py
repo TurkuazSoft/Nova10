@@ -237,9 +237,38 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         profile_path=expected_state/"workspace"/"time-profile.json"
         require(json.loads(profile_path.read_text(encoding="utf-8"))=={"schema":1,"user":dual["user"],"machine":dual["machine"]},
                 "QA_DESKTOP_TIME_CONTEXT_PROFILE")
+        from services.time_context import LOCAL_CONTEXT_MODEL
+        from uuid import uuid4
+        local_record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+        local_cid=local_record["conversation"]["id"]
+        def local_query(question,expected):
+            rid=uuid4().hex
+            fields={"model":LOCAL_CONTEXT_MODEL,"mode":"Ask","conversation_id":local_cid,
+                    "request_id":rid,"messages":[{"role":"user","content":question}]}
+            request("POST","/api/chat",202,fields,headers)
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                answer,_=request("GET","/api/chat/"+rid,200,headers=headers)
+                if answer.get("status")!="running":break
+                time.sleep(.1)
+            require(answer.get("status")=="completed" and answer.get("provider")=="local-time-context"
+                    and expected in answer.get("answer",""),"QA_DESKTOP_LOCAL_CLOCK_RESPONSE")
+            request("POST","/api/chat",202,fields,headers)
+            again,_=request("GET","/api/chat/"+rid,200,headers=headers)
+            require(again==answer,"QA_DESKTOP_LOCAL_CLOCK_REPLAY")
+            return fields
+        local_query("Neredeyim?","QA Istanbul")
+        local_query("Sunucu nerede?","QA Frankfurt")
+        local_fields=local_query("Saat kaç?","doğrulanamadı")
+        request("POST","/api/chat",400,{**local_fields,"request_id":uuid4().hex,
+                "messages":[{"role":"user","content":"Write a program"}]},headers)
+        request("GET","/api/models",404,headers=headers)
+        local_saved,_=request("GET","/api/conversations/"+local_cid,200,headers=headers)
+        require(len(local_saved["messages"])==6,"QA_DESKTOP_LOCAL_CLOCK_PERSISTENCE")
+        request("POST","/api/conversations/delete",200,{"id":local_cid,"confirm":True},headers)
         revoke_time,_=request("POST","/api/time-context/revoke",200,{"confirm":True},headers)
         require(revoke_time==time_status and not profile_path.exists(),"QA_DESKTOP_TIME_CONTEXT_REVOKE")
-        time_context_result={"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN"}
+        time_context_result={"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN","model_free_chat":"PASS"}
 
         from services.web_workspace_skills import REFERENCES
         require("skills.preview" in status["permissions"],"QA_DESKTOP_SKILLS_PERMISSION")

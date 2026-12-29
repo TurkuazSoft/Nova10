@@ -242,32 +242,42 @@ class TimeContext:
                            if k in ("location","offset_minutes","local_time","timezone_kind")})
             return result
 
+TURKISH={"saat kaç","saat kaç şimdi","şimdi saat kaç","şu an saat kaç","şu anda saat kaç"}
+ENGLISH={"what time is it","what time is it now","what is the time"}
+TR_MACHINE={"sunucuda saat kaç","sunucu saati kaç","makinede saat kaç","makine saati kaç","bilgisayarda saat kaç"}
+EN_MACHINE={"what time is it on the server","what time is it on the machine","what is the server time"}
+TURKISH|={"benim saatim kaç","benim bulunduğum yerde saat kaç","benim saat kaç"}
+ENGLISH|={"what time is it for me","what is my local time"}
+TR_DATE={"bugün tarih ne","bugünün tarihi ne","bugün ayin kaçi","bugünün tarihi nedir"}
+EN_DATE={"what is today's date","what is the date today"}
+TR_MACHINE_DATE={"sunucuda bugün tarih ne","makinede bugün tarih ne","sunucunun tarihi ne"}
+EN_MACHINE_DATE={"what is the date on the server","what is the date on the machine"}
+TR_USER_PLACE={"neredeyim","ben neredeyim","konumum nerede"}
+EN_USER_PLACE={"where am i","what is my location"}
+TR_MACHINE_PLACE={"makine nerede","sunucu nerede","hangi konumda çalişiyorsun","nerede çalişiyorsun"}
+EN_MACHINE_PLACE={"where is the server","where is the machine","where are you running"}
+
+LOCAL_CLOCK_QUERIES=frozenset(TURKISH|ENGLISH|TR_MACHINE|EN_MACHINE|TR_DATE|EN_DATE|TR_MACHINE_DATE|EN_MACHINE_DATE|TR_USER_PLACE|EN_USER_PLACE|TR_MACHINE_PLACE|EN_MACHINE_PLACE)
+LOCAL_CONTEXT_MODEL="NOVA10_LOCAL_CONTEXT"
+
+def normalized_clock_question(question):
+    return " ".join(question.strip().lower().rstrip("?! .").split()).replace("i\u0307","i").replace("ı","i")
+
+def is_local_clock_question(question):
+    return normalized_clock_question(question) in LOCAL_CLOCK_QUERIES
+
 def direct_clock_answer(question,context):
     """Exact common clock questions have a deterministic application answer."""
-    norm=" ".join(question.strip().lower().rstrip("?! .").split()).replace("ı","i")
-    turkish={"saat kaç","saat kaç şimdi","şimdi saat kaç","şu an saat kaç","şu anda saat kaç"}
-    english={"what time is it","what time is it now","what is the time"}
-    tr_machine={"sunucuda saat kaç","sunucu saati kaç","makinede saat kaç","makine saati kaç","bilgisayarda saat kaç"}
-    en_machine={"what time is it on the server","what time is it on the machine","what is the server time"}
-    turkish|={"benim saatim kaç","benim bulunduğum yerde saat kaç","benim saat kaç"}
-    english|={"what time is it for me","what is my local time"}
-    tr_date={"bugün tarih ne","bugünün tarihi ne","bugün ayin kaçi","bugünün tarihi nedir"}
-    en_date={"what is today's date","what is the date today"}
-    tr_machine_date={"sunucuda bugün tarih ne","makinede bugün tarih ne","sunucunun tarihi ne"}
-    en_machine_date={"what is the date on the server","what is the date on the machine"}
-    tr_user_place={"neredeyim","ben neredeyim","konumum nerede"}
-    en_user_place={"where am i","what is my location"}
-    tr_machine_place={"makine nerede","sunucu nerede","hangi konumda çalişiyorsun","nerede çalişiyorsun"}
-    en_machine_place={"where is the server","where is the machine","where are you running"}
-    if norm in tr_user_place|en_user_place|tr_machine_place|en_machine_place:
-        tr=norm in tr_user_place|tr_machine_place
-        role="machine" if norm in tr_machine_place|en_machine_place else "user"
+    norm=normalized_clock_question(question)
+    if norm in TR_USER_PLACE|EN_USER_PLACE|TR_MACHINE_PLACE|EN_MACHINE_PLACE:
+        tr=norm in TR_USER_PLACE|TR_MACHINE_PLACE
+        role="machine" if norm in TR_MACHINE_PLACE|EN_MACHINE_PLACE else "user"
         place=(context or {}).get(role,{}).get("location")
         if not place:return ("Konum belirtilmedi; fiziksel konumu doğrulayamıyorum." if tr else "No location is configured; physical location is not verified.")
         return ("Ayarlarda belirtilen konum: "+place+". Gerçek konum doğrulanmadı." if tr else "Configured location: "+place+". Physical location is not verified.")
-    if norm not in turkish|english|tr_date|en_date|tr_machine|en_machine|tr_machine_date|en_machine_date:return None
-    tr=norm in turkish|tr_date|tr_machine|tr_machine_date
-    machine=norm in tr_machine|en_machine|tr_machine_date|en_machine_date
+    if norm not in TURKISH|ENGLISH|TR_DATE|EN_DATE|TR_MACHINE|EN_MACHINE|TR_MACHINE_DATE|EN_MACHINE_DATE:return None
+    tr=norm in TURKISH|TR_DATE|TR_MACHINE|TR_MACHINE_DATE
+    machine=norm in TR_MACHINE|EN_MACHINE|TR_MACHINE_DATE|EN_MACHINE_DATE
     if not context or context.get("source") not in ("crosschecked_unauthenticated_ntp",SIGNED_SOURCE):
         return ("Güncel ağ saati doğrulanamadı. Bilgisayar saatini esas almıyorum. Ayarlar > Kişiselleştirme > Konum ve zaman bağlamından ağ saatini aç."
                 if tr else "Current network time is unavailable. I am not using the computer clock. Enable network time in Settings.")
@@ -280,7 +290,7 @@ def direct_clock_answer(question,context):
         uncertainty=context.get("uncertainty_seconds")
         if type(uncertainty) is not int or not 0<uncertainty<=120:
             return "Güncel saat belirsiz." if tr else "Current time is uncertain."
-        if norm in tr_date|en_date|tr_machine_date|en_machine_date:
+        if norm in TR_DATE|EN_DATE|TR_MACHINE_DATE|EN_MACHINE_DATE:
             if profile.get("date_uncertain",True):
                 return "Yerel tarih, imzalı zaman aralığı gece yarısını geçtiği için belirsiz." if tr else "Local date is uncertain because the signed time interval crosses midnight."
             label=("Makine tarihi" if machine else "Kullanıcı tarihi") if tr else ("Machine date" if machine else "User date")
@@ -290,7 +300,7 @@ def direct_clock_answer(question,context):
         zone=local.strftime("%z");zone=zone[:3]+":"+zone[3:]
         return (f"{label} yaklaşık {stamp}, UTC{zone} (±{uncertainty} saniye, üç bağımsız imzalı ağ kaynağı)."
                 if tr else f"{label} is approximately {stamp}, UTC{zone} (±{uncertainty} seconds, three independent signed network sources).")
-    if norm in tr_date|en_date|tr_machine_date|en_machine_date:
+    if norm in TR_DATE|EN_DATE|TR_MACHINE_DATE|EN_MACHINE_DATE:
         return (("Makine tarihi: " if machine else "Kullanıcı tarihi: ") if tr else ("Machine date: " if machine else "User date: "))+local.strftime("%d.%m.%Y")+(" (iki ağ saati karşılaştırması, yaklaşık)." if tr else " (approximate cross-checked network time).")
     stamp=local.strftime("%H:%M:%S (%d.%m.%Y)")
     zone=local.strftime("%z")

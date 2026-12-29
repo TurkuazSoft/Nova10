@@ -652,7 +652,7 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
              {"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"},
              "QA_DESKTOP_RESEARCH_SCOPE")
         need(self.receipt["native_windows_desktop_console"]["time_context"]==
-             {"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN"},
+             {"default_denied":"PASS","explicit_local_config":"PASS","dual_iana_profile":"PASS","persist_and_forget":"PASS","revoke":"PASS","live_network":"NOT_RUN","model_free_chat":"PASS"},
              "QA_DESKTOP_TIME_CONTEXT")
         self.receipt["real_memory_default_deny"]="PASS"
         verify_extracted(extracted,manifest_sha)

@@ -45,7 +45,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -88,6 +88,10 @@ class SQLiteWorkspace:
                     c.execute("SELECT id,project_id,title,title_key,body,sha256,updated_at FROM project_notes LIMIT 0")
                     c.execute("SELECT note_refs_json FROM chat_jobs LIMIT 0")
                     c.execute("SELECT summary_origin_json FROM conversations LIMIT 0")
+                if version < 12:
+                    self._create_answer_source_schema(c)
+                else:
+                    c.execute("SELECT answer_source FROM chat_jobs LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -119,6 +123,7 @@ class SQLiteWorkspace:
         self._create_variant_schema(c)
         self._create_attachment_schema(c)
         self._create_notes_schema(c)
+        self._create_answer_source_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -267,6 +272,11 @@ class SQLiteWorkspace:
         c.execute("ALTER TABLE chat_jobs ADD COLUMN note_refs_json TEXT NOT NULL DEFAULT '[]'")
         c.execute("ALTER TABLE conversations ADD COLUMN summary_origin_json TEXT NOT NULL DEFAULT ''")
         c.execute("PRAGMA user_version=11")
+
+    @staticmethod
+    def _create_answer_source_schema(c):
+        c.execute("ALTER TABLE chat_jobs ADD COLUMN answer_source TEXT NOT NULL DEFAULT 'ollama-local' CHECK(answer_source IN ('ollama-local','local-time-context'))")
+        c.execute("PRAGMA user_version=12")
 
     def list_notes(self,project):
         with self._connection() as c:
@@ -614,9 +624,14 @@ class SQLiteWorkspace:
             c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error='JOB_INTERRUPTED'
                 WHERE status='running'""")
 
-    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask", file_selection=(), note_selection=()):
+    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
         # Returns only a server-authoritative recent history snapshot to the host.
         # A replay returns None: no second worker may start.
+        from services.time_context import is_local_clock_question
+        if answer_source not in ("ollama-local","local-time-context") or (
+                answer_source=="local-time-context" and (requested_mode not in ("Ask","Auto") or file_selection or note_selection
+                                                         or not is_local_clock_question(question))):
+            raise WorkspaceConflict("CHAT_LOCAL_CONTEXT_DENIED")
         with self._connection(write=True) as c:
             if self._chat_receipt(c, request_id) is not None:
                 raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
@@ -678,8 +693,8 @@ class SQLiteWorkspace:
             snapshot = ChatContextSnapshot(
                 tuple(dict(row) for row in rows[-14:]) + ({"role":"user","content":question},),
                 custom, project, summary, instructions, tuple(references),tuple(note_refs))
-            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question,file_refs_json,note_refs_json)
-                VALUES (?,?,?,'running',?,?,?)""", (request_id, conversation_id, fingerprint, question,encode_metadata([m for m,_ in references]),encode_note_refs([m for m,_ in note_refs])))
+            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question,file_refs_json,note_refs_json,answer_source)
+                VALUES (?,?,?,'running',?,?,?,?)""", (request_id, conversation_id, fingerprint, question,encode_metadata([m for m,_ in references]),encode_note_refs([m for m,_ in note_refs]),answer_source))
             return snapshot
 
     def fail_chat_job(self, request_id, error):
@@ -706,7 +721,7 @@ class SQLiteWorkspace:
 
     def read_chat_job(self, request_id):
         with self._connection() as c:
-            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer,c.mode AS conversation_mode FROM chat_jobs j
+            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer,c.mode AS conversation_mode,j.answer_source FROM chat_jobs j
                 JOIN conversations c ON c.id=j.conversation_id
                 LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=j.conversation_id
                 AND m.role='assistant' WHERE j.request_id=?""", (request_id,)).fetchone())
