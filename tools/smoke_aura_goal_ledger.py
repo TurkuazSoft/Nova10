@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/smoke_aura_goal_ledger.py
 # Amac: NOVA10 Goal -> Plan -> Action Ledger -> worker handler AURA windows.list testi
 # Modul - Python Test Tool
-# Version: 1.34.7-preview
+# Version: 1.34.8-preview
 # Aciklama: Gecici SQLite, sentetik worker RPC; istege bagli yerel AURA EXE testi
 # Bagimli Oldugu Katman: Tests
 
@@ -319,9 +319,36 @@ def _native_observation(database: Path, temporary: Path, action_id: str, native)
     print("AURA_NATIVE_SCOPE_OBSERVATION_PASS eligible_not_grant revoked_denied native_unassigned")
 
 
-def run(executable: Path | None, expected_sha256: str | None = None, *, native=None) -> int:
+def hosted_denial_allowed(platform_name: str, environ) -> bool:
+    """Qualification harness guard, never production identity or authority."""
+    return (platform_name == "nt" and environ.get("GITHUB_ACTIONS") == "true"
+            and environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and environ.get("AURA_CI_DISABLE_AUTONOMY") == "1")
+
+
+class _NativeDenialRunner:
+    """Observe only a fixed trusted executable denial; never log its output."""
+    def __init__(self):
+        self.calls = 0
+        self.denial_verified = False
+
+    def __call__(self, args, **kwargs):
+        assert hosted_denial_allowed(os.name, os.environ)
+        assert len(args) == 3 and tuple(args[1:]) == AuraWindowsPluginAdapter.COMMAND
+        assert kwargs["input"] == b"" and kwargs["shell"] is False
+        self.calls += 1
+        result = subprocess.run(args, **kwargs)
+        self.denial_verified = result.returncode == 4 and result.stdout == b""
+        return result
+
+
+def run(executable: Path | None, expected_sha256: str | None = None, *, native=None,
+        expect_denied: bool = False) -> int:
     if not __debug__:
         raise RuntimeError("AURA_LEDGER_FIXTURE_ASSERTIONS_REQUIRED")
+    if expect_denied and (executable is None or native is not None
+                          or not hosted_denial_allowed(os.name, os.environ)):
+        raise ValueError("AURA_HOSTED_DENIAL_REQUIRED")
     if executable is not None:
         if (os.name != "nt" or not executable.is_absolute()
                 or not executable.is_file() or executable.is_symlink()):
@@ -335,7 +362,20 @@ def run(executable: Path | None, expected_sha256: str | None = None, *, native=N
     if executable is not None:
         if native is not None:
             raise ValueError("AURA_FIXTURE_NATIVE_OBSERVATION_ONLY")
-        return _run_case(executable, expected_sha256)
+        if expect_denied:
+            wrong_pin = ("0" if expected_sha256[0] != "0" else "1") + expected_sha256[1:]
+            rejected_runner = _NativeDenialRunner()
+            rejected_adapter = AuraWindowsPluginAdapter(
+                {"aura_binary": str(executable), "aura_sha256": wrong_pin},
+                runner=rejected_runner,
+            )
+            refused = rejected_adapter.execute(CAPABILITY, "{}", "fixture-pin-mismatch")
+            assert refused.error_code == rejected_adapter.ERROR_BINARY
+            assert refused.result_json is None and rejected_runner.calls == 0
+            print("AURA_NATIVE_PIN_MISMATCH_PASS calls=0")
+        return _run_case(executable, expected_sha256,
+                         expected_error=AuraWindowsPluginAdapter.ERROR_PERMISSION if expect_denied else None,
+                         native_denial=expect_denied)
     if native is not None:
         binary, app_root, python = native
         if not all(p.is_absolute() and p.resolve() == p for p in native) or not (
@@ -389,6 +429,7 @@ def _run_case(
     deny_transport: bool = False,
     approval: str = "approve",
     native=None,
+    native_denial: bool = False,
 ) -> int:
     root = Path(__file__).resolve().parents[1]
     with TemporaryDirectory() as temporary_dir:
@@ -471,7 +512,7 @@ def _run_case(
             digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         else:
             binary = executable
-            runner = subprocess.run
+            runner = _NativeDenialRunner() if native_denial else subprocess.run
             digest = expected_sha256
 
         adapter = AuraWindowsPluginAdapter(
@@ -536,7 +577,7 @@ def _run_case(
         if expected_error is not None:
             # @dev-id NOVA10-AURA-LEDGER-TEST-030
             # @contract Terminal denial/protocol failure is durable and non-retryable.
-            assert executable is None
+            assert executable is None or native_denial
             assert outcome.state is GoalExecutionState.FAILED
             assert outcome.error_code == expected_error
             failed = ledger.get_action(intent[0].action_id)
@@ -548,18 +589,30 @@ def _run_case(
             assert failed.result_json is None and failed.external_reference is None
             assert failed.lease_owner is None and failed.lease_expires_at is None
             expected_calls = 0 if deny_transport else 1
-            assert failed.attempt_count == 1 and len(runner.calls) == expected_calls
-            assert fixture_ipc is not None and len(fixture_ipc.calls) == 1
+
+            def assert_calls():
+                if native_denial:
+                    assert isinstance(runner, _NativeDenialRunner) and runner.calls == 1
+                    assert runner.denial_verified and fixture_ipc is None
+                else:
+                    assert len(runner.calls) == expected_calls
+                    assert fixture_ipc is not None and len(fixture_ipc.calls) == 1
+
+            assert failed.attempt_count == 1
+            assert_calls()
             assert handler.start(execution) == outcome
             assert handler.status(execution.assignment_id) == outcome
             assert ledger.get_action(intent[0].action_id) == failed
-            assert len(runner.calls) == expected_calls and len(fixture_ipc.calls) == 1
+            assert_calls()
             reopened, reopened_ledger = _handler(database, registry)
             assert reopened.start(execution) == outcome
             assert reopened_ledger.get_action(intent[0].action_id) == failed
-            assert len(runner.calls) == expected_calls and len(fixture_ipc.calls) == 1
-            print("AURA_GOAL_LEDGER_NEGATIVE_PASS code=" + expected_error
-                  + " action=" + expected_state.value + " replay=stable")
+            assert_calls()
+            if native_denial:
+                print("AURA_NATIVE_DENIAL_LEDGER_PASS exit=4 stdout=empty action=DEAD_LETTER replay=stable calls=1 worker=NOT_RUN")
+            else:
+                print("AURA_GOAL_LEDGER_NEGATIVE_PASS code=" + expected_error
+                      + " action=" + expected_state.value + " replay=stable")
             return 0
         if outcome.state is not GoalExecutionState.COMPLETED:
             if executable is None:
@@ -605,6 +658,8 @@ def main() -> int:
                         help="Independently verified SHA-256 of the manual Windows EXE")
     parser.add_argument("--native-cli", type=Path, default=None,
                         help="Trusted local Rust CLI for isolated read-only authority snapshot")
+    parser.add_argument("--expect-denied", action="store_true",
+                        help="Dedicated hosted Windows deny-only native binary fixture; no permission activation")
     args = parser.parse_args()
     if (args.aura_binary is None) != (args.aura_sha256 is None):
         parser.error("--aura-binary and --aura-sha256 must be supplied together")
@@ -616,7 +671,8 @@ def main() -> int:
         parser.error("--native-cli is fixture-only")
     native = (args.native_cli.resolve(strict=True), Path(__file__).resolve().parents[1],
               Path(sys.executable).resolve(strict=True)) if args.native_cli else None
-    return run(args.aura_binary, args.aura_sha256.lower() if args.aura_sha256 else None, native=native)
+    return run(args.aura_binary, args.aura_sha256.lower() if args.aura_sha256 else None,
+               native=native, expect_denied=args.expect_denied)
 
 
 if __name__ == "__main__":
