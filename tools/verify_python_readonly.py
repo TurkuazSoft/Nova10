@@ -138,7 +138,7 @@ def windows_stdlib_archive(fixture, payloads):
     return python_qa.sha_file(path)
 
 
-def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False):
+def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False,rust_custody=False):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
     system = platform.system()
@@ -147,6 +147,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
     check(not linux_cage or system=="Linux","READONLY_QA_CAGE_PLATFORM")
     check(not landlock or linux_cage,"READONLY_QA_LANDLOCK_MODE")
     check(not windows_cage or system=="Windows","READONLY_QA_WINDOWS_CAGE_PLATFORM")
+    check(not rust_custody or (windows_cage or linux_cage and landlock),"READONLY_QA_RUST_CUSTODY_MODE")
     with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
         root = Path(temporary).resolve()
         fixture = root / "fixture"
@@ -166,7 +167,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
         pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
         sdk = root/"sdk"
         native.extract_sdk(pinned_sdk,system,sdk)
-        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage,rust_cage=rust_custody)
         # Harmless same-process loopback listener: affirmative host control
         # before guest execution, never a real user service or external host.
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
@@ -188,7 +189,10 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             child_env=({"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","NOVA10_WASI_QA_SYNTHETIC":"must-not-be-inherited"}
                        if linux_cage else dict(os.environ,NOVA10_WASI_QA_SYNTHETIC="must-not-be-inherited"))
             args=[str(exe),str(port)]
-            if linux_cage:
+            if rust_custody:
+                from tools import rust_wasi_custody as rust
+                result,rust_receipt=rust.run(root,exe,system,port,service,cid,base,digest)
+            elif linux_cage:
                 import fcntl
                 with outside.open("rb") as sentinel:
                     fd=fcntl.fcntl(sentinel.fileno(),fcntl.F_DUPFD,128)
@@ -226,6 +230,9 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             stdout=result.stdout
             native_network=None
             if windows_cage:
+                if rust_custody:
+                    line,sep,stdout=stdout.partition(b"\n")
+                    check(sep and line.rstrip(b"\r")==b"OUTER_RUST_WINDOWS_TOKEN_EXACT_PASS","READONLY_QA_RUST_TOKEN")
                 line,sep,stdout=stdout.partition(b"\n")
                 normalization=re.fullmatch(rb"OUTER_WINDOWS_PATH_NORMALIZATION (\d+)\r?",line)
                 check(sep and normalization,"READONLY_QA_WINDOWS_NORMALIZATION_RECEIPT")
@@ -299,13 +306,22 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_handle_inheritance="PASS",native_environment_exclusion="PASS",
                        native_readonly_source="PASS",native_synthetic_outside="PASS",
                        native_descendant_denial="PASS",native_memory_denial="PASS",
-                       native_memory_limit_bytes=outer["job_limit_bytes"],native_peak_memory_bytes=outer["peak_bytes"],
+                       native_memory_limit_bytes=512*1024**2 if rust_custody else outer["job_limit_bytes"],
+                       native_peak_memory_bytes=None if rust_custody else outer["peak_bytes"],
                        native_job_zero_active="PASS",native_loopback=native_network,
                        native_loopback_exemption_absent="PASS",native_loopback_positive="PASS",
                        native_encoding_stat_open="PASS",native_path_normalization_winerror=int(normalization[1]),
                        native_directory_enumeration="PASS" if dir_status[1]==b"0" else "ACCESS_DENIED",
                        stdlib_zip_sha256=stdlib_zip_hash,stdlib_zip_import="PASS",
                        native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
+    if rust_custody:
+        receipt.update(rust_receipt)
+        if linux_cage:
+            receipt.update(native_inherited_fd_denial="NOT_RUN",native_cloexec_fd_denial="PASS")
+        if windows_cage:
+            receipt.update(native_handle_inheritance="NOT_RUN",
+                           native_explicit_standard_handle_list="PASS",native_job_zero_active="NOT_RUN",
+                           native_loopback_exemption_absent="NOT_RUN",native_exact_token_before_guest="PASS")
     return receipt
 
 

@@ -455,3 +455,31 @@ aynı sabit golden vektörü (f6a374e43f1dd94c933c58bb32cdce1dee18e10c1fe4b2bca5
 `execution=NOT_RUN`, `product_authority=false`. Yerel Rust
 1.85.1 tam workspace testi ve experimental-auth Clippy geçmiştir;
 native Windows için exact CI ayrı izlenir.
+
+## P0.62: Rust sahipli sabit native guest adayı
+
+P0.61 exact commit 12f99fa41125a8a921bf2f1414631dadcde81960
+([Foundation CI](https://github.com/TurkuazSoft/Nova10/actions/runs/52616561645))
+4/4 başarılı; Linux native 52616551892, Windows native
+52616551883 ve iki platformda sabit WAT aynı exact kaynakta geçti.
+847 Python + 140 Rust workspace testi.
+
+Yeni test adayı yalnız pinli sentetik kaynak; Python hazırlayıcı
+exact fixture, C adapter ve Wasmtime DLL/SO baytlarını taze
+staging dizinine kopyalar. Linux dynamic loader bu testte
+`$ORIGIN` ile aynı hash doğrulanmış SO'yu kullanır. Rust stage
+envanterini ve planı bağımsız tekrar hesaplar; değiştirilmiş
+kaynak digest'i reddedilir. Rust safe owned-child ve bounded
+wait/kill, Windows safe win-custody creation-time Job + AppContainer;
+sabit C child engine öncesi kendi primary token AppContainer SID
+ve sıfır capability sayısını doğrular. Protected DACL yalnız yeni
+sentetik stage'e uygulanır, sibling host-only. Rust explicit
+standart dosya handle'larını sağlar, guest'e writable preopen yok.
+Output native guest cap 4 KiB, host fixed receipt cap 4608 bayt
+ve 45 saniye wait sınırı (dosya kontrolü polling; disk kotası değildir).
+Linux host FD CLOEXEC flag'ine positive control, child EBADF;
+önceki inheritable sentinel proof'u bu yeni yol için PASS sayılmaz.
+Windows native peak, zero-active accounting ve exemption sorguları
+yeni Rust yolunda henüz ölçülmez; eski P0.60 test korunur.
+Bu test yalnız ignored exact CI, ürün API/CLI veya onay değildir.
+Gerçek Windows/Linux job sonucu olmadan başarılı ilan edilmez.

@@ -4,13 +4,62 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <wchar.h>
+#ifdef NOVA10_QA_RUST_CAGE
+#include <sddl.h>
+#endif
+
+#ifdef NOVA10_QA_RUST_CAGE
+/* Executed by the trusted fixed child before *any* Wasm or user source.
+ * Parent verifies the original suspended handle and creation-time job.
+ * Exact token SID and empty capability set must additionally match here. */
+static void qa_native_identity(void) {
+    WCHAR sid_text[256] = {0};
+    DWORD sid_chars = GetEnvironmentVariableW(L"NOVA10_QA_EXPECTED_APP_SID",sid_text,256);
+    Q(sid_chars>0 && sid_chars<256,"WINDOWS_CAGE_QA_EXPECTED_SID");
+    PSID expected = NULL;
+    Q(ConvertStringSidToSidW(sid_text,&expected) && IsValidSid(expected),"WINDOWS_CAGE_QA_SID_PARSE");
+    HANDLE token = NULL;
+    Q(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"WINDOWS_CAGE_QA_TOKEN");
+    TOKEN_TYPE type = 0;
+    DWORD n = 0, flag = 0;
+    Q(GetTokenInformation(token,TokenType,&type,(DWORD)sizeof(type),&n) && type==TokenPrimary,
+      "WINDOWS_CAGE_QA_TOKEN_TYPE");
+    Q(GetTokenInformation(token,TokenIsAppContainer,&flag,(DWORD)sizeof(flag),&n) && flag==1,
+      "WINDOWS_CAGE_QA_TOKEN_FLAG");
+    union { void *align; unsigned char data[4096]; } buffer = {0};
+    Q(GetTokenInformation(token,TokenAppContainerSid,buffer.data,(DWORD)sizeof(buffer),&n)
+      && n>=sizeof(TOKEN_APPCONTAINER_INFORMATION),"WINDOWS_CAGE_QA_TOKEN_SID");
+    TOKEN_APPCONTAINER_INFORMATION *info=(TOKEN_APPCONTAINER_INFORMATION *)buffer.data;
+    uintptr_t p=(uintptr_t)info->TokenAppContainer;
+    uintptr_t b=(uintptr_t)buffer.data;
+    Q(p>=b+sizeof(TOKEN_APPCONTAINER_INFORMATION) && p<=b+n-8 &&
+      buffer.data[p-b]==1 && buffer.data[p-b+1]<=15 &&
+      p+8+4U*(uintptr_t)buffer.data[p-b+1]<=b+n,
+      "WINDOWS_CAGE_QA_TOKEN_SID_BOUNDS");
+    Q(IsValidSid(info->TokenAppContainer) && EqualSid(info->TokenAppContainer,expected),
+      "WINDOWS_CAGE_QA_TOKEN_SID_MISMATCH");
+    Q(GetTokenInformation(token,TokenCapabilities,buffer.data,(DWORD)sizeof(buffer),&n)
+      && n>=sizeof(DWORD) && ((TOKEN_GROUPS *)buffer.data)->GroupCount==0,
+      "WINDOWS_CAGE_QA_TOKEN_CAPABILITY");
+    BOOL member=FALSE;
+    Q(IsProcessInJob(GetCurrentProcess(),NULL,&member) && member,"WINDOWS_CAGE_QA_JOB_MEMBER");
+    Q(CloseHandle(token),"WINDOWS_CAGE_QA_TOKEN_CLOSE");
+    Q(LocalFree(expected)==NULL,"WINDOWS_CAGE_QA_SID_FREE");
+    puts("OUTER_RUST_WINDOWS_TOKEN_EXACT_PASS");
+}
+#endif
 
 static void qa_native_receipt(void) {
+#ifdef NOVA10_QA_RUST_CAGE
+    /* Only the explicit, trusted host std handles provided by Rust. */
+    qa_native_identity();
+#else
     FILE *stream = NULL;
     Q(freopen_s(&stream, "host-result/stderr.txt", "wb", stderr) == 0 && stream,
       "WINDOWS_CAGE_QA_STDERR");
     Q(freopen_s(&stream, "host-result/stdout.txt", "wb", stdout) == 0 && stream,
       "WINDOWS_CAGE_QA_STDOUT");
+#endif
 }
 
 static void qa_native_paths(void) {
