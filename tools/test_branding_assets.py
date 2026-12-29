@@ -22,6 +22,14 @@ class BrandingTests(unittest.TestCase):
         rc=(ROOT/"crates/nova10-cli/nova10.rc").read_text()
         self.assertIn('101 ICON "../../assets/branding/nova10.ico"',rc)
 
+    def test_windows_checkout_newline_only_is_canonicalized(self):
+        from tools.windows_qa_package import canonical_brand_svg,PackageError
+        svg=(ROOT/"webui/public/assets/nova10.svg").read_bytes()
+        self.assertEqual(canonical_brand_svg(svg,svg),svg)
+        self.assertEqual(canonical_brand_svg(svg.replace(b"\n",b"\r\n"),svg),svg)
+        with self.assertRaisesRegex(PackageError,"QA_BRAND_BUILD_SVG_MISMATCH"):
+            canonical_brand_svg(svg.replace(b"#087F86",b"#FF0000"),svg)
+
     def test_bad_frames_rejected(self):
         truncated=self.ico[:-1]
         duplicate=bytearray(self.ico);duplicate[22:24]=duplicate[6:8]

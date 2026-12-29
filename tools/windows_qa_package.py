@@ -229,6 +229,15 @@ def pe_imports(path: Path):
     return found
 
 
+def canonical_brand_svg(built: bytes, canonical: bytes):
+    # Vite copies the public asset from a Windows worktree, while the
+    # sidecar is the exact LF Git blob. Accept only newline translation,
+    # never a changed SVG, and package the canonical bytes at both paths.
+    need(canonical.startswith(b"<svg") and built.replace(b"\r\n",b"\n")==canonical,
+         "QA_BRAND_BUILD_SVG_MISMATCH")
+    return canonical
+
+
 def sha_inventory(root: Path):
     inventory={}
     for path in sorted(root.rglob("*")):
@@ -439,6 +448,8 @@ class Build:
             shutil.copyfile(py/name,stage/name)
         web=stage/"app/webui/dist";web.mkdir(parents=True)
         for route,(_,payload) in load_webui_assets(self.root/"webui/dist").items():
+            if route=="/assets/nova10.svg":
+                payload=canonical_brand_svg(payload,(stage/"nova10.svg").read_bytes())
             name="index.html" if route=="/" else clean_relative(route.removeprefix("/")).as_posix()
             dest=web/name;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(payload)
         license_dir=stage/"app/licenses";license_dir.mkdir()
@@ -513,8 +524,10 @@ expected={py/'python314.zip',py,app,py/'Lib/site-packages'}
 assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
 assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
 assert yaml.__with_libyaml__ and psutil.WINDOWS
-assert len(load_webui_assets(app/'webui/dist'))==4
-assert load_webui_assets(app/'webui/dist')['/assets/nova10.svg'][1]==(root/'nova10.svg').read_bytes()
+assets=load_webui_assets(app/'webui/dist')
+assert len(assets)==4, "QA_BRAND_ASSET_COUNT"
+assert (root/'nova10.svg').is_file(), "QA_BRAND_SIDECAR_MISSING"
+assert assets['/assets/nova10.svg'][1]==(root/'nova10.svg').read_bytes(), "QA_BRAND_SVG_BYTES"
 print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'signed_crypto':CRYPTO_VERSIONS,'assets':4}))"""
         observed=json.loads(self.command("embedded-python-import-isolation",
                        [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
