@@ -202,14 +202,16 @@ def windows_compiler():
     return msvc_layout(Path(location),installed/"Windows Kits/10",os.environ)
 
 
-def compile_fixed(root, sdk, system):
-    require(C_FIXTURE.is_file(), "WASI_QA_C_FIXTURE_MISSING")
+def compile_fixed(root, sdk, system, *, python_guest=False):
+    # Only the two checked-in static QA fixtures. No caller-selected C source.
+    fixture = ROOT / "fixtures" / "fixed_python_wasi_probe.c" if python_guest else C_FIXTURE
+    require(fixture.is_file(), "WASI_QA_C_FIXTURE_MISSING")
     if system == "Linux":
         compiler = shutil.which("cc")
         require(compiler is not None, "WASI_QA_CC_MISSING")
         exe = root / "fixed-wasi-probe"
         command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                   "-I" + str(sdk / "include"), str(C_FIXTURE), "-L" + str(sdk / "lib"),
+                   "-I" + str(sdk / "include"), str(fixture), "-L" + str(sdk / "lib"),
                    "-lwasmtime", "-Wl,-rpath," + str(sdk / "lib"), "-o", str(exe)]
         env = None
     else:
@@ -217,7 +219,7 @@ def compile_fixed(root, sdk, system):
         exe = root / "fixed-wasi-probe.exe"
         shutil.copyfile(sdk / "lib/wasmtime.dll", root / "wasmtime.dll")
         command = [compiler, "/nologo", "/std:c11", "/W4", "/WX",
-                   "/I" + str(sdk / "include"), str(C_FIXTURE), str(sdk / "lib/wasmtime.dll.lib"),
+                   "/I" + str(sdk / "include"), str(fixture), str(sdk / "lib/wasmtime.dll.lib"),
                    "/Fe:" + str(exe)]
     result = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=90)
     if result.returncode != 0:

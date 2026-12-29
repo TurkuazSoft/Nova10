@@ -196,3 +196,46 @@ WebAssembly/WASI Preview 1 sınırlarını ölçmektir.
   kotası ve genel host kaynak sınırı. Bu aşama genel yürütme yetkisi
   verilmesi anlamına gelmez. Çalışma alanı ürün seviyesinde runtime'dan
   ayrı tutulmaya devam eder.
+
+
+## P0.57: Gerçek CPython WASI sabit konuk testi
+
+P0.56b sabit WASI testleri gerçek Linux ve Windows x64 CI'da
+doğrulandı ([6fef4cd](https://github.com/TurkuazSoft/Nova10/commit/6fef4cd9ff79af8580c29ba380349d3be5ce70ef),
+[CI 52607169281](https://github.com/TurkuazSoft/Nova10/actions/runs/52607169281));
+bu aşama hâlâ ürün veya genel kod yürütme yetkisi değildir.
+
+- CPython **3.14.11** resmi kaynak arşivi yayıncının SHA-256 değeriyle,
+  Wasmtime 52.0.1 resmi CLI/C API arşivleri pinleriyle doğrulanır.
+  [Python yayın sayfası](https://www.python.org/downloads/release/python-31411/),
+  [PEP 11](https://peps.python.org/pep-0011/) ve
+  [WASI SDK 24 resmi arşivi](https://github.com/WebAssembly/wasi-sdk/releases/expanded_assets/wasi-sdk-24).
+  CPython 3.14 için SDK 24/Preview 1 kullanılır; SDK'nın eski sürüm
+  arşivinin ilk resmi HTTPS indirmesinden ölçülen SHA-256 sabitlenmiştir
+  (yayıncı tarafından ayrıca verilmiş hash gibi sunulmaz).
+- Yalnız Linux'ta, geçici klasör ve temiz ortam ile upstream
+  `Tools/wasm/wasi build` işlemi güvenilir kaynak üzerine çalışır.
+  Resmi derleme sırasında yalnız atıl kaynak kopyası eşlenir; bu eşleme
+  ürün veya kullanıcı kodu için kullanılmaz. Derleme çıktısının
+  `python.wasm` ve standart kütüphane kaynağı, CPython lisansı dahil,
+  sınırlı ve hash manifestli QA arşivine alınır. Arşiv üretim için
+  dağıtım değildir; bağlı SDK/libc lisans incelemesi ve güncel güvenlik
+  değerlendirmesi ayrı bir ürün kapısı olarak kalır.
+- `[python-wasi-qa]` işareti yalnız aynı depo ve mevcut geliştirme
+  dalında özel push iş akışını çalıştırır. Linux gerçek sabit konuk
+  testini yapar; Windows **aynı CI çalışmasından aynı SHA-256 arşivini**
+  indirip yeniden hashler. Kaynak commit, girdi pinleri, her dosyanın
+  hash'i ve boyutu doğrulanmadan konuk kodu yüklenmez.
+- Sabit C host hiçbir kullanıcı argümanı, modül yolu, kod, ortam
+  değişkeni veya host dizini kabul etmez. Yalnız QA'nın yeni geçici
+  `fixture/runtime` (salt okunur) ve `fixture/scratch` (yazılabilir)
+  dizinleri eşlenir. Python 3.14.11/WASI doğrulaması, hesaplama,
+  scratch yazma, yapay dış dosya ve salt okunur runtime değişiklik
+  reddi, sadece sabit PYTHONHOME ortamı, tüm runtime hash'lerinin
+  korunması sınanır. 128 MiB doğrusal bellek; 500M fuel; 4 KiB stdout
+  ve stderr sınırı; sabit 30 saniye host bekleme sınırı.
+- Yerel araştırma gerçek Linux CPython WASI derlemesi ve sabit
+  konukta başarılı oldu; gerçek Windows konuk kabulü yalnız ayrı
+  workflow receipt'i ile başarılı sayılır. Gerçek ağ denemesi,
+  disk kotası, modelden üretilen kod ve genel yürütme yetkisi henüz
+  NOT_RUN. Ürün paketi değişmez.
