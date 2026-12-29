@@ -357,7 +357,7 @@ assert.equal((memories.match(/fetch\s*\(/g) ?? []).length, 1);
 assert.match(tasks, /fetch\("\/api\/tasks",options\)/);
 assert.match(tasks, /fetch\("\/api\/tasks\/native",options\)/);
 assert.match(tasks, /choice.native\?"\/api\/tasks\/native\/":"\/api\/tasks\/"/);
-assert.equal((tasks.match(/fetch\s*\(/g) ?? []).length, 3);
+assert.equal((tasks.match(/fetch\s*\(/g) ?? []).length, 4);
 assert.doesNotMatch(tasks, /method:\s*["'](?:POST|PATCH|PUT|DELETE)/);
 assert.equal((settings.match(/fetch\s*\(/g) ?? []).length, 3);
 assert.match(settings, /fetch\(start \? "\/api\/models\/local\/prepare" : "\/api\/models\/local\/portable"/);

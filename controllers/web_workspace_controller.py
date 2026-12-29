@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
 from services.web_workspace_tasks import controlled_execution_preview
+from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
@@ -380,18 +381,23 @@ class WebWorkspaceController:
                 if self._task_access is None:
                     return denied()
                 return _json(200, {"ok":True,"goals":self._task_access.list(binding)})
-            native = re.fullmatch(r"/api/tasks/native/([A-Za-z0-9_.-]{1,128})", path)
+            native = re.fullmatch(r"/api/tasks/native/([A-Za-z0-9_.-]{1,128})(/export)?", path)
             if native:
                 if self._task_access is None:
                     return denied()
-                return _json(200, {"ok":True,"goal":self._task_access.detail(binding,native[1])})
+                goal=self._task_access.detail(binding,native[1])
+                return _json(200, {"ok":True,**trace_report(goal)} if native[2] else {"ok":True,"goal":goal})
             if path == "/api/tasks":
                 return _json(200, {"ok":True,**data.list_work_jobs(),
                                    "controlled_execution":controlled_execution_preview(self._skills_access,binding)})
-            task = re.fullmatch(r"/api/tasks/([A-Za-z0-9_-]{32})", path)
+            task = re.fullmatch(r"/api/tasks/([A-Za-z0-9_-]{32})(/export)?", path)
             if task:
                 result = data.work_job(task[1])
-                return denied(404) if result is None else _json(200, {"ok":True,"task":result})
+                if result is None:return denied(404)
+                if task[2]:
+                    try:return _json(200,{"ok":True,**plan_report(result)})
+                    except ValueError:return _json(409,{"ok":False,"error":"WORK_REPORT_UNAVAILABLE"})
+                return _json(200, {"ok":True,"task":result})
             if path == "/api/projects":
                 return _json(200, {"ok":True,"projects":data.repo.list_projects()})
             if path == "/api/conversations":

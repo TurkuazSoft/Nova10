@@ -778,6 +778,18 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 require(any(t["request_id"]==work_id and t["status"]=="completed" for t in tasks["rows"]),"QA_DESKTOP_TASK_HISTORY")
                 detail,_=request("GET","/api/tasks/"+work_id,200,headers=headers)
                 require(detail["task"]["draft"]==json.loads(draft["answer"]),"QA_DESKTOP_TASK_DETAIL")
+                exported,_=request("GET","/api/tasks/"+work_id+"/export",200,headers=headers)
+                raw_report=exported["artifact_json"].encode()
+                report=json.loads(raw_report)
+                require(exported["sha256"]==hashlib.sha256(raw_report).hexdigest() and
+                    report=={"schema":"nova10.work-plan-report.v1","kind":"work-plan-draft",
+                        "execution_allowed":False,"approval_available":False,"execution_verified":False,
+                        "request_id":work_id,"conversation_id":work_cid,"completed_at":detail["task"]["completed_at"],
+                        "draft":json.loads(draft["answer"])},"QA_DESKTOP_WORK_REPORT")
+                request("GET","/api/tasks/"+work_id+"/export",403,headers={"Cookie":headers["Cookie"]})
+                request("GET","/api/tasks/native/qa-native/export",403,headers=headers)
+                model_result["task_report"]={"actual_work_draft":"PASS","sha256":"PASS","execution_disabled":"PASS","native_scope_denied":"PASS"}
+
                 request("GET","/api/tasks/native",403,headers=headers)
                 preview=tasks["controlled_execution"]
                 require(preview=={"capability":"windows.list","resource":"aura:desktop:local","payload":{},

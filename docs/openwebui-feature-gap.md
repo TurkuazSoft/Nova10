@@ -356,3 +356,40 @@ local configuration and revocation with a dummy key without sending it;
 actual Chromium + synthetic transport verifies query selection, source
 labels and explicit insertion. Live provider connectivity and billing
 are NOT_RUN until the owner configures a real key. No schema change.
+
+### P0.44 acceptance
+Exact candidate `78cd7d841af531255373f85b976633286e8747be`, tree
+`24d92b631d32153d8546097a0f812549ef0be39c`, CI 52550796125 all 4 PASS.
+716 Python tests (1 pre-existing skip), 48 Node, actual Chromium
+synthetic research result and explicit source insertion; native Windows
+default-deny, local ephemeral configuration, and revocation PASS.
+Live provider NOT_RUN; prior actual model, schema4→11 upgrade/rollback
+and backup PASS. Artifact 18158055428 outer SHA256
+`0e9b0005a805a95d1f875d793830720d8df3bc97d299728f002c1319e3ff536b`,
+448 payloads and ZIP SHA256
+`4a87d164398cc3ea5326ebf9ec938163068e6a06aa64ea727a6f9ce39316d4c3`
+verified. Delivered QA; physical PC NOT_RUN.
+
+## P0.45 candidate: explicit task artifacts and authority boundary
+
+The Tasks page exports a completed, canonical Work draft as a passive
+JSON report containing exact draft, source conversation/job IDs and
+completion metadata. Invalid, failed, pending or unrelated chat jobs
+cannot export. User-approved scope for native tasks remains read-only:
+the existing host-bound grant is revalidated on explicit native trace
+download, with the already redacted goal/action/scheduler projection.
+Nested action and scheduler fields are separately allowlisted; no raw
+native payload, process token, principal or credential. A trace is an
+observation of the existing record, not proof of execution. The report
+includes fixed schema/kind and false execution/approval/verification
+flags; no imported report execution or authority path. Server generates
+bounded sorted JSON exact bytes and SHA256; frontend checks provenance,
+flags, report ID and SHA before explicit download; hash is shown for
+independent verification. No native execution/approval, worker admission,
+arbitrary terminal, or filesystem changes. Existing cancellation and
+controlled preview remain unchanged. Native real AURA/worker admission
+is not qualified, and only existing local Work model draft is exercised
+in native Windows. Native trace grant tests use synthetic owner identity.
+After this phase, separately qualify vision/audio, indexed RAG/portable
+document extractors, actual web provider with owner key, and native
+AURA approval/isolation before enabling those capabilities.

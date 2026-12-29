@@ -73,9 +73,37 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(rows[1]["objective"],"QA task"); self.assertNotIn("answer",rows[1])
         self.assertEqual(self.call("GET","/api/tasks/"+"a"*32)[1]["task"]["draft"]["objective"],"QA task")
         self.assertEqual(self.call("GET","/api/tasks/"+"b"*32)[0],404)
+        import hashlib
+        report=self.call("GET","/api/tasks/"+"a"*32+"/export")[1]
+        raw=report["artifact_json"].encode()
+        artifact=json.loads(raw)
+        self.assertEqual(report["sha256"],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(artifact,{"schema":"nova10.work-plan-report.v1","kind":"work-plan-draft",
+            "execution_allowed":False,"approval_available":False,"execution_verified":False,
+            "request_id":"a"*32,"conversation_id":work,"completed_at":"2026-12-29T00:00:00Z","draft":json.loads(draft)})
+        self.assertNotIn(b"private prompt",raw)
+        self.assertEqual(self.call("GET","/api/tasks/"+"b"*32+"/export")[0],404)
+        self.assertEqual(self.call("GET","/api/tasks/"+"c"*32+"/export")[0],409)
+        self.assertEqual(self.call("GET","/api/tasks/native/one/export")[0],403)
+        self.assertEqual(self.request("GET","/api/tasks/"+"a"*32+"/export",headers={"Cookie":self.cookie})[0],403)
         self.assertEqual(self.call("GET","/api/tasks/native")[0],403)
         self.assertEqual(self.call("POST","/api/tasks",{"goal_id":"x"})[0],404)
         self.assertEqual(self.request("GET","/api/tasks",headers={"Cookie":self.cookie})[0],403)
+
+    def test_report_projection_never_emits_extra_native_fields(self):
+        from services.workspace_task_report import plan_report,trace_report
+        row={"sequence":1,"state":"SUCCEEDED","attempts":1,"error":None,"updated_at":"fixture","payload":"secret"}
+        goal={"id":"one","title":"Test","state":"READY","updated_at":"fixture","error":None,
+              "registered_actions":1,"succeeded_actions":1,"history":[row],"history_truncated":False,
+              "scheduler":{"state":"READY","error":None,"updated_at":"fixture","worker_token":"secret"},
+              "principal_id":"secret"}
+        report=json.loads(trace_report(goal)["artifact_json"])
+        self.assertNotIn("secret",json.dumps(report))
+        self.assertFalse(report["execution_verified"])
+        with self.assertRaises(ValueError):
+            plan_report({"status":"completed","error":None,"completed_at":"fixture",
+                "request_id":"a"*32,"conversation_id":"b"*32,
+                "draft":{"objective":"x","steps":[],"prerequisites":[],"approved":True}})
 
     def test_persistent_project_and_conversation_crud(self):
         p,c=self.create()

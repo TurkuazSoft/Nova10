@@ -1386,3 +1386,5 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-web-research .prompt-library-panel li div{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
 .nova-web-research .prompt-library-panel a{color:var(--nova-accent-text)}
 .nova-web-research .prompt-library-panel small{display:block;overflow-wrap:anywhere}
+
+.task-report-hash{overflow-wrap:anywhere}

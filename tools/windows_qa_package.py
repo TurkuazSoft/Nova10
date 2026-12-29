@@ -677,6 +677,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             self.receipt["real_work_model"]="PASS"
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["tasks"] ==
                  {"history":"PASS","detail":"PASS","native_default_denied":"PASS"}, "QA_DESKTOP_TASKS")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["task_report"]==
+                 {"actual_work_draft":"PASS","sha256":"PASS","execution_disabled":"PASS","native_scope_denied":"PASS"},
+                 "QA_DESKTOP_TASK_REPORT")
             self.receipt["real_tasks"]="PASS"
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["controlled_preview"]==
                  {"exact_parameters":"PASS","runtime_denied":"PASS"}, "QA_CONTROLLED_PREVIEW")

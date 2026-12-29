@@ -18,9 +18,35 @@ export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string
   const [goal,setGoal]=useState<Goal|null>(null), [error,setError]=useState(""), [loading,setLoading]=useState(true);
   const [truncated,setTruncated]=useState(false), [refresh,setRefresh]=useState(0);
   const [choice,setChoice]=useState<{id:string;native:boolean}|null>(null);
+  const [exporting,setExporting]=useState(false);
+  const [reportHash,setReportHash]=useState("");
+  async function exportReport(id:string,isNative:boolean){
+    if(exporting||!(isNative?/^[A-Za-z0-9_.-]{1,128}$/.test(id):validId.test(id)))return;
+    setExporting(true);setReportHash("");setError("");
+    try{
+      const response=await fetch((isNative?"/api/tasks/native/":"/api/tasks/")+id+"/export",{
+        credentials:"same-origin",cache:"no-store",headers:{"X-Nova10-CSRF":csrf}});
+      const body=await response.json();
+      if(!response.ok||body.ok!==true||typeof body.artifact_json!=="string"||typeof body.sha256!=="string"||!/^[a-f0-9]{64}$/.test(body.sha256))throw Error();
+      const bytes=new TextEncoder().encode(body.artifact_json);
+      if(bytes.length>262144)throw Error();
+      const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).map(x=>x.toString(16).padStart(2,"0")).join("");
+      const record=JSON.parse(body.artifact_json);
+      if(sha!==body.sha256||record.execution_allowed!==false||record.approval_available!==false||record.execution_verified!==false||
+         (isNative?record.schema!=="nova10.native-task-trace.v1"||record.kind!=="native-task-observation"||record.observed_registry_only!==true||record.goal?.id!==id:
+         record.schema!=="nova10.work-plan-report.v1"||record.kind!=="work-plan-draft"||record.request_id!==id))throw Error();
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/json;charset=utf-8"}));
+      try {const anchor=document.createElement("a");anchor.href=url;
+        anchor.download=(isNative?"nova10-motor-gozlemi-":"nova10-plan-taslagi-")+id+".json";
+        document.body.appendChild(anchor);anchor.click();anchor.remove();setReportHash(sha);
+      } finally {window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    } catch {setError("Rapor indirilemedi. Kapsam veya SHA-256 doğrulamasını kontrol et.");}
+    finally{setExporting(false);}
+  }
+
   useEffect(()=>{
     const signal=new AbortController();
-    setLoading(true);setError("");setPreview(null);setNative("loading");setGoals([]);setSelected(null);setGoal(null);
+    setLoading(true);setError("");setReportHash("");setPreview(null);setNative("loading");setGoals([]);setSelected(null);setGoal(null);
     async function load(){
       const options={credentials:"same-origin" as const,cache:"no-store" as const,headers:{"X-Nova10-CSRF":csrf},signal:signal.signal};
       try{
@@ -68,6 +94,8 @@ export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string
     {selected&&<article className="task-detail"><h3>{selected.title}</h3><p>{label(selected.status)} · yürütme yok</p>
       {selected.error&&<p role="alert">{selected.error}</p>}{selected.draft&&<><h4>{selected.draft.objective}</h4><ol>{selected.draft.steps.map((s,i)=><li key={i}>{s.action} <small>({s.proposed_capability})</small></li>)}</ol>
         {selected.draft.prerequisites.length>0&&<><h4>Ön koşullar</h4><ul>{selected.draft.prerequisites.map((s,i)=><li key={i}>{s}</li>)}</ul></>}</>}
+      {selected.status==="completed"&&selected.draft&&!selected.error&&
+        <button type="button" disabled={exporting} onClick={()=>void exportReport(selected.request_id,false)}>Plan raporunu indir</button>}
       <button type="button" disabled={!canOpen} onClick={()=>onOpen(selected.conversation_id)}>Sohbeti aç</button></article>}
     {preview&&<details className="task-detail" aria-label="Kontrollü işlem önizlemesi">
       <summary>Kontrollü işlem önizlemesi · yürütme kapalı</summary>
@@ -87,6 +115,8 @@ export function TasksPanel({csrf,canCreate,canOpen,onCreate,onOpen}:{csrf:string
     {goal&&<article className="task-detail"><h3>{goal.title} · {goal.state}</h3><p>Kayıtlı başarılı işlem: {goal.succeeded_actions}/{goal.registered_actions} (plan ilerlemesi değildir)</p>
        {goal.error&&<p role="alert">{goal.error}</p>}<p>Zamanlayıcı: {goal.scheduler?goal.scheduler.state:"Etkin atama yok"}</p>
        {goal.scheduler?.error&&<p>{goal.scheduler.error}</p>}<h4>İşlem geçmişi</h4>{goal.history_truncated&&<p>Son 100 işlem.</p>}
-       <ul>{goal.history?.map(a=><li key={a.sequence}>#{a.sequence} · {a.state} · Deneme: {a.attempts}{a.error?" · "+a.error:""}</li>)}</ul></article>}
+       <ul>{goal.history?.map(a=><li key={a.sequence}>#{a.sequence} · {a.state} · Deneme: {a.attempts}{a.error?" · "+a.error:""}</li>)}</ul>
+       <button type="button" disabled={exporting} onClick={()=>void exportReport(goal.id,true)}>Motor gözlem raporunu indir</button></article>}
+    {reportHash&&<p role="status" className="task-report-hash">Rapor SHA-256: <code>{reportHash}</code></p>}
   </section>
 }

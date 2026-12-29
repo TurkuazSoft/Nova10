@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Tool | Service | View | Test
 
 import argparse
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -224,6 +225,15 @@ def main():
                     expect(page.get_by_role("button",name="Yeni plan taslağı")).to_be_enabled()
                     page.get_by_role("button",name="Taslak hazır",exact=False).first.click()
                     expect(page.locator("article.task-detail")).to_contain_text("QA plan")
+                    with page.expect_download() as download:
+                        page.get_by_role("button",name="Plan raporunu indir").click()
+                    report_bytes=Path(download.value.path()).read_bytes()
+                    report=json.loads(report_bytes)
+                    require(report["kind"]=="work-plan-draft" and report["draft"]["objective"]=="QA plan"
+                            and report["execution_allowed"] is False and report["execution_verified"] is False,
+                            "exported artifact is only a draft")
+                    expect(page.get_by_role("status").filter(has_text="Rapor SHA-256:")).to_contain_text(hashlib.sha256(report_bytes).hexdigest())
+
                     page.get_by_role("button",name="Sohbeti aç").click()
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
                     page.locator(".ow-new-chat").click()
@@ -409,6 +419,14 @@ def main():
                     page.get_by_role("button",name="QA motor görevi · READY").click()
                     expect(page.locator("article.task-detail")).to_contain_text("Kayıtlı başarılı işlem: 0/0")
                     expect(page.get_by_text("Başka kullanıcı")).to_have_count(0)
+                    with page.expect_download() as native_download:
+                        page.get_by_role("button",name="Motor gözlem raporunu indir").click()
+                    native_bytes=Path(native_download.value.path()).read_bytes()
+                    native_record=json.loads(native_bytes)
+                    require(native_record["goal"]["id"]=="qa-native" and native_record["observed_registry_only"] is True
+                            and native_record["execution_verified"] is False and "Başka kullanıcı" not in native_bytes.decode(),
+                            "scope-limited native observation export")
+                    expect(page.get_by_role("status").filter(has_text="Rapor SHA-256:")).to_contain_text(hashlib.sha256(native_bytes).hexdigest())
                     server.revoke_workspace_tasks()
                     page.get_by_role("button",name="Yenile").click()
                     expect(page.locator("article.task-detail")).to_have_count(0)

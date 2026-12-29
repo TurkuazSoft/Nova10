@@ -117,9 +117,23 @@ class TaskReadTests(unittest.TestCase):
                 self.assertEqual(status,200)
                 self.assertEqual(json.loads(body)["goal"]["registered_actions"],0)
                 self.assertEqual(self.request("GET","/api/tasks/native/two",headers=headers)[0],403)
+                import hashlib
+                status,_,body=self.request("GET","/api/tasks/native/one/export",headers=headers)
+                self.assertEqual(status,200)
+                report=json.loads(body);raw=report["artifact_json"].encode();artifact=json.loads(raw)
+                self.assertEqual(report["sha256"],hashlib.sha256(raw).hexdigest())
+                self.assertEqual(artifact["kind"],"native-task-observation")
+                self.assertEqual(artifact["goal"]["id"],"one")
+                self.assertTrue(artifact["observed_registry_only"])
+                self.assertFalse(artifact["execution_allowed"])
+                self.assertFalse(artifact["execution_verified"])
+                self.assertNotIn("principal_id",artifact["goal"])
+                self.assertEqual(self.request("GET","/api/tasks/native/two/export",headers=headers)[0],403)
+
                 self.assertEqual(self.request("POST","/api/tasks/native",{"goal_id":"two"},headers)[0],404)
                 self.assertEqual(self.request("GET","/api/tasks/native",headers={"Cookie":cookie})[0],403)
                 server.revoke_workspace_tasks()
+                self.assertEqual(self.request("GET","/api/tasks/native/one/export",headers=headers)[0],403)
                 self.assertEqual(self.request("GET","/api/tasks/native",headers=headers)[0],403)
                 self.assertEqual(g.get_goal("one").state,GoalState.READY)
             finally:
