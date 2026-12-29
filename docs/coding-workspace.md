@@ -656,3 +656,31 @@ henüz açmaz; üretim yetkisi, dağıtım ve lisans bildirimi tamamlanmadan
 çalıştırma düğmesi normal pakette görünmez. Testler gerçek native
 çıktıyı ve oturum/CSRF/onay/replay sınırını doğrular; kullanıcı
 bilgisayarındaki fiziksel Windows kabulü ayrıca gereklidir.
+
+### P0.69 — pinli upstream bildirim envanteri
+
+Wasmtime v52.0.1 resmi release C API kaynak commit'i
+f2806c6e85233af950703a0b7df4a804458563ed ve her iki yayımlanmış SDK
+SHA-256 değeri eşleştirildi. Upstream CMake full-feature release
+ayarlarıyla cargo tree --locked --edges normal,build: Linux 232,
+Windows 236, birleşik 239 paket (200 registry arşivi). Her registry
+arşivi Cargo.lock checksum ile doğrulanır; eksik crate lisansları
+tam upstream source commit'ten sabit Git blob + SHA-256 ile alınır.
+ITTAPI'nin çift lisans seçeneklerinden BSD-3-Clause kullanılır;
+MPL option-ext için tam kaynak crate arşivi de bildirim paketindedir.
+CPython 3.14.11 kaynak lisansı, Doc/license.rst, HACL MIT başlıkları,
+WASI SDK24 ve pinli wasi-libc/musl/LLVM bildirimleri korunur.
+Bağlanıp bağlanmadığı belirsiz build/target bağımlılıklarının
+bildirimleri muhafazakâr olarak dahil edilir.
+
+tools.collect_coding_notices gerçek upstream girişlerden tekrar
+üretilebilir dosya envanteri oluşturur. build_coding_runtime,
+ayrı SHA-256 pinli bildirimi adayın licenses/THIRD-PARTY-NOTICES.zip
+dosyasında taşır ve runtime bütünlük envanterine dahil eder. Adayın
+QA/dağıtım bayrakları değişmez; bu bildirim envanteri hukuki onay ya
+da production release değildir. Doğrulanmış normal paketleme ve
+kullanıcı kabulüne kadar ürün çalıştırma kapısı ayrı kalır.
+
+Nova10'un Windows/Linux coding-wasi-app-qa feature dalındaki birleşik
+14 harici Rust host crate'i de ayrı Cargo.lock ve target closure
+kaydına alınmıştır; bunların metinleri aynı bildirime eklenir.
