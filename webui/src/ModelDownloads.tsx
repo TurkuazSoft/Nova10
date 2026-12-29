@@ -34,6 +34,15 @@ const BILGE_SOURCE_URLS = new Set([
   "https://huggingface.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF",
 ]);
 const BILGE_LICENSE = "https://bilge.gov.tr/license/";
+const NEMOTRON_SOURCE = "https://ollama.com/library/nemotron-3-nano:4b";
+const NEMOTRON_LICENSE = "https://ollama.com/library/nemotron-3-nano:4b/blobs/355e036064fa";
+function trustedModelLinks(v: Record<string, unknown>): boolean {
+  if (v.source_url === null) return v.license_url === null;
+  if (typeof v.source_url !== "string") return false;
+  return (BILGE_SOURCE_URLS.has(v.source_url) && v.license_url === BILGE_LICENSE) ||
+    (v.id === "nemotron-3-nano:4b" && v.source_url === NEMOTRON_SOURCE &&
+      v.license_url === NEMOTRON_LICENSE);
+}
 function isEntry(value: unknown): value is Entry {
   const v = objectOf(value);
   return !!v && typeof v.id === "string" && typeof v.title === "string" &&
@@ -42,8 +51,7 @@ function isEntry(value: unknown): value is Entry {
     ((v.availability === "download" && typeof v.size_gb === "number" &&
       Number.isFinite(v.size_gb) && v.size_gb > 0) ||
       (v.availability === "gated" && v.size_gb === null && typeof v.source_url === "string")) &&
-    (v.source_url === null || typeof v.source_url === "string" && BILGE_SOURCE_URLS.has(v.source_url)) &&
-    (v.license_url === null || v.license_url === BILGE_LICENSE) &&
+    trustedModelLinks(v) &&
     (v.qualification === null || typeof v.qualification === "string");
 }
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
@@ -253,7 +261,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
   const visible = catalog.filter(model => {
     const done = isInstalled(model.id);
     const matchFilter = filter === "all" || (filter === "download" && model.availability === "download" && !done) ||
-      (filter === "bilge" && !!model.license_url);
+      (filter === "bilge" && model.license_url === BILGE_LICENSE);
     return matchFilter && folded([model.title, model.id, model.family, model.kind].join(" ")).includes(folded(query.trim()));
   });
   const visibleInstalled = installedNames.filter(name => name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -345,7 +353,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
             <p>{model.note}</p>
             {model.qualification && <p className="model-feedback">{model.qualification}</p>}
             {model.source_url && <p><a href={model.source_url} target="_blank" rel="noopener noreferrer">Model kaynağı</a>
-              {model.license_url && <> · <a href={model.license_url} target="_blank" rel="noopener noreferrer">Built with Bilge · Lisans</a></>}</p>}
+              {model.license_url && <> · <a href={model.license_url} target="_blank" rel="noopener noreferrer">{model.license_url === BILGE_LICENSE ? "Built with Bilge · Lisans" : "NVIDIA · Lisans"}</a></>}</p>}
             </div>
             <div className="download-bottom">
               <span>{model.size_gb === null ? "Kaynaktan erişim" : `Yaklaşık ${model.size_gb.toLocaleString("tr-TR")} GB`}</span>

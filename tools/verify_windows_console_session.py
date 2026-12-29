@@ -347,7 +347,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             # P0.16: actual packaged catalog metadata and access boundaries.
             # Never download multi-GB optional Bilge weights in the default QA.
             entries={m["id"]:m for m in catalog["models"]}
-            require(len(entries)==10,"QA_DESKTOP_BILGE_CATALOG")
+            require(len(entries)==11,"QA_DESKTOP_BILGE_CATALOG")
             for official in ("BILGEM-AI/Bilge-9B-base","BILGEM-AI/Bilge-gemma3-27b-translate"):
                 require(entries[official]["availability"]=="gated" and entries[official]["digest"] is None,
                         "QA_DESKTOP_BILGE_GATED")
@@ -358,6 +358,12 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                     entries[community.id]["availability"]=="download","QA_DESKTOP_BILGE_MANIFEST")
             request("POST","/api/models/pulls",400,{"model":community.id},headers)
             request("POST","/api/models/pulls",400,{"model":community.id,"confirm":True,"license_accepted":True},headers)
+            nemotron=BY_ID["nemotron-3-nano:4b"]
+            require(entries[nemotron.id]["digest"]==nemotron.digest and
+                    entries[nemotron.id]["size_bytes"]==nemotron.size_bytes and
+                    entries[nemotron.id]["availability"]=="download","QA_DESKTOP_NEMOTRON_MANIFEST")
+            request("POST","/api/models/pulls",400,{"model":nemotron.id},headers)
+            request("POST","/api/models/pulls",403,{"model":"nemotron-3-nano:30b-cloud","confirm":True},headers)
             request("POST","/api/models/pulls",400,{"model":item.id},headers)
             request("POST","/api/models/pulls",403,{"model":"https://example.invalid/x","confirm":True},headers)
             if import_source is not None:

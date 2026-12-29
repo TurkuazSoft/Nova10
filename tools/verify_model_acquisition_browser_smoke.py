@@ -21,7 +21,7 @@ from services.web_workspace_ollama import LocalModelError
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
-from tools.test_local_model_acquisition import pull_server, MODEL, BILGE, GATED
+from tools.test_local_model_acquisition import pull_server, MODEL, BILGE, NEMOTRON, GATED
 from tools.test_local_model_import import source_fixture
 from tools.verify_browser_smoke import pair, ORIGIN
 from tools.portable_qa import open_local_handoff
@@ -114,7 +114,7 @@ def main():
                     card=page.locator(".download-entry",has_text=MODEL.id)
                     expect(card).to_be_visible()
                     require(provider.requests==[],"catalog must not download")
-                    expect(page.locator(".download-entry")).to_have_count(10)
+                    expect(page.locator(".download-entry")).to_have_count(11)
                     page.get_by_role("button",name="Kurulu",exact=True).click()
                     expect(page.get_by_text("Motor hazır, kurulu model yok.",exact=True)).to_be_visible()
                     expect(page.locator(".catalog-summary span").nth(1)).to_have_text("0 Kurulu")
@@ -124,7 +124,7 @@ def main():
                     page.get_by_role("searchbox",name="Model ara").fill("Kıvılcım")
                     expect(page.locator(".download-entry")).to_have_count(1)
                     page.get_by_role("searchbox",name="Model ara").fill("")
-                    expect(page.locator(".download-entry")).to_have_count(10)
+                    expect(page.locator(".download-entry")).to_have_count(11)
                     for model_id in GATED:
                         tracked=page.locator(".download-entry",has_text=model_id)
                         expect(tracked.get_by_text("RESMÎ KAYNAK · TAKİPTE")).to_be_visible()
@@ -138,6 +138,20 @@ def main():
                     expect(bilge.get_by_role("link",name="Built with Bilge · Lisans")).to_be_visible()
                     require(provider.requests==[],"first action is confirmation only")
                     bilge.get_by_role("button",name="Vazgeç").click()
+                    nemotron=page.locator(".download-entry",has_text=NEMOTRON.id)
+                    expect(nemotron.get_by_text("Manifest doğrulandı · karar motoru testi bekliyor")).to_be_visible()
+                    expect(nemotron.get_by_role("link",name="NVIDIA · Lisans")).to_have_attribute("href",NEMOTRON.license_url)
+                    expect(nemotron.get_by_role("link",name="Model kaynağı")).to_have_attribute("href",NEMOTRON.source_url)
+                    page.get_by_role("button",name="Bilge",exact=True).click()
+                    expect(nemotron).to_have_count(0)
+                    page.get_by_role("button",name="Tümü",exact=True).click()
+                    page.get_by_role("searchbox",name="Model ara").fill("Nemotron")
+                    expect(page.locator(".download-entry")).to_have_count(1)
+                    nemotron.get_by_role("button",name="İndir",exact=True).click()
+                    expect(nemotron.get_by_role("button",name="İndirmeyi onayla")).to_be_enabled()
+                    require(provider.requests==[],"Nemotron must not pull before confirmation")
+                    nemotron.get_by_role("button",name="Vazgeç").click()
+                    page.get_by_role("searchbox",name="Model ara").fill("")
                     # Preserve the original portable download/import acceptance.
                     provider.release.clear()
                     card.get_by_role("button",name="İndir",exact=True).click()

@@ -274,3 +274,24 @@ manifest `8a28e695b86deab75dfe583f2c83d5879b8d38fded4c73dd24e007e0f49edf36`,
 all 440 files independently verified. Receipt
 `5090ce1f4c59422da4b0a02b874a14deb96d2967579f3cc3ac634543b2c111fd`.
 Exact test package delivered. No main merge or production release.
+
+### P0.33 — local Nemotron candidate, not decision admission
+The owner-approved Nemotron decision target was still unspecified; the existing
+`config/nemotron.yml` remains disabled, with null model and endpoint. NVIDIA's
+[4B GGUF model card](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-4B-GGUF)
+and [Ollama's exact 4B tag](https://ollama.com/library/nemotron-3-nano:4b) establish
+a smaller, local candidate. The official registry GET on 29 Dec 2026 returned
+a 745-byte schema2 llama.cpp GGUF manifest SHA256
+`d94b6dfae26d340fd16599d8cd5301945bb42b6bd7a7c70f2078559562f60cbe`,
+model layer `527db2cf6c705d8fabb95693d038d9c06b4a2b0b8b0a4bbdbd01212d37242970`,
+total 2,837,597,147 bytes including config/layers. Pin exact tag and digest,
+not the MLX, mutable latest, 30B or cloud variant. Show the exact
+[packaged license](https://ollama.com/library/nemotron-3-nano:4b/blobs/355e036064fa)
+separately from Bilge; no model weights redistributed in Nova10, no mandatory
+unrelated license checkbox. Download and model activation remain individually
+explicit. A clear candidate badge does not claim qualified Work, decision
+provider, AURA execution or GPU performance. No secret, cloud inference,
+host action, automatic download or default configuration change.
+Existing model catalog, paired loopback, registry digest, browser and native
+Windows acceptance gates extend to the metadata and explicit pull boundary;
+real Nemotron inference and decision proposal acceptance are separate.

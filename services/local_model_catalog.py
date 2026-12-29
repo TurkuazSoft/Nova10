@@ -57,6 +57,14 @@ CATALOG = (
     CatalogModel("qwen3:8b","Qwen3 8B","Qwen","Sohbet",
                  "Daha fazla disk ve bellek gerektiren genel amaçlı aday.",5225388164,
                  "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"),
+    # 2026-12-29: exact local llama.cpp GGUF registry manifest (not MLX/cloud).
+    # This is an optional chat candidate, not admission to the decision/Work engine.
+    CatalogModel("nemotron-3-nano:4b","Nemotron 3 Nano 4B","NVIDIA","Sohbet / karar adayı",
+                 "2,84 GB Q4_K_M. Yerel karar motoru adayı; otomatik etkinleştirilmez.",
+                 2837597147,"d94b6dfae26d340fd16599d8cd5301945bb42b6bd7a7c70f2078559562f60cbe",
+                 source_url="https://ollama.com/library/nemotron-3-nano:4b",
+                 license_url="https://ollama.com/library/nemotron-3-nano:4b/blobs/355e036064fa",
+                 qualification="Manifest doğrulandı · karar motoru testi bekliyor"),
     # 2026-12-29: official HF model cards are public but gated; never
     # treat their repository IDs as runnable or allow a direct pull.
     CatalogModel("BILGEM-AI/Bilge-9B-base","Bilge 9B Base","TÜBİTAK BİLGEM · Resmî","Metin tamamlama",

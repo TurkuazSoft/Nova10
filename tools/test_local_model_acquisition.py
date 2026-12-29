@@ -30,6 +30,7 @@ from tools.test_local_model_import import source_fixture
 
 MODEL=BY_ID["smollm2:135m"]
 BILGE=BY_ID["hf.co/merterbak/Kivilcim-Bilge-9B-Instruct-TR-GGUF:Q4_K_M"]
+NEMOTRON=BY_ID["nemotron-3-nano:4b"]
 GATED={entry.id for entry in CATALOG if entry.availability=="gated"}
 
 
@@ -146,7 +147,7 @@ class AcquisitionTests(unittest.TestCase):
 
     def test_bilge_tracked_official_and_normal_community_confirmation(self):
         models=self.call("GET","/api/models/catalog")[1]["models"]
-        self.assertEqual(len(models),10)
+        self.assertEqual(len(models),11)
         self.assertEqual(GATED,{"BILGEM-AI/Bilge-9B-base","BILGEM-AI/Bilge-gemma3-27b-translate"})
         for item in models:
             if item["id"] in GATED:
@@ -167,6 +168,23 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(self.call("GET","/api/models")[0],404)
         self.assertEqual(self.call("POST","/api/models/pulls",
                     {"model":BILGE.id,"confirm":True})[0],409)
+
+    def test_nemotron_exact_optional_local_candidate(self):
+        models=self.call("GET","/api/models/catalog")[1]["models"]
+        entry=next(m for m in models if m["id"]==NEMOTRON.id)
+        self.assertEqual(entry["digest"],"d94b6dfae26d340fd16599d8cd5301945bb42b6bd7a7c70f2078559562f60cbe")
+        self.assertEqual(entry["size_bytes"],2837597147)
+        self.assertEqual(entry["availability"],"download")
+        self.assertFalse(entry["recommended"])
+        self.assertEqual(entry["license_url"],"https://ollama.com/library/nemotron-3-nano:4b/blobs/355e036064fa")
+        self.assertEqual(self.call("POST","/api/models/pulls",{"model":NEMOTRON.id})[0],400)
+        self.assertEqual(self.call("POST","/api/models/pulls",{"model":"nemotron-3-nano:30b-cloud","confirm":True})[0],403)
+        self.assertEqual(self.provider.requests,[])
+        status,result=self.call("POST","/api/models/pulls",{"model":NEMOTRON.id,"confirm":True})
+        self.assertEqual(status,202)
+        self.assertEqual(self.wait_job(result["job_id"])["status"],"completed")
+        self.assertEqual(self.provider.requests,[{"model":NEMOTRON.id,"stream":True,"insecure":False}])
+        self.assertEqual(self.call("GET","/api/models")[0],404)
 
     def test_single_pull_and_cancel(self):
         self.provider.release.clear()
