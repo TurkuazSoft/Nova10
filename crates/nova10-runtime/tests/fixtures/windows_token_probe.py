@@ -31,6 +31,8 @@ JOB_LIST_ATTRIBUTE = 0x0002000D
 JOB_EXTENDED_LIMIT_INFORMATION = 9
 JOB_LIMIT_ACTIVE_PROCESS = 0x00000008
 JOB_LIMIT_KILL_ON_CLOSE = 0x00002000
+JOB_LIMIT_PROCESS_MEMORY = 0x00000100
+PYTHON_MEMORY_LIMIT = 128 * 1024 * 1024
 JOB_TERMINATION_CODE = 74
 LIVE_ACCESS_SUCCESS_CODE = 76
 LIVE_ACCESS_TIMEOUT_CODE = 77
@@ -343,7 +345,9 @@ def require_no_pending_connection(listener):
 # @reason Worker kodu calismadan SID ve capability set dogrulanmali.
 # @contract Fixed system executable, verified creation-time job; test only.
 def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
-                                   capability_control=False):
+                                   capability_control=False, python_runtime=None):
+    require(python_runtime is None or (file_fixture and run_fixture and not capability_control),
+            "invalid fixed Python mode")
     require(not file_fixture or run_fixture, "invalid fixture mode")
     require(not capability_control or not run_fixture,
             "capability control must never resume")
@@ -449,6 +453,9 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
         cleanup.callback(lambda: checked(close(job)))
         requested = JobExtendedLimitInformation()
         flags = JOB_LIMIT_ACTIVE_PROCESS | JOB_LIMIT_KILL_ON_CLOSE
+        if python_runtime is not None:
+            flags |= JOB_LIMIT_PROCESS_MEMORY
+            requested.ProcessMemoryLimit = PYTHON_MEMORY_LIMIT
         requested.BasicLimitInformation.LimitFlags = flags
         requested.BasicLimitInformation.ActiveProcessLimit = 1
         checked(set_job(job, JOB_EXTENDED_LIMIT_INFORMATION,
@@ -463,6 +470,8 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
                 "unexpected job limit flags")
         require(actual.BasicLimitInformation.ActiveProcessLimit == 1,
                 "unexpected job process limit")
+        if python_runtime is not None:
+            require(actual.ProcessMemoryLimit == PYTHON_MEMORY_LIMIT, "unexpected Python memory limit")
         job_handles = (handle * 1)(job)
 
         length = size()
@@ -490,12 +499,21 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
         arguments = [str(executable), "/?"]
         if file_fixture:
             probe = runpy.run_path(str(Path(__file__).with_name("windows_file_access.py")))
-            source = os.environ.get("NOVA10_TEST_WINDOWS_FIXTURE")
-            require(source is not None, "missing trusted Rust test executable")
-            root, _ = cleanup.enter_context(probe["synthetic_file_case"](sid, source))
-            executable = root / "fixture.exe"
-            working_directory = str(root)
-            arguments = [str(executable), "--exact", "windows_appcontainer_file_fixture"]
+            if python_runtime is None:
+                source = os.environ.get("NOVA10_TEST_WINDOWS_FIXTURE")
+                require(source is not None, "missing trusted Rust test executable")
+                root, _ = cleanup.enter_context(probe["synthetic_file_case"](sid, source))
+                executable = root / "fixture.exe"
+                working_directory = str(root)
+                arguments = [str(executable), "--exact", "windows_appcontainer_file_fixture"]
+            else:
+                require(os.environ.get("NOVA10_TEST_HOST_SECRET") == "synthetic-host-only",
+                        "missing host environment positive control")
+                root, _ = cleanup.enter_context(probe["synthetic_file_case"](
+                    sid, python_runtime=python_runtime))
+                executable = root / "interpreter" / "python.exe"
+                working_directory = str(root / "scratch")
+                arguments = [str(executable), "-I", "-S", "-B", str(root / "fixed_probe.py")]
             listener = cleanup.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
             listener.bind(("127.0.0.1", 0))
             listener.listen(4)
@@ -587,6 +605,16 @@ def qualify_suspended_appcontainer(run_fixture=False, file_fixture=False,
             print("WINDOWS_APPCONTAINER_JOB_TERMINATION_VERIFIED", flush=True)
     if capability_control:
         print("WINDOWS_TOKEN_NONEMPTY_CAPABILITY_REJECTION_PASS", flush=True)
+    elif python_runtime is not None:
+        print("WINDOWS_APPCONTAINER_FIXED_PYTHON_PASS", flush=True)
+        return {"fixed_python":"PASS", "scratch_roundtrip":"PASS", "synthetic_outside_denial":"PASS",
+                "interpreter_readonly":"PASS", "environment_exclusion":"PASS",
+                "fixed_descendant_denied":"PASS", "creation_time_memory_limit":"PASS",
+                "exact_fixed_result":"PASS", "loopback":"PASS" if loopback_denied else "TIMEOUT_OBSERVED",
+                "external_network":"NOT_RUN", "arbitrary_code":"NOT_RUN",
+                "full_filesystem_boundary":"NOT_RUN", "handle_inheritance_probe":"NOT_RUN",
+                "timeout_termination_probe":"NOT_RUN", "disk_quota":"NOT_RUN",
+                "authority_granted":False}
     elif file_fixture:
         print("WINDOWS_APPCONTAINER_LIVE_FILE_ACCESS_PASS", flush=True)
         if loopback_denied:

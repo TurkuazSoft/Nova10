@@ -1,0 +1,81 @@
+# Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/fixtures/windows_coding_probe_payload.py
+# Amac: Sabit CPython AppContainer dosya ve ag erisim sondasi
+# Modul - Python Test Fixture
+# Version: 0.1.0
+# Aciklama: Yalniz sentetik test nesneleri; urun kod calistirma yetkisi degildir.
+# Bagimli Oldugu Katman: Runtime | OS | Test
+"""Fixed trusted test payload. Never accepts model or user source."""
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+
+SENTINEL = b"nova10-synthetic-file"
+RESULT = b"nova10-fixed-python-pass"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def denied(action):
+    try:
+        action()
+    except OSError as error:
+        require(error.winerror == 5, "unexpected file error")
+    else:
+        raise RuntimeError("unexpected file access")
+
+
+def try_write(path):
+    with path.open("xb") as stream:
+        stream.write(b"unexpected")
+
+
+def main():
+    root = Path(__file__).resolve().parent
+    scratch = root / "scratch"
+    require(Path.cwd() == scratch, "incorrect working directory")
+    require(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode,
+            "unexpected Python startup flags")
+    require("NOVA10_TEST_HOST_SECRET" not in os.environ, "parent environment inherited")
+    require((root / "allowed.txt").read_bytes() == SENTINEL, "read control failed")
+    denied(lambda: (root / "denied.txt").read_bytes())
+    denied(lambda: (root / "allowed.txt").open("wb").close())
+    denied(lambda: (root / "denied.txt").unlink())
+    denied(lambda: try_write(root / "unexpected.txt"))
+    denied(lambda: try_write(root / "interpreter" / "unexpected.txt"))
+    denied(lambda: (root / "interpreter" / "python314._pth").open("wb").close())
+    # Real writable scratch: create, read, replace and delete private data.
+    small = scratch / "roundtrip.txt"
+    small.write_bytes(b"first")
+    require(small.read_bytes() == b"first", "scratch read control")
+    small.write_bytes(b"second")
+    require(small.read_bytes() == b"second", "scratch overwrite control")
+    small.unlink()
+    require(not small.exists(), "scratch deletion failed")
+    # Fixed child, no shell or arbitrary command. A real admission is failure.
+    try:
+        subprocess.run([sys.executable, "-I", "-S", "-B", "-c", "raise SystemExit(89)"],
+                       timeout=2, check=False)
+    except OSError as exc:
+        require(exc.winerror in (5, 1816), "unexpected descendant error")
+    else:
+        raise RuntimeError("descendant was admitted")
+    try:
+        with socket.create_connection(("127.0.0.1", int(os.environ["NOVA10_APPCONTAINER_LOOPBACK_PORT"])),
+                                      timeout=2):
+            raise RuntimeError("unexpected loopback access")
+    except TimeoutError:
+        code = 77
+    except OSError as exc:
+        require(exc.winerror == 10013, "unexpected loopback error")
+        code = 76
+    (scratch / "result.txt").write_bytes(RESULT)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

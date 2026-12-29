@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
+import runpy
 import shutil
 import socket
 import stat
@@ -569,6 +570,24 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         verify_extracted(fixture_root,manifest_sha)
         self.receipt["controlled_execution_fixture"]={"seven_cases":"PASS","rust_scope_observation":"PASS",
                                                       "transport":"SYNTHETIC","native_worker_admission":"NOT_RUN"}
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
+        self.stage="native-windows-fixed-coding-probe"
+        probe=runpy.run_path(str(self.root/"crates/nova10-runtime/tests/fixtures/windows_token_probe.py"))
+        previous=os.environ.get("NOVA10_TEST_HOST_SECRET")
+        os.environ["NOVA10_TEST_HOST_SECRET"]="synthetic-host-only"
+        try:
+            self.receipt["native_windows_fixed_coding_probe"]=probe["qualify_suspended_appcontainer"](
+                run_fixture=True, file_fixture=True, python_runtime=extracted/"runtime/python")
+        finally:
+            if previous is None:
+                os.environ.pop("NOVA10_TEST_HOST_SECRET",None)
+            else:
+                os.environ["NOVA10_TEST_HOST_SECRET"]=previous
+        fixed=self.receipt["native_windows_fixed_coding_probe"]
+        need(fixed["fixed_python"]=="PASS" and fixed["authority_granted"] is False
+             and fixed["arbitrary_code"]=="NOT_RUN","QA_FIXED_CODING_PROBE")
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.finish_stage()

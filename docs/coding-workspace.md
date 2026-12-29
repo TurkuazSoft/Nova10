@@ -48,3 +48,33 @@ sınırını korur; büyük projeler ayrı revizyonlarla ilerler.
 Bu aşama hâlâ pasif kaynak kayıt/önizleme işlemidir. Model çıktısı
 çalıştırılmaz. Gerçek native, ağsız, izole kod yürütme ve tekrar/düzeltme
 döngüsü ayrı kabul kapısına tabidir.
+
+## P0.50: Windows sabit CPython izolasyon sondası
+
+Test-only gate: gerçek Windows QA paketinden doğrulanmış embeddable
+CPython dosyalarını yeni, geçici ve salt okunur dizine kopyalar. Paket
+uygulaması, site-packages ve kullanıcı dosyaları kopyalanmaz.
+Sabit `windows_coding_probe_payload.py` dışında kaynak kabul etmez.
+Yeni sıfır-capability AppContainer kimliği, yaratılış anında Job Object
+(tek süreç, kill-on-close, 128 MiB process commit limiti), kapalı handle
+inheritance ve sınırlı environment ile başlatılır. Yalnız yeni scratch
+klasörüne low-integrity yazma ACL'si verilir; mevcut sistem veya paket
+ACL'leri değişmez.
+
+Sabit test kendi scratch dosyasını yazar/okur/değiştirir/siler; sentetik
+dış dosya okuma, yazma, silme ve yeni dosya oluşturma reddini; interpreter
+salt okunurluğunu; sentetik host ortam değişkeninin aktarılmamasını;
+sabit alt süreç çağrısının reddini ve etkin host loopback dinleyicisine
+bağlantı reddini dener. Timeout, ağ erişiminin açıkça reddedilmesiyle
+eş tutulmaz. Host kesin sonuç baytlarını ve interpreter/sentinel
+bütünlüğünü doğrular, sabit test sürecini ve profili temizler. Paket
+manifesti ve kaynak tekrar kontrol edilir.
+
+Bu test sonuçlarının gerçek Windows gate'i olmadan PASS bildirilemez.
+Sabit sonda, genel dosya sistemi sınırı, dış ağ, inherited handle
+negatif kontrolü, kaynak tüketimi/çıktı kotaları, timeout sonlandırma
+negatif kontrolü veya kötü niyetli kaynak testi yerine geçmez.
+Rust adapteri hâlâ `AdapterUnqualified`; model kodu çalıştırma,
+komut satırı, otomatik shell ve üretim yetkisi kapalıdır.
+Kaynaklar: [Microsoft Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control),
+[Job Object sınırlamaları](https://learn.microsoft.com/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information).

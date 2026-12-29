@@ -13,6 +13,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import tempfile
 import shutil
+import hashlib
 
 TOKEN_QUERY = 0x0008
 TOKEN_DUPLICATE = 0x0002
@@ -59,7 +60,8 @@ def bind(dll, name, result, *args):
 # @reason Token ve calisan fixture ayni ACL kosullarini kullanmali.
 # @contract Only newly created synthetic objects; no production authority.
 @contextmanager
-def synthetic_file_case(expected_sid, source=None):
+def synthetic_file_case(expected_sid, source=None, python_runtime=None):
+    require(source is None or python_runtime is None, "one fixture only")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
     ptr = ctypes.c_void_p
@@ -80,6 +82,8 @@ def synthetic_file_case(expected_sid, source=None):
     convert_sd = bind(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
                       boolean, string, dword, ctypes.POINTER(ptr), ctypes.POINTER(dword))
     get_dacl = bind(advapi, "GetSecurityDescriptorDacl", boolean, ptr,
+                    ctypes.POINTER(boolean), ctypes.POINTER(ptr), ctypes.POINTER(boolean))
+    get_sacl = bind(advapi, "GetSecurityDescriptorSacl", boolean, ptr,
                     ctypes.POINTER(boolean), ctypes.POINTER(ptr), ctypes.POINTER(boolean))
     set_security = bind(advapi, "SetNamedSecurityInfoW", dword, wintypes.LPWSTR,
                         ctypes.c_int, dword, ptr, ptr, ptr, ptr)
@@ -114,7 +118,7 @@ def synthetic_file_case(expected_sid, source=None):
         finally:
             require(not local_free(result), "SID text cleanup failed")
 
-    def protect(path, sddl):
+    def protect(path, sddl, low_integrity=False):
         descriptor = ptr()
         checked(convert_sd(sddl, SDDL_REVISION, ctypes.byref(descriptor), None))
         try:
@@ -126,6 +130,14 @@ def synthetic_file_case(expected_sid, source=None):
                                   DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                                   None, None, acl, None)
             require(result == 0, f"synthetic DACL setup failed: {result}")
+            if low_integrity:
+                checked(get_sacl(descriptor, ctypes.byref(present),
+                                 ctypes.byref(acl), ctypes.byref(defaulted)))
+                require(present.value and acl.value, "missing low integrity label")
+                # LABEL_SECURITY_INFORMATION: only the new scratch directory.
+                result = set_security(str(path), SE_FILE_OBJECT, 0x10,
+                                      None, None, None, acl)
+                require(result == 0, f"synthetic scratch label failed: {result}")
         finally:
             require(not local_free(descriptor), "descriptor cleanup failed")
 
@@ -176,7 +188,52 @@ def synthetic_file_case(expected_sid, source=None):
             staged = root / "fixture.exe"
             shutil.copyfile(source, staged)
             protect(staged, base + "(A;;GRGX;;;" + app + ")")
+        runtime_inventory = {}
+        if python_runtime is not None:
+            python_runtime = Path(python_runtime)
+            require(python_runtime.is_absolute() and python_runtime.is_dir(),
+                    "missing verified package interpreter")
+            runtime = root / "interpreter"
+            runtime.mkdir()
+            protect(runtime, base + "(A;;GRGX;;;" + app + ")")
+            # Exact, freshly extracted embeddable CPython only. No application,
+            # site-packages, user files or package ACLs are exposed.
+            for item in sorted(python_runtime.iterdir()):
+                if item.name == "python.exe" or item.suffix.lower() in (".dll", ".pyd") or item.name == "python314.zip":
+                    require(item.is_file() and not item.is_symlink() and
+                            not getattr(item.stat(), "st_file_attributes", 0) & 0x400,
+                            "unexpected interpreter input")
+                    target = runtime / item.name
+                    shutil.copyfile(item, target)
+                    protect(target, base + "(A;;GRGX;;;" + app + ")")
+                    runtime_inventory[target] = hashlib.sha256(target.read_bytes()).digest()
+            require((runtime / "python.exe").is_file() and (runtime / "python314.zip").is_file(),
+                    "incomplete embedded interpreter")
+            path_config = runtime / "python314._pth"
+            path_config.write_bytes(b"python314.zip\n.\n")
+            protect(path_config, base + "(A;;GR;;;"+ app + ")")
+            runtime_inventory[path_config] = hashlib.sha256(path_config.read_bytes()).digest()
+            script = root / "fixed_probe.py"
+            shutil.copyfile(Path(__file__).with_name("windows_coding_probe_payload.py"), script)
+            protect(script, base + "(A;;GR;;;"+ app + ")")
+            runtime_inventory[script] = hashlib.sha256(script.read_bytes()).digest()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            protect(scratch, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + host +
+                    ")(A;OICI;FA;;;" + app + ")S:(ML;OICI;NW;;;LW)", low_integrity=True)
         yield root, expect_access
+        for path, expected in runtime_inventory.items():
+            require(path.is_file() and hashlib.sha256(path.read_bytes()).digest() == expected,
+                    "isolated interpreter or fixed input changed")
+        if python_runtime is not None:
+            require(not (root / "unexpected.txt").exists() and
+                    not (runtime / "unexpected.txt").exists(),
+                    "unexpected file outside scratch")
+            require(set(p.name for p in scratch.iterdir()) == {"result.txt"},
+                    "unexpected fixed probe scratch contents")
+            require((scratch / "result.txt").stat().st_size == len(b"nova10-fixed-python-pass") and
+                    (scratch / "result.txt").read_bytes() == b"nova10-fixed-python-pass",
+                    "missing exact fixed Python output")
         require(allowed.read_bytes() == SENTINEL and denied.read_bytes() == SENTINEL,
                 "host sentinel changed")
 
