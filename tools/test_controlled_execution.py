@@ -6,6 +6,12 @@ import unittest
 from tools.smoke_aura_goal_ledger import run, hosted_denial_allowed, _NativeDenialRunner
 from unittest.mock import patch
 import subprocess
+import hashlib
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
+from tools.smoke_aura_windows_bridge import FakeRunner
 
 class ControlledExecutionTests(unittest.TestCase):
     def test_isolated_ledger_lifecycle(self):
@@ -38,3 +44,58 @@ class ControlledExecutionTests(unittest.TestCase):
                         invoke.assert_called_once_with(args,**opts)
                     self.assertEqual(observer.calls,1)
                     self.assertEqual(observer.denial_verified,want)
+
+
+    def test_binary_pin_rejects_unsafe_paths_and_unstable_files(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "real"
+            target.mkdir()
+            binary = target / "aura.exe"
+            payload = b"fixture-only-pinned-bytes"
+            digest = hashlib.sha256(payload).hexdigest()
+            binary.write_bytes(payload)
+            runner = FakeRunner()
+            def adapter(path, sha=digest):
+                return AuraWindowsPluginAdapter(
+                    {"aura_binary":str(path),"aura_sha256":sha},
+                    runner, platform_name="nt")
+            def denied(path, sha=digest):
+                result = adapter(path, sha).execute("windows.list", "{}","pin-test")
+                self.assertEqual(result.error_code, AuraWindowsPluginAdapter.ERROR_BINARY)
+                self.assertIsNone(result.result_json)
+                self.assertEqual(runner.calls, [])
+            self.assertEqual(adapter(binary)._verified_binary(), binary)
+            denied("aura.exe")
+            denied(root / "real" / ".." / "real" / "aura.exe")
+            denied(binary, "0"*64)
+            empty = root / "empty.exe"
+            empty.touch()
+            denied(empty, hashlib.sha256(b"").hexdigest())
+            with patch.object(AuraWindowsPluginAdapter,"MAX_BINARY_BYTES",len(payload)-1):
+                denied(binary)
+            # Verify a changing underlying file identity is not admitted.
+            identity = adapter(binary)._file_identity(binary.stat())
+            with patch.object(AuraWindowsPluginAdapter,"_file_identity",
+                              side_effect=[identity, (*identity[:-1], 0)]):
+                denied(binary)
+            alias = root / "alias"
+            if os.name == "nt":
+                # A directory junction requires no symlink privilege on NTFS.
+                result = subprocess.run(
+                    ["cmd.exe","/d","/c","mklink","/J",str(alias),str(target)],
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False)
+                self.assertEqual(result.returncode, 0)
+                try:
+                    denied(alias / binary.name)
+                    with patch.object(AuraWindowsPluginAdapter,"_fixed_windows_drive",
+                                      return_value=False):
+                        denied(binary)
+                finally:
+                    alias.rmdir()
+            else:
+                alias.symlink_to(target,target_is_directory=True)
+                denied(alias / binary.name)
+                leaf = root / "leaf.exe"
+                leaf.symlink_to(binary)
+                denied(leaf)

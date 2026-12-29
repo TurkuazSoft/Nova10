@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 from typing import Callable, Mapping
@@ -32,6 +33,7 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
     SCHEMA_VERSION = 1
     MAX_WINDOWS = 64
     MAX_BYTES = 32768
+    MAX_BINARY_BYTES = 128 * 1024 * 1024
     TIMEOUT_SECONDS = 10
 
     ERROR_UNSUPPORTED = "AURA_BRIDGE_UNSUPPORTED_PLATFORM"
@@ -65,24 +67,75 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
                 self._DIGEST.fullmatch(self._sha256) is None):
             raise ValueError(self.ERROR_CONFIG)
 
+    @staticmethod
+    def _fixed_windows_drive(path: Path) -> bool:
+        # A configured mapped/remote/removable drive is not a local fixed disk.
+        # This check is only used on the actual Windows host.
+        import ctypes
+        drive_type = ctypes.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive_type.argtypes = (ctypes.c_wchar_p,)
+        drive_type.restype = ctypes.c_uint
+        return drive_type(path.anchor) == 3  # DRIVE_FIXED
+
+    @staticmethod
+    def _plain_entry(entry: os.stat_result) -> bool:
+        return (not stat.S_ISLNK(entry.st_mode) and
+                not (getattr(entry, "st_file_attributes", 0) &
+                     stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+    @staticmethod
+    def _file_identity(entry: os.stat_result) -> tuple:
+        return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns,
+                entry.st_ctime_ns, stat.S_IFMT(entry.st_mode))
+
     def _verified_binary(self) -> Path | None:
-        # No PATH lookup, relative CWD executable, network drive or reparse file.
-        path = Path(self._binary)
-        if (self._platform_name != "nt" or not path.is_absolute() or
-                path.suffix.lower() != ".exe" or
-                str(path).startswith(("\\\\", "//"))):
-            return None
+        # @dev-id NOVA10-AURA-PIN-010
+        # @contract Reject nonlocal/aliased paths, reparse ancestors and unstable
+        # pinned bytes before subprocess launch. Native process custody is a
+        # separate gate: this preflight cannot eliminate a post-check race.
         try:
-            if not path.is_file() or path.is_symlink():
+            path = Path(self._binary)
+            if (self._platform_name != "nt" or not path.is_absolute() or
+                    path.suffix.lower() != ".exe" or
+                    str(path).startswith(("\\\\", "//")) or
+                    ".." in path.parts):
                 return None
+            if os.name == "nt":
+                if (re.fullmatch(r"[A-Za-z]:", path.drive) is None or
+                        any(":" in part or part.endswith((" ", "."))
+                            for part in path.parts[1:]) or
+                        not self._fixed_windows_drive(path)):
+                    return None
+            for ancestor in reversed(path.parents):
+                entry = ancestor.lstat()
+                if (not self._plain_entry(entry) or
+                        not stat.S_ISDIR(entry.st_mode)):
+                    return None
+            before = path.lstat()
+            if (not self._plain_entry(before) or
+                    not stat.S_ISREG(before.st_mode) or
+                    not 0 < before.st_size <= self.MAX_BINARY_BYTES):
+                return None
+            identity = self._file_identity(before)
             digest = hashlib.sha256()
+            total = 0
             with path.open("rb") as source:
+                if self._file_identity(os.fstat(source.fileno())) != identity:
+                    return None
                 for chunk in iter(lambda: source.read(65536), b""):
+                    total += len(chunk)
+                    if total > before.st_size:
+                        return None
                     digest.update(chunk)
-            if digest.hexdigest() != self._sha256:
+                if self._file_identity(os.fstat(source.fileno())) != identity:
+                    return None
+            after = path.lstat()
+            if (total != before.st_size or not self._plain_entry(after) or
+                    self._file_identity(after) != identity or
+                    digest.hexdigest() != self._sha256):
                 return None
             return path
-        except OSError:
+        except (OSError, ValueError, AttributeError):
             return None
 
     def health(self) -> PluginHealthReceipt:

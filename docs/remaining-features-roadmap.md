@@ -157,3 +157,15 @@ Development plan outcome: eight rows COMPLETE, P0.26 remains PARTIAL/GATED for r
 
 ### P0.29 reopened — 29 Aralık 12:40 TRT
 Owner asked to continue remaining development before physical use/acceptance. First qualify the real private AURA binary denial in an isolated hosted Windows CI. The independent AURA integration branch already has an exact successful native package and canonical windows.list v1 contract. Keep private source/binary/paths and logs in its authorized private context. Nova10 adds an explicit developer-only `--expect-denied` path to the existing isolated ledger harness (hosted Windows, autonomy forced off; no grant issuance, native worker admission or live desktop). Verify exact exit 4 and empty stdout from the genuine independently pinned binary, persisted DEAD_LETTER, one call and stable restart/replay, no result or external reference. Existing simulated cases and manual operator path unchanged. Positive physical local consent test, production native admission/isolation and Nemotron integration remain separate; no main or release.
+
+
+### P0.30 – AURA binary pin preflight hardening
+The fixed Windows read-only pilot rejects relative and parent-traversal paths,
+UNC/device paths, non-fixed drives, reparse-point ancestors and leaf entries,
+nonregular or empty binaries, and sizes above 128 MiB. It checks file identity
+and byte length before and after streaming the pinned digest. Linux fixture
+symlinks and Windows NTFS junction/fixed-drive negative tests do not launch
+AURA. This is preflight only, not proof of native process custody or isolation:
+a post-check path race is not eliminated. Genuine native denial, positive
+physical consent and production admission remain separate gates. No new
+desktop capability, network use, or permission grant.
