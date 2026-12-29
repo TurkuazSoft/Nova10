@@ -393,3 +393,29 @@ in native Windows. Native trace grant tests use synthetic owner identity.
 After this phase, separately qualify vision/audio, indexed RAG/portable
 document extractors, actual web provider with owner key, and native
 AURA approval/isolation before enabling those capabilities.
+
+### P0.45 acceptance and local roadmap closure
+Exact candidate `00774471936d3fe9a144621244ae922b26f3c37c`, tree
+`1f87191b4568dca7df112c836ef0068511e8e3ba`,
+[CI 52552706811](https://github.com/TurkuazSoft/Nova10/actions/runs/52552706811)
+all 4 PASS. 717 Python tests (1 pre-existing skip), 48 Node, static,
+TypeScript/Vite, actual Chromium paired Work and synthetic authorized
+native trace file downloads, exact SHA and revocation. Actual packaged
+Windows Qwen Work draft, SHA report, false execution flags and native
+scope denial PASS. Prior model, search default deny (live provider
+NOT_RUN), native schema4→11 migration/rollback and backup PASS.
+Artifact 18157372761 outer SHA256
+`3896f26d8e80f4906dbdf712e48aed33294a42121ea61e4ded413e18fe116043`,
+449 payloads verified; package SHA256
+`0a1b5a99f62c9414f424b48f8fba75ec767a7e958a7c5f268ad5b971fc62d1e0`,
+manifest `ae0591b2ab886fac34530d902781c062ec1c91f398585f1eb259a05ba2a62e2a`,
+receipt `97a7551c531e650faaa6f642e2ed2c1768d3c65e613ffd87bb3dec5c6bebc2c3`.
+Delivered exact Windows QA; physical owner PC NOT_RUN. No release/main
+merge. All nine scoped local stages P0.37–P0.45 have verified packages.
+This is not complete Open WebUI parity: separate remaining qualification
+is local visual/audio model and portable dependencies, indexed RAG and
+document extraction, real web provider key/connectivity, genuine AURA
+native worker admission/isolation and explicit execution authority.
+No automatic external access or permission escalation. Pause scoped
+development automation at this checkpoint rather than re-running the
+same accepted local plan; separate Bilge monitoring continues.
