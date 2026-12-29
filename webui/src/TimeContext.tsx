@@ -2,9 +2,9 @@
 // Amac: Ayrik kullanici ve makine konum-saat profilleri.
 // Modul - React View | Version: 0.2.0
 // Bagimli Oldugu Katman: Workspace API
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 type Profile={location:string;timezone_kind:"unknown"|"iana"|"fixed"|"os";zone:string|null;offset_minutes:number|null;local_time?:string;timezone_source?:string;location_source?:string};
-type Context={configured:boolean;source:string;user?:Profile;machine?:Profile;remembered?:boolean;utc?:string;age_seconds?:number;network_enabled?:boolean;profile_error?:string};
+type Context={configured:boolean;source:string;user?:Profile;machine?:Profile;remembered?:boolean;utc?:string;age_seconds?:number;network_enabled?:boolean;profile_error?:string;network_mode?:string;measurement_status?:string;uncertainty_seconds?:number};
 const blank=(machine=false):Profile=>({location:"",timezone_kind:machine?"os":"iana",zone:machine?null:"",offset_minutes:null});
 const format=(n:number)=>"UTC"+(n>=0?"+":"-")+String(Math.floor(Math.abs(n)/60)).padStart(2,"0")+":"+String(Math.abs(n)%60).padStart(2,"0");
 function inputProfile(profile:Profile,change:(p:Profile)=>void,machine:boolean,busy:boolean){
@@ -32,16 +32,27 @@ export function TimeContext({csrf}:{csrf:string}) {
   const [remember,setRemember]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const requestVersion=useRef(0);
   async function request(action:string,body?:object) {
     const res=await fetch("/api/time-context/"+action,{method:body?"POST":"GET",credentials:"same-origin",cache:"no-store",headers:{"X-Nova10-CSRF":csrf,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
     const r=await res.json();
-    if(!res.ok||r.ok!==true||typeof r.configured!=="boolean"||!["unavailable","crosschecked_unauthenticated_ntp"].includes(r.source))throw Error();
+    if(!res.ok||r.ok!==true||typeof r.configured!=="boolean"||!["unavailable","crosschecked_unauthenticated_ntp","signed_roughtime_three_sources"].includes(r.source))throw Error();
     return r as Context;
   }
   useEffect(()=>{let active=true;request("status").then(r=>{if(active){setState(r);if(r.configured&&r.user&&r.machine){setUser(r.user);setMachine(r.machine);setRemember(!!r.remembered);}}}).catch(()=>{if(active)setError("Bağlam okunamadı.");});return()=>{active=false;};},[csrf]);
+  useEffect(()=>{
+    if(state.measurement_status!=="measuring")return;
+    let active=true;
+    const version=requestVersion.current;
+    const timer=globalThis.setInterval(()=>{request("status").then(r=>{
+      if(active&&requestVersion.current===version)setState(r);
+    }).catch(()=>{if(active&&requestVersion.current===version)setError("Zaman ölçüm durumu okunamadı.");});},900);
+    return()=>{active=false;globalThis.clearInterval(timer);};
+  },[state.measurement_status,csrf]);
   async function perform(action:string,body:object) {
+    const version=++requestVersion.current;
     setBusy(true);setError("");
-    try{const r=await request(action,body);setState(r);if(action==="revoke"){setUser(blank());setMachine(blank(true));setRemember(false);}}
+    try{const r=await request(action,body);if(requestVersion.current!==version)return;setState(r);if(action==="revoke"){setUser(blank());setMachine(blank(true));setRemember(false);}}
     catch{setError("Bağlam işlemi doğrulanamadı. IANA bölgesini ve yerel profil depolamasını kontrol et.");}
     finally{setBusy(false);}
   }
@@ -55,11 +66,13 @@ export function TimeContext({csrf}:{csrf:string}) {
     <label><input type="checkbox" checked={remember} disabled={busy} onChange={e=>setRemember(e.target.checked)}/> Konum ve saat dilimlerini bu cihazda hatırla (ağ saati izni kaydedilmez)</label>
     <p>IANA bölgesi yaz/kış saatini otomatik uygular. Sabit UTC farkı elle güncellenir.</p>
     <button type="button" disabled={busy} onClick={()=>void perform("configure",{user:payload(user),machine:payload(machine),remember,confirm:true})}>{remember?"Yerel profilleri kaydet":"Bu oturum için kaydet"}</button>
-    <button type="button" disabled={busy||!state.configured} onClick={()=>void perform("sync",{confirm:true})}>Ağ saatini bu oturumda aç</button>
+    <button type="button" disabled={busy||!state.configured||state.measurement_status==="measuring"} onClick={()=>void perform("sync",{confirm:true,mode:"signed"})}>İmzalı ağ saatini bu oturumda aç</button>
+    <p>Üç bağımsız saat sağlayıcısı, iki tur ve imzalı yanıt kontrolü. Ölçüm yaklaşık 50 saniyeye kadar sürebilir; belirsizlik gösterilir. Sağlayıcılar bağlantının IP adresini görebilir; konum ve profil bilgileri gönderilmez.</p>
+    <button type="button" disabled={busy||!state.configured} onClick={()=>void perform("sync",{confirm:true,mode:"ntp"})}>Ağ saatini bu oturumda aç</button>
     <button type="button" disabled={busy||(!state.configured&&!state.profile_error)} onClick={()=>void perform("revoke",{confirm:true})}>Bağlamı kapat ve unut</button>
-    <p>Cloudflare ve NIST saat sunucularına yalnız zaman sorgusu gönderilir. İki kaynak ortak UTC tahmini üretir, kriptografik olarak doğrulanmış değildir. Açınca yeni sohbet sorularında en sık beş dakikada bir yenilenir. On dakikadan eski ölçüm kullanılmaz.</p>
+    <p>İkinci seçenek Cloudflare ve NIST üzerinden imzasız NTP tahminidir. İmzalı saat başarısız olursa kendiliğinden bu seçeneğe geçilmez. Açık izinle yeni sohbet sorularında en sık beş dakikada bir yenilenir; on dakikadan eski ölçüm kullanılmaz.</p>
     {state.configured?<div role="status">
-      <p>{state.source==="crosschecked_unauthenticated_ntp"?"Ağ saati (son durum): "+state.utc:"Saat doğrulanamadı; PC saati kullanılmıyor."}</p>
+      <p>{state.source==="signed_roughtime_three_sources"?"İmzalı ağ saati: "+state.utc+" (±"+state.uncertainty_seconds+" saniye)":state.source==="crosschecked_unauthenticated_ntp"?"Ağ saati (son durum): "+state.utc:state.measurement_status==="measuring"?"İmzalı zaman kaynakları doğrulanıyor…":state.measurement_status==="dependency_unavailable"?"İmzalı saat bağımlılığı doğrulanamadı; PC saati kullanılmıyor.":state.measurement_status==="cooldown"?"Yeni ölçüm için kaynak sorgu aralığı bekleniyor.":"Saat doğrulanamadı; PC saati kullanılmıyor."}</p>
       {(["user","machine"] as const).map(r=>{const p=state[r];return <p key={r}>{r==="user"?"Kullanıcı":"Makine"}: {p?.location||"Konum belirtilmedi"} · {p?.local_time||"Yerel saat bilinmiyor"} · {p?.zone||p?.timezone_source||"Bilinmiyor"}</p>;})}
     </div>:<p>Bağlam kapalı.</p>}
     {state.profile_error&&<p role="alert">Yerel kayıt okunamadı; konum ve saat bilinmiyor.</p>}

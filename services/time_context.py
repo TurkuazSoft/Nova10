@@ -9,9 +9,11 @@ import secrets
 import socket
 import struct
 import time
-from threading import Lock,Thread
+from threading import Lock,Thread,RLock
 from queue import Queue,Empty
 from services.time_profile import blank_profile,validate_profile,view_profile
+from services.signed_time_session import SignedTimeSession,SIGNED_SOURCE
+from services.roughtime_transport import measure_signed_time
 
 HOSTS=("time.cloudflare.com","time.nist.gov")
 NTP_EPOCH=2208988800
@@ -47,28 +49,34 @@ def _sample(host):
     return decode_ntp(raw,nonce,received-started),received
 
 class TimeContext:
-    def __init__(self,sample=_sample,monotonic=time.monotonic,profile_store=None):
+    def __init__(self,sample=_sample,monotonic=time.monotonic,profile_store=None, signed_sampler=measure_signed_time):
         self._sample=sample
         self._store=profile_store
         self._mono=monotonic
         self._lock=Lock()
+        self._state_lock=RLock()
+        self._signed=SignedTimeSession(signed_sampler,monotonic)
         self._generation=0
         self.revoke()
         self._last_attempt=None
         self._pending=None
 
     def revoke(self):
-        self._generation+=1
-        self._enabled=False
-        self._binding=None
-        self._profiles=None
-        self._remembered=False
-        self._profile_error=False
-        self._anchor=None
+        with self._state_lock:
+            self._generation+=1
+            self._enabled=False
+            self._mode=None
+            self._signed.reset()
+            self._binding=None
+            self._profiles=None
+            self._remembered=False
+            self._profile_error=False
+            self._anchor=None
 
     def forget(self):
-        if self._store is not None:self._store.forget()
-        self.revoke()
+        with self._state_lock:
+            self.revoke()
+            if self._store is not None:self._store.forget()
 
     def _load(self,binding):
         if binding is not None and self._binding is None and self._store is not None:
@@ -84,38 +92,62 @@ class TimeContext:
                 self._remembered=True
 
     def configure(self,binding,fields):
-        if binding is None or fields.get("confirm") is not True:
-            raise ValueError("TIME_CONTEXT_INVALID")
-        if set(fields)=={"location","offset_minutes","confirm"}:
-            profiles={"user":validate_profile({"location":fields["location"],"timezone_kind":"fixed",
-                         "zone":None,"offset_minutes":fields["offset_minutes"]},"user"),"machine":blank_profile()}
-            remember=False
-        elif set(fields)=={"user","machine","remember","confirm"} and type(fields["remember"]) is bool:
-            profiles={r:validate_profile(fields[r],r) for r in ("user","machine")}
-            remember=fields["remember"]
-        else:raise ValueError("TIME_CONTEXT_INVALID")
-        if remember:
-            if self._store is None:raise ValueError("TIME_PROFILE_STORAGE_UNAVAILABLE")
-            self._store.write(profiles)
-        elif self._store is not None:self._store.forget()
-        self._generation+=1
-        self._enabled=False
-        self._binding=binding
-        self._profiles=profiles
-        self._remembered=remember
-        self._profile_error=False
-        self._anchor=None
-        return self.snapshot(binding)
+        with self._state_lock:
+            if binding is None or fields.get("confirm") is not True:
+                raise ValueError("TIME_CONTEXT_INVALID")
+            if set(fields)=={"location","offset_minutes","confirm"}:
+                profiles={"user":validate_profile({"location":fields["location"],"timezone_kind":"fixed",
+                             "zone":None,"offset_minutes":fields["offset_minutes"]},"user"),"machine":blank_profile()}
+                remember=False
+            elif set(fields)=={"user","machine","remember","confirm"} and type(fields["remember"]) is bool:
+                profiles={r:validate_profile(fields[r],r) for r in ("user","machine")}
+                remember=fields["remember"]
+            else:raise ValueError("TIME_CONTEXT_INVALID")
+            if remember:
+                if self._store is None:raise ValueError("TIME_PROFILE_STORAGE_UNAVAILABLE")
+                self._store.write(profiles)
+            elif self._store is not None:self._store.forget()
+            self._generation+=1
+            self._enabled=False
+            self._mode=None
+            self._signed.reset()
+            self._binding=binding
+            self._profiles=profiles
+            self._remembered=remember
+            self._profile_error=False
+            self._anchor=None
+            return self.snapshot(binding)
 
-    def sync(self,binding,fields):
-        if fields!={"confirm":True} or fields["confirm"] is not True:
+
+    def sync(self,binding,fields,*,_refresh=False):
+        if fields=={"confirm":True} and fields["confirm"] is True:
+            mode="ntp"
+        elif (set(fields)=={"confirm","mode"} and fields["confirm"] is True
+              and fields["mode"] in ("ntp","signed")):
+            mode=fields["mode"]
+        else:
             raise ValueError("TIME_CONTEXT_INVALID")
-        self._load(binding)
-        if self._binding is not binding or self._profiles is None:
-            raise PermissionError("TIME_CONTEXT_NOT_CONFIGURED")
-        self._enabled=True
-        generation=self._generation
-        now=self._mono()
+        with self._state_lock:
+            self._load(binding)
+            if self._binding is not binding or self._profiles is None:
+                if _refresh:return self.snapshot(binding)
+                raise PermissionError("TIME_CONTEXT_NOT_CONFIGURED")
+            if _refresh and (not self._enabled or self._mode!=mode):
+                return self.snapshot(binding)
+            if self._mode!=mode:
+                self._generation+=1
+                self._anchor=None
+                self._signed.reset()
+                self._mode=mode
+            self._enabled=True
+            generation=self._generation
+            now=self._mono()
+            if mode=="signed":
+                if self._pending is None or not self._pending.is_alive():
+                    self._signed.start()
+                return self.snapshot(binding)
+            if self._signed.active():
+                return self.snapshot(binding)
         # Global rate across sessions; NIST asks ITS clients not to poll more
         # frequently than 256 seconds. Chat refresh requires explicit session grant.
         if self._last_attempt is not None and now-self._last_attempt<POLL:
@@ -130,7 +162,15 @@ class TimeContext:
             self._last_attempt=now
             queue=Queue(maxsize=1)
             def collect():
-                try:queue.put_nowait([self._sample(host) for host in HOSTS])
+                try:
+                    samples=[]
+                    for host in HOSTS:
+                        with self._state_lock:
+                            if self._binding is not binding or self._generation!=generation:
+                                queue.put_nowait(None)
+                                return
+                        samples.append(self._sample(host))
+                    queue.put_nowait(samples)
                 except (OSError,ValueError,OverflowError):queue.put_nowait(None)
             self._pending=Thread(target=collect,daemon=True,name="nova10-public-time")
             self._pending.start()
@@ -142,41 +182,65 @@ class TimeContext:
                 if (any(not math.isfinite(v) or not EARLIEST<=v<LATEST for v in estimates) or any(not 0<=end-mark<=10 for _,mark in samples)
                         or abs(estimates[0]-estimates[1])>2):
                     raise ValueError("TIME_SOURCES_DISAGREE")
-                if self._binding is binding and self._generation==generation:
-                    self._anchor=(sum(estimates)/2,end)
+                with self._state_lock:
+                    if self._binding is binding and self._generation==generation:
+                        self._anchor=(sum(estimates)/2,end)
             except (OSError,ValueError,OverflowError,Empty):
-                if self._binding is binding and self._generation==generation:
-                    self._anchor=None
+                with self._state_lock:
+                    if self._binding is binding and self._generation==generation:
+                        self._anchor=None
             return self.snapshot(binding)
         finally:
             self._lock.release()
 
     def context_for_turn(self,binding):
-        if self._binding is binding and self._enabled:
-            # Refresh only after an explicit session grant, at most every five minutes.
-            return self.sync(binding,{"confirm":True})
+        with self._state_lock:
+            mode=self._mode if self._binding is binding and self._enabled else None
+        if mode is not None:
+            return self.sync(binding,{"confirm":True,"mode":mode},_refresh=True)
         return self.snapshot(binding)
 
     def snapshot(self,binding):
-        self._load(binding)
-        if binding is None or self._binding is not binding or self._profiles is None:
-            return {"configured":False,"source":"unavailable",**({"profile_error":"TIME_PROFILE_UNAVAILABLE"} if self._profile_error and binding is not None else {})}
-        result={"configured":True,"source":"unavailable","network_enabled":self._enabled,
-                "remembered":self._remembered}
-        instant=None
-        if self._anchor is not None:
-            utc,mark=self._anchor
-            age=self._mono()-mark
-            if 0<=age<=TTL:
-                instant=datetime.fromtimestamp(utc+age,timezone.utc)
-                result.update(source="crosschecked_unauthenticated_ntp",utc=instant.isoformat(timespec="seconds"),
-                              age_seconds=int(age))
-        for role in ("user","machine"):
-            result[role]=view_profile(self._profiles[role],instant)
-        # Existing fixed-offset consumers get only the user values, never machine fallback.
-        result.update({k:v for k,v in result["user"].items()
-                       if k in ("location","offset_minutes","local_time","timezone_kind")})
-        return result
+        with self._state_lock:
+            self._load(binding)
+            if binding is None or self._binding is not binding or self._profiles is None:
+                return {"configured":False,"source":"unavailable",**({"profile_error":"TIME_PROFILE_UNAVAILABLE"} if self._profile_error and binding is not None else {})}
+            result={"configured":True,"source":"unavailable","network_enabled":self._enabled,
+                    "remembered":self._remembered}
+            instant=None
+            envelope=None
+            if self._mode=="signed":
+                status,envelope,age=self._signed.snapshot()
+                result.update(network_mode="signed",measurement_status=status)
+                if envelope is not None:
+                    low,high=envelope
+                    # Round the midpoint down to a displayed whole second,
+                    # then expand uncertainty to retain both envelope bounds.
+                    utc=int((low+high)/2)
+                    instant=datetime.fromtimestamp(utc,timezone.utc)
+                    uncertainty=math.ceil(max(utc-low,high-utc))
+                    result.update(source=SIGNED_SOURCE,utc=instant.isoformat(timespec="seconds"),
+                                  age_seconds=max(0,int(age)),uncertainty_seconds=uncertainty,
+                                  source_count=3,system_time_authority=False)
+            elif self._anchor is not None:
+                utc,mark=self._anchor
+                age=self._mono()-mark
+                if 0<=age<=TTL:
+                    instant=datetime.fromtimestamp(utc+age,timezone.utc)
+                    result.update(source="crosschecked_unauthenticated_ntp",utc=instant.isoformat(timespec="seconds"),
+                                  age_seconds=int(age))
+            for role in ("user","machine"):
+                profile=self._profiles[role]
+                value=view_profile(profile,instant)
+                if envelope is not None and "local_time" in value:
+                    lower=view_profile(profile,datetime.fromtimestamp(envelope[0],timezone.utc))
+                    upper=view_profile(profile,datetime.fromtimestamp(envelope[1],timezone.utc))
+                    value["date_uncertain"]=("local_time" not in lower or "local_time" not in upper
+                                             or lower["local_time"][:10]!=upper["local_time"][:10])
+                result[role]=value
+            result.update({k:v for k,v in result["user"].items()
+                           if k in ("location","offset_minutes","local_time","timezone_kind")})
+            return result
 
 def direct_clock_answer(question,context):
     """Exact common clock questions have a deterministic application answer."""
@@ -204,13 +268,28 @@ def direct_clock_answer(question,context):
     if norm not in turkish|english|tr_date|en_date|tr_machine|en_machine|tr_machine_date|en_machine_date:return None
     tr=norm in turkish|tr_date|tr_machine|tr_machine_date
     machine=norm in tr_machine|en_machine|tr_machine_date|en_machine_date
-    if not context or context.get("source")!="crosschecked_unauthenticated_ntp":
+    if not context or context.get("source") not in ("crosschecked_unauthenticated_ntp",SIGNED_SOURCE):
         return ("Güncel ağ saati doğrulanamadı. Bilgisayar saatini esas almıyorum. Ayarlar > Kişiselleştirme > Konum ve zaman bağlamından ağ saatini aç."
                 if tr else "Current network time is unavailable. I am not using the computer clock. Enable network time in Settings.")
     profile=context.get("machine" if machine else "user",{} if machine else context)
     if "local_time" not in profile:
         return ("Makinenin saat dilimi bilinmiyor." if machine else "Kullanıcının saat dilimi bilinmiyor.") if tr else ("The machine time zone is unknown." if machine else "The user time zone is unknown.")
     local=datetime.fromisoformat(profile["local_time"])
+    signed=context.get("source")==SIGNED_SOURCE
+    if signed:
+        uncertainty=context.get("uncertainty_seconds")
+        if type(uncertainty) is not int or not 0<uncertainty<=120:
+            return "Güncel saat belirsiz." if tr else "Current time is uncertain."
+        if norm in tr_date|en_date|tr_machine_date|en_machine_date:
+            if profile.get("date_uncertain",True):
+                return "Yerel tarih, imzalı zaman aralığı gece yarısını geçtiği için belirsiz." if tr else "Local date is uncertain because the signed time interval crosses midnight."
+            label=("Makine tarihi" if machine else "Kullanıcı tarihi") if tr else ("Machine date" if machine else "User date")
+            return f"{label}: {local:%d.%m.%Y} (±{uncertainty} s, üç imzalı kaynak)." if tr else f"{label}: {local:%d.%m.%Y} (±{uncertainty} s, three signed sources)."
+        label=("Makine saati" if machine else "Kullanıcı saati") if tr else ("Machine time" if machine else "User time")
+        stamp=local.strftime("%H:%M:%S (%d.%m.%Y)")
+        zone=local.strftime("%z");zone=zone[:3]+":"+zone[3:]
+        return (f"{label} yaklaşık {stamp}, UTC{zone} (±{uncertainty} saniye, üç bağımsız imzalı ağ kaynağı)."
+                if tr else f"{label} is approximately {stamp}, UTC{zone} (±{uncertainty} seconds, three independent signed network sources).")
     if norm in tr_date|en_date|tr_machine_date|en_machine_date:
         return (("Makine tarihi: " if machine else "Kullanıcı tarihi: ") if tr else ("Machine date: " if machine else "User date: "))+local.strftime("%d.%m.%Y")+(" (iki ağ saati karşılaştırması, yaklaşık)." if tr else " (approximate cross-checked network time).")
     stamp=local.strftime("%H:%M:%S (%d.%m.%Y)")

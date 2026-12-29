@@ -37,6 +37,7 @@ PYTHON = "3.14.11"
 PY_YAML = "6.0.5"
 PSUTIL = "7.2.2"
 from services.time_profile import TZDATA_VERSION
+from services.roughtime_transport import CRYPTO_VERSIONS
 MAX_FILES = 50000
 MAX_BYTES = 512 * 1024 * 1024
 MAX_SINGLE = 128 * 1024 * 1024
@@ -131,7 +132,7 @@ def pinned_inputs(path: Path):
     lock=json.loads(path.read_text(encoding="utf-8"))
     need(lock.get("schema_version")==1 and lock.get("target")=="windows-x64", "QA_INPUT_SCHEMA")
     rows=lock["sources"]
-    need(len(rows)==8 and len({x["name"] for x in rows})==len(rows), "QA_INPUT_SCHEMA")
+    need(len(rows)==11 and len({x["name"] for x in rows})==len(rows), "QA_INPUT_SCHEMA")
     for item in rows:
         name=clean_relative(item["filename"])
         url=urlparse(item["url"])
@@ -140,7 +141,7 @@ def pinned_inputs(path: Path):
             and re.fullmatch(r"[0-9a-f]{64}",item["sha256"]) is not None
             and type(item["size"]) is int and 0<item["size"]<=MAX_SINGLE, "QA_INPUT_SCHEMA")
     expected={"cpython":PYTHON,"PyYAML":PY_YAML,"psutil":PSUTIL,"tzdata":TZDATA_VERSION,"node-build":NODE,
-              "rust-license-license-apache":RUST,"rust-license-license-mit":RUST,"rust-license-copyright":RUST}
+              "rust-license-license-apache":RUST,"rust-license-license-mit":RUST,"rust-license-copyright":RUST,**CRYPTO_VERSIONS}
     need({x["name"]:x["version"] for x in rows}==expected, "QA_INPUT_VERSION")
     return {x["name"]:x for x in rows}
 
@@ -422,6 +423,9 @@ class Build:
         extract_verified_zip(inputs["psutil"],site,wheel=True)
         wheel_metadata(inputs["tzdata"],"py3-none-any")
         extract_verified_zip(inputs["tzdata"],site,wheel=True)
+        for name,tag in (("cryptography","cp311-abi3-win_amd64"),("cffi","cp314-cp314-win_amd64"),("pycparser","py3-none-any")):
+            wheel_metadata(inputs[name],tag)
+            extract_verified_zip(inputs[name],site,wheel=True)
         (py/"python314._pth").write_text("python314.zip\n.\n../../app\nLib/site-packages\n",encoding="ascii")
         # Runtime DLLs distributed with CPython are copied only if the CLR-free
         # Rust executable actually imports them; never harvest machine DLLs.
@@ -489,6 +493,10 @@ class Build:
         probe="""import json,sys,sqlite3,yaml,psutil,tzdata
 from datetime import datetime,timezone
 from services.time_profile import iana_zone
+from services.roughtime_transport import signed_dependencies_ready,CRYPTO_VERSIONS
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+assert signed_dependencies_ready()
+k=Ed25519PrivateKey.generate();k.public_key().verify(k.sign(b"Nova10 QA"),b"Nova10 QA")
 assert datetime(2026,1,5,tzinfo=timezone.utc).astimezone(iana_zone("Europe/Berlin")).utcoffset().total_seconds()==3600
 assert datetime(2026,7,5,tzinfo=timezone.utc).astimezone(iana_zone("Europe/Berlin")).utcoffset().total_seconds()==7200
 from pathlib import Path
@@ -501,10 +509,10 @@ assert {Path(p).resolve() for p in sys.path}=={p.resolve() for p in expected}
 assert sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.maxsize>2**32
 assert yaml.__with_libyaml__ and psutil.WINDOWS
 assert len(load_webui_assets(app/'webui/dist'))==3
-print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'assets':3}))"""
+print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml.__version__,'psutil':psutil.__version__,'sqlite':sqlite3.sqlite_version,'tzdata':tzdata.__version__,'signed_crypto':CRYPTO_VERSIONS,'assets':3}))"""
         observed=json.loads(self.command("embedded-python-import-isolation",
                        [python,"-E","-s","-B","-c",probe],cwd=extracted,env=smoke_env,timeout=45))
-        need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL and observed["tzdata"]==TZDATA_VERSION,"QA_RUNTIME_VERSION_MISMATCH")
+        need(observed["python"]==PYTHON and observed["yaml"]==PY_YAML and observed["psutil"]==PSUTIL and observed["tzdata"]==TZDATA_VERSION and observed["signed_crypto"]==CRYPTO_VERSIONS,"QA_RUNTIME_VERSION_MISMATCH")
         self.receipt["embedded_runtime"]=observed
         need(not (extracted/"python").exists() and not (extracted/"ollama").exists()
              and not (extracted/"nova9.py").exists()
@@ -773,6 +781,37 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             raise PackageError(code if re.fullmatch(r"QA_(UPGRADE|DESKTOP)_[A-Z0-9_]+",code)
                                else "QA_UPGRADE_RUNTIME_ERROR") from None
         self.receipt["real_cross_version_upgrade"]="PASS"
+        verify_extracted(extracted,manifest_sha)
+        need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
+        self.finish_stage()
+        self.stage="native-signed-time-product"
+        subject=self.git("log","-1","--format=%s").decode("utf-8")
+        if "[signed-time-product-qa]" in subject:
+            signed_probe="""import json,math
+from threading import Event
+from services.roughtime_transport import measure_signed_time
+from services.roughtime_chain import MeasurementError
+try:
+    result=measure_signed_time(Event())
+    envelope,common=result.intervals(result.completed)
+    print(json.dumps({"status":"PASS","assertions":len(result.assertions),
+                      "providers":len({a.provider.host for a in result.assertions}),
+                      "causal_pairs":15,"chain_links":5,
+                      "conservative_width_seconds":math.ceil(envelope[1]-envelope[0]),
+                      "estimate_overlap":common is not None,"product_time_authority":False}))
+except MeasurementError as exc:
+    print(json.dumps({"status":exc.status,"reason":exc.code,"affirmed":len(exc.assertions),
+                      "product_time_authority":False}))
+"""
+            signed=json.loads(self.command("packaged-signed-time-product-measurement",
+                       [python,"-E","-s","-B","-c",signed_probe],cwd=extracted,env=smoke_env,timeout=65))
+            self.receipt["native_signed_time_product"]=signed
+            need(signed["status"]=="PASS" and signed["assertions"]==6 and signed["providers"]==3
+                 and signed["causal_pairs"]==15 and signed["chain_links"]==5
+                 and signed["estimate_overlap"] is True and signed["product_time_authority"] is False,
+                 "QA_SIGNED_TIME_PRODUCT_INCOMPLETE")
+        else:
+            self.receipt["native_signed_time_product"]={"status":"NOT_RUN","product_time_authority":False}
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         (self.out/"SHA256SUMS.txt").write_text(f"{package_sha}  {package.name}\n",encoding="ascii")

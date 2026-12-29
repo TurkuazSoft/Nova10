@@ -98,7 +98,9 @@ class WindowsQAPackageTests(unittest.TestCase):
         inputs=pinned_inputs(ROOT/"scripts/windows-qa-inputs.json")
         self.assertEqual(inputs["cpython"]["version"],PYTHON)
         self.assertEqual(inputs["node-build"]["version"],NODE)
-        self.assertEqual(len(inputs),8)
+        self.assertEqual(len(inputs),11)
+        self.assertEqual({k:inputs[k]["version"] for k in ("cryptography","cffi","pycparser")},
+                         {"cryptography":"51.0.1","cffi":"2.1.1","pycparser":"3.12"})
         self.assertEqual(inputs["tzdata"]["version"],"2026.6")
         workflow=(ROOT/".github/workflows/ci.yml").read_text()
         self.assertIn("windows-portable-qa:",workflow)

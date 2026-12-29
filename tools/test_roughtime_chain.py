@@ -15,9 +15,9 @@ import unittest
 from unittest.mock import patch
 
 from tools import test_roughtime as proof
-from tools import verify_roughtime as rt
-from tools import verify_roughtime_chain as chain
-from tools import verify_roughtime_live as live
+from services import roughtime_wire as rt
+from services import roughtime_chain as chain
+from services import roughtime_transport as live
 
 
 class Clock:

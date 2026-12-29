@@ -76,7 +76,13 @@ def main():
         repo=SQLiteWorkspace(app/"workspace.db")
         repo.initialize()
         time_sample=Mock(return_value=(1798561800.0,100.0))
-        time_context=TimeContext(time_sample,lambda:100.0,profile_store=TimeProfileStore(app/"time-profile.json"))
+        from services.roughtime_chain import Assertion, Measurement
+        from services.roughtime_wire import SignedSample
+        from services.roughtime_transport import CHAIN_SOURCES
+        signed_sample=Mock(return_value=Measurement(tuple(Assertion(p,SignedSample(1798561800,3,100,100))
+                                                        for p in CHAIN_SOURCES*2),100))
+        time_context=TimeContext(time_sample,lambda:100.0,profile_store=TimeProfileStore(app/"time-profile.json"),
+                                 signed_sampler=signed_sample)
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready,time_context=time_context)
         # Synthetic OS enrollment, real native SQLite repositories; no active goal execution.
         native_db=str(app/"native.db")
@@ -489,7 +495,7 @@ def main():
                     tc.get_by_role("button",name="Yerel profilleri kaydet").click()
                     expect(tc.get_by_text("Saat doğrulanamadı",exact=False)).to_be_visible()
                     require(time_sample.call_count==0 and (app/"time-profile.json").is_file(),"context persistence does not imply network")
-                    tc.get_by_role("button",name="Ağ saatini bu oturumda aç").click()
+                    tc.get_by_role("button",name="Ağ saatini bu oturumda aç",exact=True).click()
                     expect(tc.get_by_text("Ağ saati (son durum)",exact=False)).to_be_visible()
                     require(time_sample.call_count==2,"two explicit time samples")
                     page.get_by_role("button",name="Sohbete dön",exact=False).click()
@@ -505,6 +511,23 @@ def main():
                     field.press("Enter")
                     expect(page.get_by_text("Makine saati yaklaşık",exact=False)).to_be_visible(timeout=20000)
                     require("UTC+01:00" in page.locator("body").inner_text() and time_sample.call_count==2,"separate server clock from user")
+                    require(signed_sample.call_count==0,"no implicit signed measurement")
+                    page.get_by_title("Hesap menüsünü aç").click()
+                    page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                    page.get_by_role("navigation",name="Ayar bölümleri").get_by_text("Kişiselleştirme",exact=True).click()
+                    tc=page.get_by_role("region",name="Konum ve zaman bağlamı")
+                    tc.get_by_role("button",name="İmzalı ağ saatini bu oturumda aç",exact=True).click()
+                    expect(tc.get_by_text("İmzalı ağ saati:",exact=False)).to_be_visible(timeout=10000)
+                    require(signed_sample.call_count==1 and time_sample.call_count==2,"explicit signed choice only")
+                    page.get_by_role("button",name="Sohbete dön",exact=False).click()
+                    field.fill("Saat kaç?")
+                    field.press("Enter")
+                    expect(page.get_by_text("üç bağımsız imzalı ağ kaynağı",exact=False)).to_be_visible(timeout=20000)
+                    require("signed_roughtime_three_sources" in provider.requests[-1]["messages"][0]["content"]
+                            and "uncertainty_seconds" in provider.requests[-1]["messages"][0]["content"]
+                            and signed_sample.call_count==1 and time_sample.call_count==2,
+                            "signed timestamp and uncertainty in prompt without fallback")
+
 
 
 
@@ -524,7 +547,7 @@ def main():
                     expect(tc.get_by_label("Kullanıcı şehir/ülke (isteğe bağlı)")).to_have_value("İstanbul")
                     expect(tc.get_by_label("Makine IANA bölgesi")).to_have_value("Europe/Berlin")
                     expect(tc.get_by_text("Saat doğrulanamadı",exact=False)).to_be_visible()
-                    require(time_sample.call_count==2,"new session does not re-enable network")
+                    require(time_sample.call_count==2 and signed_sample.call_count==1,"new session does not re-enable network")
                     tc.get_by_role("button",name="Bağlamı kapat ve unut").click()
                     expect(tc.get_by_text("Bağlam kapalı.",exact=True)).to_be_visible()
                     require(not (app/"time-profile.json").exists(),"explicit removal of remembered profile")

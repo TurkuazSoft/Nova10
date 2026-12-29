@@ -188,3 +188,32 @@ kriptografik olarak doğrulanmış ama sınırı aşan tarih/yarıçap
 `SIGNED_POLICY_DENIED` olur. İkisi de ölçümü durdurur; sınırlar
 gevşetilmez. Yeni aday değişen tanıyla tek yeni zincir denemesi
 yapar; önceki hatayı otomatik tekrarlama veya imza atlama yoktur.
+
+## P0.55: İmzalı ağ saati ürün bağlantısı
+
+P0.54a Windows testinde üç bağımsız kaynak iki turda 6/6 imza,
+5/5 nonce zinciri ve 15/15 nedensellik kontrolüyle geçti; tanısal
+kesişim vardı, güven paylı toplam zarf genişliği 21 saniyeydi.
+Ürün aynı doğrulayıcıyı ve transportu `services/` altından kullanır;
+eski QA girişleri aynı uygulamayı çağırır.
+
+Ayarlar > Kişiselleştirme > Konum ve zaman bağlamında **İmzalı ağ
+saatini bu oturumda aç** ayrı bir seçimdir. Eski imzasız NTP yalnız
+kullanıcının ayrı seçimiyle etkinleşir; birini seçmek diğerine
+otomatik düşmez. İmzalı ölçüm arka planda sınırlı çalışır ve ayar
+durumu ölçüm tamamlanırken okunabilir. İzin kapatılırsa sabit ağ
+işçisi iptal edilir; yeni sorgu veya eski sonuç uygulaması yoktur.
+Konum/zon profili isteğe bağlı yerel kaydedilir; ağ izni veya zaman
+örneği saklanmaz. Kaynak IP ağ sağlayıcısınca doğal olarak görülür;
+konum etiketi ve sohbet verisi gönderilmez.
+
+Sohbet ve doğrudan saat cevabı, üç bağımsız imzalı kaynak ve
+yukarı yuvarlanmış belirsizlik bilgisini taşır. Saat dilimi
+ayrı çevrilir; imzalı aralık yerel gece yarısını geçerse kesin
+tarih uydurulmaz. PC duvar saati veya sistem/güvenlik saati otoritesi
+değildir. Bağımlılıklar portable Windows manifestinde resmi
+PyPI wheel URL, SHA-256, ABI, boyut ve lisanslarıyla pinlenir.
+Linux ortamında aynı sürümler yoksa özellik güvenli biçimde
+kullanılamaz; kendiliğinden kurulum yapılmaz. Canlı paket kabulü
+`[signed-time-product-qa]` işaretli tam kaynak adayında yapılır;
+başarısız canlı ölçüm geçerli paket kabulü olarak raporlanmaz.

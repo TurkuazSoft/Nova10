@@ -12,7 +12,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from tools import verify_roughtime as rt
+from services import roughtime_wire as rt
 
 
 def u32(v):
@@ -234,20 +234,20 @@ class SignedProofTests(unittest.TestCase):
 class LiveHarnessTests(unittest.TestCase):
     def test_fixed_endpoints_and_keys(self):
         import base64
-        from tools import verify_roughtime_live as live
+        from services import roughtime_transport as live
         self.assertEqual([x[0] for x in live.SOURCES], ["time.txryan.com", "rough.time.nl"])
         self.assertTrue(all(len(base64.b64decode(x[1], validate=True)) == 32 for x in live.SOURCES))
 
     def test_private_addresses_not_queried(self):
         import socket
-        from tools import verify_roughtime_live as live
+        from services import roughtime_transport as live
         address = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 5319))
         with patch.object(socket, "getaddrinfo", return_value=[address]), self.assertRaises(OSError):
             live._public_stream_address("time.txryan.com")
 
     def test_public_address_selected_without_re_resolving(self):
         import socket
-        from tools import verify_roughtime_live as live
+        from services import roughtime_transport as live
         private = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("10.0.0.1", 5319))
         public = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("149.56.214.17", 5319))
         with patch.object(socket, "getaddrinfo", return_value=[private, public]) as lookup:
@@ -256,7 +256,7 @@ class LiveHarnessTests(unittest.TestCase):
 
     def test_timeout_is_not_signed_verification(self):
         import subprocess
-        from tools import verify_roughtime_live as live
+        from services import roughtime_transport as live
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("qa", 10)):
             result = live.run_probes()
         self.assertEqual([x["status"] for x in result["sources"]], ["UNAVAILABLE", "UNAVAILABLE"])
