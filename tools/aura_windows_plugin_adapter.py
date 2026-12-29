@@ -88,6 +88,24 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
         return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns,
                 entry.st_ctime_ns, stat.S_IFMT(entry.st_mode))
 
+    @classmethod
+    def _cross_view_matches(cls, path_entry, handle_entry, *, windows: bool) -> bool:
+        # Windows CPython 3.14 path stat uses creation time for st_ctime,
+        # while fstat returns metadata change time (cpython#157671).
+        # Compare shared fields plus the explicitly named creation timestamp;
+        # retain full ctime checks separately within BOTH views.
+        if not windows:
+            return cls._file_identity(path_entry) == cls._file_identity(handle_entry)
+        def shared(entry):
+            birth = getattr(entry, "st_birthtime_ns", None)
+            if (type(birth) is not int or birth <= 0 or entry.st_ino <= 0
+                    or entry.st_dev <= 0 or not cls._plain_entry(entry)):
+                return None
+            return (entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns,
+                    birth, stat.S_IFMT(entry.st_mode))
+        path_view, handle_view = shared(path_entry), shared(handle_entry)
+        return path_view is not None and path_view == handle_view
+
     def _verified_binary(self) -> Path | None:
         # @dev-id NOVA10-AURA-PIN-010
         # @contract Reject nonlocal/aliased paths, reparse ancestors and unstable
@@ -120,18 +138,23 @@ class AuraWindowsPluginAdapter(PluginRuntimeAdapter):
             digest = hashlib.sha256()
             total = 0
             with path.open("rb") as source:
-                if self._file_identity(os.fstat(source.fileno())) != identity:
+                handle_before = os.fstat(source.fileno())
+                if not self._cross_view_matches(before, handle_before, windows=os.name == "nt"):
                     return None
+                handle_identity = self._file_identity(handle_before)
                 for chunk in iter(lambda: source.read(65536), b""):
                     total += len(chunk)
                     if total > before.st_size:
                         return None
                     digest.update(chunk)
-                if self._file_identity(os.fstat(source.fileno())) != identity:
+                handle_after = os.fstat(source.fileno())
+                if (self._file_identity(handle_after) != handle_identity
+                        or not self._cross_view_matches(before, handle_after, windows=os.name == "nt")):
                     return None
             after = path.lstat()
             if (total != before.st_size or not self._plain_entry(after) or
                     self._file_identity(after) != identity or
+                    not self._cross_view_matches(after, handle_after, windows=os.name == "nt") or
                     digest.hexdigest() != self._sha256):
                 return None
             return path

@@ -536,6 +536,14 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(b"AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=7 transport=synthetic" in output
                  and b"AURA_NATIVE_SCOPE_OBSERVATION_PASS eligible_not_grant revoked_denied native_unassigned" in output,
                  "QA_CONTROLLED_FIXTURE")
+            need(b"QA_AURA_FIXTURE_NATIVE_PIN_AFTER_METADATA_CHANGE_PASS" in output
+                 and ((b"QA_AURA_FIXTURE_CTIME_DIFFERENT" in output) !=
+                      (b"QA_AURA_FIXTURE_CTIME_EQUAL" in output)),
+                 "QA_CONTROLLED_FIXTURE_NATIVE_PIN_TIME")
+            self.receipt["native_pin_metadata_probe"]={
+                "status":"PASS","path_descriptor_ctime":
+                "DIFFERENT" if b"QA_AURA_FIXTURE_CTIME_DIFFERENT" in output else "EQUAL",
+                "runner_calls":0,"authority_granted":False}
             # Actual packaged runtime and SQLite, isolated synthetic Windows
             # identity. This does not qualify a physical account enrollment.
             memory_code=("import unittest; suite=unittest.defaultTestLoader.loadTestsFromNames("

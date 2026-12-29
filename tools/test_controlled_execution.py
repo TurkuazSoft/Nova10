@@ -10,6 +10,8 @@ from contextlib import redirect_stdout
 from io import StringIO
 import hashlib
 import os
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from tools.aura_windows_plugin_adapter import AuraWindowsPluginAdapter
@@ -77,9 +79,19 @@ class ControlledExecutionTests(unittest.TestCase):
             with patch.object(AuraWindowsPluginAdapter,"MAX_BINARY_BYTES",len(payload)-1):
                 denied(binary)
             # Verify a changing underlying file identity is not admitted.
-            identity = adapter(binary)._file_identity(binary.stat())
-            with patch.object(AuraWindowsPluginAdapter,"_file_identity",
-                              side_effect=[identity, (*identity[:-1], 0)]):
+            # Same-view change is rejected even on Windows where path/handle
+            # ctime semantics differ. Change only the final path identity.
+            real_identity = AuraWindowsPluginAdapter._file_identity
+            observed = 0
+            def changing_identity(entry):
+                nonlocal observed
+                observed += 1
+                # Windows: initial path, handle before, handle after, path after.
+                # POSIX also uses full identity in the cross-view comparator.
+                limit = 4 if os.name == "nt" else 8
+                value = real_identity(entry)
+                return (*value[:-1],0) if observed >= limit else value
+            with patch.object(AuraWindowsPluginAdapter,"_file_identity",side_effect=changing_identity):
                 denied(binary)
             alias = root / "alias"
             if os.name == "nt":
@@ -102,6 +114,37 @@ class ControlledExecutionTests(unittest.TestCase):
                 leaf.symlink_to(binary)
                 denied(leaf)
 
+
+    def test_windows_cross_view_creation_and_change_time_are_distinct(self):
+        fields = dict(st_dev=1, st_ino=2, st_size=10, st_mtime_ns=300,
+                      st_birthtime_ns=100, st_ctime_ns=100, st_mode=stat.S_IFREG)
+        path = SimpleNamespace(**fields)
+        handle = SimpleNamespace(**{**fields,"st_ctime_ns":200})
+        matches = AuraWindowsPluginAdapter._cross_view_matches
+        self.assertTrue(matches(path,handle,windows=True))
+        self.assertFalse(matches(path,handle,windows=False))
+        for key,value in (("st_dev",0),("st_ino",0),("st_ino",3),("st_size",11),
+                          ("st_mtime_ns",301),("st_birthtime_ns",101),
+                          ("st_birthtime_ns",None),("st_mode",stat.S_IFLNK),
+                          ("st_file_attributes",stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+            self.assertFalse(matches(path,SimpleNamespace(**{**vars(handle),key:value}),windows=True),key)
+        # Same-view metadata mutations remain distinguishable.
+        self.assertNotEqual(AuraWindowsPluginAdapter._file_identity(handle),
+                            AuraWindowsPluginAdapter._file_identity(SimpleNamespace(**{**vars(handle),"st_ctime_ns":201})))
+
+    def test_real_pin_after_file_metadata_change(self):
+        with TemporaryDirectory() as directory:
+            binary = Path(directory)/"aura.exe"
+            binary.write_bytes(b"initial")
+            binary.write_bytes(b"fixture-after-change")
+            # Deliberately change mtime (and Windows change time) before pinning.
+            ts = binary.stat().st_mtime_ns - 3000000000
+            os.utime(binary,ns=(ts,ts))
+            runner = FakeRunner()
+            adapter = AuraWindowsPluginAdapter({"aura_binary":str(binary),
+                "aura_sha256":hashlib.sha256(binary.read_bytes()).hexdigest()},runner,platform_name="nt")
+            self.assertEqual(adapter._verified_binary(),binary)
+            self.assertEqual(runner.calls,[])
 
     def test_fixture_cli_failure_reports_only_safe_codes(self):
         def failing_fixture():

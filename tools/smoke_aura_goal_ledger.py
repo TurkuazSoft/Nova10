@@ -342,6 +342,32 @@ class _NativeDenialRunner:
         return result
 
 
+def _native_pin_time_probe():
+    """Actual Windows metadata observation on a disposable, never-run fixture."""
+    with TemporaryDirectory() as directory:
+        binary = Path(directory) / "aura-pin-time.exe"
+        binary.write_bytes(b"before")
+        with binary.open("wb") as source:
+            source.write(b"after")
+            source.flush()
+            os.fsync(source.fileno())
+        timestamp = binary.stat().st_mtime_ns - 3000000000
+        os.utime(binary, ns=(timestamp, timestamp))
+        before = binary.lstat()
+        with binary.open("rb") as source:
+            handle = os.fstat(source.fileno())
+        # Do not leak real path/time/identity values; classify only ctime
+        # semantics and require the real pin to recognize verified bytes.
+        different = before.st_ctime_ns != handle.st_ctime_ns
+        print("QA_AURA_FIXTURE_CTIME_" + ("DIFFERENT" if different else "EQUAL"))
+        runner = FakeRunner()
+        adapter = AuraWindowsPluginAdapter(
+            {"aura_binary": str(binary), "aura_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()},
+            runner, platform_name="nt")
+        assert adapter._verified_binary() == binary and not runner.calls
+        print("QA_AURA_FIXTURE_NATIVE_PIN_AFTER_METADATA_CHANGE_PASS")
+
+
 def run(executable: Path | None, expected_sha256: str | None = None, *, native=None,
         expect_denied: bool = False) -> int:
     if not __debug__:
@@ -382,6 +408,9 @@ def run(executable: Path | None, expected_sha256: str | None = None, *, native=N
                 binary.is_file() and app_root.is_dir() and python.is_file()):
             raise ValueError("AURA_FIXTURE_NATIVE_PATH_INVALID")
 
+
+    if native is not None and os.name == "nt":
+        _native_pin_time_probe()
 
     # Each negative case owns a fresh SQLite database and synthetic provider.
     malformed = {

@@ -498,3 +498,24 @@ memory grant. Exact native/model acceptance still requires fresh evidence.
 
 References: [OWASP LLM01](https://genai.owasp.org/llm2026/llm012026-prompt-injection/),
 [Ollama context length](https://docs.ollama.com/context-length).
+
+P0.36 first candidate 2e7db3d: Linux and Windows foundational checks
+passed. Windows package build, embedded import, canonical observation
+passed, then the synthetic controlled-execution fixture failed before
+real model tests (run 52522034645, artifact 18143419213 SHA256
+`9c30e81d4364374393348c51436c2a7926519733ab2f3ccbda3855ee5fc2e720`).
+Receipt: timeout expected, binary pin unverified observed, runner calls 0,
+IPC calls 1, independent pin recheck refused. This is a pin preflight
+failure, not a timeout or actual AURA permission failure. Source compares
+path lstat and descriptor fstat ctime as though they mean the same thing.
+[CPython issue 157671](https://github.com/python/cpython/issues/157671)
+documents the different creation/change timestamps on Windows 3.14. This
+is a concrete suspected root cause, not yet field-level proof from the
+failed runner. Correct the comparison semantically: explicit birthtime
+and nonzero device/file index, size, mtime, type, regular/non-reparse
+across views; retain exact ctime comparison within each view before and
+after reading and SHA-256 byte pin. No tolerance, bypass, retry loop,
+grant, runner or authority change. Add synthetic cross-view negative
+fixtures and a real packaged Windows metadata-change probe reporting
+only equal/different timestamps and pin acceptance (no path, raw times
+or credentials); actual qualification requires the fresh CI.
