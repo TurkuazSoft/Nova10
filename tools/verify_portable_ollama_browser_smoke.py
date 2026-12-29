@@ -134,7 +134,7 @@ def main():
                     page.get_by_label("Prompt ara").fill("no-match")
                     expect(page.get_by_text("Eşleşen taslak yok.")).to_be_visible()
                     page.get_by_label("Prompt ara").fill("Portable")
-                    page.get_by_role("button",name="Düzenle").click()
+                    page.get_by_role("button",name="Düzenle",exact=True).click()
                     page.get_by_label("Prompt adı").fill("Portable template revised")
                     page.get_by_role("button",name="Prompt kaydet").click()
                     expect(page.get_by_text("Portable template revised",exact=True)).to_be_visible()
@@ -245,6 +245,34 @@ def main():
                     require(provider.requests[-1]["messages"][0]["content"]==chat_system_prompt(
                         "Kısa Türkçe cevap.",model=QUALIFIED_MODEL.id,project_summary="Project Context QA: turquoise",project_instructions="QA project style"),
                         "approved project summary via actual UI and synthetic local transport")
+                    provider_count=len(provider.requests)
+                    page.get_by_role("button",name="Etiketleri düzenle").click()
+                    page.get_by_label("Sohbet etiketleri").fill("QA, Türkçe")
+                    page.get_by_role("button",name="Etiketleri kaydet").click()
+                    expect(page.get_by_role("button",name="Etiketleri kaydet")).to_have_count(0)
+                    page.get_by_role("button",name="Buradan dallandır").click()
+                    expect(page.get_by_role("button",name="Kaynak sohbeti aç")).to_be_visible()
+                    expect(page.locator(".chat-transcript article")).to_have_count(2)
+                    require(len(provider.requests)==provider_count,"fork copies data without inference")
+                    page.get_by_role("button",name="Kaynak sohbeti aç").click()
+                    page.get_by_role("button",name="Yeni dalda yeniden yanıtla").click()
+                    field=page.get_by_label("Nova10'a soru sor")
+                    expect(field).to_have_value("Project context QA")
+                    require(len(provider.requests)==provider_count,"regenerate draft waits for explicit send")
+                    field.fill("Edited project question")
+                    field.press("Enter")
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=True)).to_be_visible()
+                    require(len(provider.requests)==provider_count+1,"explicit new variant response")
+                    page.get_by_role("button",name="Kaynak sohbeti aç").click()
+                    expect(page.locator(".chat-transcript article")).to_have_count(2)
+                    expect(page.get_by_text("Project context QA",exact=True)).to_be_visible()
+                    require(len(provider.requests)==provider_count+1,"original unchanged")
+                    page.get_by_label("Etiket filtrele").select_option("QA")
+                    expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="Work")).to_have_count(0)
+                    expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="QA")).not_to_have_count(0)
+                    page.get_by_role("button",name="Etiket filtresini kaldır").click()
+
+
                 finally:
                     context.close()
                 _,code=server.issue_workspace_pairing(task_grant=TaskReadGrant("owner",frozenset({"qa-native"})),

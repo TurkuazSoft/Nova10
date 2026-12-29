@@ -583,6 +583,47 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         and profile_saved["messages"][1]["content"]==profile_answer["answer"],
                         "QA_DESKTOP_PROJECT_PROFILE_PERSISTENCE")
                 model_result["project_profile"]={"actual_model_response":"PASS","verified_model_hint":"PASS","system_not_persisted":"PASS"}
+                # Durable variants: copied history is lineage data, never a
+                # second job receipt or automatic model invocation.
+                request("PATCH","/api/conversations/"+profile_cid,200,{"tags":["QA","Variant"]},headers)
+                original,_=request("GET","/api/conversations/"+profile_cid,200,headers=headers)
+                variants={}
+                for kind,index in (("fork",1),("edit",0),("regenerate",0)):
+                    result,_=request("POST","/api/conversations/continue",201,
+                        {"source_id":profile_cid,"kind":kind,"index":index,"expected_count":2},headers)
+                    record=result["conversation"]
+                    require(record["fork_source_id"]==profile_cid and record["fork_kind"]==kind
+                            and record["project_id"]==profile_pid and record["tags"]==["QA","Variant"],
+                            "QA_DESKTOP_VARIANT_LINEAGE")
+                    branch,_=request("GET","/api/conversations/"+record["id"],200,headers=headers)
+                    expected=original["messages"] if kind=="fork" else []
+                    require(branch["messages"]==expected and result["draft"]==("" if kind=="fork" else profile_question),
+                            "QA_DESKTOP_VARIANT_COPY")
+                    variants[kind]=record["id"]
+                request("POST","/api/conversations/continue",409,
+                    {"source_id":profile_cid,"kind":"edit","index":0,"expected_count":4},headers)
+                variant_rid=uuid.uuid4().hex
+                variant_question="Reply with the single word GREEN."
+                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":variants["regenerate"],
+                    "request_id":variant_rid,"messages":[{"role":"user","content":variant_question}]},headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    variant_answer,_=request("GET","/api/chat/"+variant_rid,200,headers=headers)
+                    if variant_answer["status"]=="completed":break
+                    if variant_answer["status"]=="failed":
+                        raise RuntimeError("QA_DESKTOP_VARIANT_MODEL_FAILED")
+                    time.sleep(.5)
+                else: raise RuntimeError("QA_DESKTOP_VARIANT_MODEL_TIMEOUT")
+                require(variant_answer.get("provider")=="ollama-local" and bool(variant_answer.get("answer","").strip()),
+                        "QA_DESKTOP_VARIANT_REAL_MODEL")
+                variant_saved,_=request("GET","/api/conversations/"+variants["regenerate"],200,headers=headers)
+                require(len(variant_saved["messages"])==2 and variant_saved["messages"][0]["content"]==variant_question
+                        and variant_saved["messages"][1]["content"]==variant_answer["answer"],
+                        "QA_DESKTOP_VARIANT_PERSISTENCE")
+                again,_=request("GET","/api/conversations/"+profile_cid,200,headers=headers)
+                require(again==original,"QA_DESKTOP_VARIANT_SOURCE_PRESERVED")
+                model_result["conversation_variants"]={"lineage":"PASS","source_preserved":"PASS","tags":"PASS",
+                    "explicit_actual_model":"PASS","draft_only_before_send":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

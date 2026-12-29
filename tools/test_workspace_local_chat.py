@@ -333,6 +333,56 @@ class LocalChatTests(unittest.TestCase):
         self.wait_result("e"*32)
         self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],chat_system_prompt("Türkçe",model=MODEL))
 
+    def test_fork_edit_regenerate_preserve_original_and_only_explicit_send(self):
+        p=self.data.create_project({"name":"Branch QA"})["id"]
+        self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
+        source=self.cid
+        for i in range(3):
+            key=str(i+1)*32
+            self.repo.reserve_chat_job(source,key,key,f"Question {i}")
+            self.repo.finish_chat_job(key,f"Answer {i}","2026-12-29T00:00:00Z")
+        self.assertEqual(self.call("PATCH","/api/conversations/"+source,{"tags":["QA","Türkçe"]})[0],200)
+        before=self.repo.read_conversation(source)
+        path="/api/conversations/continue"
+        for kind,index in (("fork",3),("edit",4),("regenerate",4)):
+            status,result=self.call("POST",path,{"source_id":source,"kind":kind,"index":index,"expected_count":6})
+            self.assertEqual(status,201)
+            branch=result["conversation"]
+            self.assertEqual(branch["fork_source_id"],source)
+            self.assertEqual(branch["project_id"],p)
+            self.assertEqual(branch["tags"],["QA","Türkçe"])
+            self.assertEqual(branch["fork_count"],4)
+            self.assertEqual(result["draft"],"" if kind=="fork" else "Question 2")
+            self.assertEqual(self.repo.read_conversation(branch["id"])[1],before[1][:4])
+            self.assertEqual(self.repo.read_conversation(source),before)
+        self.assertEqual(len(self.ollama.requests),0)
+        self.cid=branch["id"]
+        self.assertEqual(self.call("POST","/api/chat",self.fields("a"*32,question="Question 2 updated"))[0],202)
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.assertEqual(self.repo.read_conversation(source),before)
+        self.assertEqual(self.ollama.requests[-1]["messages"][1:],[{"role":r["role"],"content":r["content"]} for r in before[1][:4]]+[{"role":"user","content":"Question 2 updated"}])
+        self.assertEqual(self.call("POST",path,{"source_id":source,"kind":"edit","index":1,"expected_count":6})[0],400)
+        self.assertEqual(self.call("POST",path,{"source_id":source,"kind":"continue","index":5,"expected_count":4})[0],409)
+        self.assertEqual(self.call("POST",path,{"source_id":source,"kind":"fork","index":5,"expected_count":6,"messages":[]})[0],400)
+        self.assertEqual(self.request("POST",path,{"source_id":source,"kind":"fork","index":5,"expected_count":6},headers={"Cookie":self.cookie,"Origin":self.origin})[0],403)
+
+    def test_continue_keeps_last_seven_complete_turns_and_denies_fixture_work(self):
+        for i in range(13):
+            key=f"{i:032x}"
+            self.repo.reserve_chat_job(self.cid,key,"f"*64,f"Q{i}")
+            self.repo.finish_chat_job(key,f"A{i}","2026-12-29T00:00:00Z")
+        src=self.repo.read_conversation(self.cid)[1]
+        status,result=self.call("POST","/api/conversations/continue",{"source_id":self.cid,"kind":"continue","index":25,"expected_count":26})
+        self.assertEqual(status,201)
+        branch=result["conversation"]
+        self.assertEqual((branch["fork_start"],branch["fork_count"]),(12,14))
+        self.assertEqual(self.repo.read_conversation(branch["id"])[1],src[-14:])
+        other=self.data.create_conversation({"mode":"Ask"})["id"]
+        self.repo.record_fixture_turn(other,"z"*32,"f"*64,"fixture",lambda h,q:"fake","now")
+        self.assertEqual(self.call("POST","/api/conversations/continue",{"source_id":other,"kind":"fork","index":1,"expected_count":2})[0],409)
+        work=self.data.create_conversation({"mode":"Work"})["id"]
+        self.assertEqual(self.call("POST","/api/conversations/continue",{"source_id":work,"kind":"fork","index":1,"expected_count":2})[0],409)
+
     def test_work_summary_excluded_even_in_project(self):
         fields=self._qualified_work()
         p=self.data.create_project({"name":"Work project"})["id"]
@@ -513,6 +563,11 @@ class LocalChatTests(unittest.TestCase):
         with self.assertRaises(WorkspaceConflict):
             self.chat.submit(self.fields("b"*32))
         with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")

@@ -1357,3 +1357,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nova-project-profile-actions{display:flex;flex-wrap:wrap;gap:8px}
 .nova-project-profile-actions button{color:var(--nova-text);background:var(--nova-recessed);border:1px solid var(--nova-border);border-radius:8px;padding:8px;font:inherit;font-size:12px;overflow-wrap:anywhere;max-width:100%}
 .nova-project-profile-actions button:disabled{opacity:.5}
+
+.nova-variant-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 12px;color:var(--nova-text-2);font-size:12px}
+.nova-variant-tools button,.nova-variant-tools input,.nova-chat-tag-filter select{font:inherit;color:var(--nova-text);background:var(--nova-surface);border:1px solid var(--nova-border);border-radius:6px;padding:5px 8px}
+.nova-variant-tools label{display:flex;flex-wrap:wrap;gap:6px}
+.nova-chat-tag-filter{display:flex;gap:6px;align-items:center;margin:6px 10px;font-size:12px}
+.nova-chat-tag-filter select{min-width:0;max-width:100%}
+.nova-chat-tags{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--nova-muted);font-size:10px}

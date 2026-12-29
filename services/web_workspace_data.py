@@ -14,6 +14,7 @@ from services.work_draft import canonical_draft
 from uuid import uuid4
 from services.assistant_prompt import validate_custom_prompt
 from services.local_model_identity import validate_profile_model
+from services.conversation_variants import encode_tags, KINDS
 from repositories.workspace_repository import WorkspaceRepository
 
 ID = re.compile(r"[A-Za-z0-9_-]{32}")
@@ -154,11 +155,20 @@ class WorkspaceData:
         return self.repo.create_conversation({"id":uuid4().hex,"mode":data["mode"],"title":"Yeni sohbet",
                                               "project_id":project,"updated_at":_now()})
 
+    def fork_conversation(self,data):
+        if (set(data)!={"source_id","kind","index","expected_count"} or data["kind"] not in KINDS
+            or type(data["index"]) is not int or type(data["expected_count"]) is not int
+            or not 0<=data["index"]<200 or not 2<=data["expected_count"]<=200):
+            raise ValueError("CHAT_FORK_INVALID")
+        return self.repo.fork_conversation(identifier(data["source_id"]),uuid4().hex,data["kind"],
+                                          data["index"],data["expected_count"],_now())
+
     def patch_conversation(self, key, data):
-        if len(data)!=1 or not set(data) <= {"title","summary","pinned","archived","project_id"}:
+        if len(data)!=1 or not set(data) <= {"title","summary","pinned","archived","project_id","tags"}:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
         k,v=next(iter(data.items()))
-        if k in ("pinned","archived"):
+        if k=="tags": k,v="tags_json",encode_tags(v)
+        elif k in ("pinned","archived"):
             v=_boolean(v)
         elif k=="project_id":
             v=identifier(v) if v is not None else None

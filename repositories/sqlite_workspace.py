@@ -13,6 +13,7 @@ from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.prompt_library import validate_template, PROMPT_LIMIT
+from services.conversation_variants import decode_tags, encode_tags
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -42,7 +43,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -71,6 +72,10 @@ class SQLiteWorkspace:
                     self._create_project_profile_schema(c)
                 else:
                     c.execute("SELECT instructions,preferred_model FROM projects LIMIT 0")
+                if version < 9:
+                    self._create_variant_schema(c)
+                else:
+                    c.execute("SELECT tags_json,fork_source_id,fork_kind,fork_start,fork_count FROM conversations LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -99,6 +104,7 @@ class SQLiteWorkspace:
         self._create_prompt_schema(c)
         self._create_template_schema(c)
         self._create_project_profile_schema(c)
+        self._create_variant_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -224,6 +230,15 @@ class SQLiteWorkspace:
         c.execute("ALTER TABLE projects ADD COLUMN preferred_model TEXT NOT NULL DEFAULT '' CHECK(length(preferred_model)<=256)")
         c.execute("PRAGMA user_version=8")
 
+    @staticmethod
+    def _create_variant_schema(c):
+        c.execute("ALTER TABLE conversations ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+        c.execute("ALTER TABLE conversations ADD COLUMN fork_source_id TEXT")
+        c.execute("ALTER TABLE conversations ADD COLUMN fork_kind TEXT NOT NULL DEFAULT '' CHECK(fork_kind IN ('','fork','edit','regenerate','continue'))")
+        c.execute("ALTER TABLE conversations ADD COLUMN fork_start INTEGER NOT NULL DEFAULT 0 CHECK(fork_start BETWEEN 0 AND 200 AND fork_start%2=0)")
+        c.execute("ALTER TABLE conversations ADD COLUMN fork_count INTEGER NOT NULL DEFAULT 0 CHECK(fork_count BETWEEN 0 AND 198 AND fork_count%2=0)")
+        c.execute("PRAGMA user_version=9")
+
     def list_templates(self):
         with self._connection() as c:
             return [dict(r) for r in c.execute("SELECT * FROM prompt_templates ORDER BY title COLLATE NOCASE,id")]
@@ -321,6 +336,8 @@ class SQLiteWorkspace:
         for name in ("pinned", "archived"):
             if name in record:
                 record[name] = bool(record[name])
+        if "tags_json" in record:
+            record["tags"]=decode_tags(record.pop("tags_json"))
         return record
 
     def _one(self, c, table, identifier):
@@ -357,6 +374,57 @@ class SQLiteWorkspace:
                 VALUES (:id,:mode,:title,:project_id,:updated_at)""", record)
             return self._one(c, "conversations", record["id"])
 
+    def fork_conversation(self, source_id, new_id, kind, index, expected_count, updated_at):
+        # The source, copied messages and lineage are read/written under one
+        # transaction. This never submits a model job or copies job receipts.
+        with self._connection(write=True) as c:
+            source=self._one(c,"conversations",source_id)
+            if source["mode"] not in ("Auto","Ask","Reason") or source["archived"]:
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            if c.execute("SELECT 1 FROM chat_jobs WHERE status='running'").fetchone():
+                raise WorkspaceConflict("CHAT_BUSY")
+            if c.execute("SELECT 1 FROM chat_results WHERE conversation_id=?",(source_id,)).fetchone():
+                raise WorkspaceConflict("CHAT_FIXTURE_HISTORY")
+            if c.execute("SELECT count(*) FROM conversations").fetchone()[0]>=CONVERSATION_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            rows=c.execute("SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201",(source_id,)).fetchall()
+            if (len(rows)!=expected_count or len(rows)>200 or not rows or len(rows)%2
+                or any(r["role"]!=("user" if i%2==0 else "assistant") for i,r in enumerate(rows))):
+                raise WorkspaceConflict("CHAT_HISTORY_CHANGED")
+            # Legacy/fixture content may not acquire false real-model provenance.
+            # Already copied prefixes have explicit immutable lineage; all new
+            # source turns must be backed by completed job receipts.
+            copied=source["fork_count"]
+            actual={r[0] for r in c.execute("SELECT answer_id FROM chat_jobs WHERE conversation_id=? AND status='completed'",(source_id,))}
+            if copied>len(rows) or any(rows[i]["id"] not in actual for i in range(copied+1,len(rows),2)):
+                raise WorkspaceConflict("CHAT_HISTORY_UNQUALIFIED")
+            draft=""
+            if kind in ("edit","regenerate"):
+                if index<0 or index>=len(rows) or index%2:
+                    raise ValueError("CHAT_FORK_INDEX_INVALID")
+                end=index
+                draft=rows[index]["content"]
+            elif kind=="fork":
+                if index<1 or index>=len(rows) or index%2!=1:
+                    raise ValueError("CHAT_FORK_INDEX_INVALID")
+                end=index+1
+            elif kind=="continue":
+                if index!=len(rows)-1: raise ValueError("CHAT_FORK_INDEX_INVALID")
+                end=len(rows)
+            else: raise ValueError("CHAT_FORK_KIND_INVALID")
+            start=max(0,end-14) if kind=="continue" else 0
+            selected=rows[start:end]
+            if len(selected)>198 or sum(len(r["content"].encode("utf-8")) for r in selected)>256*1024-20480:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            label={"fork":"Dal","edit":"Düzenleme","regenerate":"Yeni yanıt","continue":"Devam"}[kind]
+            title=(label+": "+source["title"])[:120]
+            c.execute("""INSERT INTO conversations(id,mode,title,project_id,updated_at,tags_json,fork_source_id,fork_kind,fork_start,fork_count)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",(new_id,source["mode"],title,source["project_id"],updated_at,
+                    encode_tags(source["tags"]),source_id,kind,start,len(selected)))
+            c.executemany("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,?,?,?)",
+                          ((new_id,r["role"],r["content"],r["created_at"]) for r in selected))
+            return self._one(c,"conversations",new_id),draft
+
     def _patch(self, table, identifier, patch, allowed):
         if not patch or not set(patch) <= allowed:
             raise ValueError("WORKSPACE_FIELDS_INVALID")
@@ -372,7 +440,7 @@ class SQLiteWorkspace:
         return self._patch("projects", identifier, patch, {"name","description","summary","pinned","updated_at","instructions","preferred_model"})
 
     def patch_conversation(self, identifier, patch):
-        return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at"})
+        return self._patch("conversations", identifier, patch, {"title","summary","pinned","archived","project_id","updated_at","tags_json"})
 
     def delete_project(self, identifier):
         with self._connection(write=True) as c:
@@ -419,7 +487,7 @@ class SQLiteWorkspace:
                     raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
                 return dict(existing)
             record = self._one(c, "conversations", conversation_id)
-            if record["archived"] or record["mode"] not in ("Ask", "Auto"):
+            if record["archived"] or record["mode"] not in ("Ask", "Auto") or record["fork_source_id"] is not None:
                 raise WorkspaceConflict("CHAT_MODE_DENIED")
             rows = c.execute("""SELECT role,content FROM messages WHERE conversation_id=?
                 ORDER BY id LIMIT 201""", (conversation_id,)).fetchall()

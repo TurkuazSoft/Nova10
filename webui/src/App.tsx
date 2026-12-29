@@ -36,7 +36,7 @@ type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
 type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean };
 type LocalModelsState = "loading" | "ready" | "unavailable";
-type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null };
+type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null; tags: string[]; fork_source_id: string | null; fork_kind: string; fork_start: number; fork_count: number };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
 
 const suggestions = [
@@ -242,6 +242,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
+  const [tagTarget,setTagTarget]=useState<StoredConversation|null>(null);
+  const [tagDraft,setTagDraft]=useState("");
+  const [tagError,setTagError]=useState("");
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState("");
@@ -340,6 +343,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           !("pinned" in item) || typeof item.pinned !== "boolean" ||
           !("archived" in item) || typeof item.archived !== "boolean" ||
           !("updated_at" in item) || typeof item.updated_at !== "string" ||
+          !("tags" in item) || !Array.isArray(item.tags) || item.tags.length>8 || item.tags.some((tag:unknown)=>typeof tag!=="string" || tag.length>32) ||
+          !("fork_source_id" in item) || (item.fork_source_id!==null && (typeof item.fork_source_id!=="string" || !CHAT_ID.test(item.fork_source_id))) ||
+          !("fork_kind" in item) || !["","fork","edit","regenerate","continue"].includes(String(item.fork_kind)) ||
+          !("fork_start" in item) || typeof item.fork_start!=="number" || !Number.isInteger(item.fork_start) || item.fork_start<0 || item.fork_start>200 ||
+          !("fork_count" in item) || typeof item.fork_count!=="number" || !Number.isInteger(item.fork_count) || item.fork_count<0 || item.fork_count>198 ||
           !("project_id" in item) || (item.project_id !== null &&
             (typeof item.project_id !== "string" || !CHAT_ID.test(item.project_id)))) {
         throw new Error("INVALID_CONVERSATION_LIST");
@@ -350,7 +358,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   };
 
   const updateConversation = async (
-    conversation: StoredConversation, patch: { title: string } | { pinned: boolean } | { archived: boolean } | { project_id: string | null },
+    conversation: StoredConversation, patch: { title: string } | { pinned: boolean } | { archived: boolean } | { project_id: string | null } | { tags: string[] },
   ): Promise<boolean> => {
     if (!CHAT_ID.test(conversation.id) || sending) return false;
     try {
@@ -567,33 +575,37 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setProjectDialog(null);
   };
 
-  const continueInNewConversation = async () => {
-    if (sending || !CHAT_ID.test(activeConversationId)) return;
-    setSending(true);
+  const forkConversation = async (kind: "fork" | "edit" | "regenerate" | "continue", index: number) => {
+    if (sending || !CHAT_ID.test(activeConversationId) || mode==="Work") return;
+    if (draft.trim()) { setChatError("Mevcut taslağını önce gönder veya temizle. Eski sohbet korunuyor."); return; }
+    setSending(true); setChatError("");
+    let created=false;
     try {
       const response = await fetch("/api/conversations/continue", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
-        body: JSON.stringify({ source_id: activeConversationId }),
+        body: JSON.stringify({source_id:activeConversationId,kind,index,expected_count:messages.length}),
       });
-      if (!response.ok) throw new Error("Devam sohbeti oluşturulamadı.");
-      const raw: unknown = await response.json();
-      if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
-          !("conversation" in raw) || typeof raw.conversation !== "object" ||
-          raw.conversation === null || !("id" in raw.conversation) ||
-          typeof raw.conversation.id !== "string" || !CHAT_ID.test(raw.conversation.id))
-        throw new Error("Geçersiz devam sohbeti.");
-      setActiveConversationId(raw.conversation.id);
-      setMessages([]);
-      setDraft("");
-      setChatError("");
-
-      setCopiedIndex(null);
-      setConversations(await readConversationList());
+      if (!response.ok) throw new Error("FORK_FAILED");
+      const raw=await response.json();
+      if (raw?.ok!==true || !CHAT_ID.test(raw.conversation?.id ?? "") || typeof raw.draft!=="string") throw new Error("FORK_RESPONSE");
+      created=true;
+      const fresh = await readConversationList();
+      const branch=fresh.find(c=>c.id===raw.conversation.id);
+      if (!branch || branch.fork_source_id!==activeConversationId || branch.fork_kind!==kind) throw new Error("FORK_UNVERIFIED");
+      const copied=await readConversationMessages(branch.id,branch.mode);
+      if (copied.length!==branch.fork_count) throw new Error("FORK_UNVERIFIED");
+      setConversations(fresh);
+      setActiveConversationId(branch.id);setActiveProjectId(branch.project_id??"");setSelectedProjectId(branch.project_id??"");
+      setMode(branch.mode);setMessages(copied);setDraft(raw.draft);setCopiedIndex(null);
+      setChatError("");setSection("Sohbet");
     } catch {
-      setChatError("Yeni sohbet oluşturulamadı. Eski sohbetin korunuyor.");
-    } finally { setSending(false); }
+      setChatError(created?"Yeni sohbet açılışı doğrulanamadı; geçmişi kontrol et. Eski sohbet korunuyor.":"Yeni sohbet oluşturma doğrulanamadı. Tekrar denemeden önce geçmişi kontrol et.");
+      try {setConversations(await readConversationList());} catch {setMemoryStatus("failed");}
+    } finally {setSending(false);}
   };
+
+  const continueInNewConversation=()=>forkConversation("continue",messages.length-1);
 
   const moveConversationToProject = async () => {
     if (!moveTarget || sending || movingConversation) return;
@@ -1067,6 +1079,18 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               <span>{memoryStatus === "ready" ? "yerel veritabanına kaydedilir" :
                 memoryStatus === "loading" ? "Sohbet geçmişi yükleniyor" : "Geçmiş bağlantısı yok"}</span>
             </div>
+            {activeConversationId && conversations.find(c=>c.id===activeConversationId) && <div className="nova-variant-tools">
+              {conversations.find(c=>c.id===activeConversationId)?.fork_source_id && <span>
+                Kaynak sohbetten kopyalanan mesaj: {conversations.find(c=>c.id===activeConversationId)?.fork_count}.
+                {conversations.find(c=>c.id===conversations.find(c=>c.id===activeConversationId)?.fork_source_id) && <button type="button" disabled={sending} onClick={()=>{const source=conversations.find(c=>c.id===conversations.find(c=>c.id===activeConversationId)?.fork_source_id); if(source)void openConversation(source);}}>Kaynak sohbeti aç</button>}
+              </span>}
+              <button type="button" disabled={sending} onClick={()=>{const c=conversations.find(c=>c.id===activeConversationId);if(c){setTagTarget(c);setTagDraft(c.tags.join(", "));setTagError("");}}}>Etiketleri düzenle</button>
+              <span>{conversations.find(c=>c.id===activeConversationId)?.tags.join(" · ")}</span>
+            </div>}
+            {tagTarget && tagTarget.id===activeConversationId && <form className="nova-variant-tools" onSubmit={e=>{e.preventDefault();const values=tagDraft.split(",").map(x=>x.trim()).filter(Boolean);void updateConversation(tagTarget,{tags:values}).then(ok=>{if(ok){setTagTarget(null);setTagError("");}else setTagError("Etiketler kaydedilemedi.");});}}>
+              <label>Etiketler (virgülle ayır)<input aria-label="Sohbet etiketleri" maxLength={280} value={tagDraft} onChange={e=>setTagDraft(e.target.value)}/></label>
+              <button type="submit" disabled={sending}>Etiketleri kaydet</button><button type="button" onClick={()=>setTagTarget(null)}>Vazgeç</button>{tagError&&<span role="alert">{tagError}</span>}
+            </form>}
             {messages.length === 0 ? (
               <div className="nova-home">
                 <div className="nova-home-inner">
@@ -1128,6 +1152,12 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                           .then(() => setCopiedIndex(index))
                           .catch(() => setChatError("Mesaj kopyalanamadı. Tarayıcının pano iznini kontrol edin."));
                       }}>{copiedIndex === index ? "✓ Kopyalandı" : "⧉ Kopyala"}</button>
+                    {mode!=="Work" && activeConversationId && !sending && !conversations.find(c=>c.id===activeConversationId)?.archived && <div className="nova-variant-tools">
+                      {message.role==="user" ? <button type="button" onClick={()=>void forkConversation("edit",index)}>Yeni dalda düzenle</button> : <>
+                        <button type="button" onClick={()=>void forkConversation("regenerate",index-1)}>Yeni dalda yeniden yanıtla</button>
+                        <button type="button" onClick={()=>void forkConversation("fork",index)}>Buradan dallandır</button>
+                      </>}
+                    </div>}
                   </article>
                 ))}
                 {workJobId && <button type="button" onClick={async () => {
@@ -1141,10 +1171,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                 <div ref={lastMessageRef} />
               </div>
             )}
-            {activeConversationId && messages.length >= 24 && (
+            {activeConversationId && mode!=="Work" && messages.length >= 24 && (
               <div className="chat-error" role="status">
                 <strong>Uzun sohbet</strong> · Sohbeti yeni bir konuşmada sürdürebilirsin.
-                Önceki sohbetin son mesajlarından sınırlı alıntılar yeni sohbete aktarılır. Tam konuşma özeti değildir; proje bağlantısı korunur.
+                Son 14 mesaj yeni sohbete kopyalanır. Kaynak sohbet ve proje bağlantısı korunur.
                 <button type="button" disabled={sending} onClick={() => { void continueInNewConversation(); }}>
                   Yeni sohbette devam et
                 </button>

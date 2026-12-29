@@ -167,3 +167,34 @@ and separately requiring a real AQUA greeting in an independent project
 with saved instructions, model hint and transcript checks. Both gates are
 required; no fallback or false acceptance, no runtime authority changes.
 The synthetic browser and transactional scope tests already passed.
+
+### P0.39 acceptance
+
+Corrected exact candidate `6a7149f7e0a8c6f4dd826d85cff9a198452397e1`, tree
+`ad9946fff55bc1f82e0bf7e95d9a0373b6b9cb49`, CI 52536868799 all 4 PASS.
+Both real Qwen scenarios, pinned model hint, no system transcript, native
+schema4→8 migration/rollback and exact backup/restore PASS. 699 Python
+tests (1 pre-existing skip), 48 Node and actual Chromium (synthetic HTTP).
+Artifact 18152655636, outer SHA256
+`553f899e8d5a85a59f4bc4e93342ecc9099a43c30bc7bc017a5488afd4c3bcc3`,
+443 payloads independently verified; ZIP SHA256
+`18e8a498f4d3d6d9878678c4835d59cb50517b79d84d736a12e0a0071781c1e3`.
+QA delivered. Owner physical PC acceptance still separate.
+
+## P0.40 candidate: conversation variants and tags
+
+Explicit branch operations create new durable conversations with source ID,
+kind, copied start/count and source project; original turns and receipts
+remain untouched. Fork copies complete pairs through the selected assistant
+turn. Edit and regenerate copy only the pairs preceding the selected user
+question, place the question in the new composer and require explicit Send
+for a new inference. Continue repairs the previously unimplemented route
+and copies only the last seven complete pairs. No copying of plan/Work,
+fixture, unqualified legacy history, or running jobs; stale view and quota
+checks are transactional. Copied messages are visible lineage data, not
+fabricated model job receipts. Source may later be deleted; the new branch
+retains its own data and recorded source ID. Project/chat summaries are not
+copied as authority. Tags up to eight, 32 chars each, local title/tag filter.
+Schema9 migrations and schema5–8 backups default empty lineage and tags;
+new backups validate role pairs, bounds, exact copied prefix when source
+exists, acyclic lineage and prohibit fixture provenance. No automatic Send.

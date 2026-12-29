@@ -22,6 +22,11 @@ export type ConversationSummary = {
   pinned: boolean;
   archived: boolean;
   project_id: string | null;
+  tags: string[];
+  fork_source_id: string | null;
+  fork_kind: string;
+  fork_start: number;
+  fork_count: number;
 };
 
 type Props = {
@@ -95,6 +100,7 @@ export function ChatSidebar({
   onLogout, theme, onThemeChange, onAppearance,
 }: Props) {
   const [search, setSearch] = useState("");
+  const [tagFilter,setTagFilter]=useState("");
   const [searchResults, setSearchResults] = useState<{
     conversation_id: string; message_id: number; title: string; mode: "Auto" | "Ask" | "Reason" | "Work";
     project_id: string | null; role: "user" | "assistant"; excerpt: string; created_at: string;
@@ -263,10 +269,10 @@ export function ChatSidebar({
   };
 
   const filtered = entries.filter((chat) => {
-    if (chat.archived !== showArchived) return false;
+    if (chat.archived !== showArchived || (tagFilter && !chat.tags.includes(tagFilter))) return false;
     const q = search.trim().toLocaleLowerCase("tr-TR");
     return !q || chat.title.toLocaleLowerCase("tr-TR").includes(q) ||
-      chat.mode.toLocaleLowerCase("tr-TR").includes(q);
+      chat.mode.toLocaleLowerCase("tr-TR").includes(q) || chat.tags.some(tag=>tag.toLocaleLowerCase("tr-TR").includes(q));
   }).sort((a, b) => projectSort === "name" ?
     a.title.localeCompare(b.title, "tr") : b.updated_at.localeCompare(a.updated_at));
   const grouped = [
@@ -476,6 +482,8 @@ export function ChatSidebar({
             <button type="button" className="ow-archive-filter" onClick={() => setShowArchived((x) => !x)}>
               {showArchived ? "← Aktif sohbetler" : "▤ Arşivlenmiş sohbetler"}
             </button>
+            {!!entries.some(c=>c.tags.length) && <label className="nova-chat-tag-filter">Etiket<select aria-label="Etiket filtrele" value={tagFilter} onChange={e=>setTagFilter(e.target.value)}><option value="">Tümü</option>{[...new Set(entries.flatMap(c=>c.tags))].sort().map(t=><option key={t} value={t}>{t}</option>)}</select></label>}
+            {tagFilter && <button type="button" className="ow-archive-filter" onClick={()=>setTagFilter("")}>Etiket filtresini kaldır</button>}
             {loading && <p className="ow-sidebar-empty">Geçmiş yükleniyor…</p>}
             {unavailable && <p role="status" className="ow-sidebar-empty">Sohbet geçmişine erişilemiyor.</p>}
             {!loading && !unavailable && filtered.length === 0 && !search.trim() &&
@@ -509,7 +517,7 @@ export function ChatSidebar({
                       disabled={busy} title={chat.title}
                       onClick={() => { onOpen(chat); onCloseMobile(); }}>
                       <span className="ow-history-glyph" aria-hidden="true">{chat.pinned ? "✦" : "◇"}</span>
-                      <span className="ow-history-title">{chat.title}</span>
+                      <span className="ow-history-title">{chat.title}{chat.tags.length>0 && <small className="nova-chat-tags">{chat.tags.join(" · ")}</small>}</span>
                       {chat.mode !== "Ask" && <span className="ow-history-mode">{chat.mode}</span>}
                     </button>
                     <button type="button" className="ow-history-more"

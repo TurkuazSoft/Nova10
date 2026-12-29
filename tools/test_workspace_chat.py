@@ -114,6 +114,11 @@ class ChatTests(unittest.TestCase):
         # Recreate the exact changes from a real v1 workspace: v1 had messages,
         # but no receipt table. No history or project row may be lost.
         with closing(sqlite3.connect(self.path)) as c, c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")

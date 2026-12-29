@@ -42,6 +42,11 @@ class CrossVersionTests(unittest.TestCase):
         data.patch_settings({"display_name":"Fixture"})
         # Fixture only. Native gate seeds true schema4 with actual older EXE.
         with closing(sqlite3.connect(db)) as c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
@@ -55,10 +60,10 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(len(rows["conversations"]),1)
         target=self.root/"new";shutil.copytree(before,target)
         SQLiteWorkspace(target/db.name).initialize()
-        new=snapshot(target/db.name,8)
+        new=snapshot(target/db.name,9)
         self.assertEqual(new["project_files"],[])
         self.assertEqual(new["prompt_templates"],[])
-        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]]}
+        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]],"conversations":[(*r,"[]",None,"",0,0) for r in rows["conversations"]]}
         self.assertEqual({k:v for k,v in new.items() if k not in ("project_files","prompt_templates")},expected)
         verify_preserved_rows(rows,new)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_DATA_LOSS"):

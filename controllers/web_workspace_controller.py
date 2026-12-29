@@ -411,6 +411,9 @@ class WebWorkspaceController:
             if path == "/api/projects/delete":
                 count=data.delete(self._body(headers,body),project=True)
                 return _json(200,{"ok":True,"unlinked_conversations":count})
+            if path == "/api/conversations/continue":
+                conversation,draft=data.fork_conversation(self._body(headers,body))
+                return _json(201,{"ok":True,"conversation":conversation,"draft":draft})
             if path == "/api/conversations/delete":
                 data.delete(self._body(headers,body),project=False)
                 return _json(200,{"ok":True})

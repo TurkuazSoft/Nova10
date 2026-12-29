@@ -159,6 +159,11 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_settings_migration_v3_preserves_project_and_conversation(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             connection.execute("ALTER TABLE projects DROP COLUMN instructions")
             connection.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             connection.execute("DROP TABLE prompt_templates")
@@ -238,6 +243,11 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_file_v4_migration_preserves_settings_and_history(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection,connection:
+            connection.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            connection.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             connection.execute("ALTER TABLE projects DROP COLUMN instructions")
             connection.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             connection.execute("DROP TABLE prompt_templates")
@@ -256,6 +266,11 @@ class WorkspaceDataTests(unittest.TestCase):
         self.repo.create_file("f"*32,p["id"],"note.txt",b"old bytes","now")
         self.repo.patch_settings({"display_name":"Existing"})
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
@@ -266,11 +281,16 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],8)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],9)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
@@ -314,6 +334,11 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_project_profile_v7_upgrade_and_bounded_data(self):
         p,_=self.create()
         with closing(sqlite3.connect(self.path)) as c,c:
+            c.execute("ALTER TABLE conversations DROP COLUMN tags_json")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_source_id")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_kind")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_start")
+            c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("PRAGMA user_version=7")
@@ -326,6 +351,22 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.call("PATCH",path,{"preferred_model":"qwen3:1.7b"})[0],403)
         self.assertEqual(self.call("PATCH",path,{"instructions":"Türkçe cevap"})[0],200)
         self.assertEqual(self.repo.list_projects()[0]["instructions"],"Türkçe cevap")
+
+    def test_variant_schema8_migration_and_tags(self):
+        _,c=self.create()
+        with closing(sqlite3.connect(self.path)) as db,db:
+            for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):
+                db.execute("ALTER TABLE conversations DROP COLUMN "+column)
+            db.execute("PRAGMA user_version=8")
+        self.repo.initialize();self.repo.initialize()
+        record=self.repo.read_conversation(c["id"])[0]
+        self.assertEqual(record["tags"],[]);self.assertIsNone(record["fork_source_id"])
+        path="/api/conversations/"+c["id"]
+        self.assertEqual(self.call("PATCH",path,{"tags":["Türkçe","QA"]})[1]["conversation"]["tags"],["Türkçe","QA"])
+        for val in (["a","A"],["a,b"],["ç"*33],["x\x00"],["x"]*9,"not-list"):
+            self.assertEqual(self.call("PATCH",path,{"tags":val})[0],400)
+        self.assertEqual(self.call("PATCH",path,{"fork_source_id":"z"*32})[0],400)
+        self.assertEqual(self.call("PATCH",path,{"tags":[]})[0],200)
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")
