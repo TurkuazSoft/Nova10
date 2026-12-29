@@ -293,9 +293,27 @@ fn portable_desktop(tray: bool, memory: bool) -> ExitCode {
     status
 }
 
+// Internal read-only package prerequisite; never launches or grants authority.
+#[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
+fn coding_runtime_status() -> ExitCode {
+    match nova10_runtime::sandbox::coding_runtime::verify_installed_candidate() {
+        Ok(runtime) => {
+            println!("NOVA10_CODING_RUNTIME_VERIFIED manifest={} inventory={} adapter={} files={} execution_admitted=false distribution_ready=false",
+                runtime.manifest_sha256(), runtime.inventory_sha256(), runtime.adapter_sha256(), runtime.file_count());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("NOVA10_CODING_RUNTIME_UNAVAILABLE {error:?}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        #[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
+        [arg] if arg == "--coding-runtime-status" => coding_runtime_status(),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
         [] => portable_desktop(true, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]

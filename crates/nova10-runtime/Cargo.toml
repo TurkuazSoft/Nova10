@@ -13,6 +13,7 @@ rust-version.workspace = true
 
 [features]
 default = []
+coding-wasi = ["dep:sha2", "dep:getrandom", "dep:win-custody"]
 experimental-auth = ["nova10-ipc/experimental-auth", "dep:win-custody", "dep:sha2", "dep:zeroize", "dep:getrandom"]
 
 [dependencies]

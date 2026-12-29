@@ -8,10 +8,12 @@
 //! Read-only qualification contract. No sandbox is implemented or admitted.
 //! Never infer isolation from a process snapshot or an IPC proof.
 
-#[cfg(any(test, feature = "experimental-auth"))]
+#[cfg(any(test, feature = "experimental-auth", feature = "coding-wasi"))]
 pub mod coding_plan;
-#[cfg(any(test, feature = "experimental-auth"))]
+#[cfg(any(test, feature = "experimental-auth", feature = "coding-wasi"))]
 pub mod coding_report;
+#[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
+pub mod coding_runtime;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]

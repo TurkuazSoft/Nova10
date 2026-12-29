@@ -600,3 +600,20 @@ envanter SHA 910e7fd38cca3d319eb7aae2daf2c1b6ca8766eb915879153276e6701954fef5.
 `coding-runtime-package-qa` iki platformda sadece build ve
 bütünlük ölçer. Lisans/ürün izinleri tamamlanana kadar binary
 artifact dışarı yüklenmez, release edilmez.
+
+### P0.66 — kanonik EXE ve runtime bütünlüğü (QA adayı)
+
+`coding-wasi` özelliği mevcut Windows tray girişini değiştirmez ve
+`experimental-auth` açmaz. Paketleme adımında adayın manifest ve TSV
+SHA-256 değeri Rust derlemesine sabitlenir. `nova10 --coding-runtime-status`
+yalnız kendi yanındaki `runtime/coding-wasi/` dizinini okur; başka komut,
+PATH, kullanıcı/model tarafından verilen hash veya alternatif dosya
+konumu kabul etmez. Tam byte envanteri kontrol edilir; eksik, fazla,
+değişen ve bağlantı/reparse girdileri reddedilir. Sonraki izole aşamaya
+yalnız doğrulanmış, sahip olunan byte kopyaları taşınabilir.
+
+CI iki platformda gerçek native adayı üretir, kanonik CLI'yi paket
+pinleriyle derler, bütünlüğü sınar ve değiştirilen lisans dosyasını
+reddettiğini doğrular. Bu iç tanılama **çalıştırma izni değildir**.
+Lisans/bildirim envanteri, sahibi onaylı uygulama rotası ve gerçek
+paket kabulü tamamlanana kadar dağıtım ve ürün çalıştırma kapalıdır.

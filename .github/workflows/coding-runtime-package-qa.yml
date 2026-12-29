@@ -43,3 +43,28 @@ jobs:
         run: |
           python -B -m tools.build_coding_runtime --source-sha "$env:GITHUB_SHA" --guest "$env:RUNNER_TEMP/coding-runtime-package-qa/guest.zip" --out "$env:RUNNER_TEMP/coding-runtime-package-qa/runtime-candidate"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build canonical CLI with exact runtime pins and reject altered package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = "$env:RUNNER_TEMP/coding-runtime-package-qa/runtime-candidate"
+          $env:NOVA10_CODING_RUNTIME_MANIFEST_SHA256 = (Get-FileHash "$candidate/runtime-manifest.json" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:NOVA10_CODING_RUNTIME_INVENTORY_SHA256 = (Get-FileHash "$candidate/runtime-inventory.tsv" -Algorithm SHA256).Hash.ToLowerInvariant()
+          cargo test --locked -p nova10-runtime --features coding-wasi coding_runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked -p nova10-runtime -p nova10-cli --features coding-wasi --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked -p nova10-cli --features coding-wasi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = "$env:RUNNER_TEMP/coding-runtime-package-qa/installed"
+          $runtime = New-Item -ItemType Directory -Path "$package/runtime"
+          Move-Item -LiteralPath $candidate -Destination "$package/runtime/coding-wasi"
+          $exe = if ($IsWindows) { 'nova10.exe' } else { 'nova10' }
+          Copy-Item "target/debug/$exe" "$package/$exe"
+          & "$package/$exe" --coding-runtime-status
+          if ($LASTEXITCODE -ne 0) { throw "CODING_RUNTIME_CANONICAL_CLI_REJECTED" }
+          $payload = "$package/runtime/coding-wasi/licenses/LICENSE.cpython"
+          [IO.File]::AppendAllText($payload, "tampered")
+          & "$package/$exe" --coding-runtime-status
+          if ($LASTEXITCODE -ne 1) { throw "CODING_RUNTIME_TAMPER_NOT_REFUSED" }
+          Write-Output "CODING_RUNTIME_CANONICAL_CLI_TAMPER_REFUSED"
