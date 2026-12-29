@@ -190,15 +190,20 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             if result.returncode:
                 categories=sorted(set(re.findall(rb"\b(?:PYTHON_WASI_QA|CAGE_QA)_[A-Z_]+(?: [0-9]{1,3})?\b",result.stderr)))
                 print("READONLY_QA_NATIVE_DIAGNOSTIC",[v.decode("ascii") for v in categories],flush=True)
-            check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+256,
+            check(result.returncode==0 and not result.stderr and len(result.stdout)<=MAX_OUTPUT+512,
                   "READONLY_QA_NATIVE_FAILED")
             stdout=result.stdout
             native_network=None
             if windows_cage:
                 line,sep,stdout=stdout.partition(b"\n")
+                normalization=re.fullmatch(rb"OUTER_WINDOWS_PATH_NORMALIZATION (\d+)\r?",line)
+                check(sep and normalization,"READONLY_QA_WINDOWS_NORMALIZATION_RECEIPT")
+                line,sep,stdout=stdout.partition(b"\n")
                 match=re.fullmatch(rb"OUTER_APPCONTAINER_FIXED_PASS network=(SOCKET_CREATION_DENIED|LOOPBACK_CONNECT_DENIED|TIMEOUT_OBSERVED)\r?",line)
                 check(sep and match,"READONLY_QA_WINDOWS_CAGE_RECEIPT")
                 native_network=match[1].decode("ascii")
+                line,sep,stdout=stdout.partition(b"\n")
+                check(sep and line.rstrip(b"\r")==b"OUTER_WASI_ENCODING_PATH_STAT 0 OPEN 0","READONLY_QA_WINDOWS_ENCODING_RECEIPT")
             landlock_abi=None
             if landlock:
                 line,sep,stdout=stdout.partition(b"\n")
@@ -262,6 +267,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_memory_limit_bytes=outer["job_limit_bytes"],native_peak_memory_bytes=outer["peak_bytes"],
                        native_job_zero_active="PASS",native_loopback=native_network,
                        native_loopback_exemption_absent="PASS",native_loopback_positive="PASS",
+                       native_encoding_stat_open="PASS",native_path_normalization_winerror=int(normalization[1]),
                        native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
     return receipt
 

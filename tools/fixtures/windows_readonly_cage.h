@@ -31,6 +31,15 @@ static void qa_native_paths(void) {
     if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); Q(false,"WINDOWS_CAGE_QA_UNEXPECTED_OUTSIDE"); }
     Q(GetLastError()==ERROR_ACCESS_DENIED,"WINDOWS_CAGE_QA_OUTSIDE_DENIED");
 
+    HANDLE encoding = CreateFileW(L"fixture/runtime/lib/python3.14/encodings/__init__.py",
+        GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    Q(encoding!=INVALID_HANDLE_VALUE,"WINDOWS_CAGE_QA_ENCODING_NATIVE_READ");
+    WCHAR normalized[4096];
+    DWORD normalized_size=GetFinalPathNameByHandleW(encoding,normalized,4096,FILE_NAME_NORMALIZED);
+    DWORD normalized_error=normalized_size ? 0 : GetLastError();
+    printf("OUTER_WINDOWS_PATH_NORMALIZATION %lu\n",(unsigned long)normalized_error);
+    Q(CloseHandle(encoding),"WINDOWS_CAGE_QA_ENCODING_CLOSE");
+
     void *small_allocation = VirtualAlloc(NULL,1024U*1024U,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     Q(small_allocation && VirtualFree(small_allocation,0,MEM_RELEASE),"WINDOWS_CAGE_QA_SMALL_MEMORY");
     void *large = VirtualAlloc(NULL,544ULL*1024*1024,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);

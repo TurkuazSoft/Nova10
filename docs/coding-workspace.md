@@ -374,3 +374,13 @@ kaydediyordu. Sonraki tanı adayı sabit script traceback satır
 numaralarını ve izin/encoding/IO kategori indekslerini ekler;
 ham stderr, host yolları veya rastgele veri kaydetmez. Native
 ve guest koruma koşulları azaltılmaz.
+
+Üçüncü aday ed5c26a / 52614238927, job 162812041212:
+native kontroller tamamlandı; direct native loopback zaman aşımı
+(TIMEOUT_OBSERVED, explicit policy denial değil); Python başlangıcı
+ModuleNotFoundError/Fatal Python error ile exit 1. Sabit scriptin
+çalışma adımları başlamadan başarısız. Dördüncü aday ön koşulu
+doğrudan native encodings dosyasını okuyup path normalizasyonu
+sonucunu sayısal olarak ölçer; aynı dosyada en küçük sabit WAT
+path_filestat_get/path_open errno değerini karşılaştırır. Bu yeni
+ayrıştırıcı tanı, aynı başarısız guest çağrısının kör tekrarı değildir.

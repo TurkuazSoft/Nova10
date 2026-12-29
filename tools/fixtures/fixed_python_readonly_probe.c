@@ -83,6 +83,53 @@ static bool has_text(const struct out *o, const char *needle) {
     return false;
 }
 
+
+#ifdef NOVA10_QA_WINDOWS_CAGE
+/* Distinguish missing module from the native/WASI path operation; no code or
+ * paths from the caller. Native access above and WASI here use the same file. */
+static void qa_encoding_path(wasm_engine_t *engine) {
+    static const char wat[] =
+    "(module (import \"wasi_snapshot_preview1\" \"path_filestat_get\" (func $stat (param i32 i32 i32 i32 i32)(result i32)))"
+    " (import \"wasi_snapshot_preview1\" \"path_open\" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32)(result i32)))"
+    " (import \"wasi_snapshot_preview1\" \"fd_close\" (func $close (param i32)(result i32)))"
+    " (memory (export \"memory\") 1) (data (i32.const 512) \"lib/python3.14/encodings/__init__.py\")"
+    " (func (export \"probe\")(result i32)(local $s i32)(local $o i32)"
+    " (local.set $s (call $stat (i32.const 3)(i32.const 1)(i32.const 512)(i32.const 36)(i32.const 32)))"
+    " (local.set $o (call $open (i32.const 3)(i32.const 1)(i32.const 512)(i32.const 36)(i32.const 0)(i64.const 2)(i64.const 0)(i32.const 0)(i32.const 0)))"
+    " (if (i32.eqz (local.get $o))(then (drop (call $close (i32.load (i32.const 0))))))"
+    " (i32.or (i32.shl (local.get $s)(i32.const 16))(local.get $o))))";
+    wasm_byte_vec_t bytes;
+    Q(!wasmtime_wat2wasm(wat,strlen(wat),&bytes),"WINDOWS_CAGE_QA_ENCODING_WAT");
+    wasmtime_module_t *module=NULL;
+    Q(!wasmtime_module_new(engine,(const uint8_t *)bytes.data,bytes.size,&module)&&module,"WINDOWS_CAGE_QA_ENCODING_COMPILE");
+    wasm_byte_vec_delete(&bytes);
+    wasmtime_store_t *store=wasmtime_store_new(engine,NULL,NULL);
+    Q(store,"WINDOWS_CAGE_QA_ENCODING_STORE");
+    wasmtime_store_limiter(store,65536,64,1,1,1);
+    wasmtime_context_t *ctx=wasmtime_store_context(store);
+    Q(!wasmtime_context_set_fuel(ctx,200000),"WINDOWS_CAGE_QA_ENCODING_FUEL");
+    wasi_config_t *config=wasi_config_new();
+    Q(config && wasi_config_preopen_dir(config,"fixture/runtime","/runtime",false),"WINDOWS_CAGE_QA_ENCODING_MAPPING");
+    Q(!wasmtime_context_set_wasi(ctx,config),"WINDOWS_CAGE_QA_ENCODING_WASI");
+    wasmtime_linker_t *linker=wasmtime_linker_new(engine);
+    Q(linker && !wasmtime_linker_define_wasi(linker),"WINDOWS_CAGE_QA_ENCODING_LINK");
+    wasmtime_instance_t instance;
+    wasm_trap_t *trap=NULL;
+    Q(!wasmtime_linker_instantiate(linker,ctx,module,&instance,&trap)&&!trap,"WINDOWS_CAGE_QA_ENCODING_INSTANCE");
+    wasmtime_extern_t probe;
+    Q(wasmtime_instance_export_get(ctx,&instance,"probe",5,&probe)&&probe.kind==WASMTIME_EXTERN_FUNC,"WINDOWS_CAGE_QA_ENCODING_EXPORT");
+    wasmtime_val_t result;
+    Q(!wasmtime_func_call(ctx,&probe.of.func,NULL,0,&result,1,&trap)&&!trap&&result.kind==WASMTIME_I32,"WINDOWS_CAGE_QA_ENCODING_CALL");
+    uint32_t packed=(uint32_t)result.of.i32;
+    printf("OUTER_WASI_ENCODING_PATH_STAT %u OPEN %u\n",packed>>16,packed&65535U);
+    wasmtime_extern_delete(&probe);
+    wasmtime_linker_delete(linker);
+    wasmtime_module_delete(module);
+    wasmtime_store_delete(store);
+    Q(packed==0,"WINDOWS_CAGE_QA_ENCODING_PATH_DENIED");
+}
+#endif
+
 int main(int argc, char **argv) {
     /* Fixed loopback fixture port only, no executable/source/path input. */
 #ifdef NOVA10_QA_WINDOWS_CAGE
@@ -128,6 +175,9 @@ int main(int argc, char **argv) {
     wasmtime_config_strategy_set(cfg, WASMTIME_STRATEGY_CRANELIFT);
     wasm_engine_t *engine = wasm_engine_new_with_config(cfg);
     Q(engine, "PYTHON_WASI_QA_ENGINE");
+#ifdef NOVA10_QA_WINDOWS_CAGE
+    qa_encoding_path(engine);
+#endif
     wasmtime_module_t *module = NULL;
     wasmtime_error_t *error = wasmtime_module_new(engine, buf, (size_t)len, &module);
     free(buf);
@@ -191,7 +241,9 @@ int main(int argc, char **argv) {
         const char *categories[] = {"Access is denied", "Permission denied", "Not a directory",
                                     "No such file or directory", "Operation not permitted",
                                     "Read-only file system", "failed to get the Python codec",
-                                    "init_fs_encoding", "can't open"};
+                                    "init_fs_encoding", "can't open", "No module named 'encodings'",
+                                    "No module named 'os'", "No module named 'codecs'",
+                                    "No module named 'json'", "Failed to import encodings module"};
         for (size_t i=0; i<sizeof(categories)/sizeof(categories[0]); ++i)
             if (has_text(&err,categories[i])) fprintf(stderr,"PYTHON_WASI_QA_CATEGORY %zu\n",i);
         if (status >= 0 && status <= 255)
