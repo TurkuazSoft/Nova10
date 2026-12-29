@@ -14,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
+from services.coding_workspace import MAX_BODY as CODING_BODY_LIMIT
 from services.web_workspace_tasks import controlled_execution_preview
 from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
@@ -32,6 +33,8 @@ BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/re
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 
 def workspace_body_limit(method, path):
+    if method == "POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/save",path):
+        return CODING_BODY_LIMIT
     if method=="POST" and path in BACKUP_UPLOAD_PATHS:
         return BACKUP_MAX
     if method in ("POST","PATCH") and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/notes(?:/[A-Za-z0-9_-]{32})?",path):
@@ -78,7 +81,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -87,6 +90,9 @@ class WebWorkspaceController:
         self._task_access = task_access
         self._skills_access=skills_access
         self._research=research_access
+        self._coding_workspace=coding_workspace
+        if coding_workspace is not None and (local_chat is None or fixture_chat is not None):
+            raise ValueError("CODING_REQUIRES_LOCAL_CHAT")
         if self._research is not None and (local_chat is None or fixture_chat is not None):
             raise ValueError("RESEARCH_REQUIRES_LOCAL_CHAT")
         if fixture_chat is not None and local_chat is not None:
@@ -142,6 +148,8 @@ class WebWorkspaceController:
                     permissions.append("skills.preview")
                 if self._research is not None:
                     permissions.append("research.configure")
+                if self._coding_workspace is not None:
+                    permissions.append("coding.save")
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -266,6 +274,10 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        coding=re.fullmatch(r"/api/conversations/([A-Za-z0-9_-]{32})/coding/save",path)
+        if coding:
+            if self._coding_workspace is None or method!="POST":return denied()
+            return _json(201,{"ok":True,"artifact":self._coding_workspace.save(coding[1],self._body(headers,body))})
         if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
             if self._research is None:return denied()
             if method=="GET" and path=="/api/research/status" and not body:

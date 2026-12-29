@@ -656,12 +656,14 @@ class RuntimeCompositionRoot:
             workspace_skills_access=WorkspaceSkills(config_directory,plugin_query_service,plugin_repository,
                 manifest_loader,adapter_registry,worker_repository,principal_repository,
                 open_windows=lambda principal: WindowsMemorySession(principal_repository,principal,observe=read_windows_account))
+            from services.coding_workspace import CodingWorkspace
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
-                research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None)
+                research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
+                coding_workspace=CodingWorkspace(Path(__file__).resolve().parents[2],workspace_data.repo) if portable_ollama and not fixture_enabled else None)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

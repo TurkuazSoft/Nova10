@@ -680,6 +680,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["task_report"]==
                  {"actual_work_draft":"PASS","sha256":"PASS","execution_disabled":"PASS","native_scope_denied":"PASS"},
                  "QA_DESKTOP_TASK_REPORT")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["coding_workspace"]==
+                 {"exact_file":"PASS","syntax_only":"PASS","scope_denial":"PASS","immutable":"PASS","execution":"NOT_RUN"},
+                 "QA_DESKTOP_CODING_WORKSPACE")
             self.receipt["real_tasks"]="PASS"
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["controlled_preview"]==
                  {"exact_parameters":"PASS","runtime_denied":"PASS"}, "QA_CONTROLLED_PREVIEW")

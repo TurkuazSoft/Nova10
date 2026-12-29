@@ -438,6 +438,25 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                           "installed_inventory_before_activation":"PASS","explicit_activation":"PASS","persisted_turn":"PASS",
                           "bilge_catalog_access_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
             if download_model and import_source is None:
+                require("coding.save" in status["permissions"],"QA_DESKTOP_CODING_PERMISSION")
+                coding=f"/api/conversations/{conversation}/coding/save"
+                source="raise RuntimeError('must not execute')\n# Windows QA"
+                fields={"name":"native.py","source":source,"confirm":True}
+                request("POST",coding,400,{**fields,"name":"../outside.py"},headers)
+                request("POST",coding,400,{**fields,"confirm":False},headers)
+                request("POST",coding,403,fields,{"Origin":URL,"Cookie":headers["Cookie"]})
+                file_record,_=request("POST",coding,201,fields,headers)
+                artifact=file_record["artifact"]
+                target=Path(exe).parent/artifact["relative_path"]
+                require(target.is_relative_to(Path(exe).parent/"runtime/workspace/coding") and
+                        target.read_bytes()==source.encode() and artifact["sha256"]==hashlib.sha256(source.encode()).hexdigest()
+                        and artifact["check"]=={"kind":"syntax","status":"PASS"} and artifact["execution"]=="NOT_RUN",
+                        "QA_DESKTOP_CODING_EXACT")
+                invalid,_=request("POST",coding,201,{**fields,"source":"def broken("},headers)
+                require(invalid["artifact"]["check"]["status"]=="FAIL" and
+                        invalid["artifact"]["relative_path"]!=artifact["relative_path"] and target.read_bytes()==source.encode(),
+                        "QA_DESKTOP_CODING_NO_OVERWRITE")
+                model_result["coding_workspace"]={"exact_file":"PASS","syntax_only":"PASS","scope_denial":"PASS","immutable":"PASS","execution":"NOT_RUN"}
                 # Real Reason acceptance uses an existing pinned catalogue entry.
                 # This is isolated QA only, never automatic user model acquisition.
                 inventory,_=request("GET","/api/models",200,headers=headers)

@@ -6,6 +6,7 @@
 // Bagimli Oldugu Katman: React | Browser clipboard
 
 import { useState } from "react";
+import { CodingArtifact } from "./CodingArtifact";
 import type { ReactNode } from "react";
 
 type Block = { kind: "code" | "heading" | "quote" | "bullet" | "paragraph"; text: string; label?: string };
@@ -75,7 +76,7 @@ function readBlocks(content: string): Block[] {
   return blocks;
 }
 
-export function RichMessage({ content }: { content: string }) {
+export function RichMessage({ content, coding }: { content: string; coding?: {csrf:string;conversation:string} }) {
   const [copied, setCopied] = useState<number | null>(null);
   return <div className="ow-rich-message">
     {readBlocks(content).map((block, index) => {
@@ -88,6 +89,7 @@ export function RichMessage({ content }: { content: string }) {
             }}>{copied === index ? "Kopyalandı" : "Kodu kopyala"}</button>
           </div>
           <pre><code>{block.text}</code></pre>
+          {coding&&<CodingArtifact key={coding.conversation+index} csrf={coding.csrf} conversation={coding.conversation} source={block.text} label={block.label||""}/>}
         </div>
       );
       if (block.kind === "heading") return <h3 key={index}>{tokenize(block.text)}</h3>;

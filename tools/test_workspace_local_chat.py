@@ -91,6 +91,8 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if outer.behavior == "coding_artifact":
+                    result["message"]["content"] = "Python QA\n```python\nprint(2 + 2)\n```"
                 if "format" in data:
                     result["message"]["content"] = json.dumps({"objective":"QA plan","steps":[
                         {"action":"Inspect test workspace","proposed_capability":"Read only"}],

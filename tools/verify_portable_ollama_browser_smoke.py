@@ -27,6 +27,7 @@ from services.work_draft import QUALIFIED_MODEL
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_research import WorkspaceResearch
+from services.coding_workspace import CodingWorkspace
 from services.web_workspace_tasks import WorkspaceTaskAccess, TaskReadGrant
 from services.project_memory_session import WindowsMemoryAccount, WindowsAccountObservation, WindowsMemorySession
 from services.contracts import PrincipalStatus, Principal
@@ -90,7 +91,8 @@ def main():
         research_transport=Mock(return_value={"results":[{"title":"Synthetic source citation","url":"https://example.com/qa","content":"Untrusted synthetic snippet <script>not executable</script>"}]})
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(root/"webui/dist"),
             WorkspaceData(repo), local_chat=chat, portable_runtime=runtime, task_access=task_access,
-            research_access=WorkspaceResearch(research_transport))
+            research_access=WorkspaceResearch(research_transport),
+            coding_workspace=CodingWorkspace(app,repo))
         native=Mock()
         native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller,workspace_task_access=task_access)
@@ -395,6 +397,19 @@ def main():
                     panel.get_by_role("button",name="Web araştırmasını kapat").click()
                     expect(panel.get_by_label("Ollama arama API anahtarı")).to_be_visible()
                     field.fill("")
+                    provider.behavior="coding_artifact"
+                    field.fill("Generate a small Python file")
+                    field.press("Enter")
+                    save=page.get_by_role("button",name="Çalışma klasörüne kaydet",exact=True)
+                    expect(save).to_be_visible(timeout=20000)
+                    require(not (app/"runtime/workspace").exists(),"no model-initiated file write")
+                    save.click()
+                    page.get_by_role("button",name="Yeni dosya oluştur ve kontrol et").click()
+                    expect(page.get_by_text("Dosya kaydedildi",exact=True)).to_be_visible()
+                    generated=list((app/"runtime/workspace/coding").glob("*/*/kod.py"))
+                    require(len(generated)==1 and generated[0].read_bytes()==b"print(2 + 2)","exact saved model code")
+                    expect(page.get_by_text("Sözdizimi: PASS · Çalıştırma: yapılmadı",exact=True)).to_be_visible()
+                    provider.behavior="good"
 
 
 
