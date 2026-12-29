@@ -440,3 +440,35 @@ Extract pure verify_preserved_rows, retain the original engine inventory,
 unchanged byte/mtime and old snapshot/rollback gates. Regression verifies
 schema6 default field and rejects a changed preference. No product bytes
 changed; re-run exact candidate and do not deliver initial failed package.
+
+### P0.35 accepted — 29 Aralık 15:12 TRT
+Exact corrected product [8c7549f](https://github.com/TurkuazSoft/Nova10/commit/8c7549f1ea9e8b7a8d2c405d3258fbf72754010d),
+tree `6beaac74bc08ee4c70b33a20a0905c670cf181b8`,
+[CI 52517096686](https://github.com/TurkuazSoft/Nova10/actions/runs/52517096686)
+all four success. 687 Python discovered (686 PASS + one prior skip), 56 focused
+workspace/prompt/backup/upgrade and 13 corrected upgrade/registry PASS;
+48 Node, static contracts, TypeScript/Vite PASS; actual paired Chromium
+prompt save/reopen/next Ask/Reason/reset with synthetic transport and existing
+Work/portable tests PASS. First browser test followed the saved personalization
+tab when it expected General; explicitly selected General and reran exact
+corrected test successfully. Actual scoped memory browser and enrollment
+receipt `20261229T120233Z-7ca24cbde2124482ae0ce744cb91347d` PASS on initial
+product (corrected candidate only changes QA fixture/docs); actual desktop
+model acquisition browser PASS.
+Real hosted native Windows Qwen3:1.7b answered with Nova10 to Turkish identity
+probe, actual prompt settings save/reset and user/assistant-only durable
+transcript PASS. Full existing real model/Reason/Work, tasks/files, backup,
+Skills, memory default deny and preview gates PASS. Actual old P0.22 Windows
+EXE schema4 seed, independent new schema6 migration with empty assistant prompt,
+old rows preserved, actual new model response reusing exact engine and model
+bytes, old rollback copy and untouched original bytes PASS. Actual physical
+user PC and real AURA/native admission NOT_RUN. Artifact 18142896882 outer
+SHA256 `168fbd6a7fdfa395aa371c854bafe5dc06d2d24990ec49094c27ad026117b6e9`;
+ZIP `Nova10-Windows-x64-QA-8c7549f1ea9e.zip` SHA256
+`157a98415a20adc8621d792f44532f4c24e3410a5b81fbefd61eac7972af286d`,
+manifest `4ff1b562835bfbf5d6f2daa5322b6c30acf3ff3c40a4952a22c390c89d135129`
+all 441 payloads independently verified; receipt
+`b653032b425b718fa1319863222fe5f4f77509b87785c36a581f6f1c219b3f5d`.
+Exact QA package delivered; no main merge or release. Existing development
+schedule remains paused; prior actual AURA/decision/physical acceptance
+prerequisites are unchanged. No further feature expansion without owner scope.
