@@ -248,6 +248,13 @@ def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
     require(got==conversation,"QA_UPGRADE_MESSAGES")
 
 
+def verify_preserved_rows(old_rows,new_rows):
+    """Pure schema4->6 comparison, separate from engine byte inventory."""
+    for table,rows in old_rows.items():
+        expected_rows=[(*row,"") for row in rows] if table=="workspace_settings" else rows
+        require(all(row in new_rows[table] for row in expected_rows),"QA_UPGRADE_DATA_LOSS")
+
+
 def verify_original_payload(root, manifest_sha):
     from tools.windows_qa_package import digest, plain
     marker=root/"package-manifest.json"
@@ -333,9 +340,7 @@ def verify_cross_version(*, artifact, work, candidate_root, candidate_manifest_s
         new_phases=prepare_reused(headers)
         actual_chat(headers,pid,"Say goodbye in one short sentence.")
     new_rows=snapshot(workspace(upgraded),6)
-    for table,rows in old_rows.items():
-        expected=[(*row,"") for row in rows] if table=="workspace_settings" else rows
-        require(all(row in new_rows[table] for row in expected),"QA_UPGRADE_DATA_LOSS")
+    verify_preserved_rows(old_rows,new_rows)
     require(new_rows["project_files"]==[] and len(new_rows["messages"])==4,
             "QA_UPGRADE_NEW_DATA")
     require({part:sha_inventory(current_engine/part) for part in pieces}==expected

@@ -423,3 +423,20 @@ model, plugin or execution privileges. Prompt text is not a security boundary.
 No guarantee that every arbitrary installed model obeys the prompt; require
 actual pinned Qwen model name-answer acceptance, real paired browser editing,
 reset, provider payload and durable migration/backup tests. No merge/release.
+
+P0.35 first exact product 67780a8, CI 52516230618: native build, package,
+integrity, actual standard model/Reason/Work, memory and preview all PASS,
+including actual pinned Qwen3:1.7b answer to "Adın ne? Yalnızca adını yaz."
+with Nova10 in output, settings save/reset and only user/assistant rows.
+Native old EXE real model, schema4 copy, candidate schema6 migration,
+old rows and new real answer all PASS. First failure
+QA_UPGRADE_REUSED_ENGINE_BYTES before rollback, exact failure artifact
+18143300539 SHA256
+`3d7816d2f2a76afbf97746161b41d300869ee760e0d444cf3e6d9a7b7addf404`.
+Root established in new QA code: row validation reused variable `expected`
+that previously held the engine/model hash inventory, replacing it with a
+list of rows and making the dictionary comparison necessarily false.
+Extract pure verify_preserved_rows, retain the original engine inventory,
+unchanged byte/mtime and old snapshot/rollback gates. Regression verifies
+schema6 default field and rejects a changed preference. No product bytes
+changed; re-run exact candidate and do not deliver initial failed package.

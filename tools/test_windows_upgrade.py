@@ -13,6 +13,7 @@ import unittest
 
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.web_workspace_data import WorkspaceData
+from tools.verify_windows_upgrade import verify_preserved_rows
 from tools.verify_windows_upgrade import verify_baseline, snapshot, OLD_ARTIFACT, OLD_OUTER_SHA, copy_verified_reuse, copy_closed_workspace, workspace_inventory, profile_root, closed_profile
 from tools.windows_qa_package import sha_inventory
 
@@ -55,6 +56,9 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(new["project_files"],[])
         expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]]}
         self.assertEqual({k:v for k,v in new.items() if k!="project_files"},expected)
+        verify_preserved_rows(rows,new)
+        with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_DATA_LOSS"):
+            verify_preserved_rows(rows,{**new,"workspace_settings":[(*rows["workspace_settings"][0],"unexpected")]})
         self.assertEqual(sha_inventory(before),original)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_SCHEMA"):
             snapshot(target/db.name,4)
