@@ -155,3 +155,44 @@ CompareObjectHandles export'unu KernelBase.dll olarak tanımlar, Kernel32
 değil. Doğrudan belgelenmiş DLL binding'i kullanılır; export eksikse
 kesin hata, yanlış obje karşılaştırması yalnız ERROR_NOT_SAME_OBJECT
 (1656), beklenmedik API hatası başarı değildir. Kabul kapısı korunur.
+
+
+## P0.56: Sabit WASI test katmanı (ürün yetkisi yok)
+
+Native Windows AppContainer testleri sınırlı bir Python deneyini doğruladı;
+genel dosya/ağ yalıtımı ve model kaynak kodunu çalıştırma henüz açılmadı.
+İkinci aday, süreç üzerinde herhangi bir host shell yetkisi vermeden
+WebAssembly/WASI Preview 1 sınırlarını ölçmektir.
+
+- Üretici tarafından yayınlanan, güvenlik düzeltmeleri içeren **Wasmtime
+  52.0.1** C API resmi Linux/Windows x64 arşivleri SHA-256 ile pinlidir.
+  [Resmî arşivler ve hash'ler](https://github.com/bytecodealliance/wasmtime/releases/expanded_assets/v52.0.1).
+  [v52.0.1 WASI C API başlığı](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/c-api/include/wasi.h)
+  ve [store sınırları](https://github.com/bytecodealliance/wasmtime/blob/v52.0.1/crates/c-api/include/wasmtime/store.h).
+- Test yalnız depoya sabit gömülü beş WAT modülünü derler; serbest WAT,
+  modelden gelen komut, dış kaynak dosya yolu veya uygulama çalışma
+  alanı kabul eden bir yürütme API'si yoktur. SDK geçici, izole test
+  klasörüne doğrulanmış arşivden alınır. Ürüne eklenmez, sistem kurulumu
+  yapılmaz. Cranelift açıkça seçilir; host özel fonksiyonu, WASI HTTP,
+  ortam/ağ/argv mirası ve stdin verilmez.
+- Gerçek pozitif ve negatif testler: yazılabilir `/scratch` ile tam
+  çıktı, mevcut yapay kardeş dosyaya yukarı ve mutlak yol denemeleri
+  reddi, ayrı salt okunur `/assets` okuma ve yazma/oluşturma reddi.
+  Ev dizinleri, kullanıcı dosyaları, gizli bilgiler veya gerçek çalışma
+  alanı test edilmez. Var olan yapay dış dosyanın ve salt okunur içeriğin
+  hostta değişmediği ayrıca doğrulanır.
+- Store limitleri 128 KiB doğrusal bellek, tek bellek/örnek/tablo,
+  200.000 fuel; bir pozitif ve bir negatif bellek büyümesi, kesin
+  fuel trap kodu, 32 bayt stdout sınırı ve geçici klasör temizliği.
+  WASI Preview 1 `sock_open` bağlantısının bulunmaması ve dizin
+  tanıtıcısında `sock_accept` reddi ayrı test edilir. Bu, gerçek ağ
+  denemesi veya her WASI sürümünün ağ yalıtımına dair kanıt değildir.
+- `python -B -m tools.verify_fixed_wasi` yalnız test ortamındaki
+  pinli SDK ile sabit testleri çalıştırır. `[fixed-wasi-qa]` commit
+  işareti yalnız mevcut geliştirme dalının Windows/Linux CI'ında bu
+  deneyi tetikler. Rapor gerçek platform / NOT_RUN ayrımını korur.
+- **Henüz açılmayan:** CPython WASI runtime, kullanıcı/model kaynak kodu,
+  subtree/symlink/reparse ve dış ağın geniş negatif matrisi, disk
+  kotası ve genel host kaynak sınırı. Bu aşama genel yürütme yetkisi
+  verilmesi anlamına gelmez. Çalışma alanı ürün seviyesinde runtime'dan
+  ayrı tutulmaya devam eder.
