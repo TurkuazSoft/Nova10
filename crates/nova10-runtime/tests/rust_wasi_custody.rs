@@ -7,6 +7,7 @@
 use nova10_runtime::sandbox::coding_plan::{
     bind, ConfirmationError, ConfirmedRun, RunScope, SnapshotFile, DEADLINE_MS,
 };
+use nova10_runtime::sandbox::coding_report::{parse_report, ExitKind};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -20,6 +21,20 @@ use std::{
 const FIXED_SOURCE: &[u8] = b"result = sum(i*i for i in range(10))\n";
 const ALPHA_SOURCE: &[u8] = b"result = sum(i*i for i in range(10))\nprint('alpha', result)\n";
 const BETA_SOURCE: &[u8] = b"result = sum(map(ord, 'Nova10'))\nprint('beta', result)\n";
+const REPORT_NORMAL: &[u8] = b"print('Nova10 code test')\n";
+const REPORT_EXCEPTION: &[u8] = b"raise ValueError('fixed test error')\n";
+const REPORT_DENIED: &[u8] = br#"for p,m in (('/outside.txt','rb'),('/input/source.py','wb')):
+    try: open(p,m).close()
+    except OSError: print('file denied')
+    else: raise RuntimeError('unexpected access')
+try:
+    import socket
+    socket.socket()
+except (ImportError,OSError): print('socket denied')
+else: raise RuntimeError('unexpected socket')
+"#;
+const REPORT_OUTPUT: &[u8] = b"print('x' * 5000)\n";
+const REPORT_FUEL: &[u8] = b"while True: pass\n";
 const OUTPUT_LIMIT: u64 = 4608;
 const MAX_FILE: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL: u64 = 192 * 1024 * 1024;
@@ -375,6 +390,11 @@ fn verified_fixed_guest_rust_owned() -> io::Result<()> {
         None => FIXED_SOURCE,
         Some("alpha") => ALPHA_SOURCE,
         Some("beta") => BETA_SOURCE,
+        Some("report-normal") => REPORT_NORMAL,
+        Some("report-exception") => REPORT_EXCEPTION,
+        Some("report-denied") => REPORT_DENIED,
+        Some("report-output") => REPORT_OUTPUT,
+        Some("report-fuel") => REPORT_FUEL,
         _ => panic!("unknown fixed QA case"),
     };
     assert_eq!(source, expected_source);
@@ -463,9 +483,43 @@ fn verified_fixed_guest_rust_owned() -> io::Result<()> {
     }
     assert_eq!(inventory(&root), expected, "fixed staged tree changed");
     let out = read_file(&stdout, OUTPUT_LIMIT);
-    assert!(out
-        .windows(b"PYTHON_READONLY_PASS".len())
-        .any(|w| w == b"PYTHON_READONLY_PASS"));
+    if let Some(case) = approved_case
+        .as_deref()
+        .filter(|c| c.starts_with("report-"))
+    {
+        let marker = b"NOVA10_WASI_REPORT_V1 ";
+        let start = out
+            .windows(marker.len())
+            .position(|v| v == marker)
+            .expect("native report frame");
+        let report = parse_report(&out[start..]).expect("native framed result");
+        match case {
+            "report-normal" => {
+                assert_eq!(report.kind, ExitKind::Exit(0));
+                assert_eq!(report.stdout, b"Nova10 code test\n");
+                assert!(report.stderr.is_empty());
+            }
+            "report-exception" => {
+                assert_eq!(report.kind, ExitKind::Exit(1));
+                assert!(report.stdout.is_empty());
+                let needle = b"ValueError: fixed test error";
+                assert!(report.stderr.windows(needle.len()).any(|v| v == needle));
+            }
+            "report-denied" => {
+                assert_eq!(report.kind, ExitKind::Exit(0));
+                assert_eq!(report.stdout, b"file denied\nfile denied\nsocket denied\n");
+                assert!(report.stderr.is_empty());
+            }
+            "report-output" => assert_eq!(report.kind, ExitKind::OutputLimit),
+            "report-fuel" => assert_eq!(report.kind, ExitKind::FuelLimit),
+            _ => panic!("unknown fixed report case"),
+        }
+        println!("RUST_WASI_NATIVE_RESULT_FRAME_PASS");
+    } else {
+        assert!(out
+            .windows(b"PYTHON_READONLY_PASS".len())
+            .any(|w| w == b"PYTHON_READONLY_PASS"));
+    }
     assert!(read_file(&stderr, OUTPUT_LIMIT).is_empty());
     println!("RUST_WASI_SNAPSHOT_BINDING_PASS");
     println!("RUST_WASI_FIXED_CUSTODY_RECEIPT_PASS");

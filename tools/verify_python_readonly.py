@@ -35,6 +35,22 @@ APPROVED_CASES = {
     "alpha": ("result = sum(i*i for i in range(10))\nprint('alpha', result)\n","285\n","alpha 285\n"),
     "beta": ("result = sum(map(ord, 'Nova10'))\nprint('beta', result)\n","501\n","beta 501\n"),
 }
+REPORT_CASES = {
+    "report-normal": "print('Nova10 code test')\n",
+    "report-exception": "raise ValueError('fixed test error')\n",
+    "report-denied": """for p,m in (('/outside.txt','rb'),('/input/source.py','wb')):
+    try: open(p,m).close()
+    except OSError: print('file denied')
+    else: raise RuntimeError('unexpected access')
+try:
+    import socket
+    socket.socket()
+except (ImportError,OSError): print('socket denied')
+else: raise RuntimeError('unexpected socket')
+""",
+    "report-output": "print('x' * 5000)\n",
+    "report-fuel": "while True: pass\n",
+}
 NETWORK_STATUSES = {"MODULE_UNAVAILABLE","SOCKET_CREATION_DENIED","LOOPBACK_CONNECT_DENIED"}
 
 
@@ -60,6 +76,37 @@ def parse_guest_proposal(raw,approved_case=None):
     sources, removed = parse_proposal(text)
     check(not removed, "READONLY_QA_REMOVE_DENIED")
     return value["network"], sources, text
+
+
+def parse_native_report(raw,case):
+    check(type(raw) is bytes and 0<len(raw)<=MAX_OUTPUT+192,"READONLY_QA_REPORT_SIZE")
+    header,sep,payload=raw.partition(b"\n")
+    match=re.fullmatch(rb"NOVA10_WASI_REPORT_V1 kind=(EXIT|FUEL_LIMIT|OUTPUT_LIMIT|TRAP|ENGINE_ERROR) exit=(-1|0|[1-9][0-9]*) fuel=([1-9][0-9]*) stdout=(0|[1-9][0-9]*) stderr=(0|[1-9][0-9]*)",header)
+    check(sep and match and len(header)<=191,"READONLY_QA_REPORT_HEADER")
+    kind=match[1].decode("ascii")
+    exit_code,fuel,stdout_n,stderr_n=map(int,match.groups()[1:])
+    check((kind=="EXIT" and 0<=exit_code<=255 or kind!="EXIT" and exit_code==-1)
+          and 0<fuel<=FUEL_LIMIT and stdout_n+stderr_n<=MAX_OUTPUT
+          and len(payload)==stdout_n+stderr_n,"READONLY_QA_REPORT_LENGTH")
+    stdout,stderr=payload[:stdout_n],payload[stdout_n:]
+    if case=="report-normal":
+        check(kind=="EXIT" and exit_code==0 and stdout==b"Nova10 code test\n" and not stderr,
+              "READONLY_QA_REPORT_NORMAL")
+    elif case=="report-exception":
+        check(kind=="EXIT" and exit_code==1 and not stdout and b"ValueError: fixed test error" in stderr,
+              "READONLY_QA_REPORT_EXCEPTION")
+    elif case=="report-denied":
+        check(kind=="EXIT" and exit_code==0 and stdout==b"file denied\nfile denied\nsocket denied\n" and not stderr,
+              "READONLY_QA_REPORT_DENIED")
+    elif case=="report-output":
+        check(kind=="OUTPUT_LIMIT","READONLY_QA_REPORT_OUTPUT")
+    elif case=="report-fuel":
+        check(kind=="FUEL_LIMIT","READONLY_QA_REPORT_FUEL")
+    else:
+        raise RuntimeError("READONLY_QA_REPORT_CASE")
+    return {"guest_exit_kind":kind,"guest_exit_code":exit_code if kind=="EXIT" else None,
+            "fuel_consumed":fuel,"stdout_bytes":stdout_n,"stderr_bytes":stderr_n,
+            "stdout_sha256":hashlib.sha256(stdout).hexdigest(),"stderr_sha256":hashlib.sha256(stderr).hexdigest()}
 
 
 def seed_workspace(root,source_text=FIXED_SOURCE):
@@ -149,7 +196,7 @@ def windows_stdlib_archive(fixture, payloads):
     return python_qa.sha_file(path)
 
 
-def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False,rust_custody=False,approved_case=None):
+def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,landlock=False,windows_cage=False,rust_custody=False,approved_case=None,report_case=None):
     # Internally usable for local research with previously verified QA bytes.
     # CLI is separately bound to the one exact successful CI archive.
     system = platform.system()
@@ -160,7 +207,8 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
     check(not windows_cage or system=="Windows","READONLY_QA_WINDOWS_CAGE_PLATFORM")
     check(not rust_custody or (windows_cage or linux_cage and landlock),"READONLY_QA_RUST_CUSTODY_MODE")
     check(approved_case is None or (rust_custody and approved_case in APPROVED_CASES),"READONLY_QA_APPROVED_CASE")
-    source_text=APPROVED_CASES[approved_case][0] if approved_case else FIXED_SOURCE
+    check(report_case is None or (rust_custody and approved_case is None and report_case in REPORT_CASES),"READONLY_QA_REPORT_CASE")
+    source_text=REPORT_CASES[report_case] if report_case else APPROVED_CASES[approved_case][0] if approved_case else FIXED_SOURCE
     with tempfile.TemporaryDirectory(prefix="nova10-python-readonly-") as temporary:
         root = Path(temporary).resolve()
         fixture = root / "fixture"
@@ -180,7 +228,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
         pinned_sdk = native.copy_pinned_archive(Path(sdk_archive),root,system) if sdk_archive else native.download(root,system)
         sdk = root/"sdk"
         native.extract_sdk(pinned_sdk,system,sdk)
-        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage,rust_cage=rust_custody,approved_source=approved_case is not None)
+        exe = native.compile_fixed(root,sdk,system,readonly_guest=True,linux_cage=linux_cage,landlock=landlock,windows_cage=windows_cage,rust_cage=rust_custody,approved_source=approved_case is not None or report_case is not None,exec_report=report_case is not None)
         # Harmless same-process loopback listener: affirmative host control
         # before guest execution, never a real user service or external host.
         with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
@@ -204,7 +252,7 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             args=[str(exe),str(port)]
             if rust_custody:
                 from tools import rust_wasi_custody as rust
-                result,rust_receipt=rust.run(root,exe,system,port,service,cid,base,digest,approved_case=approved_case)
+                result,rust_receipt=rust.run(root,exe,system,port,service,cid,base,digest,approved_case=approved_case or report_case)
             elif linux_cage:
                 import fcntl
                 with outside.open("rb") as sentinel:
@@ -266,10 +314,15 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                 line,sep,stdout=stdout.partition(b"\n")
                 check(sep and line.rstrip(b"\r")==b"OUTER_SECCOMP_FIXED_PASS",
                       "READONLY_QA_CAGE_RECEIPT")
-            header,sep,raw=stdout.partition(b"\n")
-            match=re.fullmatch(rb"PYTHON_READONLY_PASS fuel_consumed=(\d+)\r?",header)
-            check(sep and match and 0<int(match[1])<FUEL_LIMIT,"READONLY_QA_FUEL_RECEIPT")
-            fuel=int(match[1])
+            if report_case:
+                native_report=parse_native_report(stdout,report_case)
+                fuel=native_report["fuel_consumed"]
+                raw=None
+            else:
+                header,sep,raw=stdout.partition(b"\n")
+                match=re.fullmatch(rb"PYTHON_READONLY_PASS fuel_consumed=(\d+)\r?",header)
+                check(sep and match and 0<int(match[1])<FUEL_LIMIT,"READONLY_QA_FUEL_RECEIPT")
+                fuel=int(match[1])
             listener.settimeout(.2)
             try:
                 connection,_=listener.accept()
@@ -292,7 +345,14 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
             path=fixture.joinpath(*PurePosixPath(name).parts)
             check(not path.is_symlink() and path.stat().st_size==meta["size"]
                   and python_qa.sha_file(path)==meta["sha256"],"READONLY_QA_RUNTIME_HASH")
-        network=mediated_save(service,cid,package,base,base_root,original,raw,approved_case)
+        if report_case:
+            current={p.relative_to(base_root).as_posix():read_plain(p,65536)
+                     for p in base_root.rglob("*") if p.is_file()}
+            check(current==original and len(service.list_bundles(cid)["revisions"])==1
+                  and not (package/"runtime/workspace").exists(),"READONLY_QA_REPORT_BASE_CHANGED")
+            network="SOCKET_CREATION_DENIED" if report_case=="report-denied" else "NOT_RUN"
+        else:
+            network=mediated_save(service,cid,package,base,base_root,original,raw,approved_case)
     check(not root.exists(),"READONLY_QA_CLEANUP")
     receipt={"status":"PASS","os":system,"guest_source_sha":guest_source,"archive_sha256":digest,
             "wasm_sha256":payloads[python_qa.WASM_PATH]["sha256"],"python_version":python_qa.VERSION,
@@ -327,6 +387,13 @@ def run_fixed(archive,digest,guest_source,sdk_archive=None,*,linux_cage=False,la
                        native_directory_enumeration="PASS" if dir_status[1]==b"0" else "ACCESS_DENIED",
                        stdlib_zip_sha256=stdlib_zip_hash,stdlib_zip_import="PASS",
                        native_timeout_probe="NOT_RUN",native_full_filesystem_boundary="NOT_RUN")
+    if report_case:
+        receipt.update(native_report,report_case=report_case,guest_proposal="NOT_RUN",
+                       new_revision_exact="NOT_RUN",changed_preview_refused="NOT_RUN",
+                       confirmation_required="PASS",preview_no_write="PASS",
+                       guest_direct_write_denied="PASS" if report_case=="report-denied" else "NOT_RUN",
+                       guest_source_sha256=hashlib.sha256(source_text.encode()).hexdigest(),
+                       simulated_owner_confirmation=True,host_framed_output="PASS")
     if approved_case:
         receipt.update(approved_case=approved_case,approved_guest_hash_verified="PASS",
                        guest_source_sha256=hashlib.sha256(source_text.encode()).hexdigest(),

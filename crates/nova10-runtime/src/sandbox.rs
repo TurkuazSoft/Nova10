@@ -10,6 +10,8 @@
 
 #[cfg(any(test, feature = "experimental-auth"))]
 pub mod coding_plan;
+#[cfg(any(test, feature = "experimental-auth"))]
+pub mod coding_report;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]

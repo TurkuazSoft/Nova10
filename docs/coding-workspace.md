@@ -514,3 +514,30 @@ Eski sabit QA korunur; yalnız bu iki derlenmiş test vakası ve
 sentetik confirmation, genel ürün yürütme aktif değil. Yeni
 `approved-wasi-source-qa` workflow'u gerçek Windows/Linux
 gate olmadan PASS sayılmaz.
+
+P0.63 exact 55a36adf75552bf13bbbb6f7c3920e056c498c65
+([approved source QA](https://github.com/TurkuazSoft/Nova10/actions/runs/52620027481))
+iki platformda gerçek iki distinct immutable revizyon yürüttü.
+Alpha çıktı `alpha 285`, beta `beta 501`; kaynak SHA
+f0f1e39491f3b628c9fd2f6f7ad37859ec23ffde487e1d8673f7782909809935
+ve 130dd12b0e608394c0fb223fe225d3cceb6a634a6dbc917af67864f931f2aa15.
+Linux yaklaşık 1,202B, Windows yaklaşık 1,272B fuel <1,5B.
+One-shot sentetik confirmation, stale ret, immutable source ve
+ayrı sonuç kaydı PASS; eski Rust custody regression
+52620027471 iki platformda PASS. Ürün yürütme kapalı.
+
+## P0.64: Gerçek çalıştırma sonucu ve güvenilir native çerçeve
+
+Ürün arayüzü için hazırlanacak result formatı, guest'in kendi
+JSON metni yerine trusted native host tarafından exit kind,
+exit code, consumed fuel, stdout byte count, stderr byte count
+olarak çerçevelenir. Guest stdout/stderr host komutu veya
+onay değildir; raw byte alanları kesin uzunluk ile Rust ve
+Python katmanında bağımsız parse edilir, toplam 4 KiB cap.
+Benzersiz sentetik vakalar: normal print, Python exception
+(exit 1), doğrudan guest dosya/soket reddi, büyük çıktı
+OUTPUT_LIMIT (guest OSError yakalasa bile), gerçek sonsuz
+döngü FUEL_LIMIT (native Wasmtime trap). Native Rust süreç
+sahipliği ve exact source hash korunur. Çalıştırma raporu
+kaynak dosyalarının veya kayıtlı revizyonun değiştirilmesine
+izin vermez. Ürün API/owner authentication henüz açılmaz.

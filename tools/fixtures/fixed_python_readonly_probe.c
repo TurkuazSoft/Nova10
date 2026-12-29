@@ -9,6 +9,10 @@
 #include <string.h>
 #include <errno.h>
 #include <stddef.h>
+#if defined(_WIN32) && defined(NOVA10_QA_EXEC_REPORT)
+#include <io.h>
+#include <fcntl.h>
+#endif
 #ifdef NOVA10_QA_WINDOWS_CAGE
 #include <winsock2.h>
 #include <windows.h>
@@ -25,6 +29,16 @@
 #include "windows_readonly_cage.h"
 #endif
 
+#ifdef NOVA10_QA_EXEC_REPORT
+/* Fixed trusted bootstrap; stdout/stderr are captured by the native host, not
+ * interpreted as commands or a user permission. Source bytes are digest-bound. */
+static const char code[] =
+"import sys, hashlib\n"
+"assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
+"source = open('/input/source.py','rb').read(16385)\n"
+"assert 0 < len(source) <= 16384 and hashlib.sha256(source).hexdigest() == sys.argv[2]\n"
+"exec(compile(source, '/input/source.py', 'exec'), {'__name__':'__main__','__file__':'/input/source.py'})\n";
+#else
 static const char code[] =
 "import os, sys, json\n"
 "assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
@@ -90,15 +104,21 @@ static const char code[] =
 #else
 "print(json.dumps({'network':network,'files':[{'path':'result.txt','source':str(namespace['result'])+'\\n'}]},separators=(',',':')))\n";
 #endif
-struct out { char data[4096]; size_t n; };
+#endif
+struct out { char data[4096]; size_t n; bool overflow; size_t *total; };
 static ptrdiff_t bounded(void *p, const unsigned char *s, size_t n) {
     struct out *o = p;
-    if (n > sizeof(o->data) - o->n) return -ENOSPC;
+    if (n > sizeof(o->data) - o->n || (o->total && n > sizeof(o->data)-*o->total)) {
+        o->overflow=true;
+        return -ENOSPC;
+    }
+    if (o->total) *o->total += n;
     if (n) memcpy(o->data + o->n, s, n);
     o->n += n;
     return (ptrdiff_t)n;
 }
 
+#ifndef NOVA10_QA_EXEC_REPORT
 static bool has_text(const struct out *o, const char *needle) {
     size_t n = strlen(needle);
     if (n > o->n) return false;
@@ -106,6 +126,7 @@ static bool has_text(const struct out *o, const char *needle) {
         if (!memcmp(o->data + i, needle, n)) return true;
     return false;
 }
+#endif
 
 
 #ifdef NOVA10_QA_WINDOWS_CAGE
@@ -162,6 +183,9 @@ static void qa_encoding_path(wasm_engine_t *engine) {
 #endif
 
 int main(int argc, char **argv) {
+#if defined(_WIN32) && defined(NOVA10_QA_EXEC_REPORT)
+    Q(_setmode(_fileno(stdout),_O_BINARY)!=-1,"PYTHON_WASI_QA_BINARY_STDOUT");
+#endif
     /* Fixed loopback fixture port only, no executable/source/path input. */
 #ifdef NOVA10_QA_WINDOWS_CAGE
     qa_native_receipt();
@@ -248,6 +272,11 @@ int main(int argc, char **argv) {
       wasi_config_preopen_dir(wasi, "fixture/input", "/input", false),
       "PYTHON_WASI_QA_MAPPING");
     struct out output = {0}, err = {0};
+#ifdef NOVA10_QA_EXEC_REPORT
+    size_t shared_output=0;
+    output.total=&shared_output;
+    err.total=&shared_output;
+#endif
     wasi_config_set_stdout_custom(wasi, bounded, &output, NULL);
     wasi_config_set_stderr_custom(wasi, bounded, &err, NULL);
     Q(!wasmtime_context_set_wasi(ctx, wasi), "PYTHON_WASI_QA_WASI");
@@ -263,6 +292,28 @@ int main(int argc, char **argv) {
     error = wasmtime_func_call(ctx, &start.of.func, NULL, 0, NULL, 0, &trap);
     int status = -1;
     bool succeeded = !trap && (!error || (wasmtime_error_exit_status(error, &status) && status == 0));
+#ifdef NOVA10_QA_EXEC_REPORT
+    uint64_t remaining = 0;
+    Q(!wasmtime_context_get_fuel(ctx,&remaining) && remaining < FUEL_LIMIT,
+      "PYTHON_WASI_QA_REPORT_FUEL");
+    const char *kind="ENGINE_ERROR";
+    int exit_code=-1;
+    if (output.overflow || err.overflow) kind="OUTPUT_LIMIT";
+    else if (trap) {
+        wasmtime_trap_code_t trap_code;
+        kind=(wasmtime_trap_code(trap,&trap_code) && trap_code==WASMTIME_TRAP_CODE_OUT_OF_FUEL)
+            ? "FUEL_LIMIT" : "TRAP";
+    } else if (succeeded || (error && wasmtime_error_exit_status(error,&status) && status>=0 && status<=255)) {
+        kind="EXIT";
+        exit_code=succeeded ? 0 : status;
+    }
+    Q(output.n+err.n<=4096,"PYTHON_WASI_QA_REPORT_OUTPUT");
+    printf("NOVA10_WASI_REPORT_V1 kind=%s exit=%d fuel=%llu stdout=%zu stderr=%zu\n",
+       kind,exit_code,(unsigned long long)(FUEL_LIMIT-remaining),output.n,err.n);
+    Q(fwrite(output.data,1,output.n,stdout)==output.n &&
+      fwrite(err.data,1,err.n,stdout)==err.n,"PYTHON_WASI_QA_REPORT_WRITE");
+    if (trap) wasm_trap_delete(trap);
+#else
     if (!succeeded && trap) {
         wasmtime_trap_code_t trap_code;
         if (wasmtime_trap_code(trap, &trap_code))
@@ -306,6 +357,7 @@ int main(int argc, char **argv) {
     printf("PYTHON_READONLY_PASS fuel_consumed=%llu\n",
            (unsigned long long)(FUEL_LIMIT - remaining));
     Q(fwrite(output.data, 1, output.n, stdout) == output.n, "PYTHON_WASI_QA_WRITE_HOST");
+#endif
     if (error) wasmtime_error_delete(error);
     wasmtime_extern_delete(&start);
     wasmtime_linker_delete(linker);

@@ -48,7 +48,7 @@ def run(root,exe,system,port,service,cid,base,guest_sha,*,approved_case=None):
              NOVA10_RUST_QA_REVISION=base["revision"],NOVA10_RUST_QA_MANIFEST_SHA=base["manifest_sha256"],
              NOVA10_RUST_QA_PLAN_SHA=plan["run_plan_sha256"],NOVA10_RUST_QA_PORT=str(port))
     if approved_case is not None:
-        require(approved_case in ("alpha","beta"),"RUST_CUSTODY_QA_APPROVED_CASE")
+        require(approved_case in ("alpha","beta","report-normal","report-exception","report-denied","report-output","report-fuel"),"RUST_CUSTODY_QA_APPROVED_CASE")
         # Deliberate synthetic owner confirmation of this exact passive plan,
         # not a product/UI owner authentication or a guest-issued permission.
         env["NOVA10_RUST_QA_APPROVED_CASE"]=approved_case
@@ -91,6 +91,9 @@ def run(root,exe,system,port,service,cid,base,guest_sha,*,approved_case=None):
         require(b"RUST_WASI_OWNER_ONE_SHOT_PASS" in stdout and
                 b"RUST_WASI_OWNER_CHANGED_REFUSED" in stdout,"RUST_CUSTODY_QA_APPROVAL_RECEIPT")
         approval={"synthetic_owner_one_shot":"PASS","synthetic_stale_approval_refused":"PASS"}
+        if approved_case.startswith("report-"):
+            require(b"RUST_WASI_NATIVE_RESULT_FRAME_PASS" in stdout,"RUST_CUSTODY_QA_RESULT_FRAME")
+            approval["rust_native_result_frame"]="PASS"
     return subprocess.CompletedProcess(command,0,child_out,child_err),{
         "rust_custody":"PASS","rust_snapshot_binding":"PASS","rust_tampered_snapshot_refused":"PASS",
         "staged_inventory_sha256":stage_hash,"adapter_composite_sha256":adapter_hash,
