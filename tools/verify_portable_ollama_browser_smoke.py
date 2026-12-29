@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Tool | Service | View | Test
 
 import argparse
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
@@ -238,6 +239,12 @@ def main():
                     dialog.get_by_role("button",name="Kaydet",exact=True).click()
                     expect(dialog).not_to_be_visible()
                     expect(page.get_by_text("Model tercihi: "+QUALIFIED_MODEL.id,exact=False)).to_be_visible()
+                    page.get_by_role("tab",name="Kaynaklar").click()
+                    page.get_by_label("Dosya seç",exact=True).set_input_files({"name":"qa-attachment.txt","mimeType":"text/plain","buffer":b"SYNTHETIC FILE REFERENCE ORCHID"})
+                    page.get_by_role("button",name="Projeye kopyala").click()
+                    expect(page.get_by_text("qa-attachment.txt",exact=True)).to_be_visible()
+                    page.get_by_role("tab",name="Sohbetler").click()
+
                     page.get_by_role("button",name="Sohbet",exact=True).click()
                     page.locator("#nova-project-quick-prompt").fill("Project context QA")
                     page.get_by_role("button",name="Projeye mesaj gönder").click()
@@ -271,6 +278,27 @@ def main():
                     expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="Work")).to_have_count(0)
                     expect(page.locator(".ow-conversation-group .ow-history-item").filter(has_text="QA")).not_to_have_count(0)
                     page.get_by_role("button",name="Etiket filtresini kaldır").click()
+                    # Explicit file selection reads only metadata until send,
+                    # and no unattached turn receives the raw file text.
+                    before_attachment=len(provider.requests)
+                    page.get_by_role("button",name="Bu mesaja dosya ekle").click()
+                    page.get_by_role("checkbox",name="qa-attachment.txt",exact=False).check()
+                    expect(page.get_by_label("Seçili dosyalar")).to_contain_text("qa-attachment.txt")
+                    require(len(provider.requests)==before_attachment,"selection must not infer")
+                    field=page.get_by_label("Nova10'a soru sor")
+                    field.fill("What is in the selected file?")
+                    field.press("Enter")
+                    expect(page.get_by_label("Bu mesajın dosya kaynakları")).to_contain_text("qa-attachment.txt",timeout=20000)
+                    require("SYNTHETIC FILE REFERENCE ORCHID" in provider.requests[-1]["messages"][-1]["content"]
+                            and "SYNTHETIC FILE REFERENCE ORCHID" not in provider.requests[-1]["messages"][0]["content"],
+                            "selected excerpt only in user reference data")
+                    expect(page.get_by_label("Seçili dosyalar")).to_have_count(0)
+                    field.fill("Unattached next turn")
+                    field.press("Enter")
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 6 mesaj.",exact=True)).to_be_visible(timeout=20000)
+                    require("SYNTHETIC FILE REFERENCE ORCHID" not in json.dumps(provider.requests[-1]),
+                            "file content is not silently reused")
+
 
 
                 finally:

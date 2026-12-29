@@ -215,7 +215,7 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
-            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS"}:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS","CHAT_FILE_CHANGED","CHAT_FILE_SCOPE_DENIED"}:
                 return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
         except WorkspaceLimit as exc:

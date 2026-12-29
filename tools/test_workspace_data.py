@@ -169,6 +169,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("DROP TABLE workspace_settings")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             connection.execute("PRAGMA user_version=3")
         self.repo.initialize()
         self.repo.initialize()
@@ -253,6 +254,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("DROP TABLE prompt_templates")
             connection.execute("DROP TABLE project_files")
             connection.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
+            connection.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             connection.execute("PRAGMA user_version=4")
             connection.execute("UPDATE workspace_settings SET display_name='Existing'")
             connection.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','old','old')",(c["id"],))
@@ -275,13 +277,14 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("PRAGMA user_version=5")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"")
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],9)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],10)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
@@ -294,6 +297,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
             c.execute("DROP TABLE prompt_templates")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("PRAGMA user_version=6")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"Persisted setting")
@@ -341,6 +345,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE conversations DROP COLUMN fork_count")
             c.execute("ALTER TABLE projects DROP COLUMN instructions")
             c.execute("ALTER TABLE projects DROP COLUMN preferred_model")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("PRAGMA user_version=7")
         self.repo.initialize();self.repo.initialize()
         path="/api/projects/"+p["id"]
@@ -357,6 +362,7 @@ class WorkspaceDataTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db,db:
             for column in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):
                 db.execute("ALTER TABLE conversations DROP COLUMN "+column)
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             db.execute("PRAGMA user_version=8")
         self.repo.initialize();self.repo.initialize()
         record=self.repo.read_conversation(c["id"])[0]
@@ -367,6 +373,18 @@ class WorkspaceDataTests(unittest.TestCase):
             self.assertEqual(self.call("PATCH",path,{"tags":val})[0],400)
         self.assertEqual(self.call("PATCH",path,{"fork_source_id":"z"*32})[0],400)
         self.assertEqual(self.call("PATCH",path,{"tags":[]})[0],200)
+
+    def test_file_attachment_schema9_migration(self):
+        _,c=self.create()
+        key=c["id"]
+        self.repo.reserve_chat_job(key,"q"*32,"f"*64,"old question",requested_mode="Auto")
+        self.repo.finish_chat_job("q"*32,"old answer","now")
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
+            db.execute("PRAGMA user_version=9")
+        self.repo.initialize();self.repo.initialize()
+        self.assertEqual(self.repo.backup_snapshot()["chat_jobs"][0]["file_refs_json"],"[]")
+        self.assertNotIn("file_refs",self.repo.read_conversation(key)[1][0])
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

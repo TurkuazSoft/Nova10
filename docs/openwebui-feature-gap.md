@@ -198,3 +198,41 @@ copied as authority. Tags up to eight, 32 chars each, local title/tag filter.
 Schema9 migrations and schema5–8 backups default empty lineage and tags;
 new backups validate role pairs, bounds, exact copied prefix when source
 exists, acyclic lineage and prohibit fixture provenance. No automatic Send.
+
+### P0.40 acceptance
+
+Exact candidate `e69b24e990433eb929b8944d2bb50b9357a57f5b`, tree
+`3cc256e482810bcf9388c773e308134e5274790a`, run 52539114153 all four PASS.
+703 Python tests (1 pre-existing skip), 48 Node, real Chromium synthetic
+transport and actual Windows local model variant, source preservation,
+tags, explicit send, backup round trip, schema4→9 migration/rollback PASS.
+Artifact 18151693076, outer SHA256
+`abc79540b5a0b7e08e47770e766b3dfad2b99f78127f866d33d43cf718bbcdaa`,
+444 payloads verified, ZIP SHA256
+`d769246081d597fe3ff60fa1d83245c9e151435bbb6843c1c9b07c91b869838e`.
+QA delivered, separate physical owner PC acceptance pending.
+
+## P0.41 candidate: explicit per-message project file context
+
+Only the existing, locally copied UTF-8 TXT/MD/CSV/JSON/LOG resources from
+the currently linked project can be explicitly selected in the chat
+composer. Opening the selector lists metadata only, never raw bytes or
+model actions. Up to two files per message; first 4096 UTF-8 bytes each,
+with an explicit partial-reference label. The server atomically validates
+file ID, exact SHA-256, project membership, content integrity and UTF-8
+inside job reservation, snapshots bounded excerpts, and fingerprints
+the chosen file IDs/hashes as part of the request. Replay returns the
+same job; stale/mismatched/duplicate/cross-project and Work/fixture
+attachments fail closed. The fixed system text treats selected file text
+as untrusted reference data; the excerpt is in the current user-side
+provider payload only, not the system role or stored question. Context
+budget remains enforced. Later turns, branch/edit/regenerate, model or
+project changes do not silently reuse files. A completed turn displays
+metadata only (filename, digest, excerpt bytes, partial flag). Schema10
+adds bounded job source metadata, old schemas5–9 default empty refs;
+backup verifies matching existing source bytes, allows intentionally
+removed historical sources and checks old native migration. No external
+files, shell, permission elevation or background model access. This is
+explicit bounded text reference, not embedding/indexed RAG. Any live
+saved-memory recall remains separate and requires verified owner grant
+and a separately explicit selection; no memory integration is implied.

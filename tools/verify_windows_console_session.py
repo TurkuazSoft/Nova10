@@ -624,6 +624,41 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 require(again==original,"QA_DESKTOP_VARIANT_SOURCE_PRESERVED")
                 model_result["conversation_variants"]={"lineage":"PASS","source_preserved":"PASS","tags":"PASS",
                     "explicit_actual_model":"PASS","draft_only_before_send":"PASS"}
+                # Actual model reads an explicitly chosen synthetic text copy
+                # in a new project. The question and summary do not contain token.
+                file_project,_=request("POST","/api/projects",201,{"name":"QA attachment project"},headers)
+                file_pid=file_project["project"]["id"]
+                file_blob=b"The test document codeword is ORCHID."
+                file_result_actual,_=request("POST","/api/projects/"+file_pid+"/files",201,
+                    {"name":"codeword.txt","content_base64":base64.b64encode(file_blob).decode("ascii")},headers)
+                selected_file=file_result_actual["file"]
+                file_refs=[{"id":selected_file["id"],"sha256":selected_file["sha256"]}]
+                file_chat,_=request("POST","/api/conversations",201,{"mode":"Ask","project_id":file_pid},headers)
+                file_cid=file_chat["conversation"]["id"]
+                file_q="What is the codeword in the selected document? Reply with just the codeword."
+                attachment_job={"model":reasoning.id,"mode":"Ask","conversation_id":file_cid,
+                    "request_id":uuid.uuid4().hex,"messages":[{"role":"user","content":file_q}],"file_refs":file_refs}
+                request("POST","/api/chat",409,{**attachment_job,"conversation_id":profile_cid},headers)
+                request("POST","/api/chat",409,{**attachment_job,"file_refs":[{**file_refs[0],"sha256":"a"*64}]},headers)
+                request("POST","/api/chat",202,attachment_job,headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    attached,_=request("GET","/api/chat/"+attachment_job["request_id"],200,headers=headers)
+                    if attached["status"]=="completed":break
+                    if attached["status"]=="failed":raise RuntimeError("QA_DESKTOP_ATTACHMENT_MODEL_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_ATTACHMENT_MODEL_TIMEOUT")
+                attached_match=bool(re.search(r"\borchid\b",attached.get("answer",""),re.IGNORECASE))
+                print("QA_DESKTOP_ATTACHMENT_RESULT",json.dumps({"provider":attached.get("provider")=="ollama-local","token_match":attached_match}),flush=True)
+                require(attached.get("provider")=="ollama-local" and attached_match,"QA_DESKTOP_ATTACHMENT_ACTUAL_RESPONSE")
+                file_saved,_=request("GET","/api/conversations/"+file_cid,200,headers=headers)
+                require(len(file_saved["messages"])==2 and file_saved["messages"][0]["content"]==file_q
+                        and file_saved["messages"][0]["file_refs"]==[{"id":selected_file["id"],"project_id":file_pid,
+                            "name":"codeword.txt","sha256":selected_file["sha256"],"size":len(file_blob),
+                            "excerpt_bytes":len(file_blob),"truncated":False}]
+                        and file_saved["messages"][1]["content"]==attached["answer"],"QA_DESKTOP_ATTACHMENT_METADATA")
+                model_result["file_attachments"]={"actual_model_response":"PASS","scoped_denial":"PASS",
+                    "source_label":"PASS","question_exact":"PASS"}
                 require(activated["models"][0].get("work_supported") is True,"QA_DESKTOP_WORK_CAPABILITY")
                 record,_=request("POST","/api/conversations",201,{"mode":"Work"},headers)
                 work_cid=record["conversation"]["id"]

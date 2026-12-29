@@ -660,6 +660,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["conversation_variants"]==
                  {"lineage":"PASS","source_preserved":"PASS","tags":"PASS","explicit_actual_model":"PASS","draft_only_before_send":"PASS"},
                  "QA_CONVERSATION_VARIANTS_NOT_VERIFIED")
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["file_attachments"]==
+                 {"actual_model_response":"PASS","scoped_denial":"PASS","source_label":"PASS","question_exact":"PASS"},
+                 "QA_FILE_ATTACHMENT_NOT_VERIFIED")
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["work_model"]["actual_draft"]=="PASS",
                  "QA_NATIVE_WORK_MODEL_REQUIRED")
             self.receipt["real_work_model"]="PASS"

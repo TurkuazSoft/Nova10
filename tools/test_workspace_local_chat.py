@@ -333,6 +333,56 @@ class LocalChatTests(unittest.TestCase):
         self.wait_result("e"*32)
         self.assertEqual(self.ollama.requests[-1]["messages"][0]["content"],chat_system_prompt("Türkçe",model=MODEL))
 
+    def test_explicit_project_file_snapshot_scope_and_no_hidden_reuse(self):
+        p=self.data.create_project({"name":"File project"})["id"]
+        other=self.data.create_project({"name":"Other project"})["id"]
+        self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]
+        self.repo.create_file("x"*32,p,"facts.txt",("SELECTED PRIVATE MARKER "+"x"*4100+"ş"*10).encode(),"now")
+        secret=self.repo.create_file("y"*32,other,"other.txt",b"UNSELECTED SECRET","now")
+        file=self.repo.list_files(p)[0]
+        refs=[{"id":file["id"],"sha256":file["sha256"]}]
+        wrong=[{"id":secret["id"],"sha256":secret["sha256"]}]
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"file_refs":wrong})[0],409)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"file_refs":[{**refs[0],"sha256":"a"*64}]})[0],409)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"file_refs":refs*2})[0],400)
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("b"*32),"file_refs":[{**refs[0],"text":"injected"}]})[0],400)
+        self.assertEqual(self.ollama.requests,[])
+        fields={**self.fields(question="What is in the file?"),"file_refs":refs}
+        self.ollama.release.clear()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertTrue(self.ollama.entered.wait(3))
+        payload=self.ollama.requests[-1]["messages"]
+        self.assertNotIn("SELECTED PRIVATE MARKER",payload[0]["content"])
+        self.assertIn("SELECTED PRIVATE MARKER",payload[-1]["content"])
+        self.assertIn("facts.txt",payload[-1]["content"])
+        self.assertNotIn("UNSELECTED SECRET",json.dumps(payload))
+        self.repo.delete_file(p,file["id"])
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(self.call("POST","/api/chat",{**fields,"file_refs":[]})[0],409)
+        self.ollama.release.set()
+        self.assertEqual(self.wait_result("a"*32)["status"],"completed")
+        self.chat._worker.join(3)
+        saved=self.call("GET","/api/conversations/"+self.cid)[1]["messages"]
+        self.assertEqual(saved[0]["content"],"What is in the file?")
+        self.assertEqual(saved[0]["file_refs"][0]["sha256"],file["sha256"])
+        self.assertNotIn("SELECTED PRIVATE MARKER",json.dumps(saved))
+        self.assertTrue(saved[0]["file_refs"][0]["truncated"])
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"file_refs":refs})[0],409)
+        self.assertEqual(self.call("POST","/api/chat",self.fields("d"*32,question="Unattached turn"))[0],202)
+        self.assertEqual(self.wait_result("d"*32)["status"],"completed")
+        self.assertNotIn("SELECTED PRIVATE MARKER",json.dumps(self.ollama.requests[-1]))
+        self.assertEqual(self.ollama.requests[-1]["messages"][-1]["content"],"Unattached turn")
+        self.assertEqual(len(self.ollama.requests),2)
+
+    def test_selection_requires_project_and_text_mode(self):
+        p=self.data.create_project({"name":"Attachment QA"})["id"]
+        file=self.repo.create_file("x"*32,p,"note.txt",b"private data","now")
+        refs=[{"id":file["id"],"sha256":file["sha256"]}]
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"file_refs":refs})[0],409)
+        self.cid=self.data.create_conversation({"mode":"Work","project_id":p})["id"]
+        self.assertEqual(self.call("POST","/api/chat",{**self.fields(),"mode":"Work","file_refs":refs})[0],400)
+        self.assertEqual(self.ollama.requests,[])
+
     def test_fork_edit_regenerate_preserve_original_and_only_explicit_send(self):
         p=self.data.create_project({"name":"Branch QA"})["id"]
         self.cid=self.data.create_conversation({"mode":"Ask","project_id":p})["id"]

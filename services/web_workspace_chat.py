@@ -14,6 +14,7 @@ from repositories.workspace_repository import WorkspaceConflict, WorkspaceMissin
 from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 
 from services.web_workspace_data import identifier, _now, _text
+from services.chat_file_context import validate_selection
 
 FIXTURE_MODEL = "FIXTURE - AI modeli değil"
 
@@ -25,7 +26,8 @@ def _fixture_reply(history, question):
 
 
 def _validate_turn(fields, model, *, allow_reason=False):
-    if set(fields) != {"model", "mode", "conversation_id", "request_id", "messages"}:
+    required={"model","mode","conversation_id","request_id","messages"}
+    if set(fields)!=required and not (allow_reason and set(fields)==required|{"file_refs"}):
         raise ValueError("CHAT_FIELDS_INVALID")
     if fields["model"] != model or fields["mode"] not in (("Auto","Ask","Reason","Work") if allow_reason else ("Auto","Ask")):
         raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
@@ -39,7 +41,11 @@ def _validate_turn(fields, model, *, allow_reason=False):
     question = _text(message["content"], 4096)
     if len(question.encode("utf-8")) > 4096:
         raise ValueError("CHAT_MESSAGE_TOO_LARGE")
-    fingerprint = hashlib.sha256(json.dumps([fields["model"], fields["mode"], question],
+    selected=validate_selection(fields.get("file_refs",[]))
+    if selected and fields["mode"]=="Work": raise ValueError("CHAT_FILE_SCOPE_DENIED")
+    fingerprint_fields=[fields["model"],fields["mode"],question]
+    if selected: fingerprint_fields.append(selected)
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_fields,
         ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
     return conversation_id, request_id, fingerprint, question
 
@@ -167,7 +173,7 @@ class WorkspaceLocalChat:
                     self._repo.read_chat_job(request_id)
                 except WorkspaceMissing:
                     raise WorkspaceConflict("CHAT_BUSY") from None
-            snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode)
+            snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]))
             if snapshot is not None:
                 worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode),
                                 name="nova10-local-chat", daemon=True)
@@ -183,7 +189,7 @@ class WorkspaceLocalChat:
         try:
             answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
-                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions)
+                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references)
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             with self._lock:

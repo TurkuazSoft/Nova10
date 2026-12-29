@@ -6,6 +6,9 @@
 // Bagimli Oldugu Katman: View
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChatFilePicker, parseFileRefs } from "./ChatFilePicker";
+import type { FileRef } from "./ChatFilePicker";
+import type { Resource } from "./ProjectFiles";
 import { PromptLibrary } from "./PromptLibrary";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { ProjectCreateDialog } from "./ProjectCreateDialog";
@@ -34,7 +37,7 @@ import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
-type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean };
+type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[] };
 type LocalModelsState = "loading" | "ready" | "unavailable";
 type StoredConversation = { id: string; mode: ConversationMode; title: string; updated_at: string; pinned: boolean; archived: boolean; project_id: string | null; tags: string[]; fork_source_id: string | null; fork_kind: string; fork_start: number; fork_count: number };
 const CHAT_ID = /^[A-Za-z0-9_-]{32}$/;
@@ -108,8 +111,10 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
+function Composer({ csrf, projectId, filesEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, landing = false }: {
   csrf: string;
+  projectId: string;
+  filesEnabled: boolean;
   draft: string;
   onDraft: (text: string) => void;
   mode: ConversationMode;
@@ -118,7 +123,7 @@ function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelStat
   models: string[];
   modelState: LocalModelsState;
   busy: boolean;
-  onSend: () => void;
+  onSend: (files: Resource[]) => void;
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
@@ -126,12 +131,15 @@ function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelStat
   workSupported: boolean;
   landing?: boolean;
 }) {
+  const [selectedFiles,setSelectedFiles]=useState<Resource[]>([]);
+  const canAttach=!!projectId && filesEnabled && mode!=="Work" && model!=="FIXTURE - AI modeli değil";
+  const submit=()=>{onSend(canAttach?selectedFiles:[]);setSelectedFiles([]);};
   const fixture = model === "FIXTURE - AI modeli değil";
   const canSend = !busy && modelState === "ready" && model !== "" && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
     <div className={landing ? "composer-wrap nova-home-composer" : "composer-wrap"}>
-      <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend(); }}>
+      <form className="composer-card" onSubmit={(event) => { event.preventDefault(); if (canSend) submit(); }}>
         <label className="sr-only" htmlFor="nova10-draft">Nova10'a soru sor</label>
         {landing && <span className="nova-home-composer-plus" aria-hidden="true">＋</span>}
         <textarea
@@ -141,7 +149,7 @@ function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelStat
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              if (canSend) onSend();
+              if (canSend) submit();
             }
           }}
           placeholder={!canSendMode(mode, reasonSupported, workSupported) ? "Bu mod için etkin ve desteklenen model gerekli." : modelState === "ready" ? "Nova10'a mesaj gönder…" : "Ayarlar → Genel bölümünden yerel model etkinleştir…"}
@@ -205,6 +213,7 @@ function Composer({ csrf, draft, onDraft, mode, onMode, model, models, modelStat
           </div>
         </div>}
       </form>
+      {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy}/>}
       <PromptLibrary csrf={csrf} draft={draft} onDraft={onDraft} busy={busy}/>
       <p id="composer-message" className="composer-caption" role="status">
         {tooLong ? "Mesaj 4096 UTF-8 bayt sınırını aşıyor. Metni kısalt." : !canSendMode(mode, reasonSupported, workSupported) ? "Bu konuşma modu etkin değil. Reason veya Çalışma için doğrulanmış yerel model gerekli." : modelState === "ready" && model ? (
@@ -426,7 +435,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         (item.inference_mode === "Ask" || item.inference_mode === "Reason") ?
         item.inference_mode : conversationMode;
       parsed.push({ role: item.role as "user" | "assistant", content: item.content,
-        mode: actualMode, autoSelected: conversationMode === "Auto" });
+        mode: actualMode, autoSelected: conversationMode === "Auto", ...(item.role==="user" && "file_refs" in item ? {fileRefs:parseFileRefs(item.file_refs)} : {}) });
     }
     return parsed;
   };
@@ -728,12 +737,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => window.clearInterval(ticker);
   }, [sending]);
 
-  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }) => {
+  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = []) => {
     const question = (projectStart?.question ?? draft).trim();
     if (sending || modelState !== "ready" || !selectedModel || !fitsChatMessage(question)) return;
     const sendMode = projectStart?.messageMode ?? mode;
     if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
     const projectId = projectStart?.projectId ?? activeProjectId;
+    if(selectedFiles.length&&(sendMode==="Work"||selectedFiles.some(f=>f.project_id!==projectId))) {setChatError("Dosya seçimi bu projeye ait değil.");return;}
     const initialMessages = projectStart ? [] : messages;
     const model = selectedModel;
     let conversationId = projectStart ? "" : activeConversationId;
@@ -783,10 +793,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
           body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
             request_id: requestId,
-            messages: [{ role: "user", content: question }] }),
+            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
+          if (response.status === 409 && selectedFiles.length) throw new Error("Dosya seçimi artık geçerli değil. Proje kaynaklarını kontrol edip dosyaları yeniden seç.");
           if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
           if (response.status === 403 || response.status === 503) {
             setModelState("loading"); setReloadModels(old => old + 1);
@@ -890,7 +901,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           try {
             const saved = await readConversationList();
             setConversations(saved);
+            if(selectedFiles.length) setMessages(await readConversationMessages(conversationId,sendMode));
           } catch {
+            if(selectedFiles.length) setChatError("Yanıt kaydedildi; dosya kaynak etiketlerini doğrulamak için sohbeti yeniden aç.");
             // Inference is already durable, do not turn a successful answer
             // into an error because sidebar history refresh failed.
             setMemoryStatus("failed");
@@ -981,7 +994,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setMessages([]);
 
   };
-  const renderComposer = (landing = false) => <Composer
+  const renderComposer = (landing = false) => <Composer key={activeConversationId+":"+activeProjectId+":"+mode+":"+selectedModel+":"+workspaceEpoch}
+    projectId={activeProjectId} filesEnabled={permissions.includes("files.preview")}
     landing={landing}
     csrf={csrf}
     draft={draft}
@@ -1000,7 +1014,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         setSettingsTab("Genel"); setSection("Ayarlar");
       } else setReloadModels((old) => old + 1);
     }}
-    onSend={() => { void sendMessage(); }}
+    onSend={(files) => { void sendMessage(undefined,files); }}
   />;
 
   return (
@@ -1141,6 +1155,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                         "Otomatik → " + (message.mode === "Ask" ? "Sohbet" : message.mode === "Reason" ? "Reason" : "Seçiliyor") :
                         message.mode === "Ask" ? "Sohbet" : message.mode === "Auto" ? "Otomatik" : message.mode}</small></div>
                     </div>
+                    {!!message.fileRefs?.length&&<div className="nova-chat-file-labels" aria-label="Bu mesajın dosya kaynakları">{message.fileRefs.map(f=><span key={f.id}>{f.name} · {f.excerpt_bytes} bayt{f.truncated?" (kısmi referans)":""}</span>)}</div>}
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
                     {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} />}

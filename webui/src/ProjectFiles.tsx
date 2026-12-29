@@ -7,10 +7,10 @@ import {useEffect, useState} from "react";
 import {PROJECT_ID} from "./projectApi";
 import type {Project} from "./projectApi";
 
-type Resource = {id:string;project_id:string;name:string;size:number;sha256:string;created_at:string};
+export type Resource = {id:string;project_id:string;name:string;size:number;sha256:string;created_at:string};
 const limit = 256 * 1024;
 const formatSize = (n:number) => n >= 1024 ? (n/1024).toFixed(1)+" KB" : n+" bayt";
-function meta(raw:unknown, project:string):Resource {
+export function meta(raw:unknown, project:string):Resource {
   if (!raw || typeof raw!=="object") throw Error("FILE_INVALID");
   const r=raw as Resource;
   if (!PROJECT_ID.test(r.id) || r.project_id!==project || typeof r.name!=="string" ||
@@ -20,7 +20,7 @@ function meta(raw:unknown, project:string):Resource {
       typeof r.created_at!=="string") throw Error("FILE_INVALID");
   return r;
 }
-async function request(csrf:string, path:string, body?:object, signal?:AbortSignal) {
+export async function request(csrf:string, path:string, body?:object, signal?:AbortSignal) {
   const response=await fetch(path,{credentials:"same-origin",cache:"no-store",signal,
     method:body?"POST":"GET",headers:{"X-Nova10-CSRF":csrf,...(body?{"Content-Type":"application/json"}:{})},
     ...(body?{body:JSON.stringify(body)}:{})});

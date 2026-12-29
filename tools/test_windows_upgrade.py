@@ -52,6 +52,7 @@ class CrossVersionTests(unittest.TestCase):
             c.execute("DROP TABLE prompt_templates")
             c.execute("DROP TABLE project_files")
             c.execute("ALTER TABLE workspace_settings DROP COLUMN assistant_prompt")
+            c.execute("ALTER TABLE chat_jobs DROP COLUMN file_refs_json")
             c.execute("PRAGMA user_version=4")
             c.commit()
         rows=snapshot(db,4)
@@ -60,10 +61,10 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(len(rows["conversations"]),1)
         target=self.root/"new";shutil.copytree(before,target)
         SQLiteWorkspace(target/db.name).initialize()
-        new=snapshot(target/db.name,9)
+        new=snapshot(target/db.name,10)
         self.assertEqual(new["project_files"],[])
         self.assertEqual(new["prompt_templates"],[])
-        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]],"conversations":[(*r,"[]",None,"",0,0) for r in rows["conversations"]]}
+        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]],"conversations":[(*r,"[]",None,"",0,0) for r in rows["conversations"]],"chat_jobs":[(*r,"[]") for r in rows["chat_jobs"]]}
         self.assertEqual({k:v for k,v in new.items() if k not in ("project_files","prompt_templates")},expected)
         verify_preserved_rows(rows,new)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_DATA_LOSS"):

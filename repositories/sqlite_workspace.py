@@ -14,6 +14,7 @@ from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.conversation_variants import decode_tags, encode_tags
+from services.chat_file_context import validate_selection, snapshot_reference, encode_metadata, decode_metadata
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
@@ -43,7 +44,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -76,6 +77,10 @@ class SQLiteWorkspace:
                     self._create_variant_schema(c)
                 else:
                     c.execute("SELECT tags_json,fork_source_id,fork_kind,fork_start,fork_count FROM conversations LIMIT 0")
+                if version < 10:
+                    self._create_attachment_schema(c)
+                else:
+                    c.execute("SELECT file_refs_json FROM chat_jobs LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -105,6 +110,7 @@ class SQLiteWorkspace:
         self._create_template_schema(c)
         self._create_project_profile_schema(c)
         self._create_variant_schema(c)
+        self._create_attachment_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -238,6 +244,11 @@ class SQLiteWorkspace:
         c.execute("ALTER TABLE conversations ADD COLUMN fork_start INTEGER NOT NULL DEFAULT 0 CHECK(fork_start BETWEEN 0 AND 200 AND fork_start%2=0)")
         c.execute("ALTER TABLE conversations ADD COLUMN fork_count INTEGER NOT NULL DEFAULT 0 CHECK(fork_count BETWEEN 0 AND 198 AND fork_count%2=0)")
         c.execute("PRAGMA user_version=9")
+
+    @staticmethod
+    def _create_attachment_schema(c):
+        c.execute("ALTER TABLE chat_jobs ADD COLUMN file_refs_json TEXT NOT NULL DEFAULT '[]'")
+        c.execute("PRAGMA user_version=10")
 
     def list_templates(self):
         with self._connection() as c:
@@ -459,10 +470,20 @@ class SQLiteWorkspace:
     def read_conversation(self, identifier):
         with self._connection() as c:
             record = self._one(c, "conversations", identifier)
-            rows = c.execute("SELECT role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201", (identifier,)).fetchall()
+            rows = c.execute("SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201", (identifier,)).fetchall()
             if len(rows) > 200 or sum(len(r["content"].encode("utf-8")) for r in rows) > 256*1024:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
-            return record, [dict(r) for r in rows]
+            # Only metadata from the exact completed turn; no excerpt bytes.
+            refs={r["answer_id"]:decode_metadata(r["file_refs_json"]) for r in c.execute(
+                "SELECT answer_id,file_refs_json FROM chat_jobs WHERE conversation_id=? AND status='completed'",(identifier,))}
+            result=[]
+            for i,r in enumerate(rows):
+                value={k:r[k] for k in ("role","content","created_at")}
+                if r["role"]=="user" and i+1<len(rows) and rows[i+1]["role"]=="assistant":
+                    selected=refs.get(rows[i+1]["id"],[])
+                    if selected:value["file_refs"]=selected
+                result.append(value)
+            return record,result
 
     @staticmethod
     def _chat_receipt(c, request_id):
@@ -511,7 +532,7 @@ class SQLiteWorkspace:
             c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error='JOB_INTERRUPTED'
                 WHERE status='running'""")
 
-    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask"):
+    def reserve_chat_job(self, conversation_id, request_id, fingerprint, question, *, requested_mode="Ask", file_selection=()):
         # Returns only a server-authoritative recent history snapshot to the host.
         # A replay returns None: no second worker may start.
         with self._connection(write=True) as c:
@@ -553,11 +574,21 @@ class SQLiteWorkspace:
                     scoped = self._one(c,"projects",record["project_id"])
                     project = validate_summary_context(scoped["summary"])
                     instructions = validate_custom_prompt(scoped["instructions"])
+            references=[]
+            if file_selection:
+                if requested_mode=="Work" or record["project_id"] is None:
+                    raise WorkspaceConflict("CHAT_FILE_SCOPE_DENIED")
+                for selected in validate_selection(list(file_selection)):
+                    row=c.execute("SELECT * FROM project_files WHERE id=? AND project_id=?",
+                                  (selected["id"],record["project_id"])).fetchone()
+                    if row is None: raise WorkspaceConflict("CHAT_FILE_CHANGED")
+                    try: references.append(snapshot_reference(row,selected["sha256"]))
+                    except (ValueError,UnicodeError): raise WorkspaceConflict("CHAT_FILE_CHANGED") from None
             snapshot = ChatContextSnapshot(
                 tuple(dict(row) for row in rows[-14:]) + ({"role":"user","content":question},),
-                custom, project, summary, instructions)
-            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question)
-                VALUES (?,?,?,'running',?)""", (request_id, conversation_id, fingerprint, question))
+                custom, project, summary, instructions, tuple(references))
+            c.execute("""INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,question,file_refs_json)
+                VALUES (?,?,?,'running',?,?)""", (request_id, conversation_id, fingerprint, question,encode_metadata([m for m,_ in references])))
             return snapshot
 
     def fail_chat_job(self, request_id, error):
