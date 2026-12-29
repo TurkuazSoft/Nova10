@@ -309,11 +309,71 @@ fn coding_runtime_status() -> ExitCode {
     }
 }
 
+// Explicit fixed-source QA entrypoint only. No caller-supplied source,
+// digest, package location, command, interpreter or user execution authority.
+#[cfg(all(feature = "coding-wasi-qa", any(windows, target_os = "linux")))]
+fn coding_runtime_fixed_qa() -> ExitCode {
+    use nova10_runtime::sandbox::{
+        coding_host::{run_confirmed_candidate, HostError},
+        coding_plan::{bind, ConfirmedRun, RunScope, SnapshotFile},
+        coding_report::ExitKind,
+        coding_runtime::verify_installed_candidate,
+    };
+    let result = (|| {
+        let runtime = verify_installed_candidate().map_err(|e| format!("runtime {e:?}"))?;
+        let scope = RunScope {
+            conversation: "00000000000000000000000000000000",
+            revision: "11111111111111111111111111111111",
+            manifest_sha256: "2222222222222222222222222222222222222222222222222222222222222222",
+            entrypoint: "source.py",
+            runtime_sha256: runtime.manifest_sha256(),
+            adapter_sha256: runtime.adapter_sha256(),
+        };
+        let source = [SnapshotFile {
+            path: "source.py",
+            source: b"print('Nova10 installed runner', 17 * 19)\n",
+        }];
+        let binding = bind(&scope, &source).map_err(|e| format!("binding {e:?}"))?;
+        let mut confirmed =
+            ConfirmedRun::issue(binding, binding.digest_bytes(), std::time::Instant::now())
+                .map_err(|e| format!("confirmation {e:?}"))?;
+        let report = run_confirmed_candidate(&runtime, &scope, &source, &mut confirmed)
+            .map_err(|e| format!("native {e:?}"))?;
+        if report.kind != ExitKind::Exit(0)
+            || report.stdout != b"Nova10 installed runner 323\n"
+            || !report.stderr.is_empty()
+        {
+            return Err(format!(
+                "report {:?} / {} / {}",
+                report.kind,
+                report.stdout.len(),
+                report.stderr.len()
+            ));
+        }
+        if run_confirmed_candidate(&runtime, &scope, &source, &mut confirmed)
+            != Err(HostError::Confirmation)
+        {
+            return Err("replay not refused".to_owned());
+        }
+        println!("NOVA10_INSTALLED_FIXED_RUN_PASS fuel={} stdout={} replay=refused execution_admitted=false distribution_ready=false", report.fuel, report.stdout.len());
+        Ok(())
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("NOVA10_INSTALLED_FIXED_RUN_FAILED {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
         #[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
         [arg] if arg == "--coding-runtime-status" => coding_runtime_status(),
+        #[cfg(all(feature = "coding-wasi-qa", any(windows, target_os = "linux")))]
+        [arg] if arg == "--coding-runtime-fixed-qa" => coding_runtime_fixed_qa(),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
         [] => portable_desktop(true, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]

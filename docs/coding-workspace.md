@@ -617,3 +617,23 @@ pinleriyle derler, bütünlüğü sınar ve değiştirilen lisans dosyasını
 reddettiğini doğrular. Bu iç tanılama **çalıştırma izni değildir**.
 Lisans/bildirim envanteri, sahibi onaylı uygulama rotası ve gerçek
 paket kabulü tamamlanana kadar dağıtım ve ürün çalıştırma kapalıdır.
+
+### P0.67 — kurulu adaydan gerçek native yürütme
+
+Rust sahibi doğrulanmış byte kopyalarından benzersiz geçici çalışma
+ağacı oluşturur, sadece seçilen kaynak dosyasını salt okunur konuk
+alanına ekler. Kaydedilen revizyon değişmez; envanter hem konuk
+başlamadan önce hem kapanınca tekrar eşleştirilir. Win32 başlangıç
+Job + sıfır yetkili AppContainer, Linux Landlock + seccomp kullanır;
+kısıt başarısızsa normal Python veya kabuk geri dönüşü yoktur.
+Gerçek sonuç çerçevesi, zaman/süre sınırı ve tek kullanımlık plan
+bağlamı korunur.
+
+`coding-wasi-qa` ayrı geliştirme bayrağıdır. Kanonik EXE'nin
+`--coding-runtime-fixed-qa` yolu sadece sabit sentetik kaynağı
+çalıştırır; kullanıcı, model ve rastgele komut girişi alamaz.
+Normal `coding-wasi` bayrağı bu QA komutunu açmaz. P0.66 gerçek
+pozitif ve negatif CLI testleri her iki platformda doğru davranmış,
+ancak Actions pwsh son beklenen negatif exit kodunu adımın sonucu
+olarak taşımıştır. P0.67 açık negatif kontrolün ardından exit 0
+verir; farklı negatif durum başarısız kalır.

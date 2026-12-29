@@ -64,6 +64,12 @@ impl VerifiedRuntime {
         self.files.len()
     }
 
+    pub(crate) fn payload_files(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+    }
+
     pub fn file(&self, relative: &str) -> Option<&[u8]> {
         self.files.get(relative).map(Vec::as_slice)
     }
@@ -230,6 +236,36 @@ fn walk(
             walk(root, &path, allowed_dirs, actual)?;
         } else if actual.len() >= MAX_ENTRIES + 2 || actual.insert(name, path).is_some() {
             return Err(RuntimeError::Limit);
+        }
+    }
+    Ok(())
+}
+
+/// Verify exact stage tree against already-owned bytes and synthetic controls.
+pub(crate) fn verify_stage(
+    root: &Path,
+    expected: &BTreeMap<&str, &[u8]>,
+) -> Result<(), RuntimeError> {
+    let mut allowed_dirs = BTreeSet::new();
+    for name in expected.keys() {
+        let mut parent = *name;
+        while let Some((prefix, _)) = parent.rsplit_once('/') {
+            allowed_dirs.insert(prefix.to_string());
+            parent = prefix;
+        }
+    }
+    let mut actual = BTreeMap::new();
+    walk(root, root, &allowed_dirs, &mut actual)?;
+    if !actual
+        .keys()
+        .map(String::as_str)
+        .eq(expected.keys().copied())
+    {
+        return Err(RuntimeError::Mismatch);
+    }
+    for (name, path) in actual {
+        if read_bounded(&path, expected[name.as_str()].len() as u64)? != expected[name.as_str()] {
+            return Err(RuntimeError::Mismatch);
         }
     }
     Ok(())

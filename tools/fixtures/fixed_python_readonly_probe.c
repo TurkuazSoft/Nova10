@@ -34,9 +34,9 @@
  * interpreted as commands or a user permission. Source bytes are digest-bound. */
 static const char code[] =
 "import sys, hashlib\n"
-"assert sys.platform == 'wasi' and sys.version_info[:3] == (3, 14, 11)\n"
+"if sys.platform != 'wasi' or sys.version_info[:3] != (3, 14, 11): raise SystemExit(125)\n"
 "source = open('/input/source.py','rb').read(16385)\n"
-"assert 0 < len(source) <= 16384 and hashlib.sha256(source).hexdigest() == sys.argv[2]\n"
+"if not 0 < len(source) <= 16384 or hashlib.sha256(source).hexdigest() != sys.argv[2]: raise SystemExit(125)\n"
 "try:\n"
 "    exec(compile(source, '/input/source.py', 'exec'), {'__name__':'__main__','__file__':'/input/source.py'})\n"
 "except SystemExit: raise\n"

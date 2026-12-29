@@ -96,6 +96,12 @@ impl ConfirmedRun {
         })
     }
 
+    /// Reject malformed requests without leaving a reusable approval.
+    #[cfg(feature = "coding-wasi")]
+    pub(crate) fn discard(&mut self) {
+        self.pending = None;
+    }
+
     /// A stale, expired, changed or successful attempt consumes the permit.
     /// No wall-clock value, guest message or model output can extend it.
     pub fn consume(
