@@ -448,7 +448,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 file_record,_=request("POST",coding,201,fields,headers)
                 artifact=file_record["artifact"]
                 target=Path(exe).parent/artifact["relative_path"]
-                require(target.is_relative_to(Path(exe).parent/"runtime/workspace/coding") and
+                require(target.is_relative_to(Path(exe).parent/"workspace/coding") and
                         target.read_bytes()==source.encode() and artifact["sha256"]==hashlib.sha256(source.encode()).hexdigest()
                         and artifact["check"]=={"kind":"syntax","status":"PASS"} and artifact["execution"]=="NOT_RUN",
                         "QA_DESKTOP_CODING_EXACT")

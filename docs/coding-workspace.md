@@ -6,10 +6,10 @@ Kullanıcı talebi: yapay zekânın kendi çalışma klasöründe kod ve dosya o
 
 - Gerçek yerel Ollama sohbetindeki kod bloğunda **Çalışma klasörüne kaydet** açılır.
 - Dosya adı girilir; **Yeni dosya oluştur ve kontrol et** tıklanır. Model çıktısı yalnızca bu kullanıcı işlemiyle dosyaya yazılır; sohbet tek başına yan etki yapmaz.
-- Nova10 portable paketinde `runtime/workspace/coding/<conversation-id>/<artifact-id>/` oluşturulur. Her kaydetme yeni benzersiz dizindir; aynı adlı dosya öncekinin üzerine yazılmaz. Gerçek UTF-8 baytları ve SHA-256 doğrulanır; ekranda Nova10 köküne göre yol gösterilir.
+- Nova10 portable paketinin kökünde, `runtime/` ve `app/` dışında ayrı `workspace/coding/<conversation-id>/<artifact-id>/` oluşturulur. Her kaydetme yeni benzersiz dizindir; aynı adlı dosya öncekinin üzerine yazılmaz. Gerçek UTF-8 baytları ve SHA-256 doğrulanır; ekranda Nova10 köküne göre yol gösterilir.
 - Python için yalnızca sözdizimi/derleme, JSON için sözdizimi doğrulaması yapılır. Başka dillerde çalışma testi NOT_RUN. Hatalı kaynak da inceleme ve düzeltilmiş kopya oluşturmak için saklanır. Bir PASS programın doğru çalıştığı anlamına gelmez.
 - 16 KiB/dosya, 64 dosya/sohbet, 128 sohbet klasörü; düz dosya adı ve sınırlı uzantı. Mutlak yol, traversal, Windows aygıt adları, link/reparse yönlendirmesi, yetkisiz HTTP ve bilinmeyen sohbet reddedilir. Uygulamanın kendi runtime kökü dışında kullanıcı veya model tarafından yol seçilmez.
-- Otomatik yükleme, import, işleyici çalıştırma, shell, dış ağ, sistem dosyaları ve AURA yetkisi yok. Kullanıcı dosyaları taşımadan/silmeden yeni pakete geçebilir; SQLite yedeği bu ayrı fiziksel çalışma klasörünü içermez, ayrıca yedeklenmelidir. Silinen sohbetin dosyaları otomatik kaldırılmaz.
+- Otomatik yükleme, import, işleyici çalıştırma, shell, dış ağ, sistem dosyaları ve AURA yetkisi yok. Kullanıcı dosyaları taşımadan/silmeden yeni pakete geçebilir; SQLite yedeği bu ayrı fiziksel çalışma klasörünü içermez, ayrıca yedeklenmelidir. Silinen sohbetin dosyaları otomatik kaldırılmaz. Önceki deneysel `runtime/workspace/` varsa dokunulmaz; yeni kayıtlar yalnız kökteki `workspace/` altında oluşturulur.
 
 ## Sonraki aşamalar
 

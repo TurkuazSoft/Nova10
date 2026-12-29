@@ -402,12 +402,12 @@ def main():
                     field.press("Enter")
                     save=page.get_by_role("button",name="Çalışma klasörüne kaydet",exact=True)
                     expect(save).to_be_visible(timeout=20000)
-                    require(not (app/"runtime/workspace").exists(),"no model-initiated file write")
+                    require(not (app/"workspace").exists(),"no model-initiated file write")
                     save.click()
                     page.get_by_role("button",name="Yeni dosya oluştur ve kontrol et").click()
                     expect(page.get_by_text("Dosya kaydedildi",exact=True)).to_be_visible()
-                    generated=list((app/"runtime/workspace/coding").glob("*/*/kod.py"))
-                    require(len(generated)==1 and generated[0].read_bytes()==b"print(2 + 2)","exact saved model code")
+                    generated=list((app/"workspace/coding").glob("*/*/kod.py"))
+                    require(len(generated)==1 and generated[0].read_bytes()==b"print(2 + 2)" and not (app/"runtime/workspace").exists(),"exact saved model code outside runtime")
                     expect(page.get_by_text("Sözdizimi: PASS · Çalıştırma: yapılmadı",exact=True)).to_be_visible()
                     provider.behavior="good"
 

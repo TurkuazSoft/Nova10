@@ -23,8 +23,8 @@ export function CodingArtifact({csrf,conversation,source,label}:{csrf:string;con
           const response=await fetch("/api/conversations/"+conversation+"/coding/save",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},body:JSON.stringify({name,source,confirm:true})});
           const result=await response.json();
           if(!response.ok||result.ok!==true||!result.artifact||result.artifact.execution!=="NOT_RUN"||
-            !/^runtime\/workspace\/coding\/[A-Za-z0-9_-]{32}\/[a-f0-9]{32}\/[A-Za-z0-9_.-]+$/.test(result.artifact.relative_path)||
-            !result.artifact.relative_path.startsWith("runtime/workspace/coding/"+conversation+"/")||
+            !/^workspace\/coding\/[A-Za-z0-9_-]{32}\/[a-f0-9]{32}\/[A-Za-z0-9_.-]+$/.test(result.artifact.relative_path)||
+            !result.artifact.relative_path.startsWith("workspace/coding/"+conversation+"/")||
             !/^[a-f0-9]{64}$/.test(result.artifact.sha256)||!["PASS","FAIL","NOT_RUN"].includes(result.artifact.check?.status)) throw Error();
           const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(source))),b=>b.toString(16).padStart(2,"0")).join("");
           if(result.artifact.sha256!==digest)throw Error();

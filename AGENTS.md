@@ -106,9 +106,13 @@ bunlar merkezi main/release olarak sunulmaz. Mevcut lisans degismez.
 ## Portable dagitim dizin sozlesmesi (29 Aralik 2026)
 
 - Paket kokunde tek kanonik `nova10.exe`, `app/` (uygulama ve WebUI),
-  `runtime/` (Python, Ollama ve gerekli runtime bagimliliklari), manifest
+  `runtime/` (Python, Ollama ve gerekli runtime bagimliliklari),
+  `workspace/` (yalniz kullanici ve yapay zeka calisma ciktilari, ihtiyac halinde olusturulur), manifest
   ve kullanici dokumani bulunur. OS sistem DLL'leri ve donanim suruculeri
   portable olarak yeniden dagitilmaz; gerekli istisnalar belgelenir.
+- Kod, test girdileri, test ciktisi ve calisma raporlari `workspace/` altinda tutulur;
+  `runtime/` ve `app/` ile karistirilmaz. Daha onceki calisma dosyalari otomatik
+  tasinmaz, silinmez veya uzerine yazilmaz.
 - Python ve paketleri resmi sabit ve hash-dogrulanmis girdilerden
   `runtime/python/` altinda gelir. Ollama ilk acik istekle dogrulanarak
   `runtime/ollama/` altina kurulur; model dosyalari burada korunur.

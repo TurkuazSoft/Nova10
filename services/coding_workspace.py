@@ -79,8 +79,7 @@ class CodingWorkspace:
         check = syntax_check(name, source)
         with self._lock:
             try:
-                runtime = _directory(self._package / "runtime")
-                root = _directory(runtime / "workspace", create=True)
+                root = _directory(self._package / "workspace", create=True)
                 jobs = _directory(root / "coding", create=True)
                 folder = jobs / conversation
                 if not folder.exists() and sum(1 for _ in jobs.iterdir()) >= MAX_CONVERSATIONS:

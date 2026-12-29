@@ -55,7 +55,7 @@ class CodingWorkspaceTests(unittest.TestCase):
         source="raise RuntimeError('must not execute')\n# Türkçe"
         fields={"name":"qa.py","source":source,"confirm":True}
         before=self.repo.backup_snapshot()
-        self.assertFalse((self.root/"runtime/workspace").exists())
+        self.assertFalse((self.root/"workspace").exists())
         status,result=self.call("POST",self.path,fields)
         self.assertEqual(status,201)
         artifact=result["artifact"]
@@ -79,7 +79,7 @@ class CodingWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.call("POST",self.path,bad)[0],400)
         self.assertEqual(self.call("POST","/api/conversations/"+("A"*32)+"/coding/save",fields)[0],404)
         self.assertEqual(self.request("POST",self.path,fields,{"Cookie": self.cookie,"Origin":self.origin})[0],403)
-        self.assertFalse((self.root/"runtime/workspace").exists())
+        self.assertFalse((self.root/"workspace").exists())
 
     def test_json_and_unsupported_execution_and_quota(self):
         fields={"name":"a.json","source":'{"ok":true}',"confirm":True}
@@ -89,10 +89,23 @@ class CodingWorkspaceTests(unittest.TestCase):
         with patch("services.coding_workspace.MAX_ARTIFACTS",3):
             self.assertEqual(self.call("POST",self.path,fields)[0],409)
 
+    def test_workspace_independent_of_runtime_and_existing_legacy_data(self):
+        legacy=self.root/"runtime/workspace"
+        legacy.mkdir()
+        (legacy/"old.txt").write_bytes(b"old file stays")
+        runtime_before={p.relative_to(self.root).as_posix():p.read_bytes()
+                        for p in (self.root/"runtime").rglob("*") if p.is_file()}
+        status,result=self.call("POST",self.path,{"name":"qa.py","source":"pass","confirm":True})
+        self.assertEqual(status,201)
+        self.assertTrue(result["artifact"]["relative_path"].startswith("workspace/coding/"))
+        self.assertEqual(runtime_before,{p.relative_to(self.root).as_posix():p.read_bytes()
+                        for p in (self.root/"runtime").rglob("*") if p.is_file()})
+        self.assertEqual((self.root/result["artifact"]["relative_path"]).read_bytes(),b"pass")
+
     def test_redirected_folder_denied(self):
         outside=self.root/"outside";outside.mkdir()
         try:
-            (self.root/"runtime/workspace").symlink_to(outside,target_is_directory=True)
+            (self.root/"workspace").symlink_to(outside,target_is_directory=True)
         except (OSError,NotImplementedError):
             # Windows without symlink privilege: exercise actual reparse denial
             # through native lstat flag fixture, not claim a live junction test.
