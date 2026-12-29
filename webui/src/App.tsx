@@ -17,6 +17,7 @@ import { LocalLogin } from "./LocalLogin";
 import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
 import { startDesktopHandoff } from "./DesktopHandoff";
 import { ChatSidebar } from "./ChatSidebar";
+import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
 import { RichMessage } from "./RichMessage";
@@ -1168,6 +1169,14 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             <p>İzinli kayıtları yönet. Bu panel, açık sohbet veya proje klasörü seçimine göre izin genişletmez; kayıtlar modele otomatik gönderilmez.</p>
             <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} />
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
+        ) : section === "Görevler" ? (
+          <TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
+            onCreate={()=>{void createEmptyConversation("", "Work");}}
+            onOpen={(id)=>{void readConversationList().then(rows=>{
+              const chat=rows.find(row=>row.id===id);
+              if(chat) void openConversation(chat);
+              else setSidebarNotice("Görev sohbeti bulunamadı.");
+            }).catch(()=>setSidebarNotice("Görev sohbeti okunamadı."));}} />
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}

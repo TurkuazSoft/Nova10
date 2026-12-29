@@ -55,6 +55,28 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(status,201)
         return project,r["conversation"]
 
+    def test_tasks_durable_history_filter_and_denial(self):
+        from services.work_draft import canonical_draft
+        work = self.call("POST","/api/conversations",{"mode":"Work"})[1]["conversation"]["id"]
+        ask = self.call("POST","/api/conversations",{"mode":"Ask"})[1]["conversation"]["id"]
+        draft = canonical_draft(json.dumps({"objective":"QA task","steps":[{"action":"read","proposed_capability":"none"}],"prerequisites":[]}))
+        for rid,cid,mode in (("a"*32,work,"Work"),("b"*32,ask,"Ask")):
+            self.repo.reserve_chat_job(cid,rid,"f"*64,"private prompt",requested_mode=mode)
+            self.repo.finish_chat_job(rid,draft,"2026-12-29T00:00:00Z")
+        self.repo.reserve_chat_job(work,"c"*32,"e"*64,"pending",requested_mode="Work")
+        self.assertEqual(self.call("GET","/api/tasks")[1]["rows"][0]["status"],"running")
+        reopened=SQLiteWorkspace(self.path); reopened.initialize(); reopened.interrupt_chat_jobs()
+        rows=self.call("GET","/api/tasks")[1]["rows"]
+        self.assertEqual([r["request_id"] for r in rows],["c"*32,"a"*32])
+        self.assertEqual(rows[0]["error"],"JOB_INTERRUPTED")
+        self.assertNotIn("fingerprint",rows[0]); self.assertNotIn("question",rows[0])
+        self.assertEqual(rows[1]["objective"],"QA task"); self.assertNotIn("answer",rows[1])
+        self.assertEqual(self.call("GET","/api/tasks/"+"a"*32)[1]["task"]["draft"]["objective"],"QA task")
+        self.assertEqual(self.call("GET","/api/tasks/"+"b"*32)[0],404)
+        self.assertEqual(self.call("GET","/api/tasks/native")[0],403)
+        self.assertEqual(self.call("POST","/api/tasks",{"goal_id":"x"})[0],404)
+        self.assertEqual(self.request("GET","/api/tasks",headers={"Cookie":self.cookie})[0],403)
+
     def test_persistent_project_and_conversation_crud(self):
         p,c=self.create()
         pid,cid=p["id"],c["id"]
@@ -88,7 +110,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie})[0],403)
         self.assertEqual(self.request("GET","/api/conversations/"+c["id"],headers={"X-Nova10-CSRF":self.proof})[0],403)
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
-        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal"])
+        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal", "work.plan"])
 
     def test_validation_and_other_capability_denied(self):
         self.assertEqual(self.call("POST","/api/projects",{"name":"x","owner":"fake"})[0],400)

@@ -594,6 +594,9 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["work_model"]["actual_draft"]=="PASS",
                  "QA_NATIVE_WORK_MODEL_REQUIRED")
             self.receipt["real_work_model"]="PASS"
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["tasks"] ==
+                 {"history":"PASS","detail":"PASS","native_default_denied":"PASS"}, "QA_DESKTOP_TASKS")
+            self.receipt["real_tasks"]="PASS"
             self.receipt["real_model"]="PASS"
         except RuntimeError as exc:
             code=str(exc)

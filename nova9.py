@@ -26,6 +26,7 @@ ARG_CHECK_CONFIG = "--check-config"
 ARG_NATIVE_HOST_OBSERVATION = "--native-host-observation"
 WEBUI_ENABLE_ENV = "NOVA10_WEBUI_ENABLED"
 WEBUI_MEMORY_GRANT_ENV = "NOVA10_WEBUI_MEMORY_GRANT"
+WEBUI_TASK_GRANT_ENV = "NOVA10_WEBUI_TASK_GRANT"
 WEBUI_MEMORY_STORAGE_ENV = "NOVA10_WEBUI_MEMORY_STORAGE"
 EXIT_OK = 0
 EXIT_STARTUP_FAILED = 1
@@ -134,6 +135,10 @@ def main() -> int:
     enable_webui = os.environ.get(WEBUI_ENABLE_ENV) == "1"
     webui_memory_grant = os.environ.get(WEBUI_MEMORY_GRANT_ENV)
     memory_storage_request = os.environ.get(WEBUI_MEMORY_STORAGE_ENV)
+    webui_task_grant = os.environ.get(WEBUI_TASK_GRANT_ENV)
+    if webui_task_grant is not None and (not enable_webui or webui_memory_grant is not None or args.portable_tray):
+        failure("webui", "NOVA10_WEBUI_TASK_SCOPE_INVALID")
+        return EXIT_STARTUP_FAILED
     if (memory_storage_request not in (None, "1")
             or (memory_storage_request == "1" and (not enable_webui or webui_memory_grant is None))):
         failure("webui", "NOVA10_WEBUI_MEMORY_STORAGE_REQUEST_INVALID")
@@ -160,7 +165,7 @@ def main() -> int:
             verify_observation_ready, args.config_dir, args.once,
             stop_event=stop_event,
             native_worker_host=native_worker_host, enable_webui=enable_webui,
-            webui_memory_grant=webui_memory_grant,
+            webui_memory_grant=webui_memory_grant, webui_task_grant=webui_task_grant,
             workspace_memory_storage=memory_storage_request == "1",
             portable_qa=args.portable_qa or args.portable_tray,
             portable_tray=args.portable_tray,
@@ -172,6 +177,7 @@ def run_observation(composition_root, operator_root, readiness_check,
                     *, stop_event: threading.Event | None = None,
                     native_worker_host: str | None = None, enable_webui: bool = False,
                     webui_memory_grant: str | None = None,
+                    webui_task_grant: str | None = None,
                     workspace_memory_storage: bool = False,
                     portable_qa: bool = False, portable_tray: bool = False) -> int:
     if stop_event is None:
@@ -199,7 +205,7 @@ def run_observation(composition_root, operator_root, readiness_check,
         if portable_qa:
             native_options["portable_ollama"] = True
         if portable_tray:
-            if not portable_qa or webui_memory_grant is not None or workspace_memory_storage:
+            if not portable_qa or webui_memory_grant is not None or webui_task_grant is not None or workspace_memory_storage:
                 raise PermissionError("NOVA10_DESKTOP_HANDOFF_DENIED")
             native_options["desktop_handoff"] = True
         composition = composition_root().build(
@@ -261,7 +267,17 @@ def run_observation(composition_root, operator_root, readiness_check,
                 # No code in JSON stdout, command-line, URL, log or persistent store.
                 if not sys.stdin.isatty() or not sys.stderr.isatty():
                     raise PermissionError("NOVA10_WEBUI_INTERACTIVE_REQUIRED")
-                if webui_memory_grant is None:
+                if webui_task_grant is not None:
+                    from tools.workspace_task_handoff import parse_task_grant, confirm_task_grant
+                    try:
+                        grant = parse_task_grant(webui_task_grant)
+                        url, code = composition.control_plane_server.issue_workspace_pairing(
+                            task_grant=grant, approve_tasks=lambda exact:
+                            confirm_task_grant(exact,source=sys.stdin,output=sys.stderr) and not stop_event.is_set())
+                    except (ValueError,PermissionError):
+                        print("Motor görev izni verilmedi; normal yerel eşleme.",file=sys.stderr,flush=True)
+                        url, code = composition.control_plane_server.issue_workspace_pairing()
+                elif webui_memory_grant is None:
                     url, code = composition.control_plane_server.issue_workspace_pairing()
                 else:
                     from tools.workspace_memory_handoff import (

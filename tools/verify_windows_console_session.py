@@ -401,6 +401,12 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 saved,_=request("GET","/api/conversations/"+work_cid,200,headers=headers)
                 require(saved["conversation"]["mode"]=="Work" and len(saved["messages"])==2
                         and saved["messages"][1]["content"]==draft["answer"],"QA_DESKTOP_WORK_PERSISTENCE")
+                tasks,_=request("GET","/api/tasks",200,headers=headers)
+                require(any(t["request_id"]==work_id and t["status"]=="completed" for t in tasks["rows"]),"QA_DESKTOP_TASK_HISTORY")
+                detail,_=request("GET","/api/tasks/"+work_id,200,headers=headers)
+                require(detail["task"]["draft"]==json.loads(draft["answer"]),"QA_DESKTOP_TASK_DETAIL")
+                request("GET","/api/tasks/native",403,headers=headers)
+                model_result["tasks"]={"history":"PASS","detail":"PASS","native_default_denied":"PASS"}
                 model_result["work_model"]={"actual_draft":"PASS","id":reasoning.id,"manifest_digest":reasoning.digest,
                                              "structured":"PASS","persisted":"PASS","execution":"NOT_ENABLED"}
         request("POST", "/api/auth/logout", 200, headers=headers)

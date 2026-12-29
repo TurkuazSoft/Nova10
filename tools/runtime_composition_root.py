@@ -28,6 +28,7 @@ import sys
 from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
+from services.web_workspace_tasks import WorkspaceTaskAccess
 from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from services.local_memory_enrollment import LocalMemoryEnrollment
 from tools.webui_assets import load_webui_assets
@@ -323,6 +324,7 @@ class RuntimeCompositionRoot:
             raise PermissionError("NOVA10_DESKTOP_HANDOFF_DENIED")
         web_workspace = None
         workspace_memory_access = None
+        workspace_task_access = None
         workspace_memory_catalog = None
         workspace_memory_enrollment = None
         if workspace_memory_storage and (
@@ -642,11 +644,15 @@ class RuntimeCompositionRoot:
             local_chat = None if fixture_enabled else WorkspaceLocalChat(
                 workspace_data.repo, LocalOllamaProvider(local_model) if local_model is not None else None,
                 selection_guard=portable_runtime.require_ready if portable_runtime is not None else None)
+            workspace_task_access = WorkspaceTaskAccess(
+                principal_repository, goal_repository, action_repository, goal_assignment_repository,
+                scheduler_repository, open_windows=lambda principal: WindowsMemorySession(
+                    principal_repository, principal, observe=read_windows_account))
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
                 if fixture_enabled else None, local_chat=local_chat, portable_runtime=portable_runtime, model_acquisition=model_acquisition,
-                desktop_handoff=desktop_handoff)
+                desktop_handoff=desktop_handoff, task_access=workspace_task_access)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)
@@ -1343,7 +1349,7 @@ class RuntimeCompositionRoot:
             ),
             memory_web=memory_web,
             web_workspace=web_workspace,
-            workspace_memory_access=workspace_memory_access,
+            workspace_memory_access=workspace_memory_access, workspace_task_access=workspace_task_access,
         )
 
         return RuntimeComposition(

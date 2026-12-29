@@ -31,7 +31,7 @@ def configure_portable_environment(environ, *, app_root=None):
     if state.resolve() != state or (state.exists() and not state.is_dir()):
         raise ValueError("NOVA10_PORTABLE_STATE_REDIRECTED")
     for name in ("NOVA10_WEBUI_CHAT_FIXTURE", "NOVA10_WEBUI_OLLAMA_MODEL",
-                 "NOVA10_WEBUI_MEMORY_STORAGE", "NOVA10_WEBUI_MEMORY_GRANT",
+                 "NOVA10_WEBUI_MEMORY_STORAGE", "NOVA10_WEBUI_MEMORY_GRANT", "NOVA10_WEBUI_TASK_GRANT",
                  "NOVA10_NATIVE_WORKER_HOST"):
         environ.pop(name, None)
     environ["LOCALAPPDATA"] = str(state)

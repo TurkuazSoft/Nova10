@@ -431,3 +431,11 @@ Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
 @media (prefers-reduced-motion: reduce) {
   .ow-account-popover, .ow-sidebar .ow-nav-link { transition: none; }
 }
+
+/* P0.22 durable Tasks, using inherited theme colors. */
+.nova-tasks-page { overflow:auto; min-height:0; }
+.task-actions { display:flex; gap:0.65rem; flex-wrap:wrap; margin:1rem 0; }
+.task-list { list-style:none; padding:0; }
+.task-list li { display:flex; flex-direction:column; align-items:flex-start; gap:0.3rem; margin:0.5rem 0; }
+.task-list button, .task-actions button, .task-detail button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+.task-detail { padding:0.8rem 1rem; border:1px solid var(--border); border-radius:0.6rem; overflow-wrap:anywhere; }

@@ -7,6 +7,8 @@
 
 from datetime import datetime, timezone
 import re
+import json
+from services.work_draft import canonical_draft
 from uuid import uuid4
 from repositories.workspace_repository import WorkspaceRepository
 
@@ -38,6 +40,36 @@ def _now():
 class WorkspaceData:
     def __init__(self, repository: WorkspaceRepository):
         self.repo = repository
+
+    def list_work_jobs(self):
+        rows = self.repo.list_work_jobs()
+        projected = []
+        for row in rows[:100]:
+            answer = row.pop("answer")
+            row["objective"] = None
+            if row["status"] == "completed":
+                try:
+                    row["objective"] = json.loads(canonical_draft(answer))["objective"]
+                except ValueError:
+                    row["error"] = "WORK_DRAFT_INVALID"
+            projected.append(row)
+        return {"rows": projected, "truncated": len(rows) > 100}
+
+    def work_job(self, key):
+        row = self.repo.read_work_job(identifier(key))
+        if row is None:
+            return None
+        answer = row.pop("answer")
+        # Old/invalid persisted text is never treated as an authorized plan.
+        if row["status"] == "completed":
+            try:
+                row["draft"] = json.loads(canonical_draft(answer))
+            except ValueError:
+                row["draft"] = None
+                row["error"] = "WORK_DRAFT_INVALID"
+        else:
+            row["draft"] = None
+        return row
 
     def read_settings(self):
         return self.repo.read_settings()

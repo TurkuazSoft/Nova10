@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Tool | Service | View | Test
 
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
 import tempfile
@@ -21,6 +22,15 @@ from services.web_workspace_chat import WorkspaceLocalChat
 from services.work_draft import QUALIFIED_MODEL
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
+from services.web_workspace_tasks import WorkspaceTaskAccess, TaskReadGrant
+from services.project_memory_session import WindowsMemoryAccount, WindowsAccountObservation, WindowsMemorySession
+from services.contracts import PrincipalStatus, Principal
+from services.goal_contracts import GoalRecord, GoalState
+from repositories.sqlite_principal_repository import SqlitePrincipalRepository
+from repositories.sqlite_goal_registry_repository import SqliteGoalRegistryRepository
+from repositories.sqlite_action_ledger_repository import SqliteActionLedgerRepository
+from repositories.sqlite_goal_assignment_repository import SqliteGoalAssignmentRepository
+from repositories.sqlite_scheduler_repository import SqliteSchedulerRepository
 from tools.control_plane_http_server import ControlPlaneHttpServer
 from tools.test_workspace_local_chat import synthetic_server, MODEL
 from tools.verify_browser_smoke import pair
@@ -58,11 +68,25 @@ def main():
         repo=SQLiteWorkspace(app/"workspace.db")
         repo.initialize()
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
+        # Synthetic OS enrollment, real native SQLite repositories; no active goal execution.
+        native_db=str(app/"native.db")
+        principals,goals,actions,assignments,scheduler=(cls(native_db,1000) for cls in (
+            SqlitePrincipalRepository,SqliteGoalRegistryRepository,SqliteActionLedgerRepository,
+            SqliteGoalAssignmentRepository,SqliteSchedulerRepository))
+        for native_repo in (principals,goals,actions,assignments,scheduler):native_repo.initialize()
+        now=datetime.now(timezone.utc)
+        principals.upsert_principal(Principal("owner",PrincipalStatus.ACTIVE,"qa",now))
+        principals.set_memory_windows_account(WindowsMemoryAccount("owner","a"*64,1,True),None)
+        goals.insert_goal(GoalRecord("qa-native","owner","QA motor görevi",GoalState.READY,None,now,now,None,1,0,None))
+        goals.insert_goal(GoalRecord("other","other","Başka kullanıcı",GoalState.READY,None,now,now,None,1,0,None))
+        task_access=WorkspaceTaskAccess(principals,goals,actions,assignments,scheduler,
+            open_windows=lambda key:WindowsMemorySession(principals,key,
+                observe=lambda:WindowsAccountObservation("a"*64,(1,2),3)))
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(root/"webui/dist"),
-            WorkspaceData(repo), local_chat=chat, portable_runtime=runtime)
+            WorkspaceData(repo), local_chat=chat, portable_runtime=runtime, task_access=task_access)
         native=Mock()
         native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
-        server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
+        server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller,workspace_task_access=task_access)
         server.start()
         try:
             _,code=server.issue_workspace_pairing()
@@ -147,11 +171,32 @@ def main():
                     provider.release.set()
                     expect(page.get_by_label("Nova10'a soru sor")).to_have_value("Cancelled draft")
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
+                    page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Görevler",exact=True).click()
+                    expect(page.get_by_role("heading",name="Çalışma geçmişi")).to_be_visible()
+                    expect(page.get_by_role("button",name="Yeni plan taslağı")).to_be_enabled()
+                    page.get_by_role("button",name="Taslak hazır",exact=False).first.click()
+                    expect(page.locator(".task-detail")).to_contain_text("QA plan")
+                    page.get_by_role("button",name="Sohbeti aç").click()
+                    expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
                     page.locator(".ow-new-chat").click()
                     page.locator(".ow-history-item").filter(has=page.locator(".ow-history-mode",has_text="Work")).click()
                     expect(page.locator(".chat-transcript .work-draft")).to_have_count(2)
 
 
+                finally:
+                    context.close()
+                _,code=server.issue_workspace_pairing(task_grant=TaskReadGrant("owner",frozenset({"qa-native"})),
+                                                     approve_tasks=lambda _:True)
+                context,page=pair(browser,code)
+                try:
+                    page.get_by_role("navigation",name="Nova10 bölümleri").get_by_role("button",name="Görevler",exact=True).click()
+                    page.get_by_role("button",name="QA motor görevi · READY").click()
+                    expect(page.locator(".task-detail")).to_contain_text("Kayıtlı başarılı işlem: 0/0")
+                    expect(page.get_by_text("Başka kullanıcı")).to_have_count(0)
+                    server.revoke_workspace_tasks()
+                    page.get_by_role("button",name="Yenile").click()
+                    expect(page.locator(".task-detail")).to_have_count(0)
+                    expect(page.get_by_text("Motor görevleri için yetkili yerel bağlantı yok.")).to_be_visible()
                 finally:
                     context.close()
             finally:

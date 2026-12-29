@@ -60,11 +60,12 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
         self._memory = memory
+        self._task_access = task_access
         if fixture_chat is not None and local_chat is not None:
             raise ValueError("CHAT_PROVIDER_CONFLICT")
         self._chat = fixture_chat or local_chat
@@ -100,7 +101,7 @@ class WebWorkspaceController:
             if self._desktop_handoff:
                 status["desktop_handoff"] = True
             if status["authenticated"] and self._data is not None:
-                permissions = ["chat.use", "projects.view", "settings.personal"]
+                permissions = ["chat.use", "projects.view", "settings.personal", "work.plan"]
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -225,6 +226,21 @@ class WebWorkspaceController:
                 job = re.fullmatch(r"/api/chat/([A-Za-z0-9_-]{32})", path)
                 if job:
                     return _json(200, self._chat.poll(job[1]))
+            if path == "/api/tasks/native":
+                if self._task_access is None:
+                    return denied()
+                return _json(200, {"ok":True,"goals":self._task_access.list(binding)})
+            native = re.fullmatch(r"/api/tasks/native/([A-Za-z0-9_.-]{1,128})", path)
+            if native:
+                if self._task_access is None:
+                    return denied()
+                return _json(200, {"ok":True,"goal":self._task_access.detail(binding,native[1])})
+            if path == "/api/tasks":
+                return _json(200, {"ok":True,**data.list_work_jobs()})
+            task = re.fullmatch(r"/api/tasks/([A-Za-z0-9_-]{32})", path)
+            if task:
+                result = data.work_job(task[1])
+                return denied(404) if result is None else _json(200, {"ok":True,"task":result})
             if path == "/api/projects":
                 return _json(200, {"ok":True,"projects":data.repo.list_projects()})
             if path == "/api/conversations":

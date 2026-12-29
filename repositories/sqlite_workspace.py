@@ -321,6 +321,26 @@ class SQLiteWorkspace:
                 LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=j.conversation_id
                 AND m.role='assistant' WHERE j.request_id=?""", (request_id,)).fetchone())
 
+    def list_work_jobs(self):
+        # rowid is the durable insertion order, not a fabricated timestamp.
+        with self._connection() as c:
+            rows = c.execute("""SELECT j.request_id,j.conversation_id,j.status,j.error,
+                c.title,c.project_id,c.archived,c.updated_at AS conversation_updated_at,
+                m.created_at AS completed_at,m.content AS answer
+                FROM chat_jobs j JOIN conversations c ON c.id=j.conversation_id
+                LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=c.id
+                WHERE c.mode='Work' ORDER BY j.rowid DESC LIMIT 101""").fetchall()
+            return [dict(row) for row in rows]
+
+    def read_work_job(self, request_id):
+        with self._connection() as c:
+            return self._record(c.execute("""SELECT j.request_id,j.conversation_id,j.status,j.error,
+                c.title,c.project_id,c.archived,c.updated_at AS conversation_updated_at,
+                m.created_at AS completed_at,m.content AS answer
+                FROM chat_jobs j JOIN conversations c ON c.id=j.conversation_id
+                LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=c.id
+                WHERE c.mode='Work' AND j.request_id=?""", (request_id,)).fetchone())
+
     def search_messages(self, query, project_id):
         with self._connection() as c:
             if project_id is not None:
