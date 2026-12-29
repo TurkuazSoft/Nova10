@@ -76,7 +76,10 @@ export async function deleteProject(csrf: string, id: string): Promise<number> {
     headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
     body: JSON.stringify({ id, confirm: true }),
   });
-  if (!response.ok) throw new Error("PROJECT_DELETE_FAILED");
+  if (!response.ok) {
+    if(response.status===409 && (await response.json()).error==="PROJECT_HAS_FILES") throw new Error("PROJECT_HAS_FILES");
+    throw new Error("PROJECT_DELETE_FAILED");
+  }
   const raw: unknown = await response.json();
   if (typeof raw !== "object" || raw === null || !("ok" in raw) || raw.ok !== true ||
       !("unlinked_conversations" in raw) ||

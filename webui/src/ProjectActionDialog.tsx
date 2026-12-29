@@ -51,8 +51,8 @@ export function ProjectActionDialog({ project, action, conversationCount, onClos
     try {
       if (action === "delete") await onDelete();
       else await onSave(name.trim(), description, summary);
-    } catch {
-      setError("İşlem tamamlanamadı. Proje kayıtları korunuyor; bağlantıyı kontrol et.");
+    } catch (e) {
+      setError(e instanceof Error && e.message==="PROJECT_HAS_FILES" ? "Önce proje kaynaklarındaki dosya kopyalarını kaldır. Proje korunuyor." : "İşlem tamamlanamadı. Proje kayıtları korunuyor; bağlantıyı kontrol et.");
     } finally { setBusy(false); }
   };
   const localUrl = window.location.origin + "/#project/" + project.id;

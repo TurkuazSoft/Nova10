@@ -1304,3 +1304,23 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .work-draft ol,.work-draft ul{padding-inline-start:1.35em;margin:.4em 0 .75em}
 .work-draft li{margin-bottom:.55em}
 .work-draft small{color:var(--nova-muted);font-size:.9em}
+
+
+.nova-files-page { padding: 1.5rem; overflow:auto; }
+.nova-project-files { padding:1rem; max-width:48rem; overflow-wrap:anywhere; }
+.nova-project-files ul { padding:0; list-style:none; }
+.nova-project-files li { padding:.7rem 0; border-bottom:1px solid var(--nova-border); }
+.nova-file-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.5rem; }
+.nova-project-files input { max-width:100%; }
+.nova-file-preview pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:24rem; overflow:auto; }
+.nova-project-files button, .nova-files-page select {
+  margin:.25rem; padding:.45rem .7rem; border:1px solid var(--nova-border);
+  background:var(--nova-card); color:var(--nova-text); border-radius:.5rem;
+  font:inherit; cursor:pointer; }
+.nova-project-files button:hover:not(:disabled) { background:var(--nova-hover); }
+.nova-project-files button:disabled { opacity:.6; cursor:not-allowed; }
+.nova-project-files small, .nova-project-files p { color:var(--nova-muted); }
+.nova-project-files input::file-selector-button { padding:.4rem .7rem; border:1px solid var(--nova-border); border-radius:.5rem; background:var(--nova-card); color:var(--nova-text); }
+.nova-file-preview { padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; background:var(--nova-recessed); }
+.nova-project-files [role="alert"] { color:var(--nova-danger); }
+.nova-project-files [role="alertdialog"] { padding:.8rem; border:1px solid var(--nova-border); border-radius:.5rem; }

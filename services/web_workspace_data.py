@@ -8,6 +8,8 @@
 from datetime import datetime, timezone
 import re
 import json
+import base64
+from services.workspace_files import decode_upload
 from services.work_draft import canonical_draft
 from uuid import uuid4
 from repositories.workspace_repository import WorkspaceRepository
@@ -40,6 +42,24 @@ def _now():
 class WorkspaceData:
     def __init__(self, repository: WorkspaceRepository):
         self.repo = repository
+
+    def list_files(self, project):
+        return self.repo.list_files(identifier(project))
+
+    def upload_file(self, project, data):
+        if set(data) != {"name", "content_base64"}:
+            raise ValueError("FILE_FIELDS_INVALID")
+        return self.repo.create_file(uuid4().hex, identifier(project), data["name"],
+                                     decode_upload(data["content_base64"]), _now())
+
+    def file_content(self, project, key):
+        record, content = self.repo.read_file(identifier(project), identifier(key))
+        return {**record, "content_base64": base64.b64encode(content).decode("ascii")}
+
+    def delete_file(self, project, key, data):
+        if set(data) != {"confirm"} or data["confirm"] is not True:
+            raise ValueError("FILE_CONFIRM_REQUIRED")
+        self.repo.delete_file(identifier(project), identifier(key))
 
     def list_work_jobs(self):
         rows = self.repo.list_work_jobs()

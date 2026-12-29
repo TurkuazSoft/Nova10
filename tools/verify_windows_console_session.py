@@ -205,6 +205,36 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         prefs, _ = request("GET", "/api/settings", 200, headers=headers)
         require(prefs["settings"]["ui_scale"]==125, "QA_DESKTOP_SETTINGS_READBACK")
 
+        # Real packaged HTTP/SQLite resource acceptance. Synthetic bytes only.
+        import base64, hashlib
+        payload=b"Nova10 native QA: selected text copy\n"+("Turkish Çığış "*2000).encode("utf-8")
+        created,_=request("POST","/api/projects",201,{"name":"Native file QA"},headers)
+        project=created["project"]["id"]
+        other,_=request("POST","/api/projects",201,{"name":"Native file QA isolated"},headers)
+        other_id=other["project"]["id"]
+        file_path=f"/api/projects/{project}/files"
+        candidate={"name":"qa.txt","content_base64":base64.b64encode(payload).decode("ascii")}
+        created,_=request("POST",file_path,201,candidate,headers)
+        resource=created["file"]; file_id=resource["id"]
+        require(resource["size"]==len(payload) and resource["sha256"]==hashlib.sha256(payload).hexdigest(),
+                "QA_DESKTOP_FILE_METADATA")
+        response,_=request("GET",file_path+"/"+file_id,200,headers=headers)
+        require(base64.b64decode(response["file"]["content_base64"])==payload,"QA_DESKTOP_FILE_BYTES")
+        listed,_=request("GET",file_path,200,headers=headers)
+        require(listed["files"]==[resource],"QA_DESKTOP_FILE_LIST")
+        request("GET",f"/api/projects/{other_id}/files/{file_id}",404,headers=headers)
+        request("GET",file_path,403,headers={"Cookie":headers["Cookie"]})
+        request("POST",file_path,409,candidate,headers)
+        request("POST",file_path,400,{**candidate,"name":"../bad.txt"},headers)
+        request("POST","/api/projects/delete",409,{"id":project,"confirm":True},headers)
+        to_remove,_=request("POST",file_path,201,{**candidate,"name":"remove.txt"},headers)
+        remove_id=to_remove["file"]["id"]
+        request("POST",file_path+"/"+remove_id+"/delete",400,{"confirm":False},headers)
+        request("POST",file_path+"/"+remove_id+"/delete",200,{"confirm":True},headers)
+        request("GET",file_path+"/"+remove_id,404,headers=headers)
+        file_result={"selected_bytes":"PASS","metadata":"PASS","scope_refusal":"PASS",
+                     "no_overwrite":"PASS","remove":"PASS","project_preserved":"PASS"}
+
         runtime, _ = request("GET", "/api/models/local/portable", 200, headers=headers)
         require(runtime["runtime"]["phase"]=="idle", "QA_DESKTOP_OLLAMA_IMPLICIT_START")
         request("POST", "/api/models/local/prepare", 403, {"confirm":True}, {"Cookie":headers["Cookie"],"Origin":URL})
@@ -434,11 +464,19 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             else:
                 raise RuntimeError("QA_DESKTOP_OLLAMA_PORT_STILL_OPEN")
             engine_result["owned_engine_stopped"]="PASS"
+        # Reopen the actual package's persisted SQLite state after clean shutdown.
+        from repositories.sqlite_workspace import SQLiteWorkspace
+        reopened=SQLiteWorkspace(expected_state/"workspace"/"workspace.sqlite3")
+        reopened.initialize()
+        require(reopened.read_file(project,file_id)==(resource,payload),"QA_DESKTOP_FILE_PERSISTENCE")
+        require(reopened.list_files(project)==[resource] and reopened.list_files(other_id)==[],
+                "QA_DESKTOP_FILE_PERSISTENCE_SCOPE")
+        file_result["reopened_db"]="PASS"
         return {"console":"Windows CREATE_NEW_CONSOLE", "console_diagnostic_launch":"PASS",
                 "pairing_http":"PASS", "noninteractive_denial":"PASS",
                 "qa_state_isolated":"PASS", "local_model_disabled":"PASS", "personal_settings_http":"PASS",
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result}
     finally:
         terminate_exact_tree(proc)
 

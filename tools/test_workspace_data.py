@@ -110,7 +110,7 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie})[0],403)
         self.assertEqual(self.request("GET","/api/conversations/"+c["id"],headers={"X-Nova10-CSRF":self.proof})[0],403)
         self.assertEqual(self.request("GET","/api/projects",headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://other.test"})[0],403)
-        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal", "work.plan"])
+        self.assertEqual(self.call("GET","/api/auth/me")[1]["permissions"],["chat.use","projects.view","settings.personal", "work.plan", "files.preview"])
 
     def test_validation_and_other_capability_denied(self):
         self.assertEqual(self.call("POST","/api/projects",{"name":"x","owner":"fake"})[0],400)
@@ -159,6 +159,7 @@ class WorkspaceDataTests(unittest.TestCase):
     def test_settings_migration_v3_preserves_project_and_conversation(self):
         p,c=self.create()
         with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("DROP TABLE project_files")
             connection.execute("DROP TABLE workspace_settings")
             connection.execute("PRAGMA user_version=3")
         self.repo.initialize()
@@ -166,6 +167,82 @@ class WorkspaceDataTests(unittest.TestCase):
         self.assertEqual(self.call("GET","/api/settings")[1]["settings"]["ui_scale"],100)
         self.assertEqual(self.repo.list_projects()[0]["id"],p["id"])
         self.assertEqual(self.repo.read_conversation(c["id"])[0]["id"],c["id"])
+
+    def test_files_http_scope_integrity_and_non_destructive_delete(self):
+        import base64, hashlib
+        p,c=self.create()
+        other=self.call("POST","/api/projects",{"name":"Other"})[1]["project"]["id"]
+        path=f"/api/projects/{p['id']}/files"
+        other_path=f"/api/projects/{other}/files"
+        raw=("<b>Çığış</b>\n"+"x"*20000).encode()
+        payload={"name":"Belge.txt","content_base64":base64.b64encode(raw).decode()}
+        status,result=self.call("POST",path,payload)
+        self.assertEqual(status,201)
+        meta=result["file"]; key=meta["id"]
+        self.assertEqual(meta["sha256"],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(meta["size"],len(raw)); self.assertNotIn("content_base64",meta)
+        self.assertEqual(self.call("GET",path)[1]["files"],[meta])
+        self.assertEqual(self.call("GET",other_path)[1]["files"],[])
+        self.assertEqual(self.call("GET",other_path+"/"+key)[0],404)
+        self.assertEqual(self.call("POST",other_path+"/"+key+"/delete",{"confirm":True})[0],404)
+        self.assertEqual(self.call("GET",path+"/"+key)[1]["file"]["content_base64"],payload["content_base64"])
+        self.assertEqual(self.call("POST",path,{**payload,"name":"belge.TXT"})[0],409)
+        self.assertEqual(self.call("POST","/api/projects/delete",{"id":p["id"],"confirm":True})[1]["error"],"PROJECT_HAS_FILES")
+        self.assertEqual(self.repo.read_conversation(c["id"])[0]["project_id"],p["id"])
+        self.assertEqual(self.call("POST",path+"/"+key+"/delete",{"confirm":False})[0],400)
+        self.assertEqual(self.request("GET",path,headers={"Cookie":self.cookie})[0],403)
+        self.assertEqual(self.request("POST",path,payload,headers={"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        self.assertEqual(self.request("POST",path,payload,headers={"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":"http://wrong.test"})[0],403)
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(reopened.read_file(p["id"],key),(meta,raw))
+        self.assertEqual(self.call("POST",path+"/"+key+"/delete",{"confirm":True})[0],200)
+        self.assertEqual(self.call("GET",path)[1]["files"],[])
+        self.assertEqual(self.call("POST","/api/projects/delete",{"id":p["id"],"confirm":True})[0],200)
+
+    def test_file_content_and_filename_rejections(self):
+        import base64
+        p,_=self.create(); path=f"/api/projects/{p['id']}/files"
+        good={"name":"safe.txt","content_base64":"YQ=="}
+        for name in ("../x.txt","C:\\test.txt","/file.txt","CON.txt","CON .txt","NUL.any.txt","a.exe","x.html","x.svg","x.zip","x.txt:stream","x..txt",".hidden.txt","a\u202etxt","x.txt "):
+            self.assertEqual(self.call("POST",path,{**good,"name":name})[0],400,name)
+        for content in ("","YQ","YQ== ","YR==",base64.b64encode(b"MZ\x00").decode(),base64.b64encode(b"\xff").decode()):
+            self.assertEqual(self.call("POST",path,{**good,"content_base64":content})[0],400)
+        self.assertEqual(self.call("POST",path,{**good,"path":"/tmp/anything"})[0],400)
+        self.assertEqual(self.call("POST",path,{"name":"a.txt","content_base64":base64.b64encode(b"a"*(256*1024+1)).decode()})[0],400)
+        self.assertEqual(self.call("POST","/api/projects",{"name":"x"*20000})[0],403)
+        self.assertEqual(self.call("GET",path)[1]["files"],[])
+
+    def test_file_quota_atomic_and_integrity_corruption(self):
+        import uuid
+        from repositories.workspace_repository import WorkspaceLimit
+        from unittest.mock import patch
+        p,_=self.create();pid=p["id"]
+        first=self.repo.create_file(uuid.uuid4().hex,pid,"one.txt",b"a","now")
+        with patch("repositories.sqlite_workspace.PROJECT_FILE_COUNT",1):
+            with self.assertRaises(WorkspaceLimit):
+                self.repo.create_file(uuid.uuid4().hex,pid,"two.txt",b"b","now")
+        with patch("repositories.sqlite_workspace.PROJECT_BYTES",1):
+            with self.assertRaises(WorkspaceLimit):
+                self.repo.create_file(uuid.uuid4().hex,pid,"two.txt",b"b","now")
+        with patch("repositories.sqlite_workspace.TOTAL_BYTES",1):
+            with self.assertRaises(WorkspaceLimit):
+                self.repo.create_file(uuid.uuid4().hex,pid,"two.txt",b"b","now")
+        self.assertEqual(self.repo.list_files(pid),[first])
+        with closing(sqlite3.connect(self.path)) as connection,connection:
+            connection.execute("UPDATE project_files SET content=? WHERE id=?",(b"b",first["id"]))
+        self.assertEqual(self.call("GET",f"/api/projects/{pid}/files/{first['id']}")[0],400)
+
+    def test_file_v4_migration_preserves_settings_and_history(self):
+        p,c=self.create()
+        with closing(sqlite3.connect(self.path)) as connection,connection:
+            connection.execute("DROP TABLE project_files")
+            connection.execute("PRAGMA user_version=4")
+            connection.execute("UPDATE workspace_settings SET display_name='Existing'")
+            connection.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','old','old')",(c["id"],))
+        self.repo.initialize(); self.repo.initialize()
+        self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
+        self.assertEqual(self.repo.read_conversation(c["id"])[1][0]["content"],"old")
+        self.assertEqual(self.repo.list_files(p["id"]),[])
 
     def test_unknown_database_not_migrated(self):
         another=self.path.with_name("unknown.db")

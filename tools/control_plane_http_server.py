@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 from controllers.memory_web_controller import MAX_FORM_BYTES, MemoryWebController, THEME_COOKIE
 from views.memory_consent_view import denied_page
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, MAX_BODY as WORKSPACE_MAX_BODY, denied as workspace_denied,
+    WebWorkspaceController, denied as workspace_denied, workspace_body_limit,
 )
 from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
 from services.web_workspace_tasks import TaskReadGrant
@@ -303,8 +303,9 @@ class ControlPlaneHttpServer:
                 if values:
                     headers[name] = values[0]
             raw = headers.get("Content-Length", "0")
-            if (not raw.isascii() or not raw.isdecimal() or len(raw) > 5
-                    or int(raw) > WORKSPACE_MAX_BODY or "Transfer-Encoding" in headers
+            limit = workspace_body_limit(handler.command,handler.path)
+            if (not raw.isascii() or not raw.isdecimal() or len(raw) > len(str(limit))
+                    or int(raw) > limit or "Transfer-Encoding" in headers
                     or "Expect" in headers
                     or (handler.command == "GET" and int(raw) != 0)
                     or (handler.command in ("POST", "PATCH") and "Content-Length" not in headers)):

@@ -597,6 +597,10 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["tasks"] ==
                  {"history":"PASS","detail":"PASS","native_default_denied":"PASS"}, "QA_DESKTOP_TASKS")
             self.receipt["real_tasks"]="PASS"
+            need(self.receipt["native_windows_model_pull"]["files"] ==
+                {"selected_bytes":"PASS","metadata":"PASS","scope_refusal":"PASS","no_overwrite":"PASS",
+                 "remove":"PASS","project_preserved":"PASS","reopened_db":"PASS"}, "QA_DESKTOP_FILES")
+            self.receipt["real_files"]="PASS"
             self.receipt["real_model"]="PASS"
         except RuntimeError as exc:
             code=str(exc)

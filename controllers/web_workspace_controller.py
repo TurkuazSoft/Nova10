@@ -10,6 +10,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
+from services.workspace_files import UPLOAD_BODY_LIMIT
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -20,6 +21,10 @@ from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, 
 COOKIE = 'nova10_workspace_session'
 CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
+
+def workspace_body_limit(method, path):
+    return UPLOAD_BODY_LIMIT if method == "POST" and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/files",path) else MAX_BODY
+
 MAX_LOGIN_BODY = 256
 MEMORY_READ_PATHS = ("/api/memories/list", "/api/memories/detail", "/api/memories/search")
 MEMORY_WRITE_PATHS = ("/api/memories/create", "/api/memories/correct", "/api/memories/forget")
@@ -95,13 +100,15 @@ class WebWorkspaceController:
         if method == 'GET' and not body and path in self._assets:
             content_type, data = self._assets[path]
             return WorkspaceResponse(200, content_type, data)
+        if len(body) > workspace_body_limit(method,path):
+            return denied(400)
         token = _read_cookie(headers.get('Cookie'))
         if method == 'GET' and path == ME and not body:
             status = self.session.status(token, headers.get(CSRF_HEADER))
             if self._desktop_handoff:
                 status["desktop_handoff"] = True
             if status["authenticated"] and self._data is not None:
-                permissions = ["chat.use", "projects.view", "settings.personal", "work.plan"]
+                permissions = ["chat.use", "projects.view", "settings.personal", "work.plan", "files.preview"]
                 if self._local_chat is not None and self._local_chat.selectable:
                     permissions.append("models.select")
                 if self._portable is not None:
@@ -169,6 +176,8 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES"}:
+                return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
         except WorkspaceLimit:
             return denied(409)
@@ -204,6 +213,18 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        files = re.fullmatch(r"/api/projects/([A-Za-z0-9_-]{32})/files(?:/([A-Za-z0-9_-]{32})(/delete)?)?",path)
+        if files:
+            project,key,remove = files.groups()
+            if method == "GET" and not body and not remove:
+                return _json(200, {"ok":True,"file":data.file_content(project,key)} if key else
+                             {"ok":True,"files":data.list_files(project)})
+            if method == "POST" and key is None:
+                return _json(201, {"ok":True,"file":data.upload_file(project,self._body(headers,body))})
+            if method == "POST" and key and remove:
+                data.delete_file(project,key,self._body(headers,body))
+                return _json(200,{"ok":True})
+            return denied(404)
         if method == "GET" and not body:
             if self._acquire is not None:
                 if path == "/api/models/catalog":

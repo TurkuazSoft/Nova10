@@ -17,6 +17,7 @@ import { LocalLogin } from "./LocalLogin";
 import { consumeRecoveryLink, redactRecoveryFragment } from "./RecoveryLink";
 import { startDesktopHandoff } from "./DesktopHandoff";
 import { ChatSidebar } from "./ChatSidebar";
+import {FilesPanel} from "./ProjectFiles";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
@@ -1150,7 +1151,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             {messages.length > 0 && renderComposer()}
           </>
         ) : section === "Projeler" ? (
-          <ProjectsPanel projects={projects} selectedId={selectedProjectId}
+          <ProjectsPanel csrf={csrf} filesEnabled={permissions.includes("files.preview")} projects={projects} selectedId={selectedProjectId}
             conversations={conversations} loading={projectsLoading} error={projectsError}
             modelReady={chatReady} reasonSupported={reasonSupported} workSupported={workSupported} sending={sending}
             onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
@@ -1169,6 +1170,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             <p>İzinli kayıtları yönet. Bu panel, açık sohbet veya proje klasörü seçimine göre izin genişletmez; kayıtlar modele otomatik gönderilmez.</p>
             <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} />
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
+        ) : section === "Dosyalar" ? (
+          permissions.includes("files.preview") ? <FilesPanel csrf={csrf} projects={projects}/> : <div role="alert">Dosya erişimi yok.</div>
         ) : section === "Görevler" ? (
           <TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
             onCreate={()=>{void createEmptyConversation("", "Work");}}

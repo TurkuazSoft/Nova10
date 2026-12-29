@@ -2,19 +2,22 @@
 // Amac: ChatGPT benzeri proje ana sayfasi, kalici sohbetler ve yeni sohbet girisi
 // Modul - View React
 // Version: 0.3.1-preview
-// Aciklama: Kaynak yükleme ve otomatik proje sohbet özetleri henüz etkin değildir
+// Aciklama: Kullanici secili dosya kopyalari; otomatik model aktarimi yok.
 // Bagimli Oldugu Katman: App | projectApi | PostgreSQL history
 
 import { useEffect, useRef, useState } from "react";
 import type { Project } from "./projectApi";
 import type { ConversationSummary } from "./ChatSidebar";
 import type { ProjectAction } from "./ProjectActionDialog";
+import {ProjectFileList} from "./ProjectFiles";
 import { NavIcon } from "./NavIcon";
 import { ProjectMenuIcon } from "./ProjectMenuIcon";
 
 import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES } from "./chatMode";
 import type { ChatMode } from "./chatMode";
 type Props = {
+  csrf: string;
+  filesEnabled: boolean;
   projects: Project[];
   selectedId: string;
   conversations: ConversationSummary[];
@@ -39,7 +42,7 @@ const shortDate = (value: string) => {
     new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "short" }).format(date);
 };
 
-export function ProjectsPanel({ projects, selectedId, conversations, loading, error,
+export function ProjectsPanel({ csrf, filesEnabled, projects, selectedId, conversations, loading, error,
   modelReady, reasonSupported, workSupported, sending, onCreate, onSelect, onNewChat, onSubmitPrompt, onOpenChat,
   onProjectAction, onProjectPin }: Props) {
   const [page, setPage] = useState<"chats" | "resources">("chats");
@@ -211,11 +214,8 @@ export function ProjectsPanel({ projects, selectedId, conversations, loading, er
               İlk sohbeti başlat
             </button>
           </div> :
-          <div className="nova-project-home-resources">
-            <NavIcon name="Dosyalar" />
-            <h3>Proje kaynakları</h3>
-            <p>Dosya yükleme ve proje kaynaklarının modele aktarılması henüz etkin değil. Sohbet geçmişin bundan etkilenmez.</p>
-          </div>}
+          filesEnabled?<ProjectFileList key={csrf+selected.id} csrf={csrf} project={selected}/>:
+          <p role="status">Proje kaynakları bu oturumda kullanılamıyor.</p>}
       </div>
     </div>
   </section>;

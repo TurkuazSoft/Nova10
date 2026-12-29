@@ -9,11 +9,12 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
+from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 
 PROJECT_LIMIT = 100
 CONVERSATION_LIMIT = 200
 APP_ID = 0x4E313057
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 class SQLiteWorkspace:
     def __init__(self, database: Path):
@@ -38,7 +39,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -54,6 +55,10 @@ class SQLiteWorkspace:
                 if version < 4:
                     self._create_settings_schema(c)
                 self._settings(c)
+                if version < 5:
+                    self._create_file_schema(c)
+                else:
+                    c.execute("SELECT id,project_id,name,name_key,size,sha256,created_at,content FROM project_files LIMIT 0")
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
                 raise ValueError("WORKSPACE_SCHEMA_UNKNOWN")
@@ -74,6 +79,7 @@ class SQLiteWorkspace:
             self._create_chat_schema(c)
             self._create_job_schema(c)
             self._create_settings_schema(c)
+            self._create_file_schema(c)
 
     @staticmethod
     def _create_chat_schema(c):
@@ -103,7 +109,53 @@ class SQLiteWorkspace:
             ui_scale INTEGER NOT NULL DEFAULT 100 CHECK(ui_scale IN (100,110,125,150)),
             chat_bubbles INTEGER NOT NULL DEFAULT 0 CHECK(chat_bubbles IN (0,1)))""")
         c.execute("INSERT INTO workspace_settings(id) VALUES (1)")
+        c.execute("PRAGMA user_version=4")
+
+    @staticmethod
+    def _create_file_schema(c):
+        c.execute("""CREATE TABLE project_files (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            name TEXT NOT NULL, name_key TEXT NOT NULL, size INTEGER NOT NULL
+            CHECK(size>0 AND size<=262144), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+            created_at TEXT NOT NULL, content BLOB NOT NULL CHECK(length(content)=size),
+            UNIQUE(project_id,name_key))""")
         c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    _FILE_META = "id,project_id,name,size,sha256,created_at"
+
+    def list_files(self, project_id):
+        with self._connection() as c:
+            self._one(c, "projects", project_id)
+            return [dict(row) for row in c.execute(
+                f"SELECT {self._FILE_META} FROM project_files WHERE project_id=? ORDER BY created_at,id", (project_id,))]
+
+    def create_file(self, identifier, project_id, name, content, created_at):
+        name, name_key, digest = validate_file(name, content)
+        with self._connection(write=True) as c:
+            self._one(c, "projects", project_id)
+            if c.execute("SELECT 1 FROM project_files WHERE project_id=? AND name_key=?", (project_id,name_key)).fetchone():
+                raise WorkspaceConflict("FILE_EXISTS")
+            count, size = c.execute("SELECT count(*),coalesce(sum(size),0) FROM project_files WHERE project_id=?", (project_id,)).fetchone()
+            total = c.execute("SELECT coalesce(sum(size),0) FROM project_files").fetchone()[0]
+            if count >= PROJECT_FILE_COUNT or size+len(content)>PROJECT_BYTES or total+len(content)>TOTAL_BYTES:
+                raise WorkspaceLimit("FILE_LIMIT")
+            c.execute("INSERT INTO project_files(id,project_id,name,name_key,size,sha256,created_at,content) VALUES (?,?,?,?,?,?,?,?)",
+                      (identifier,project_id,name,name_key,len(content),digest,created_at,content))
+            return self._record(c.execute(f"SELECT {self._FILE_META} FROM project_files WHERE id=? AND project_id=?", (identifier,project_id)).fetchone())
+
+    def read_file(self, project_id, identifier):
+        with self._connection() as c:
+            row = self._record(c.execute(f"SELECT {self._FILE_META},content FROM project_files WHERE project_id=? AND id=?", (project_id,identifier)).fetchone())
+            content = row.pop("content")
+            name, _, digest = validate_file(row["name"],content)
+            if name != row["name"] or len(content) != row["size"] or digest != row["sha256"]:
+                raise ValueError("FILE_INTEGRITY_INVALID")
+            return row, content
+
+    def delete_file(self, project_id, identifier):
+        with self._connection(write=True) as c:
+            if c.execute("DELETE FROM project_files WHERE project_id=? AND id=?", (project_id,identifier)).rowcount != 1:
+                raise WorkspaceMissing("FILE_NOT_FOUND")
 
     @staticmethod
     def _settings(c):
@@ -194,6 +246,8 @@ class SQLiteWorkspace:
     def delete_project(self, identifier):
         with self._connection(write=True) as c:
             self._one(c, "projects", identifier)
+            if c.execute("SELECT 1 FROM project_files WHERE project_id=?", (identifier,)).fetchone():
+                raise WorkspaceConflict("PROJECT_HAS_FILES")
             count = c.execute("SELECT count(*) FROM conversations WHERE project_id=?", (identifier,)).fetchone()[0]
             c.execute("DELETE FROM projects WHERE id=?", (identifier,))
             return count
