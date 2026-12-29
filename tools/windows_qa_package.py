@@ -511,9 +511,28 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         self.receipt["native_windows_observation_smoke"]="PASS"
         self.finish_stage()
         self.stage="native-controlled-execution-fixture"
-        from tools.smoke_aura_goal_ledger import run as run_aura_fixture
-        need(run_aura_fixture(None,native=(nova.resolve(),(extracted/"app").resolve(),python.resolve()))==0,
-             "QA_CONTROLLED_FIXTURE")
+        # The runner's Python is deliberately dependency-free; use the exact
+        # packaged interpreter and pinned wheels. Developer-only fixture files
+        # are materialized from this commit into a separate verified copy, never
+        # included in or written into the delivered ZIP.
+        fixture_root=self.work/"controlled-fixture-runtime"
+        extract_verified_zip(package,fixture_root)
+        verify_extracted(fixture_root,manifest_sha)
+        fixtures=("tools/smoke_aura_goal_ledger.py","tools/smoke_aura_windows_bridge.py")
+        for rel in fixtures:
+            with (fixture_root/"app"/rel).open("xb") as f:
+                f.write(self.git("cat-file","blob","HEAD:"+rel))
+        try:
+            output=self.command("controlled-fixture-embedded-python",
+                [fixture_root/"runtime/python/python.exe","-E","-s","-B","-m","tools.smoke_aura_goal_ledger",
+                 "--native-cli",fixture_root/"nova10.exe"],cwd=fixture_root,env=smoke_env,timeout=120)
+            need(b"AURA_GOAL_LEDGER_FIXTURE_CASES_PASS cases=7 transport=synthetic" in output
+                 and b"AURA_NATIVE_SCOPE_OBSERVATION_PASS eligible_not_grant revoked_denied native_unassigned" in output,
+                 "QA_CONTROLLED_FIXTURE")
+        finally:
+            for rel in fixtures:
+                (fixture_root/"app"/rel).unlink()
+        verify_extracted(fixture_root,manifest_sha)
         self.receipt["controlled_execution_fixture"]={"seven_cases":"PASS","rust_scope_observation":"PASS",
                                                       "transport":"SYNTHETIC","native_worker_admission":"NOT_RUN"}
         verify_extracted(extracted,manifest_sha)
