@@ -563,3 +563,40 @@ message ve son virtual source satırını kısa stderr olarak
 yazar, gerçek Python exit 1 ile çıkar. Wasm fuel trap ve 4 KiB
 ortak native output cap C host tarafından ayrı kalır. Gerçek
 CI kanıtı olmadan istisna sonucu PASS değildir.
+
+P0.64 final exact 0ab4b29de8ab28900974adafcbfaed8f83eb866f
+([5-case native CI](https://github.com/TurkuazSoft/Nova10/actions/runs/52621794635))
+Linux 162837907216 ve Windows 162837906844 actual all 5 PASS.
+Normal exit 0, exception exit 1 (37 bayt gerçek stderr),
+guest dosya/socket reddi, OUTPUT_LIMIT tam 4096 bayt,
+FUEL_LIMIT 1.500.000.000 yakıt. Native result frame ve Rust
+snapshot doğrulaması geçti. Exception kısa raporu ile Linux
+158.698.042 ve Windows 220.843.759 fuel; limit yükseltilmedi.
+851 sonrası 857 Python keşif/856 PASS, 143 Rust workspace PASS.
+Ürün yetkisi hâlâ kapalı.
+
+## P0.65: Portable çalışma motoru adayı
+
+`tools/build_coding_runtime.py` exact P0.57 guest QA archive ve
+resmi Wasmtime SDK digest'lerini doğrular; aynı native framed
+adapter'ı derler. Yeni bağımsız candidate root, runtime Wasm,
+stdlib (Windows ZIP dahil), adapter ve platform Wasmtime
+dinamik library; lisans dosyaları ve exact canonical manifest.
+Manifest SHA ve her file hash yeniden doğrulanır, extra veya
+değişmiş payload ret. Linux local actual 777 payload
+manifest hash 4acf8072d499e845d15de9b8e78d5a980d06531dff107863c0065c64f6de7142.
+Bu candidate ürün paketine veya kullanıcıya dağıtılmaz:
+`qa_only=true`, `distribution_ready=false`, `product_authority=false`.
+Official SDK LICENSE ve CPython LICENSE korunur; linked
+third-party notices, Windows build ve Rust-owned packaged
+runtime verification/owner confirmation gerçek entegrasyonu
+sonraki kabul aşaması. Kullanıcı için çalışmayan menü yok.
+
+P0.64 final Foundation 52621801419 4/4 PASS.
+P0.65 ikinci local adayda manifest'e Rust için canonical
+`runtime-inventory.tsv` ve exact hash eklendi. 778 payload,
+manifest SHA fd3fb1f5a20564bb9f80dc8c5962fc54ac924986a8632db5e135be9efcfedca7,
+envanter SHA 910e7fd38cca3d319eb7aae2daf2c1b6ca8766eb915879153276e6701954fef5.
+`coding-runtime-package-qa` iki platformda sadece build ve
+bütünlük ölçer. Lisans/ürün izinleri tamamlanana kadar binary
+artifact dışarı yüklenmez, release edilmez.
