@@ -115,9 +115,10 @@ def verify_public_gguf_import(app_root,guard,qa_root,*,gemma=False,converter_com
 
 def verify_converter_job_cancellation(installed,work):
     """Disposable native job proof; never terminate an external PID."""
-    import os,time,threading
+    import os,time,threading,ctypes
+    from ctypes import wintypes
     from pathlib import Path
-    import psutil
+    from tools.portable_ollama_process import _kernel
     from tools.portable_gguf_conversion_process import _run_fixed
     from tools.portable_gguf_converter import conversion_environment,ConverterError
     work=Path(work);work.mkdir()
@@ -134,27 +135,38 @@ def verify_converter_job_cancellation(installed,work):
     def run():
         try:_run_fixed(exe,["-I","-B","-c",code,str(marker)],conversion_environment(exe,home,temp),work,cancel,time.monotonic()+45)
         except ConverterError as exc:errors.append(str(exc))
+    kernel=_kernel()
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    handles=[]
     thread=threading.Thread(target=run,daemon=True);thread.start()
     try:
-        end=time.monotonic()+10
-        pids=None
-        while time.monotonic()<end:
-            if marker.is_file():
-                try:pids=json.loads(marker.read_text())
-                except (ValueError,OSError):pass
-                if pids:break
-            time.sleep(.1)
-        if not isinstance(pids,list) or len(pids)!=2 or len(set(pids))!=2 or any(type(p) is not int or p<=0 for p in pids):
-            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_STARTED")
-        processes=[psutil.Process(pid) for pid in pids]
-        if not all(process.is_running() for process in processes):
-            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_RUNNING")
+        try:
+            end=time.monotonic()+10
+            pids=None
+            while time.monotonic()<end:
+                if marker.is_file():
+                    try:pids=json.loads(marker.read_text())
+                    except (ValueError,OSError):pass
+                    if pids:break
+                time.sleep(.1)
+            if not isinstance(pids,list) or len(pids)!=2 or len(set(pids))!=2 or any(type(p) is not int or p<=0 for p in pids):
+                raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_STARTED")
+            for pid in pids:
+                # Wait-only process handles, never terminate by PID.
+                handle=kernel.OpenProcess(0x00100000,False,pid)
+                if not handle:raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_HANDLE")
+                handles.append(handle)
+                if kernel.WaitForSingleObject(handle,0)!=258:
+                    raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_RUNNING")
+        finally:
+            cancel.set();thread.join(10)
+        if thread.is_alive() or errors!=["CONVERTER_CANCELLED"]:
+            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CANCEL_FAILED")
+        if any(kernel.WaitForSingleObject(handle,5000)!=0 for handle in handles):
+            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CHILD_ALIVE")
     finally:
-        cancel.set();thread.join(10)
-    if thread.is_alive() or errors!=["CONVERTER_CANCELLED"]:
-        raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CANCEL_FAILED")
-    _,alive=psutil.wait_procs(processes,timeout=5)
-    if alive:raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CHILD_ALIVE")
+        for handle in handles:kernel.CloseHandle(handle)
     print("QA_DESKTOP_PRODUCT_CONVERTER_JOB_CANCEL_PASS",flush=True)
 
 

@@ -82,3 +82,17 @@ class ProductConversionTests(TestCase):
         with self.assertRaisesRegex(SnapshotError,"CONVERTER_MODEL_DENIED"):
             convert_snapshot(self.root,equivalent,self.installer,self.cancel,Mock(),runner=self.runner)
         self.assertEqual(self.calls,[])
+
+
+    def test_conversion_metadata_available_without_native_process_dependencies(self):
+        import subprocess
+        import sys
+        root=Path(__file__).resolve().parents[1]
+        code=("import sys;sys.modules['psutil']=None;"
+              "from services.hf_gguf_conversion import convert_snapshot;"
+              "from tools.portable_ollama_process import _kernel;"
+              "from tools.verify_hf_ollama_import import verify_converter_job_cancellation;"
+              "assert callable(convert_snapshot) and callable(_kernel) and callable(verify_converter_job_cancellation)")
+        result=subprocess.run([sys.executable,"-S","-B","-c",code],cwd=root,
+                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+        self.assertEqual(result.returncode,0)

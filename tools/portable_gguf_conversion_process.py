@@ -9,7 +9,6 @@ import os
 import subprocess
 import time
 
-from tools.portable_ollama_process import _kernel,_ExtendedLimits,_Startup,_ProcessInfo
 from tools.portable_gguf_converter import conversion_environment,ConverterError,VERSION
 from tools.portable_ollama import _plain
 
@@ -43,6 +42,8 @@ def _check(cancel,deadline):
 def _run_fixed(exe,args,env,cwd,cancel,deadline):
     """Private fixed-argument native launch; never call with external commands."""
     _check(cancel,deadline)
+    # Native runtime dependency is loaded only at actual Windows execution.
+    from tools.portable_ollama_process import _kernel,_ExtendedLimits,_Startup,_ProcessInfo
     k=_kernel()
     k.GetExitCodeProcess.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD)]
     k.GetExitCodeProcess.restype=wintypes.BOOL

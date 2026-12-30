@@ -530,3 +530,23 @@ both pinned public fixtures, candidate reuse, duplicate rejection,
 native process-tree cancellation and actual one-token inference. The
 early isolated converter preflight remains mandatory, and all original
 Foundation/coding/portable package acceptance gates remain.
+
+
+### P0.77b CI host dependency isolation
+
+Exact P0.77 run 52718341524: dependency review and isolated direct
+converter preflight PASS; Windows/Linux Foundation failed in the
+combined import test due to eager import of psutil by
+portable_ollama_process on dependency-free CI host Python. Full Windows
+package got through paired converter preparation but then stopped
+before new converter payload/runner markers (generic ModuleNotFoundError);
+no package published, actual new process/receipt/import NOT_RUN.
+Moved native process bindings to actual execution and psutil import
+to the existing Ollama listener ownership method only; if missing,
+ownership fails closed. Native cancellation proof now uses Windows
+wait-only process handles for the two known disposable test PIDs,
+not host psutil or PID termination. Added the new conversion test
+module to Foundation's explicit test list, and a clean Python -S
+regression with psutil deliberately unavailable. No acceptance
+gates removed, no product dependency changed. Re-run exact native
+and Foundation CI.

@@ -14,7 +14,6 @@ import socket
 import subprocess
 import sys
 
-import psutil
 
 
 class OllamaProcessError(RuntimeError):
@@ -172,6 +171,12 @@ class OwnedOllamaProcess:
 
     def owns_listener(self, port=11434):
         if not self.alive():
+            return False
+        try:
+            import psutil
+        except ImportError:
+            # Native socket ownership is required; a missing dependency
+            # cannot authorize access to the engine.
             return False
         try:
             conns = psutil.Process(self.pid).net_connections(kind="tcp")
