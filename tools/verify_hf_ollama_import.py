@@ -178,6 +178,7 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
     from services.hf_model_manifest import BY_REPO
     from services.hf_gguf_conversion import convert_snapshot
     from services.hf_ollama_import import convert_and_import_snapshot
+    from services.bilge_local_verification import verify_specialized_model
     preparer=PortableGgufConverter(app_root)
     cancel=Event()
     try:
@@ -212,6 +213,10 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
                 except SnapshotError as exc:
                     if str(exc)!="IMPORT_ALIAS_EXISTS":raise
                 else:raise RuntimeError("QA_DESKTOP_PRODUCT_GGUF_DUPLICATE")
+                verified=verify_specialized_model(input_root,fixture,runtime,preparer,cancel,lambda n:None)
+                if verified["state"]!="verified_local_model" or verified["alias"]!=imported["alias"] or verified["digest"]!=imported["digest"]:
+                    raise RuntimeError("QA_DESKTOP_BILGE_LOCAL_VERIFICATION")
+                print("QA_DESKTOP_BILGE_LOCAL_VERIFICATION_PASS",profile[1],flush=True)
             inventory=provider.inventory(include_specialized=True)
             alias=imported["alias"]
             if alias not in inventory or alias in provider.inventory() or any(inventory.get(k)!=v for k,v in before.items()):
@@ -224,7 +229,8 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
                     "GGUF_bytes":converted["GGUF_bytes"],"GGUF_sha256":converted["GGUF_sha256"],
                     "local_engine_import":"PASS","actual_inference":"PASS","existing_models_preserved":"PASS",
                     "normal_selection_excluded":"PASS","product_conversion_runner":"PASS",
-                    "verified_candidate_reuse":"PASS","duplicate_import_denied":"PASS","official_bilge":"NOT_RUN"}
+                    "verified_candidate_reuse":"PASS","duplicate_import_denied":"PASS",
+                    "specialized_local_verification":"PASS","official_bilge":"NOT_RUN"}
         result=qualify(PUBLIC_QWEN_GGUF,("Qwen3ForCausalLM","qwen3","completion"),"nova10-bilge-9b-base")
         result["gemma3"]=qualify(PUBLIC_GEMMA_GGUF,("Gemma3ForConditionalGeneration","gemma3","translation"),"nova10-bilge-27b-translate")
         result["owned_converter_job_cancellation"]="PASS"

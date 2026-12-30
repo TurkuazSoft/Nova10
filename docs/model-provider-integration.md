@@ -550,3 +550,28 @@ module to Foundation's explicit test list, and a clean Python -S
 regression with psutil deliberately unavailable. No acceptance
 gates removed, no product dependency changed. Re-run exact native
 and Foundation CI.
+
+### P0.78b — specialized model integrity before execution
+
+The P0.78a admin split passed both platforms at run 52724693416 (Linux
+retry after pinned upstream archive HTTP 503). Specialized model usage is
+not a normal chat selection and does not grant a new role. Added read-only
+`verify_specialized_model` for the next explicit user-task worker. Before
+use it verifies the pinned source files, verified conversion output and
+both receipts, the owned Ollama version and advertised digest, the actual
+V2 named manifest (legacy only when V2 is absent), exact single GGUF layer
+and SHA-256 of all referenced blobs. It refuses arbitrary aliases, modified
+files, corrupt manifests, cancellation, missing sources, other model
+layers and mismatches. The final manifest and inventory are rechecked.
+Verification is bounded and not called from status polling. This is not a
+model signature or quality guarantee; it detects inconsistency among local
+records and bytes and verifies the original pinned HF inputs. A successful
+receipt alone cannot grant use.
+
+Native Windows QA invokes this verifier with both existing public random
+fixtures (Qwen3 and Gemma3), before the existing one-token inference check.
+No real Bilge weights, product task route, translation prompt qualification
+or UI are asserted by this stage. Next: session-bound worker with model
+usage serialization, bounded raw completion and official translation
+format, explicit personal task surface, negative authorization, cancellation
+and actual native inference QA. Normal chat/decision model exclusion remains.
