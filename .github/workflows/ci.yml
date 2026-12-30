@@ -398,3 +398,110 @@ jobs:
           if ($chain) { $qaArgs += '--chain' }
           python @qaArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  windows-ocr-candidate:
+    # Separate fixed synthetic engine proof; does not grant product authority
+    # or modify the established Windows portable package acceptance.
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/feat/nova9-revision'))
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EXPECTED_OCR_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Inspect exact OCR candidate marker
+        id: ocr_marker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_OCR_SOURCE) { throw 'QA_OCR_SOURCE_PIN' }
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_SOURCE_SUBJECT' }
+          $enabled = if ($subject -match '\[ocr-candidate-qa\]') { 'true' } else { 'false' }
+          "enabled=$enabled" >> $env:GITHUB_OUTPUT
+      - name: Build pinned static Tesseract without URL or archive features
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        id: ocr_engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:RUNNER_TEMP "n10-ocr-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $base) { throw 'QA_OCR_TEMP_EXISTS' }
+          New-Item -ItemType Directory -Path $base | Out-Null
+          "base=$base" >> $env:GITHUB_OUTPUT
+          $pin = '76722a1eb383175d39e3e55a12ed675a64d3eb41'
+          $vcpkg = Join-Path $base 'vcpkg'
+          git init $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_INIT' }
+          git -C $vcpkg remote add origin https://github.com/microsoft/vcpkg.git
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_REMOTE' }
+          git -C $vcpkg fetch --depth 1 origin $pin
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_FETCH' }
+          git -C $vcpkg checkout --detach $pin
+          if ($LASTEXITCODE -ne 0 -or (git -C $vcpkg rev-parse HEAD) -ne $pin) { throw 'QA_OCR_VCPKG_PIN' }
+          $env:VCPKG_ROOT = $vcpkg
+          $env:VCPKG_BINARY_SOURCES = 'clear'
+          $env:VCPKG_DOWNLOADS = Join-Path $base 'downloads'
+          & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_BOOTSTRAP' }
+          $installed = Join-Path $base 'installed'
+          & (Join-Path $vcpkg 'vcpkg.exe') install --triplet x64-windows-static --host-triplet x64-windows "--x-manifest-root=$PWD/tools/ocr-qa" "--x-install-root=$installed" --disable-metrics
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_STATIC_BUILD' }
+          $engine = Join-Path $installed 'x64-windows-static/tools/tesseract/tesseract.exe'
+          if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'QA_OCR_ENGINE_MISSING' }
+          $receipts = Join-Path $base 'receipts'
+          New-Item -ItemType Directory -Path $receipts | Out-Null
+          "receipts=$receipts" >> $env:GITHUB_OUTPUT
+          $share = Join-Path $installed 'x64-windows-static/share'
+          $notices = @(Get-ChildItem -LiteralPath $share -Recurse -File -Filter copyright | Sort-Object FullName | ForEach-Object {
+            @{ path = [IO.Path]::GetRelativePath($share, $_.FullName).Replace('\','/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+          })
+          if ($notices.Count -lt 2) { throw 'QA_OCR_NOTICE_INVENTORY' }
+          @($notices) | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $receipts 'vcpkg-notice-inventory.json') -Encoding utf8
+          Copy-Item -LiteralPath (Join-Path $installed 'vcpkg/status') -Destination (Join-Path $receipts 'vcpkg-package-status.txt')
+      - name: Run pinned PDFium raster and TR EN OCR proof
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          OCR_BASE: ${{ steps.ocr_engine.outputs.base }}
+          OCR_RECEIPTS: ${{ steps.ocr_engine.outputs.receipts }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = $env:OCR_BASE
+          $venv = Join-Path $base 'venv'
+          py -3.12 -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_PYTHON_VENV' }
+          $py = Join-Path $venv 'Scripts/python.exe'
+          & $py -m pip install --require-hashes --no-deps --only-binary=:all: --disable-pip-version-check -r tools/ocr-qa/requirements-windows-py312.lock
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_RENDERER_INPUT' }
+          $models = Join-Path $base 'tessdata'
+          New-Item -ItemType Directory -Path $models | Out-Null
+          foreach ($lang in @('eng','tur')) {
+            $file = Join-Path $models "$lang.traineddata"
+            curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 60 --output $file "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/$lang.traineddata"
+            if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_LANGUAGE_DOWNLOAD' }
+          }
+          $engine = Join-Path $base 'installed/x64-windows-static/tools/tesseract/tesseract.exe'
+          $receipt = Join-Path $env:OCR_RECEIPTS 'ocr-fixed-receipt.json'
+          & $py -B -m tools.verify_ocr_windows_candidate --windows --expected-source $env:EXPECTED_OCR_SOURCE --vcpkg-root (Join-Path $base 'vcpkg') --tesseract $engine --tessdata $models --receipt $receipt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload OCR fixed QA evidence only
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Nova10-Windows-OCR-Fixed-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.ocr_engine.outputs.receipts }}
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,115 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_ocr_windows_candidate.py
+# Amac: Sabit raster PNG/PDF yerel Tesseract ve PDFium QA.
+# Modul - Python QA | Version: 0.1.0
+# Aciklama: Sentetik kaynak; native product authority veya dagitim yok.
+# Bagimli Oldugu Katman: QA Tool
+"""Fixed synthetic OCR proof, not a product runtime or arbitrary file tool."""
+import argparse
+import hashlib
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from tools.verify_ocr_candidate import MODELS, REQUIRED_TEXT, need
+
+FIXTURES=Path(__file__).resolve().parent/"ocr-qa"
+SOURCE_HASHES={
+    "synthetic-tr-en.png":"db6f93700c10ed732b176cae3f306247127e957f4b5fcf6e3d8e021959ed8f46",
+    "synthetic-tr-en.pdf":"d9664e2e48d5bcf47adc6b9468163f2d3dd3c85764ac92732f9e646e4ef57992",
+}
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
+    import pypdfium2 as pdfium
+    from PIL import Image
+    need(exe.is_absolute() and exe.is_file() and exe.resolve()==exe,"QA_OCR_ENGINE_PATH")
+    need(tessdata.is_absolute() and tessdata.is_dir() and tessdata.resolve()==tessdata,"QA_OCR_MODELS_PATH")
+    need(set(p.name for p in tessdata.iterdir())==set(MODELS),"QA_OCR_LANGUAGE_INVENTORY")
+    for name,expected in MODELS.items():
+        need(sha(tessdata/name)==expected,"QA_OCR_LANGUAGE_HASH")
+    for name,expected in SOURCE_HASHES.items():
+        need(sha(FIXTURES/name)==expected,"QA_OCR_FIXTURE_HASH")
+    if windows:
+        need(os.name=="nt","QA_OCR_WINDOWS_REQUIRED")
+        need(type(expected_source) is str and re.fullmatch(r"[0-9a-f]{40}",expected_source) is not None,
+             "QA_OCR_SOURCE_PIN")
+        root=FIXTURES.parent.parent
+        head,tree=subprocess.check_output(["git","rev-parse","HEAD","HEAD^{tree}"],cwd=root,timeout=10,text=True).split()
+        need(head==expected_source,"QA_OCR_SOURCE_MISMATCH")
+        need(vcpkg_root is not None and vcpkg_root.is_absolute(),"QA_OCR_VCPKG_PATH")
+        vcpkg_pin=subprocess.check_output(["git","rev-parse","HEAD"],cwd=vcpkg_root,timeout=10,text=True).strip()
+        need(vcpkg_pin=="76722a1eb383175d39e3e55a12ed675a64d3eb41","QA_OCR_VCPKG_PIN")
+        need(version("pypdfium2")=="5.16.1" and version("Pillow")=="13.0.0","QA_OCR_RENDERER_VERSION")
+        from tools.windows_qa_package import pe_imports
+        imports=sorted(pe_imports(exe))
+        # Static CRT and dependencies. No third-party install, DLL copy,
+        # PATH fallback, or unrelated DLL loading. OS API sets are allowed.
+        allowed={"kernel32.dll","user32.dll","advapi32.dll","gdi32.dll","shell32.dll",
+                 "ole32.dll","oleaut32.dll","shlwapi.dll","ntdll.dll","bcrypt.dll",
+                 "comdlg32.dll","version.dll","ws2_32.dll","msvcrt.dll","ucrtbase.dll",
+                 "crypt32.dll","psapi.dll","normaliz.dll","secur32.dll"}
+        need(all(i in allowed or i.startswith(("api-ms-win-","ext-ms-win-")) for i in imports),
+             "QA_OCR_ENGINE_NON_SYSTEM_IMPORT")
+    else:
+        need(os.name=="posix","QA_OCR_LINUX_REFERENCE_REQUIRED")
+        imports=[];head=tree=vcpkg_pin=None
+    engine=subprocess.check_output([str(exe),"--version"],timeout=10,stderr=subprocess.DEVNULL).decode("utf-8").splitlines()[0]
+    need(re.search(r"\b5\.5\.6\b" if windows else r"\b5\.5\.0\b",engine) is not None,
+         "QA_OCR_ENGINE_VERSION")
+    with tempfile.TemporaryDirectory(prefix="nova10-ocr-fixed-") as td:
+        root=Path(td)
+        doc=pdfium.PdfDocument((FIXTURES/"synthetic-tr-en.pdf").read_bytes())
+        try:
+            need(len(doc)==1,"QA_OCR_PDF_PAGE_COUNT")
+            page=doc[0]
+            try:
+                text=page.get_textpage()
+                try:need(not text.get_text_range().strip(),"QA_OCR_PDF_NOT_RASTER_ONLY")
+                finally:text.close()
+                bitmap=page.render(scale=200/72)
+                try:
+                    image=bitmap.to_pil()
+                    need(image.width*image.height<=2_000_000,"QA_OCR_RASTER_LIMIT")
+                    image.save(root/"raster.png")
+                finally:bitmap.close()
+            finally:page.close()
+        finally:doc.close()
+        fixture_images=(FIXTURES/"synthetic-tr-en.png",root/"raster.png")
+        for source in fixture_images:
+            with Image.open(source) as image:
+                need(image.width*image.height<=2_000_000,"QA_OCR_IMAGE_LIMIT")
+            result=subprocess.check_output([str(exe),str(source),"stdout","--tessdata-dir",
+                str(tessdata),"-l","tur+eng","--psm","6"],timeout=30,stderr=subprocess.DEVNULL,cwd=root)
+            need(len(result)<=8192,"QA_OCR_OUTPUT_LIMIT")
+            decoded=result.decode("utf-8")
+            need(all(line in decoded for line in REQUIRED_TEXT),"QA_OCR_SYNTHETIC_MISMATCH")
+    receipt={"schema":"nova10.ocr-fixed-qa.v1","platform":"windows-x64" if windows else "linux-dev",
+             "source_commit":head,"source_tree":tree,"vcpkg_commit":vcpkg_pin,
+             "engine_version":engine,"engine_sha256":sha(exe),"pe_imports":imports,
+             "renderer":version("pypdfium2"),"pillow":version("Pillow"),
+             "sources":SOURCE_HASHES,"language_sha256":MODELS,
+             "fixed_png":"PASS","fixed_raster_pdf":"PASS","exact_tr_en_oem":"PASS",
+             "qa_only":True,"native_isolation":"NOT_RUN","product_authority":False,"release_authorized":False}
+    with output.open("x",encoding="utf-8",newline="\n") as f:
+        json.dump(receipt,f,sort_keys=True,ensure_ascii=False,indent=2)
+    print("QA_OCR_FIXED_IMAGE_AND_RASTER_PASS",receipt["platform"])
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--tesseract",type=Path,required=True)
+    p.add_argument("--tessdata",type=Path,required=True)
+    p.add_argument("--receipt",type=Path,required=True)
+    p.add_argument("--windows",action="store_true")
+    p.add_argument("--expected-source")
+    p.add_argument("--vcpkg-root",type=Path)
+    a=p.parse_args()
+    verify(a.tesseract.resolve(),a.tessdata.resolve(),a.receipt.resolve(),windows=a.windows,expected_source=a.expected_source,vcpkg_root=a.vcpkg_root.resolve() if a.vcpkg_root else None)

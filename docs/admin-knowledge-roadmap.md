@@ -696,3 +696,34 @@ function with explicit arguments and return receipt; original
 workspace file bytes have distinct name and one assignment. Regression
 checks isolation and exact mocked API calls/bytes/stale and revoked
 denial, not actual Windows/model proof. Full native QA still required.
+
+### P0.80a.2 verified Windows acceptance
+
+Exact 24a55b6df5ebd7de9ea62dd402ecd5480a497a1d tree
+947b597c389e410dfe42ad6ec2efc8353c81e2f3, Foundation 52850967054
+4/4 PASS; actual artifact 18282581897 outer SHA256
+50bd9d0489a4a8dc30e375923acaa990f030265fd1259966b84a52a9f659d6bf,
+inner fb47ad15daa1a812d373e61d7035ad7911abdc3afdd5ee507a15ee6e7b4bda3d,
+2106 files; verified exact source/tree/CRC/status/integrity.
+Actual native PDF selected local Qwen3 context six fields PASS, exact
+persisted question/citation, stale/revoke denied, previous native
+restore/scoped lookup and public Bilge analogue completion/translation
+PASS. No OCR product, official gated Bilge or physical PC acceptance.
+
+### P0.80b — fixed Windows OCR engine candidate
+
+- [Pinned QA inputs](../tools/ocr-qa/README.md) and native candidate job
+  in the existing Foundation CI. Static Tesseract no curl/archive,
+  checked upstream vcpkg exact commit and source port SHA512, version
+  5.5.6; separate pinned licensed PDFium 5.16.1 / Pillow 13.0.0 Windows
+  QA renderer. Fixed synthetic PNG and raster-only PDF, exact fixture
+  and eng/tur model SHA, rendered page has no text layer; bounded image,
+  output, time. Verify fixed Turkish/English and exact OEM token.
+- Local real Tesseract 5.5.0/PDFium 5.13.0/Pillow 13.0.0 recognized
+  both exact sources; Windows 5.5.6 pinned build and renderer NOT_RUN
+  until its actual CI result. Candidate job retains receipt and notice
+  inventory, no binary distribution. Existing full Windows product test
+  gates preserved. No native OCR sandbox, file routes, UI enablement,
+  or user-material processing claim. After build proof, verify complete
+  license closure and native single-purpose host isolation/admission
+  before product portable integration.
