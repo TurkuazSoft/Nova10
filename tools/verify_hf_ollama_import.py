@@ -4,6 +4,7 @@
 # Aciklama: Gated Bilge veya kullanici modeli degil, test fixture; user runtime'da calistirma
 # Bagimli Oldugu Katman: Windows QA
 import re
+import json
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -112,44 +113,113 @@ def verify_public_gguf_import(app_root,guard,qa_root,*,gemma=False,converter_com
             "local_engine_import":"PASS","actual_inference":"PASS",
             "existing_models_preserved":"PASS","normal_selection_excluded":"PASS","official_bilge":"NOT_RUN"}
 
+def verify_converter_job_cancellation(installed,work):
+    """Disposable native job proof; never terminate an external PID."""
+    import os,time,threading
+    from pathlib import Path
+    import psutil
+    from tools.portable_gguf_conversion_process import _run_fixed
+    from tools.portable_gguf_converter import conversion_environment,ConverterError
+    work=Path(work);work.mkdir()
+    home=work/"home";home.mkdir()
+    temp=work/"temp";temp.mkdir()
+    exe=installed/"python/python.exe"
+    marker=work/"started.json"
+    cancel=Event()
+    # Fixed internal QA-only process; creates a child in the owned job.
+    code=("import os,sys,json,subprocess,time,pathlib;"
+          "p=subprocess.Popen([sys.executable,'-I','-B','-c','import time;time.sleep(90)']);"
+          "pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getpid(),p.pid]));time.sleep(90)")
+    errors=[]
+    def run():
+        try:_run_fixed(exe,["-I","-B","-c",code,str(marker)],conversion_environment(exe,home,temp),work,cancel,time.monotonic()+45)
+        except ConverterError as exc:errors.append(str(exc))
+    thread=threading.Thread(target=run,daemon=True);thread.start()
+    try:
+        end=time.monotonic()+10
+        pids=None
+        while time.monotonic()<end:
+            if marker.is_file():
+                try:pids=json.loads(marker.read_text())
+                except (ValueError,OSError):pass
+                if pids:break
+            time.sleep(.1)
+        if not isinstance(pids,list) or len(pids)!=2 or len(set(pids))!=2 or any(type(p) is not int or p<=0 for p in pids):
+            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_STARTED")
+        processes=[psutil.Process(pid) for pid in pids]
+        if not all(process.is_running() for process in processes):
+            raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_NOT_RUNNING")
+    finally:
+        cancel.set();thread.join(10)
+    if thread.is_alive() or errors!=["CONVERTER_CANCELLED"]:
+        raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CANCEL_FAILED")
+    _,alive=psutil.wait_procs(processes,timeout=5)
+    if alive:raise RuntimeError("QA_DESKTOP_CONVERTER_JOB_CHILD_ALIVE")
+    print("QA_DESKTOP_PRODUCT_CONVERTER_JOB_CANCEL_PASS",flush=True)
+
+
 def verify_portable_converter_runtime(app_root,guard,qa_root):
-    """Install exact product-shaped payload, convert public fixture, then use same owned motor."""
+    """Real production-shaped conversion and GGUF import, public fixtures only."""
     from pathlib import Path
     from tools.portable_gguf_converter import PortableGgufConverter,ConverterError
-    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,PUBLIC_GEMMA_GGUF,convert_fixture,public_fixture_transport
+    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,PUBLIC_GEMMA_GGUF,public_fixture_transport
+    from services.hf_model_manifest import BY_REPO
+    from services.hf_gguf_conversion import convert_snapshot
+    from services.hf_ollama_import import convert_and_import_snapshot
     preparer=PortableGgufConverter(app_root)
     cancel=Event()
     try:
         installed=preparer.prepare(cancel,lambda phase,done,total:None)
         print("QA_DESKTOP_PORTABLE_CONVERTER_PREPARED",flush=True)
-        # Reauthenticate every installed file; never re-download an existing payload.
-        same=preparer.prepare(cancel,lambda phase,done,total:None)
-        if same!=installed:raise RuntimeError("QA_DESKTOP_CONVERTER_REUSE")
+        if preparer.prepare(cancel,lambda phase,done,total:None)!=installed:
+            raise RuntimeError("QA_DESKTOP_CONVERTER_REUSE")
         print("QA_DESKTOP_PORTABLE_CONVERTER_REHASHED",flush=True)
-        input_root=Path(qa_root)/"runtime/model-providers/huggingface"
-        input_id=stage_snapshot(input_root,None,PUBLIC_QWEN_GGUF,cancel,lambda n:None,
-            transport=lambda *args: (_ for _ in ()).throw(RuntimeError("QA_DESKTOP_CONVERTER_UNEXPECTED_DOWNLOAD")))
-        print("QA_DESKTOP_PORTABLE_QWEN_SOURCE_VERIFIED",flush=True)
-        work=Path(app_root)/"runtime/model-providers/gguf-converter-native-qa"
-        work.mkdir()
-        commit=preparer.manifest["converter_commit"]
-        convert_fixture(work,installed/"python/python.exe",installed/"source",input_root/input_id,deps=installed/"deps",converter_commit=commit)
-        result=verify_public_gguf_import(app_root,guard,work,converter_commit=commit)
-        # Separate JSON-only Gemma3 analogue; no unofficial tokenizer reconstruction.
-        gemma_id=stage_snapshot(input_root,None,PUBLIC_GEMMA_GGUF,cancel,lambda n:None,transport=public_fixture_transport)
-        print("QA_DESKTOP_PORTABLE_GEMMA_SOURCE_VERIFIED",flush=True)
-        gemma_work=work/"gemma";gemma_work.mkdir()
-        convert_fixture(gemma_work,installed/"python/python.exe",installed/"source",input_root/gemma_id,
-                        deps=installed/"deps",snapshot=PUBLIC_GEMMA_GGUF,converter_commit=commit)
-        result["gemma3"]=verify_public_gguf_import(app_root,guard,gemma_work,gemma=True,converter_commit=commit)
+        verify_converter_job_cancellation(installed,Path(app_root)/"runtime/model-providers/gguf-owned-job-qa")
+        input_root=Path(app_root)/"runtime/model-providers/huggingface"
+        runtime=SimpleNamespace(models_dir=Path(app_root)/"runtime/ollama/models",require_ready=guard)
+        provider=LocalOllamaProvider(guard=guard)
+        def qualify(fixture,profile,prefix):
+            stage_snapshot(input_root,None,fixture,cancel,lambda n:None,transport=public_fixture_transport)
+            print("QA_DESKTOP_PORTABLE_"+profile[1].upper()+"_SOURCE_VERIFIED",flush=True)
+            before=provider.inventory(include_specialized=True)
+            # This only extends the disposable QA interpreter registries; no
+            # user-facing model manifest or on-disk product allowlist changes.
+            with patch.dict(BY_REPO,{fixture.repo:fixture}),patch.dict(PROFILES,{fixture.repo:profile}), \
+                 patch.dict(PREFIXES,{fixture.repo:prefix}):
+                converted=convert_snapshot(input_root,fixture,preparer,cancel,lambda n:None)
+                print("QA_DESKTOP_PRODUCT_GGUF_CONVERSION_PASS",json.dumps({
+                    k:converted[k] for k in ("architecture","GGUF_bytes","GGUF_sha256","format","converter")
+                },sort_keys=True),flush=True)
+                # Combined product route must freshly rehash/probe/reuse the
+                # converted candidate, then import through the same owned engine.
+                imported=convert_and_import_snapshot(input_root,fixture,runtime,preparer,cancel,lambda n:None)
+                if imported["GGUF_sha256"]!=converted["GGUF_sha256"]:
+                    raise RuntimeError("QA_DESKTOP_PRODUCT_GGUF_RECEIPT")
+                try:
+                    convert_and_import_snapshot(input_root,fixture,runtime,preparer,cancel,lambda n:None)
+                except SnapshotError as exc:
+                    if str(exc)!="IMPORT_ALIAS_EXISTS":raise
+                else:raise RuntimeError("QA_DESKTOP_PRODUCT_GGUF_DUPLICATE")
+            inventory=provider.inventory(include_specialized=True)
+            alias=imported["alias"]
+            if alias not in inventory or alias in provider.inventory() or any(inventory.get(k)!=v for k,v in before.items()):
+                raise RuntimeError("QA_DESKTOP_GGUF_INVENTORY")
+            generation=provider._request("POST","/api/generate",{"model":alias,"prompt":"Hello","raw":True,
+                "stream":False,"options":{"num_predict":1,"num_ctx":128},"keep_alive":0},timeout=100)
+            if generation.get("done") is not True or int(generation.get("eval_count",0))<1:
+                raise RuntimeError("QA_DESKTOP_GGUF_INFERENCE")
+            return {"public_conversion":"PASS","architecture":profile[1],"converter":converted["converter"],
+                    "GGUF_bytes":converted["GGUF_bytes"],"GGUF_sha256":converted["GGUF_sha256"],
+                    "local_engine_import":"PASS","actual_inference":"PASS","existing_models_preserved":"PASS",
+                    "normal_selection_excluded":"PASS","product_conversion_runner":"PASS",
+                    "verified_candidate_reuse":"PASS","duplicate_import_denied":"PASS","official_bilge":"NOT_RUN"}
+        result=qualify(PUBLIC_QWEN_GGUF,("Qwen3ForCausalLM","qwen3","completion"),"nova10-bilge-9b-base")
+        result["gemma3"]=qualify(PUBLIC_GEMMA_GGUF,("Gemma3ForConditionalGeneration","gemma3","translation"),"nova10-bilge-27b-translate")
+        result["owned_converter_job_cancellation"]="PASS"
         result["portable_converter_payload"]="PASS"
         result["portable_converter_reuse"]="PASS"
         result["portable_converter_files"]=preparer.manifest["payload"]["files"]
         return result
-    except ConverterError as exc:
-        raise RuntimeError("QA_DESKTOP_"+str(exc)) from None
-    except RuntimeError as exc:
+    except (ConverterError,SnapshotError) as exc:
         code=str(exc)
-        if re.fullmatch(r"QA_GGUF_[A-Z0-9_]+",code):
-            raise RuntimeError("QA_DESKTOP_"+code) from None
-        raise
+        raise RuntimeError("QA_DESKTOP_"+code if re.fullmatch(r"[A-Z0-9_]+",code) else "QA_DESKTOP_CONVERTER_FAILED") from None

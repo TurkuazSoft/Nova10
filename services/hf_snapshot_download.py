@@ -316,11 +316,12 @@ def _finish_stage(root,directory,key,snapshot,cancel,progress,transport,free_spa
 
 
 class SnapshotDownload:
-    def __init__(self, app_root, *, stage=stage_snapshot, runtime=None, importer=None):
+    def __init__(self, app_root, *, stage=stage_snapshot, runtime=None, importer=None, converter=None):
         self.root = Path(app_root).absolute()/"runtime"/"model-providers"/"huggingface"
         self._stage = stage
         self._runtime = runtime
         self._importer = importer
+        self._converter = converter
         self._lock = Lock()
         self._cancel = Event()
         self._worker = None
@@ -366,9 +367,12 @@ class SnapshotDownload:
             self._worker.start()
 
     def import_available(self):
-        # Native Safetensors create failed the Windows public Qwen3 gate.
-        # Do not expose it as usable while the GGUF route is qualified.
-        return False
+        # Raw Safetensors import is permanently disabled. Only the prepared
+        # pinned Windows converter and owned runtime are admitted.
+        import sys
+        return bool(sys.platform=="win32" and self._runtime is not None and
+                    self._converter is not None and
+                    self._converter.status()=="present_unverified")
 
     def start_import(self,snapshot):
         if not self.import_available():
@@ -384,8 +388,9 @@ class SnapshotDownload:
                 def progress(done):
                     with self._lock:self._job["done"]=done
                 try:
-                    from services.hf_ollama_import import import_snapshot
-                    receipt=(self._importer or import_snapshot)(self.root,snapshot,self._runtime,self._cancel,progress)
+                    from services.hf_ollama_import import convert_and_import_snapshot
+                    receipt=(self._importer or convert_and_import_snapshot)(
+                        self.root,snapshot,self._runtime,self._converter,self._cancel,progress)
                     phase,error="imported",None
                     with self._lock:self._job["import_result"]=receipt
                 except SnapshotError as e:

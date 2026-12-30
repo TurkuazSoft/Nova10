@@ -230,3 +230,73 @@ def _import_locked(root,snapshot,runtime,cancel,progress,port):
     with receipt.open("x",encoding="utf-8") as output:
         json.dump({"repo":snapshot.repo,"revision":snapshot.revision,**result},output,sort_keys=True)
     return result
+
+
+def convert_and_import_snapshot(root,snapshot,runtime,installer,cancel,progress,*,port=11434,
+                                converter=None):
+    """Pinned local HF -> verified F16 GGUF -> owned Ollama. Never raw import."""
+    from services.hf_gguf_conversion import convert_snapshot,conversion_directory,_output_digest
+    from services.hf_model_manifest import BY_REPO,SnapshotFile
+    if BY_REPO.get(snapshot.repo) is not snapshot or snapshot.repo not in PREFIXES:
+        raise SnapshotError("IMPORT_MODEL_DENIED")
+    guard=runtime.require_ready
+    guard()
+    engine=LocalOllamaProvider(port=port,guard=guard)
+    if engine._request("GET","/api/version",timeout=3).get("version")!=VERSION:
+        raise SnapshotError("IMPORT_ENGINE_VERSION")
+    prefix=PREFIXES[snapshot.repo]
+    def inventory_without_alias():
+        current=engine.inventory(include_specialized=True)
+        if any(model_identity(name) and model_identity(name)[2]==prefix for name in current):
+            raise SnapshotError("IMPORT_ALIAS_EXISTS")
+        return current
+    original=inventory_without_alias()
+    conversion=(converter or convert_snapshot)(root,snapshot,installer,cancel,progress)
+    # Reacquire the same snapshot lock for publication; no model operation
+    # can interleave with our managed upload/create.
+    try:
+        with hold_runtime_instance(root):
+            deadline=time.monotonic()+48*3600
+            _guard(cancel,deadline);guard()
+            if engine._request("GET","/api/version",timeout=3).get("version")!=VERSION:
+                raise SnapshotError("IMPORT_ENGINE_VERSION")
+            present,_,directory=_candidate(root,snapshot)
+            if present!=snapshot.size_bytes or directory is None:
+                raise SnapshotError("IMPORT_SNAPSHOT_MISSING")
+            receipt=directory/"ollama-import-candidate.json"
+            if _file_info(receipt) is not None:raise SnapshotError("IMPORT_ALIAS_EXISTS")
+            # Source rehash again before publishing to the engine.
+            for item in snapshot.files:_verify_file(directory/item.name,item,cancel,deadline)
+            final=conversion_directory(root,snapshot,installer)
+            for folder in (final.parent,final):_plain(folder)
+            output=final/"model.gguf"
+            digest=_output_digest(output,snapshot,cancel,deadline)
+            if any(conversion.get(k)!=v for k,v in digest.items()):
+                raise SnapshotError("CONVERTER_OUTPUT_CHANGED")
+            item=SnapshotFile("model.gguf",digest["GGUF_bytes"],"sha256",digest["GGUF_sha256"])
+            _plain(runtime.models_dir);_plain(runtime.models_dir/"blobs")
+            if shutil.disk_usage(runtime.models_dir).free<2*item.bytes+MARGIN:
+                raise SnapshotError("IMPORT_DISK_SPACE")
+            if inventory_without_alias()!=original:raise SnapshotError("IMPORT_ENGINE_INVENTORY_CHANGED")
+            sha="sha256:"+item.digest
+            _upload(output,item,sha,guard,cancel,deadline,port)
+            blob=runtime.models_dir/"blobs"/sha.replace(":","-")
+            _plain(blob.parent)
+            _verify_file(blob,item,cancel,deadline)
+            if inventory_without_alias()!=original:raise SnapshotError("IMPORT_ENGINE_INVENTORY_CHANGED")
+            alias=prefix+":"+snapshot.revision[:12]+"-"+secrets.token_hex(8)
+            _create(alias,{"model.gguf":sha},guard,cancel,deadline,port)
+            _guard(cancel,deadline);guard()
+            inventory=engine.inventory(include_specialized=True)
+            engine_digest=next((v for n,v in inventory.items() if model_identity(n)==model_identity(alias)),None)
+            if engine_digest is None:raise SnapshotError("IMPORT_ENGINE_NOT_LISTED")
+            if any(inventory.get(n)!=v for n,v in original.items()) or alias in engine.inventory():
+                raise SnapshotError("IMPORT_ENGINE_INVENTORY_CHANGED")
+            result={"alias":alias,"digest":engine_digest,"purpose":PROFILES[snapshot.repo][2],
+                    "state":"imported_inference_not_tested","format":"f16",**digest}
+            with receipt.open("x",encoding="utf-8") as file:
+                json.dump({"repo":snapshot.repo,"revision":snapshot.revision,
+                           "conversion":conversion,**result},file,sort_keys=True)
+            return result
+    except RuntimeInstanceBusyError:
+        raise SnapshotError("SNAPSHOT_BUSY") from None

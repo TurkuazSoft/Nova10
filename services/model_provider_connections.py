@@ -276,6 +276,8 @@ class ModelProviderConnections:
             self._admit(binding)
             if self._downloads is None or not self._downloads.import_available():
                 raise PermissionError("PROVIDER_IMPORT_DENIED")
+            if self._converter is not None and self._converter.busy():
+                raise PermissionError("CONVERTER_BUSY")
             if self._downloads.local_status(BY_REPO[model])["state"]!="present_unverified":
                 raise PermissionError("PROVIDER_IMPORT_SNAPSHOT_MISSING")
             self._downloads.start_import(BY_REPO[model])

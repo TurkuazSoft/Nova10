@@ -153,7 +153,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
           {snapshot.converter&&<div className="nova-settings-field">
             <strong>GGUF dönüştürücü · Qwen3 / Gemma3</strong>
             <span>Taşınabilir bağımlılıklar: {(snapshot.converter.download_bytes/1e6).toFixed(0)} MB indirme · {(snapshot.converter.disk_required/1e9).toFixed(1)} GB boş alan</span>
-            <span role="status">{snapshot.converter.phase==="ready"?"Dosyalar doğrulandı; dönüştürme iş akışı henüz ayrı test ediliyor.":
+            <span role="status">{snapshot.converter.phase==="ready"?"Dosyalar doğrulandı; yerel GGUF dönüştürme için hazır.":
               snapshot.converter.phase==="present_unverified"?"Kurulum bulundu; yeniden doğrulanacak.":snapshot.converter.phase==="attention"?"Yerel kurulum kontrol edilmeli.":
               snapshot.converter.phase==="failed"?"Kurulum başarısız: "+(snapshot.converter.error??""):snapshot.converter.phase==="cancelled"?"İptal edildi.":snapshot.converter.phase==="absent"?"Kurulu değil":snapshot.converter.phase==="verifying"?"Dosyalar doğrulanıyor…":"İndiriliyor…"}</span>
             {["downloading","verifying"].includes(snapshot.converter.phase)?<>
@@ -179,25 +179,25 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
                 <button type="button" disabled={busy||row.access!=="authorized"} onClick={()=>{setConfirmModel("");void action("download","hf-hub",m.id);}}>İndirmeyi onayla</button>
                 <button type="button" onClick={()=>setConfirmModel("")}>Vazgeç</button></div>}
               {row.local.import_record_present&&<span>Yerel aktarım kaydı var; motor yeniden doğrulanmadan hazır sayılmaz.</span>}
-              {snapshot.import_available&&row.local.state==="present_unverified"&&!row.local.import_record_present&&<button type="button" disabled={busy||["downloading","importing"].includes(snapshot.download_job?.phase??"")}
-                onClick={()=>setConfirmImport(m.id)}>Yerel motora aktar (deneysel)</button>}
-              {confirmImport===m.id&&<div><p>Dosyalar yeniden doğrulanacak. Ollama hazır olmalı; ek disk alanı üst sınırı {(3*row.size_bytes/1e9).toFixed(2)} GB. Model sohbet için otomatik etkinleşmeyecek.</p>
-                <button type="button" disabled={busy} onClick={()=>{setConfirmImport("");void action("import","hf-hub",m.id);}}>Aktarımı onayla</button>
+              {snapshot.import_available&&row.local.state==="present_unverified"&&!row.local.import_record_present&&<button type="button" disabled={busy||["downloading","importing"].includes(snapshot.download_job?.phase??"")||["downloading","verifying"].includes(snapshot.converter?.phase??"")}
+                onClick={()=>setConfirmImport(m.id)}>GGUF dönüştür ve Ollama’ya aktar</button>}
+              {confirmImport===m.id&&<div><p>Kaynak ve dönüştürücü yeniden doğrulanacak. F16 GGUF yerel olarak üretilecek, ham dosyalar korunacak. Ollama hazır olmalı. Ek boş alan için yaklaşık {(6*row.size_bytes/1e9+1).toFixed(2)} GB ayır; işlem uzun sürebilir. Model sohbet için otomatik etkinleşmeyecek.</p>
+                <button type="button" disabled={busy} onClick={()=>{setConfirmImport("");void action("import","hf-hub",m.id);}}>Dönüştürme ve aktarımı onayla</button>
                 <button type="button" onClick={()=>setConfirmImport("")}>Vazgeç</button></div>}
               {snapshot.download_job?.model===m.id&&<div role="status">
                 {["downloading","importing"].includes(snapshot.download_job.phase)?<>
-                  <progress value={snapshot.download_job.done} max={snapshot.download_job.total}/>
-                  <span>{snapshot.download_job.phase==="importing"?"Aktarım ön kontrolü / motor işleniyor: ":""}{(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)}%</span>
+                  {snapshot.download_job.phase==="importing"&&snapshot.download_job.done===snapshot.download_job.total?<progress/>:<progress value={snapshot.download_job.done} max={snapshot.download_job.total}/>}
+                  <span>{snapshot.download_job.phase==="importing"?"Kaynak doğrulama / GGUF dönüşümü / motor aktarımı: ":""}{snapshot.download_job.phase==="importing"&&snapshot.download_job.done===snapshot.download_job.total?"İşlem sürüyor":(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)+"%"}</span>
                   <button type="button" disabled={busy} onClick={()=>{void action("cancel","hf-hub");}}>İşlemi iptal et</button>
                 </>:snapshot.download_job.phase==="verified"?"Dosyalar doğrulandı; henüz yerel motora aktarılmadı.":
-                  snapshot.download_job.phase==="imported"?"Yerel motora aktarıldı; model yanıtı henüz denenmedi.":snapshot.download_job.phase==="cancelled"?"İptal edildi; tamamlanan dosyalar korundu.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
+                  snapshot.download_job.phase==="imported"?"Yerel motora aktarıldı; model yanıtı henüz denenmedi.":snapshot.download_job.phase==="cancelled"?"İptal edildi; tamamlanan dosyalar korundu.":"İşlem başarısız: "+(snapshot.download_job.error??"")}
                 {snapshot.download_job.import_preview?.state==="format_checked_engine_pending"&&<span>Kaynak biçimi doğrulandı; motor aktarımı henüz test edilmedi.</span>}
                 {snapshot.download_job.import_preview?.state==="format_rejected"&&<span role="alert">Kaynak biçimi aktarım ön kontrolünden geçmedi.</span>}
               </div>}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;
           })}
-          <small>Doğrulanmış dosyalar portable runtime içine alınır. Windows yerel aktarımı için GGUF dönüştürme iş akışı ayrı doğrulanıyor; aktarım henüz kapalıdır.</small>
+          <small>Doğrulanmış dosyalar portable runtime içine alınır. Dönüştürücü kuruluysa ve kaynak dosyalar tamamsa açık onayla GGUF üretilebilir. Otomatik model etkinleştirme yapılmaz.</small>
         </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Resmî Bilge modelleri şu anda Inference Providers üzerinde sunulmuyor. Ücretsiz hesapta dahil bulut işlem kredisi yoktur; ücretli kullanım için ayrıca kredi gerekir. Bulut çağrısı henüz etkin değil.</small>}
       </section>;
     })}

@@ -480,3 +480,53 @@ changes to pinned assets or global configuration. Regression proves
 getpass.getuser() still works when pwd is deliberately unavailable.
 Real isolated Windows preflight and full package test are both
 required before reporting the newer converter ready.
+
+### P0.77 explicit local F16 GGUF conversion and owned engine import
+
+P0.76d exact CI 52713924489: 4/4 PASS. Exact artifact 18225452934
+(outer SHA256 2f34377c7639d22e3db9b115a613af1caac0695d4793c6815b34046b72f26fc5)
+downloaded and verified; receipt confirms paired prepare, 21,962-file
+payload rehash/reuse, real Windows b13043 Qwen3 and JSON-only Gemma3
+F16 conversion, owned Ollama import and at least one evaluated token
+for each, existing model preservation and ordinary chat exclusion.
+Qwen output 15,683,680 bytes SHA256
+8d65b21fd23ce05cee3309467b17162057919fc48d5b956f2205552513f5b133;
+Gemma output 48,357,888 bytes SHA256
+74fd10535a1ad9c938de46b7748e8c623cd46e7b623e3b6fdcfab0aa1b14a00a.
+The public tiny random fixtures prove format/engine mechanics, not
+Bilge weights or translation quality. Native test output bytes can
+differ across architectures/build invocations; actual receipt hashes,
+not assumed Linux equality, establish exact provenance.
+
+Product development candidate now uses the verified converter only
+from the existing paired owner/CSRF import action. Raw Safetensors
+engine import remains disabled in the product. A prepared portable
+converter is required (no silent setup); source snapshot is restricted
+to the exact manifest, complete and rehashed; only pinned files are
+copied into owned unique staging. Source preview checks architecture
+and tensor layout; copy is checked again. Fixed Python executable,
+offline limited child environment (no credentials or remote code),
+fixed arguments, no shell/ambient paths; native Windows suspended
+process assigned to its own kill-on-close Job Object before resume.
+Cancellation and timeout close only that job; no existing process
+termination. CPU F16, temp file mode, conservative separate space
+checks for conversion and upload, explicit owner confirmation. No
+quantization yet. Native metadata probe checks architecture, F16 flag
+and tensors; GGUF header/digest independently recorded. Canonical
+output path derived from pinned source and converter manifest; existing
+candidate must rehash source+output and re-run metadata probe in
+temporary copy, never trust a marker or overwrite previous output.
+Combined importer requires owned Ollama v0.40.26; verifies actual
+content-addressed blob bytes, rejects reserved alias collisions and
+inventory changes, does not replace existing models, stores explicit
+source and output provenance. Result is imported_inference_not_tested;
+base/translation aliases remain excluded from regular chat/decision
+settings. No gated data or credentials included. Owner may cancel;
+source and completed candidate retained. Specialized task routes and
+quantization remain separate phases.
+
+Windows QA marker now tests actual product runner/receipt/import,
+both pinned public fixtures, candidate reuse, duplicate rejection,
+native process-tree cancellation and actual one-token inference. The
+early isolated converter preflight remains mandatory, and all original
+Foundation/coding/portable package acceptance gates remain.

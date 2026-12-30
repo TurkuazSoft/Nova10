@@ -73,6 +73,31 @@ class ImportTests(unittest.TestCase):
         _validate_manifest(PUBLIC_QWEN)
         self.assertEqual(PUBLIC_QWEN.repo,"hf-tiny-v2/tiny-random-Qwen3ForCausalLM")
 
+    def test_combined_gguf_import_uses_only_derived_candidate(self):
+        from services.hf_gguf_conversion import convert_snapshot
+        from services.hf_ollama_import import convert_and_import_snapshot
+        from services.hf_model_manifest import BY_REPO
+        payload=self.root.parent/"gguf-converter/fixture";payload.mkdir(parents=True)
+        installer=SimpleNamespace(root=payload.parent,install_dir=payload,
+                                  manifest={"converter_commit":"fixture"})
+        def runner(installed,work,model,arch,cancel,deadline,probe_only=False):
+            if not probe_only:(work/"model.gguf").write_bytes(b"GGUF\x03\x00\x00\x00tensor")
+        def converter(root,snapshot,installer,cancel,progress):
+            return convert_snapshot(root,snapshot,installer,cancel,progress,runner=runner)
+        with patch.dict(BY_REPO,{self.snapshot.repo:self.snapshot}), \
+             patch("services.hf_gguf_conversion.verify_payload",return_value=payload):
+            result=convert_and_import_snapshot(self.root,self.snapshot,self.runtime,installer,
+                    self.cancel,Mock(),port=self.server.server_port,converter=converter)
+            self.assertEqual(result["format"],"f16")
+            self.assertEqual(result["GGUF_sha256"],hashlib.sha256(b"GGUF\x03\x00\x00\x00tensor").hexdigest())
+            self.assertTrue(result["alias"].startswith("nova10-bilge-9b-base:"))
+            self.assertEqual(sum(path.startswith("/api/blobs/") and cmd=="POST" for cmd,path in self.requests),1)
+            self.assertTrue((self.root/self.directory/"ollama-import-candidate.json").is_file())
+            with self.assertRaisesRegex(SnapshotError,"IMPORT_ALIAS_EXISTS"):
+                convert_and_import_snapshot(self.root,self.snapshot,self.runtime,installer,
+                            self.cancel,Mock(),port=self.server.server_port,converter=converter)
+            self.assertEqual(self.tags[0]["name"],"existing:latest")
+
     def test_raw_import_disabled_until_gguf_product_gate(self):
         from services.hf_snapshot_download import SnapshotDownload
         service=SnapshotDownload(self.root.parents[2],runtime=self.runtime)
