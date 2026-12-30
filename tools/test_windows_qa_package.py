@@ -31,6 +31,21 @@ class WindowsQAPackageTests(unittest.TestCase):
             for entry,body in entries:z.writestr(entry,body)
         return path
 
+    def test_reason_pull_qa_deadlines_no_mutation_retry(self):
+        from tools.verify_windows_console_session import begin_reason_pull, reason_pull_status
+        from unittest.mock import Mock
+        fake = Mock(side_effect=TimeoutError)
+        with self.assertRaisesRegex(RuntimeError, "QA_DESKTOP_REASON_PULL_ADMISSION_HTTP_TIMEOUT"):
+            begin_reason_pull(fake, "qwen3:1.7b", {})
+        fake.assert_called_once_with("POST", "/api/models/pulls", 202,
+                                     {"model": "qwen3:1.7b", "confirm": True}, {}, timeout=20)
+        fake.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "QA_DESKTOP_REASON_PULL_STATUS_HTTP_TIMEOUT"):
+            reason_pull_status(fake, "fixture", {})
+        fake.assert_called_once_with("GET", "/api/models/pulls/fixture", 200, headers={}, timeout=10)
+        fake = Mock(return_value=({"status": "completed", "completed_bytes": 10}, None))
+        self.assertEqual(reason_pull_status(fake, "fixture", {})["completed_bytes"], 10)
+
     def test_bad_windows_paths(self):
         for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
                      "dir/NUL","trail. ","a:stream","a/./b"):

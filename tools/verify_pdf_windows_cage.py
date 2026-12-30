@@ -68,9 +68,15 @@ def run():
             print("PDF_NATIVE_WINDOWS_QA_FAILED",result.returncode,
                   "rust_codes",sorted(set(re.findall(r"error\[E[0-9]{4}\]",evidence))),
                   "test_lines",sorted(set(re.findall(r"pdf_windows_custody\.rs:[0-9]+:[0-9]+",evidence))),
-                  "child",re.findall(r"PDF_QA_CHILD_EXIT [^\r\n]{1,250}",evidence))
+                  "child",re.findall(r"PDF_QA_CHILD_EXIT [^\r\n]{1,250}",evidence),
+                  "stderr",re.findall(r'PDF_QA_STDERR bytes=[0-9]+ kind=(?:None|Some\("[a-z_]+"\))',evidence))
             raise RuntimeError("PDF_NATIVE_QA_CUSTODY")
         require(b"NOVA10_FIXED_PDF_WINDOWS_CUSTODY_PASS" in result.stdout,"PDF_NATIVE_QA_MARKER")
+        # Report the classified fixed warning, not raw machine paths.
+        diagnostics = re.findall(rb'PDF_QA_STDERR bytes=([0-9]+) kind=Some\("([a-z_]+)"\)',result.stdout)
+        require(len(diagnostics)==1 and diagnostics[0][1] in
+                (b"empty",b"pinned_executable_realpath_warning"),"PDF_NATIVE_QA_STDERR_CLASS")
+        stderr_kind=diagnostics[0][1].decode("ascii")
         with (parent/"stdout").open("rb") as f:
             output = f.read(4*1024*1024+1)
         require(0<len(output)<=4*1024*1024, "PDF_NATIVE_QA_RESULT_SIZE")
@@ -81,7 +87,7 @@ def run():
                           "product_authority":False}, "PDF_NATIVE_QA_RECEIPT")
         print("PDF_NATIVE_WINDOWS_QA",json.dumps({"source":sha,"status":"PASS","receipt":receipt,
                 "license_sha256":license_sha,"inventory_sha256":digest(inventory),
-                "runtime_files":len(lines),"user_pdf":"NOT_RUN"},sort_keys=True))
+                "runtime_files":len(lines),"startup_stderr":stderr_kind,"user_pdf":"NOT_RUN"},sort_keys=True))
 
 
 if __name__ == "__main__":

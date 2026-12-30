@@ -18,6 +18,28 @@ import sys
 import time
 
 
+def begin_reason_pull(request, model, headers):
+    """One explicit admission; QA waits for all bounded owned-engine probes."""
+    try:
+        # The app checks owned Ollama, inventories tags (3s), disk and job
+        # state before replying. The generic 4s HTTP QA timeout is shorter
+        # than the combined checks on a busy runner. Never replay a POST.
+        job, _ = request("POST", "/api/models/pulls", 202,
+                         {"model": model, "confirm": True}, headers, timeout=20)
+        return job
+    except TimeoutError:
+        raise RuntimeError("QA_DESKTOP_REASON_PULL_ADMISSION_HTTP_TIMEOUT") from None
+
+
+def reason_pull_status(request, job_id, headers):
+    try:
+        progress, _ = request("GET", "/api/models/pulls/"+job_id, 200,
+                              headers=headers, timeout=10)
+        return progress
+    except TimeoutError:
+        raise RuntimeError("QA_DESKTOP_REASON_PULL_STATUS_HTTP_TIMEOUT") from None
+
+
 class COORD(C.Structure):
     _fields_ = [("X", W.SHORT), ("Y", W.SHORT)]
 
@@ -618,10 +640,11 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 reasoning=BY_ID["qwen3:1.7b"]
                 require(entries[reasoning.id]["digest"]==reasoning.digest,"QA_DESKTOP_REASON_MANIFEST")
                 print("QA_DESKTOP_REASON_MODEL_PULL",flush=True)
-                pull,_=request("POST","/api/models/pulls",202,{"model":reasoning.id,"confirm":True},headers)
+                pull=begin_reason_pull(request,reasoning.id,headers)
+                print("QA_DESKTOP_REASON_PULL_ADMITTED",flush=True)
                 deadline=time.monotonic()+420
                 while time.monotonic()<deadline:
-                    progress,_=request("GET","/api/models/pulls/"+pull["job_id"],200,headers=headers)
+                    progress=reason_pull_status(request,pull["job_id"],headers)
                     if progress["status"]=="completed":break
                     if progress["status"]=="failed":raise RuntimeError("QA_DESKTOP_REASON_MODEL_PULL_FAILED")
                     time.sleep(.8)

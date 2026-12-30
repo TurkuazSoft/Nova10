@@ -43,6 +43,9 @@ class Ruleset(C.Structure):
 
 
 class PathRule(C.Structure):
+    # Linux UAPI landlock_path_beneath_attr is packed (u64 + s32).
+    # Python 3.14 requires explicit layout when using _pack_ on Linux.
+    _layout_="ms"
     _pack_=1
     _fields_=[("access",C.c_uint64),("parent_fd",C.c_int32)]
 
@@ -54,6 +57,7 @@ def need(condition, code):
 
 def limit_and_cage():
     need(platform.machine()=="x86_64" and os.geteuid()!=0,20)
+    need(C.sizeof(PathRule)==12 and PathRule.parent_fd.offset==8,20)
     # Only this fixed x86_64 native child, no caller syscall numbers or paths.
     abi=libc.syscall(444,C.c_void_p(),C.c_size_t(0),C.c_uint(1))
     need(abi>=4,21)

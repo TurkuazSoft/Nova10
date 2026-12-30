@@ -175,3 +175,31 @@ P0.79b ilk native kabul denemesi (CI 52747959468, kaynak
   Yeni exact CI sonucu olmadan root-cause kapanmış veya ürün
   kullanıma hazır sayılmaz. Stderr kapısı aynıdır; ayrı arındırılmış
   hata kategorileri ve Windows child exit/test satırları eklenmiştir.
+
+
+### P79b.2 native QA follow-up (candidate)
+
+Exact CI 52751924998: fixed synthetic parser tests passed on both OSes.
+Native Linux returned valid stdout and exit zero but Python 3.14 emitted
+the ctypes implicit packed-layout deprecation. Use explicit MS-compatible
+packed layout for the kernel UAPI struct; verify 12-byte size and fd offset.
+See https://docs.python.org/3.14/library/ctypes.html.
+
+Windows child exited zero; custody/immutability assertions reached the
+stderr gate. CPython v3.14.11 getpath.py lines 417–424 can warn when
+realpath is denied by the host-only parent ACL; prior fixed Windows
+AppContainer interpreter QA in this same run logged that warning. The
+synthetic PDF test now classifies only an exact single pinned-executable
+warning and checks the isolated interpreter import roots; unknown
+stderr, extra lines, wrong paths or failed custody remain fatal.
+See https://github.com/python/cpython/blob/v3.14.11/Modules/getpath.py#L417-L424.
+No change to AppContainer/Job, Landlock/seccomp policies, or product access.
+The actual warning class must be confirmed by the next exact native run.
+
+The Windows package independently failed at QA_DESKTOP_REASON_MODEL_PULL
+with an unclassified TimeoutError; portable engine install/reuse passed.
+Split the one-shot local admission and read-only status timeout evidence,
+with bounded QA HTTP budgets covering owned-process and inventory checks;
+never replay the POST or report a model completion without its real receipt.
+Provider failure is not established. Product timeouts and model integrity
+gates are unchanged. No new package or PDF product admission yet.

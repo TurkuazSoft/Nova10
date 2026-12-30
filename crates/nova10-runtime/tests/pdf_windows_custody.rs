@@ -65,6 +65,47 @@ fn inventory(root: &Path) -> BTreeMap<String, String> {
     }
     files
 }
+// CPython v3.14.11 Modules/getpath.py:417-424 permits the existing
+// executable when realpath is denied by an ACL. Only this exact startup
+// warning, for our pinned executable, is classified. No other stderr is
+// accepted, and all native custody and fixture checks remain mandatory.
+fn startup_stderr_kind(bytes: &[u8], executable: &Path) -> Option<&'static str> {
+    if bytes.is_empty() {
+        return Some("empty");
+    }
+    let message = std::str::from_utf8(bytes).ok()?;
+    let line = message
+        .strip_suffix("\r\n")
+        .or_else(|| message.strip_suffix('\n'))?;
+    let path = line.strip_prefix("Failed to find real location of ")?;
+    let expected = executable.to_str()?;
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let expected = expected.strip_prefix(r"\\?\").unwrap_or(expected);
+    if path.chars().any(char::is_control) || !path.eq_ignore_ascii_case(expected) {
+        return None;
+    }
+    Some("pinned_executable_realpath_warning")
+}
+
+#[test]
+fn exact_startup_stderr_classification() {
+    let executable = Path::new(r"C:\fixed\runtime\python.exe");
+    let warning = b"Failed to find real location of C:\\fixed\\runtime\\python.exe\r\n";
+    assert_eq!(startup_stderr_kind(b"", executable), Some("empty"));
+    assert_eq!(
+        startup_stderr_kind(warning, executable),
+        Some("pinned_executable_realpath_warning")
+    );
+    for invalid in [
+        b"Failed to find real location of C:\\other\\python.exe\r\n".as_slice(),
+        b"Failed to find real location of C:\\fixed\\runtime\\python.exe\nTraceback\n",
+        b"Failed to find real location of C:\\fixed\\runtime\\python.exe",
+        b"\xff",
+    ] {
+        assert_eq!(startup_stderr_kind(invalid, executable), None);
+    }
+}
+
 struct Profile(Option<AppContainerProfile>);
 impl Drop for Profile {
     fn drop(&mut self) {
@@ -238,7 +279,10 @@ fn fixed_pdf_native_custody() {
     guard.0.take().unwrap().delete().unwrap();
     assert_eq!(inventory(&root), before);
     assert_eq!(digest(&read(&input_path, 64 * 1024)), FIXTURE_SHA);
-    assert!(read(&error_path, CAP).is_empty());
+    let stderr = read(&error_path, CAP);
+    let kind = startup_stderr_kind(&stderr, &root.join("python.exe"));
+    println!("PDF_QA_STDERR bytes={} kind={kind:?}", stderr.len());
+    assert!(kind.is_some(), "unexpected fixed synthetic worker stderr");
     // Host verifies exact receipt in Python orchestrator; no document text logged.
     assert!(!read(&output_path, CAP).is_empty());
     println!("NOVA10_FIXED_PDF_WINDOWS_CUSTODY_PASS");

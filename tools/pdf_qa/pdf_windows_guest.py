@@ -14,6 +14,14 @@ import sys
 ROOT = Path(__file__).resolve().parent
 if sys.version_info[:3] != (3, 14, 11) or sys.platform != "win32":
     raise SystemExit(10)
+# Verify the actual isolated startup import roots before adding the pinned wheel.
+def normalized(path):
+    return os.path.normcase(os.path.abspath(path).removeprefix(chr(92)*2+"?"+chr(92)))
+if (not sys.flags.isolated or not sys.flags.no_site
+        or normalized(sys.executable)!=normalized(ROOT/"python.exe")
+        or [normalized(p) for p in sys.path] !=
+        [normalized(ROOT/"python314.zip"),normalized(ROOT)]):
+    raise SystemExit(18)
 sys.path.insert(0, str(ROOT / "pypdf.whl"))
 sys.path.insert(0, str(ROOT))
 from pdf_text_worker import extract_pdf
