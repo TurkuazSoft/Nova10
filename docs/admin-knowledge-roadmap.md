@@ -100,3 +100,33 @@ Test Windows native ve gerçek kullanıcı hesabı kabulü yerine geçmez.
 DevStandards #47 yerelde 114 dosya + 9 unit PASS; dört merkezi hosted
 Windows job adımı/logu başlamadan FAIL (kök neden doğrulanamadı);
 merkezi main ve release değişmedi.
+
+## P0.79a — PDF ayrıştırıcısının bağımsız aday kabulü
+
+- pypdf 7.4.2, BSD-3-Clause, [resmî PyPI](https://pypi.org/project/pypdf/7.4.2/);
+  wheel 441183 bayt, SHA256
+  `50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7`.
+  Lisans SHA256 `a97ac230e5f33ef10a5367a850eb01f91f1a0b064e34742c7794d2294557f524`.
+  Bu yalnız QA girdi pinidir; ürün SBOM ve güvenlik denetimi ayrıca zorunlu.
+- `python -B -m tools.verify_pdf_text_qa`: sadece sentetik PDF; 10 gerçek
+  ayrıştırma kontrolü. Flate sıkıştırılmış ve sıkıştırılmamış sayfalar,
+  iki ayrı OEM numarasının kaynak SHA256 ve gerçek sayfası, boş/grafik
+  sayfa, bozuk ve şifreli PDF, 16 MiB, 100 sayfa ve metin limitleri.
+  Linux CPython 3.12.16 yerel PASS, fixture SHA256
+  `f2c5aadf2b53ee2a80758bc79982eaf4bc3b7b43340dfefded425103d205172b`.
+  Ayrı Python `-I -B` süreci; Linux bellek/CPU/FD limitleri; Windows
+  sentetik kabul mevcut CI'da ayrı. Henüz gerçek OS izolasyonu ve ürün
+  izinleri yok; QA çalıştırıcısına kullanıcı PDF dosyası verilmez.
+- Mevcut coding-WASI 3.14.11/Wasmtime 52.0.1 gerçek sabit deneme:
+  `ModuleNotFoundError: zlib` ve `ZipImportError`; bu runtime'ın
+  sıkıştırılmış PDF desteği yok. Coding runtime/4 KiB çıktı/kullanıcı
+  kodu izinleri değiştirilmedi. WASI testi FAIL (uyumluluk); native
+  PDF ayrıştırıcısının doğrudan sentetik testi PASS, birbirine
+  karıştırılmaz. Mevcut bulut Linux Landlock sorgusu ENOSYS; native
+  filesystem/network sınırı NOT_RUN. Sıradaki aday: ayrı, sabit
+  PDF native host, Windows yetkisiz AppContainer/suspended Job
+  ve Linux Landlock+seccomp; salt okunur pinli parser/runtime; PDF
+  girdi borusu/çıktı sınırı, sonucun şema/hash/sayfa doğrulaması.
+  Kullanıcı dosyası yalnız bu kapılar geçtikten sonra kabul edilir.
+- OCR, bilgi tabanı, admin menüsü, gerçek kullanıcı PDF'si NOT_RUN.
+  Ana ürün veya yetki akışları değiştirilmedi.

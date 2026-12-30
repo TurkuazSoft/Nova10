@@ -56,6 +56,25 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: fixed-wasi-qa-source
           persist-credentials: false
+      - name: Exact pinned PDF parser synthetic QA
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_PDF_SOURCE) { throw "PDF_QA_EXACT_SOURCE_MISMATCH" }
+          python -B -m tools.verify_pdf_text_qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Fixed WASI isolation QA (explicit candidate marker only)
         if: >-
           github.repository == 'TurkuazSoft/Nova10' &&
