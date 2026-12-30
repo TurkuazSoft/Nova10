@@ -64,3 +64,34 @@ class BilgeTasksTests(TestCase):
         with self.assertRaisesRegex(SnapshotError,"BILGE_MANIFEST_MISMATCH"):self.run_task(text="Hi",tokens=1)
         self.inventory.side_effect=None;self.inventory.return_value=self.digest;self.cancel.set()
         with self.assertRaisesRegex(SnapshotError,"CANCELLED"):self.run_task(text="Hi",tokens=1)
+
+    def test_native_reference_loads_isolated_portable_deps_and_exact_template(self):
+        # Reproduce the failed native harness launch without needing weights.
+        import subprocess,sys,tempfile
+        from pathlib import Path
+        from tools.verify_hf_ollama_import import _template_reference_arguments
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);deps=root/"deps";deps.mkdir();model=root/"model";model.mkdir()
+            (model/"chat_template.jinja").write_text("pinned-fixture",encoding="utf-8")
+            (deps/"transformers.py").write_text('''class AutoTokenizer:
+    bos_token="<bos>"
+    @classmethod
+    def from_pretrained(cls, path, *, local_files_only, trust_remote_code):
+        assert local_files_only and not trust_remote_code
+        return cls()
+    def apply_chat_template(self, messages, *, chat_template, tokenize, add_generation_prompt):
+        assert chat_template=="pinned-fixture" and add_generation_prompt
+        assert messages[0]=={"role":"system","content":"You are a helpful assistant."}
+        assert messages[1]["content"].endswith("\\n\\nHello.")
+        return [1,2,3] if tokenize else "<bos>"+messages[1]["content"]
+''',encoding="utf-8")
+            for language in ("Turkish","English"):
+                args=_template_reference_arguments(root,model,language)
+                self.assertEqual(args[1:4],["-I","-B","-c"])
+                run=subprocess.run([sys.executable,*args[1:]],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                self.assertEqual(run.returncode,0)
+                result=json.loads(run.stdout)
+                self.assertEqual(result["count"],3)
+                self.assertEqual(result["bos"],"<bos>")
+                self.assertIn("into "+language,result["prompt"])
+            with self.assertRaises(ValueError):_template_reference_arguments(root,model,"French")

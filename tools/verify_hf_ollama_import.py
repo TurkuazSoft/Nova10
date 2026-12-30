@@ -170,6 +170,26 @@ def verify_converter_job_cancellation(installed,work):
     print("QA_DESKTOP_PRODUCT_CONVERTER_JOB_CANCEL_PASS",flush=True)
 
 
+def _template_reference_arguments(installed,model,language):
+    # The portable payload intentionally stores wheels in deps/, not in
+    # CPython's site-packages. Use the exact same isolated import discipline
+    # as the native converter, and explicitly load the verified HF template.
+    if language not in ("Turkish","English"):
+        raise ValueError("QA_DESKTOP_BILGE_TEMPLATE_LANGUAGE")
+    code=("import json,sys;from pathlib import Path;"
+          "sys.path.insert(0,sys.argv[1]);"
+          "from transformers import AutoTokenizer;"
+          "model=Path(sys.argv[2]);"
+          "template=(model/'chat_template.jinja').read_text(encoding='utf-8');"
+          "t=AutoTokenizer.from_pretrained(str(model),local_files_only=True,trust_remote_code=False);"
+          "m=[{'role':'system','content':'You are a helpful assistant.'},"
+          "{'role':'user','content':'Translate the following segment into '+sys.argv[3]+', without additional explanation.\\n\\nHello.'}];"
+          "p=t.apply_chat_template(m,chat_template=template,tokenize=False,add_generation_prompt=True);"
+          "ids=t.apply_chat_template(m,chat_template=template,tokenize=True,add_generation_prompt=True);"
+          "print(json.dumps({'prompt':p,'count':len(ids),'bos':t.bos_token}))")
+    return [str(installed/"python/python.exe"),"-I","-B","-c",code,str(installed/"deps"),str(model),language]
+
+
 def verify_portable_converter_runtime(app_root,guard,qa_root):
     """Real production-shaped conversion and GGUF import, public fixtures only."""
     from pathlib import Path
@@ -229,18 +249,14 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
                     _,_,model=_candidate(input_root,fixture)
                     with tempfile.TemporaryDirectory(prefix="template-",dir=qa_root) as tmp:
                         scratch=Path(tmp);exe=installed/"python/python.exe"
-                        code=("import json,sys;from transformers import AutoTokenizer;"
-                              "t=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,trust_remote_code=False);"
-                              "m=[{'role':'system','content':'You are a helpful assistant.'},"
-                              "{'role':'user','content':'Translate the following segment into '+sys.argv[2]+', without additional explanation.\\n\\nHello.'}];"
-                              "p=t.apply_chat_template(m,tokenize=False,add_generation_prompt=True);"
-                              "ids=t.apply_chat_template(m,tokenize=True,add_generation_prompt=True);"
-                              "print(json.dumps({'prompt':p,'count':len(ids),'bos':t.bos_token}))")
+                        from tools.verify_hf_gguf_conversion import _converter_failure
                         env=conversion_environment(exe,scratch,scratch)
                         for language in ("Turkish","English"):
-                            proc=subprocess.run([str(exe),"-c",code,str(model),language],env=env,cwd=scratch,
+                            proc=subprocess.run(_template_reference_arguments(installed,model,language),env=env,cwd=scratch,
                                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90)
-                            if proc.returncode!=0:raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_REFERENCE")
+                            if proc.returncode!=0:
+                                print("QA_DESKTOP_BILGE_TEMPLATE_REFERENCE_DIAGNOSTIC",_converter_failure(proc.stderr),flush=True)
+                                raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_REFERENCE")
                             reference=json.loads(proc.stdout.decode("utf-8"))
                             if reference["bos"]!="<bos>" or reference["prompt"]!=reference["bos"]+prompt_for("translation","Hello.",language):
                                 raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_TEXT")
