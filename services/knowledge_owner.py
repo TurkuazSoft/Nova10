@@ -27,6 +27,7 @@ class KnowledgeOwner:
         self._lock=Lock()
         self._binding=self._job=self._thread=None
         self._cancel=Event()
+        self._lookup_binding=self._lookup_collection=self._lookup_epoch=None
 
     @staticmethod
     def _bound(binding):
@@ -59,6 +60,44 @@ class KnowledgeOwner:
     def search(self,binding,collection,query):
         self._bound(binding)
         return self._repo.search(key(collection),query)
+
+    def lookup_status(self,binding):
+        self._bound(binding)
+        with self._lock:
+            if self._lookup_binding is not binding or self._lookup_collection is None:
+                return {"grant":None}
+            ident,epoch=self._lookup_collection,self._lookup_epoch
+        row=next((c for c in self._repo.list_collections() if c["id"]==ident),None)
+        return {"grant":None if row is None else {"collection":ident,"label":row["label"],"epoch":epoch}}
+
+    def set_lookup_grant(self,binding,fields):
+        # Admin-only route, one explicitly selected collection for this
+        # pairing. No persistent sharing, no inheritance from chat.use.
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        collection=fields["collection"]
+        if collection is not None:
+            key(collection)
+            if not any(c["id"]==collection for c in self._repo.list_collections()):
+                raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
+        with self._lock:
+            self._lookup_binding=binding if collection is not None else None
+            self._lookup_collection=collection
+            self._lookup_epoch=uuid4().hex if collection is not None else None
+        return self.lookup_status(binding)
+
+    def lookup(self,binding,fields):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","epoch","query"}:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        current=self.lookup_status(binding)["grant"]
+        if current is None or fields["collection"]!=current["collection"] or fields["epoch"]!=current["epoch"]:
+            raise PermissionError("KNOWLEDGE_LOOKUP_SCOPE_DENIED")
+        # Exact literal OEM only. Keep original page/revision digests.
+        # No model context, storage, network or user-data export.
+        rows=self._repo.search(current["collection"],fields["query"],limit=20)
+        return {"grant":current,"matches":rows}
 
     def correct_page(self,binding,fields):
         self._bound(binding)
@@ -98,6 +137,8 @@ class KnowledgeOwner:
 
     def revoke(self,binding=None):
         with self._lock:
+            if binding is None or self._lookup_binding is binding:
+                self._lookup_binding=self._lookup_collection=self._lookup_epoch=None
             if binding is None or self._binding is binding:
                 self._cancel.set()
                 self._binding=self._job=None

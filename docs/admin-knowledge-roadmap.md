@@ -434,3 +434,44 @@ checks passed. No release, official gated model or real user PDF.
   export/restore, duplicate and confirmation denial; native run pending.
   No physical-user Windows or actual user data test. No release.
 
+
+### P0.79i — explicit local read-only chat lookup
+
+P79h exact efe2c4722045c0ca976885c1a52917c2f3a9bfd0 Foundation 52775883562
+4/4 PASS; verified Windows portable artifact 18251697502 outer SHA256
+036bba585d04b894d8e91ca8c60748669b369637a7f80f6ac3d626923ac35cb1,
+inner SHA256 3b872bb90c5df95ea4a076fec8f5442e6e19b4e1004f41d638e163131aa26575,
+2105 payload files, CRC, exact source/tree and integrity PASS. Actual
+native paired HTTP backup restore proof PASS, original/native source,
+corrections, scope, duplicate refusal; prior native PDF/Bilge analogue
+checks preserved. QA-only, not user hardware acceptance or release.
+
+- Existing local paired management grants exactly one chosen collection
+  for a separate read-only chat lookup, session-bound and default denied.
+  A new epoch invalidates old selection on change; revoke, logout or new
+  pairing clears the grant. No persistent ACL or remote user sharing.
+  The advertised lookup capability means the panel is available, not that
+  a collection is authorized. Search independently checks current
+  authenticated session, CSRF, exact grant/collection/epoch. Scope remains
+  separate from general chat and the management controls.
+- Chat panel searches exact literal OEM only, bounded 20 hits, source PDF
+  SHA, original/current page digests, page and revision, distinguishes
+  human corrections from manufacturer data. No exact match is reported
+  honestly; no fuzzy substitution. Search does not send or persist chats,
+  mutate drafts, call a model or send data to a provider. This is a
+  deliberately separate local read-only retrieval path. Explicit bounded
+  per-message context attachment and semantic retrieval remain future.
+- Focused Python tests for permission/CSRF/default-deny, grant change,
+  revoke, new pairing and exact source/correction pass; WebUI build and
+  contract plus 53 existing unit checks passed. Actual packaged native
+  PDF HTTP QA now requires scoped chat lookup proof in the receipt.
+- Real Chromium fixture also exercised the management grant, transition
+  via existing "Sohbete dön" action, literal OEM result with source page
+  and human revision, unchanged draft and no conversation creation, then
+  management revoke and denied chat lookup. Earlier fixture locator errors
+  addressed by using the actual visible settings back button (not hidden
+  sidebar). Actual Windows native lookup receipt still pending.
+- Final local pass: 105 focused Python tests, 53 WebUI unit checks,
+  contract/build and the full Chromium fixture twice. Mandatory package
+  receipt now explicitly requires both native backup restore and scoped
+  chat lookup fields in addition to previous native PDF proof.

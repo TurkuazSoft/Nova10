@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ChatNotePicker,parseNoteRefs } from "./ProjectNotes";
 import type { NoteMeta, NoteRef } from "./ProjectNotes";
 import { ChatFilePicker, parseFileRefs } from "./ChatFilePicker";
+import { KnowledgeLookup } from "./KnowledgeLookup";
 import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
 import { PromptLibrary } from "./PromptLibrary";
@@ -261,6 +262,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
           onModelActivated={()=>{setModelPanelOpen(false);onModelActivated();}}
           onCatalog={onOpenModelCatalog} onOpenEngine={onOpenModelEngine}/>
       </div>}
+      {permissions.includes("knowledge.lookup")&&<KnowledgeLookup csrf={csrf}/>}
       {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
       {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
       {canCustomize&&<details className="nova-generation-options">

@@ -118,13 +118,24 @@ def verify(package):
                     and repo.export_document(other,sha)==backup
                     and repo.preview_page(other,sha,1)==actual,"QA_KNOWLEDGE_RESTORE_NATIVE")
             require(raw(KNOWLEDGE_RESTORE_PATH,backup,restore)[0]==400,"QA_KNOWLEDGE_RESTORE_DUPLICATE")
+            lookup="/api/knowledge/lookup";grant="/api/knowledge/lookup/grant"
+            require(call("GET",lookup+"/status")[1]["grant"] is None,"QA_KNOWLEDGE_LOOKUP_DEFAULT_DENY")
+            g=call("POST",grant,{"collection":other,"confirm":True})[1]["grant"]
+            query={"collection":other,"epoch":g["epoch"],"query":"1234567"}
+            hits=call("POST",lookup,query)[1]["matches"]
+            require(len(hits)==1 and hits[0]["sha256"]==sha and hits[0]["page"]==1
+                    and hits[0]["revision"]==1 and hits[0]["original_page_sha"]==actual["original_sha"],
+                    "QA_KNOWLEDGE_LOOKUP_SOURCE")
+            require(call("POST",lookup,{**query,"collection":collection})[0]==403,"QA_KNOWLEDGE_LOOKUP_SCOPE")
+            require(call("POST",grant,{"collection":None,"confirm":True})[1]["grant"] is None
+                    and call("POST",lookup,query)[0]==403,"QA_KNOWLEDGE_LOOKUP_REVOKED")
             require(call("POST","/api/auth/logout")[0]==200 and call("GET","/api/knowledge/status")[0]==403,
                     "QA_KNOWLEDGE_LOGOUT")
             reopened=SQLiteKnowledge(root/"knowledge.db");reopened.initialize()
             require(reopened.search(collection,"1234567")[0]["revision"]==1,"QA_KNOWLEDGE_REOPEN")
             return {"status":"PASS","actual_native":"PASS","source_and_page":"PASS","correction":"PASS",
                     "csrf_denied":"PASS","unconfirmed_denied":"PASS","collection_scope":"PASS",
-                    "logout_denied":"PASS","reopen":"PASS","native_backup_restore":"PASS","user_pdf":"NOT_RUN","product_release":False}
+                    "logout_denied":"PASS","reopen":"PASS","native_backup_restore":"PASS","scoped_chat_lookup":"PASS","user_pdf":"NOT_RUN","product_release":False}
         finally:server.stop()
 
 

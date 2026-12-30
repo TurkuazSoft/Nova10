@@ -2,6 +2,7 @@
 // Amac: Ayrı yerel yönetim kapsamında PDF koleksiyon ve sayfa düzeltme.
 // Modul - View React TypeScript | BURAK DEV STANDARD
 import { useEffect, useState } from "react";
+import { KnowledgeLookupGrant } from "./KnowledgeLookup";
 
 const MAX_PDF = 16 * 1024 * 1024;
 const MAX_BACKUP = 64 * 1024 * 1024;
@@ -223,6 +224,7 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
       </select>
       <button type="button" className="model-refresh" disabled={busy} onClick={()=>setVersion(v=>v+1)}>Yenile</button>
     </div>
+    <KnowledgeLookupGrant csrf={csrf} collection={collection} label={collections.find(c=>c.id===collection)?.label||""} disabled={busy||working}/>
     <section className="settings-card nova-settings-field">
       <h3>PDF ekle</h3>
       <input aria-label="PDF dosyası" type="file" accept=".pdf,application/pdf" disabled={!collection||busy||working} onChange={e=>void choose(e.target.files?.[0]||null)}/>

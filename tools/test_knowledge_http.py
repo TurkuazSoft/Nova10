@@ -130,6 +130,56 @@ class KnowledgeHTTPTests(unittest.TestCase):
         self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
         self.assertEqual(self.raw(KNOWLEDGE_EXPORT_PATH,request,headers)[0],403)
 
+    def test_lookup_unavailable_without_local_knowledge_owner(self):
+        self.controller._knowledge=None
+        self.assertNotIn("knowledge.lookup",self.call("GET","/api/auth/me")[1]["permissions"])
+        self.assertEqual(self.call("GET","/api/knowledge/lookup/status")[0],403)
+        self.assertEqual(self.call("POST","/api/knowledge/lookup/grant",{"collection":"0"*32,"confirm":True})[0],403)
+
+    def test_lookup_separate_explicit_grant_and_revocation(self):
+        a,b=self.create("Parts"),self.create("Private")
+        sha=hashlib.sha256(SOURCE).hexdigest()
+        for collection in (a,b):
+            self.repo.add_document(collection,"fixture.pdf",SOURCE,json.dumps(fixture()).encode())
+        status="/api/knowledge/lookup/status";grant="/api/knowledge/lookup/grant";lookup="/api/knowledge/lookup"
+        self.assertIn("knowledge.lookup",self.call("GET","/api/auth/me")[1]["permissions"])
+        self.assertIsNone(self.call("GET",status)[1]["grant"])
+        fields={"collection":a,"epoch":"0"*32,"query":"9807289880"}
+        self.assertEqual(self.call("POST",lookup,fields)[0],403)
+        self.assertEqual(self.call("POST",grant,{"collection":a,"confirm":False})[0],400)
+        self.assertEqual(self.call("POST",grant,{"collection":a,"confirm":True},
+                                   headers={"Origin":self.origin,"Cookie":self.headers["Cookie"]})[0],403)
+        g=self.call("POST",grant,{"collection":a,"confirm":True})[1]["grant"]
+        fields["epoch"]=g["epoch"]
+        self.assertEqual(set(g),{"collection","label","epoch"})
+        self.assertEqual(g["label"],"Parts")
+        code,found,_=self.call("POST",lookup,fields)
+        self.assertEqual(code,200)
+        self.assertEqual(len(found["matches"]),1)
+        self.assertEqual(found["matches"][0]["sha256"],sha)
+        self.assertEqual(found["matches"][0]["page"],1)
+        self.assertEqual(found["matches"][0]["revision"],0)
+        self.assertEqual(self.call("POST",lookup,{**fields,"query":"980728988"})[1]["matches"],[])
+        self.assertEqual(self.call("POST",lookup,{**fields,"collection":b})[0],403)
+        page=self.repo.preview_page(a,sha,1)
+        self.repo.correct_page(a,sha,1,"OEM 1234567",page["text_sha"])
+        self.assertEqual(self.call("POST",lookup,fields)[1]["matches"],[])
+        self.assertEqual(self.call("POST",lookup,{**fields,"query":"1234567"})[1]["matches"][0]["revision"],1)
+        new=self.call("POST",grant,{"collection":b,"confirm":True})[1]["grant"]
+        self.assertNotEqual(new["epoch"],g["epoch"])
+        self.assertEqual(self.call("POST",lookup,fields)[0],403)
+        self.assertIsNone(self.call("POST",grant,{"collection":None,"confirm":True})[1]["grant"])
+        self.assertEqual(self.call("POST",lookup,{"collection":b,"epoch":new["epoch"],"query":"9807289880"})[0],403)
+        self.call("POST",grant,{"collection":a,"confirm":True})
+        self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
+        self.assertEqual(self.call("GET",status)[0],403)
+        _,code=self.server.issue_workspace_pairing()
+        code,login,h=self.call("POST","/api/auth/login",{"code":code},headers={"Origin":self.origin})
+        self.assertEqual(code,200)
+        self.headers.update({"Cookie":h["Set-Cookie"].split(";")[0],"X-Nova10-CSRF":login["csrf"]})
+        self.assertIsNone(self.call("GET",status)[1]["grant"])
+        self.bridge.extract.assert_not_called()
+
     def test_worker_commit_scope_search_and_revision(self):
         a,b=self.create("Parts"),self.create("Other")
         sha=hashlib.sha256(SOURCE).hexdigest()

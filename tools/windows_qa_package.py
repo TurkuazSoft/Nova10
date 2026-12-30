@@ -618,6 +618,8 @@ class Build:
             need(len(matches)==1,"QA_KNOWLEDGE_HTTP_RECEIPT")
             proof=json.loads(matches[0])
             need(proof.get("status")=="PASS" and proof.get("actual_native")=="PASS"
+                 and proof.get("native_backup_restore")=="PASS"
+                 and proof.get("scoped_chat_lookup")=="PASS"
                  and proof.get("product_release") is False,"QA_KNOWLEDGE_HTTP_RECEIPT")
             self.receipt["native_pdf_knowledge_http"]=proof
             verify_extracted(extracted,manifest_sha)

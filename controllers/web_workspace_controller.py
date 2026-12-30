@@ -43,9 +43,11 @@ KNOWLEDGE_BACKUP_HEADERS = ("X-Nova10-Knowledge-Collection","X-Nova10-Knowledge-
 
 KNOWLEDGE_UPLOAD_MAX = 4*((MAX_PDF_BYTES+2)//3)+4096
 KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
-                        "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH)
+                        "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH,
+                        "/api/knowledge/lookup/status","/api/knowledge/lookup")
 KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,
-                         "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH)
+                         "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH,
+                         "/api/knowledge/lookup/grant")
 
 def workspace_body_limit(method, path):
     if method=="POST" and path==KNOWLEDGE_RESTORE_PATH:
@@ -214,7 +216,7 @@ class WebWorkspaceController:
                 if self._bilge is not None:
                     permissions.append("bilge.tasks")
                 if self._knowledge is not None:
-                    permissions.append("knowledge.manage")
+                    permissions.extend(("knowledge.manage","knowledge.lookup"))
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
                 if self._coding_runner is not None:
@@ -359,6 +361,8 @@ class WebWorkspaceController:
         if method=="GET" and not body:
             if path=="/api/knowledge/status":
                 return _json(200,{"ok":True,**owner.status(binding)})
+            if path=="/api/knowledge/lookup/status":
+                return _json(200,{"ok":True,**owner.lookup_status(binding)})
             if path=="/api/knowledge/collections":
                 return _json(200,{"ok":True,"collections":owner.list_collections(binding)})
             return denied()
@@ -371,6 +375,10 @@ class WebWorkspaceController:
                     "backup_sha256":headers.get(KNOWLEDGE_BACKUP_HEADERS[1]),"confirm":True}
             return _json(202,{"ok":True,**owner.start_restore(binding,fields,body)})
         fields=self._body(headers,body)
+        if path=="/api/knowledge/lookup/grant":
+            return _json(200,{"ok":True,**owner.set_lookup_grant(binding,fields)})
+        if path=="/api/knowledge/lookup":
+            return _json(200,{"ok":True,**owner.lookup(binding,fields)})
         if path==KNOWLEDGE_EXPORT_PATH:
             return WorkspaceResponse(200,"application/octet-stream",owner.export_document(binding,fields))
         if path=="/api/knowledge/collections/create":
