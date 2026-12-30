@@ -86,6 +86,21 @@ def pdf_fixture(texts, *, compressed=True):
     return bytes(out)
 
 
+# Deliberately uncompressed so the fixed bytes/digest do not depend on the
+# zlib version used by the QA builder. The fixture grammar is not relaxed.
+KNOWLEDGE_MODEL_FIXTURE_SHA="33643e390a3bb99243fb8b8bb2e6ba5d5f82d36a500b53bade800849bf9347f0"
+
+
+def knowledge_model_fixture():
+    try:
+        data=pdf_fixture(["OEM 9807289880 CODEWORD IS LANTERN"],compressed=False)
+    except RuntimeError:
+        raise RuntimeError("QA_DESKTOP_KNOWLEDGE_FIXTURE_INVALID") from None
+    require(len(data)==615 and digest(data)==KNOWLEDGE_MODEL_FIXTURE_SHA,
+            "QA_DESKTOP_KNOWLEDGE_FIXTURE_DIGEST")
+    return data
+
+
 def run(data, wheel, scratch):
     # Fixed worker, isolated interpreter import, bounded synthetic stdin. No
     # untrusted documents permitted here. Linux caps are not a full OS cage.

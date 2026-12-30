@@ -527,3 +527,38 @@ Bilge acceptance.
   question/persistence, stale hash and revoked grant denial. This real
   combined model/runtime test is pending; no unverified claim. No new
   dependencies, DB migration, automatic RAG or release.
+
+### P0.79j.1 — exact native fixture preflight correction
+
+- P79j exact ed06a27ea3be98705c15c20bb44ff7254dfa6cd8, Foundation CI
+  52787648240 3/4. Linux/Windows verify and dependency review PASS; native
+  package job failed during native-windows-model-acquisition immediately
+  after previous actual model file attachment PASS. Failure-only artifact
+  18256297304 verified outer SHA256
+  4f41b469736c4b67c6659225ee649d4c4a2b75fe24077efc61cb7526c789cc73
+  and exact source/tree, integrity PASS, failure receipt only (no package).
+  Prior actual native PDF, restore, scoped lookup and local model checks
+  passed. Combined model proof NOT_RUN, no claim of successful candidate.
+- Exact reproduction: new desktop fixture called the existing strict
+  pdf_fixture with lowercase text and a period; it rejects that input
+  as PDF_QA_FIXTURE_TEXT before ingestion. The generic package wrapper
+  classified this RuntimeError as QA_LOCAL_MODEL_RUNTIME_ERROR. This is
+  a QA input error, not evidence of a PDF/model implementation failure.
+- Fix only the QA fixture: use fixed allowed uppercase text without
+  punctuation, uncompressed deterministic 615-byte PDF, SHA256
+  33643e390a3bb99243fb8b8bb2e6ba5d5f82d36a500b53bade800849bf9347f0.
+  Preflight exact bytes and digest before expensive package work and
+  desktop launch, without loosening grammar or actual test requirements.
+  Official pinned pypdf 7.4.2 wheel (hash/license verified) parsed the
+  corrected exact fixture locally, one page and complete text including
+  the codeword, exact source digest. Actual Windows native and real model
+  combined acceptance still required.
+- Fixed phase-specific sanitized diagnostics and bounded request deadlines
+  distinguish fixture, composition, create, ingest, PDF status, grant,
+  lookup, stale rejection, chat admission/status, history, revoke and
+  revoked rejection. No mutation retries or changed product rules.
+  Regression reproduces old failure, asserts corrected source byte hash,
+  checks all fixed phase labels and one request per call. 32 focused
+  harness/knowledge/PDF tests pass. Add package harness suite to the
+  early OS matrix. Existing genuine native response and exact server
+  citation, freshness and scope mandatory; no production or release.

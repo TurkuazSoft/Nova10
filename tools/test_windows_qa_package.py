@@ -60,6 +60,26 @@ class WindowsQAPackageTests(unittest.TestCase):
         fake.assert_not_called()
         self.assertGreaterEqual(REASON_QA_BUDGETS["ACTIVATE"], 5*3)
 
+    def test_knowledge_fixture_preflight_and_phase_labels(self):
+        from tools.verify_pdf_text_qa import pdf_fixture,knowledge_model_fixture,KNOWLEDGE_MODEL_FIXTURE_SHA
+        import hashlib
+        # Reproduce exact first failure before native ingestion or model.
+        with self.assertRaisesRegex(RuntimeError,"^PDF_QA_FIXTURE_TEXT$"):
+            pdf_fixture(["OEM 9807289880 codeword is LANTERN."])
+        fixture=knowledge_model_fixture()
+        self.assertIn(b"OEM 9807289880 CODEWORD IS LANTERN",fixture)
+        self.assertEqual(hashlib.sha256(fixture).hexdigest(),KNOWLEDGE_MODEL_FIXTURE_SHA)
+        self.assertEqual(len(fixture),615)
+        from tools.verify_windows_console_session import knowledge_qa_request,KNOWLEDGE_QA_BUDGETS
+        from unittest.mock import Mock
+        for phase,timeout in KNOWLEDGE_QA_BUDGETS.items():
+            for exc,suffix in ((TimeoutError("private fixture detail"),"HTTP_TIMEOUT"),
+                               (RuntimeError("private fixture detail"),"HTTP_STATUS")):
+                fake=Mock(side_effect=exc)
+                with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_KNOWLEDGE_"+phase+"_"+suffix+"$"):
+                    knowledge_qa_request(fake,phase,"POST","/fixture",202,{}, {})
+                fake.assert_called_once_with("POST","/fixture",202,{}, {},timeout=timeout)
+
     def test_bad_windows_paths(self):
         for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
                      "dir/NUL","trail. ","a:stream","a/./b"):

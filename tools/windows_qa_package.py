@@ -370,6 +370,14 @@ class Build:
              and self.baseline.is_file() and plain(self.baseline) and digest(self.baseline)==OLD_OUTER_SHA,
              "QA_UPGRADE_BASELINE_PREFLIGHT")
         self.receipt["upgrade_baseline_preflight"]={"artifact":OLD_ARTIFACT,"sha256":OLD_OUTER_SHA,"status":"PASS"}
+        if b"[pdf-app-qa]" in self.git("log","-1","--format=%s"):
+            from tools.verify_pdf_text_qa import knowledge_model_fixture, KNOWLEDGE_MODEL_FIXTURE_SHA
+            try:source=knowledge_model_fixture()
+            except RuntimeError:raise PackageError("QA_DESKTOP_KNOWLEDGE_FIXTURE_PREFLIGHT") from None
+            need(hashlib.sha256(source).hexdigest()==KNOWLEDGE_MODEL_FIXTURE_SHA,
+                 "QA_DESKTOP_KNOWLEDGE_FIXTURE_PREFLIGHT")
+            self.receipt["knowledge_model_fixture_preflight"]={"status":"PASS","sha256":KNOWLEDGE_MODEL_FIXTURE_SHA}
+
         self.finish_stage()
 
     def build(self):
