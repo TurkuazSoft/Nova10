@@ -1,7 +1,9 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/pdf_native/windows.rs
 // Amac: Sabit PDF reader icin Windows AppContainer, Job ve secili byte custody.
 // Modul - Rust | BURAK DEV STANDARD
-use super::{digest, flat_files, read_bounded, PdfNativeError as E, VerifiedPdfRuntime};
+use super::{
+    digest, flat_files, read_bounded, source_fingerprint, PdfNativeError as E, VerifiedPdfRuntime,
+};
 use std::{
     fs::{self, File},
     io::Write,
@@ -332,9 +334,7 @@ pub fn extract_windows(
     data: &[u8],
     cancellation: &AtomicBool,
 ) -> Result<NativePdfResult, E> {
-    if data.len() > PDF_LIMIT || !data.starts_with(b"%PDF-") {
-        return Err(E::Source);
-    }
+    source_fingerprint(data)?;
     if cancelled(cancellation) {
         return Err(E::Cancelled);
     }

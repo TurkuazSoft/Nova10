@@ -29,7 +29,7 @@ jobs:
       - name: Persistent memory repository and host contracts
         shell: pwsh
         run: |
-          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter tools.test_hf_gguf_conversion tools.test_bilge_local_verification tools.test_bilge_local_tasks tools.test_bilge_task_worker tools.test_pdf_document_contract tools.test_sqlite_knowledge tools.test_pdf_runtime
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter tools.test_hf_gguf_conversion tools.test_bilge_local_verification tools.test_bilge_local_tasks tools.test_bilge_task_worker tools.test_pdf_document_contract tools.test_sqlite_knowledge tools.test_pdf_runtime tools.test_pdf_packaged_bridge tools.test_pdf_native_bridge tools.test_knowledge_owner tools.test_knowledge_http
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Foundation platform verification
         shell: pwsh
@@ -93,6 +93,22 @@ jobs:
           cargo test --locked -p nova10-runtime --features pdf-native-qa --lib pdf_native:: -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m tools.verify_pdf_runtime_candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: PDF paired bridge framing and compile contracts
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        run: |
+          cargo clippy --locked -p nova10-cli --features pdf-native-app-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-cli --features pdf-native-app-qa --bin nova10 pdf_stdio::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Rust PDF native host candidate (fixed Windows synthetic documents)

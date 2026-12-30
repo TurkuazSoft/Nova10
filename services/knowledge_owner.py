@@ -1,0 +1,157 @@
+# Dosya Yolu: REPO_ROOT/services/knowledge_owner.py
+# Amac: Paired yerel admin bilgi tabanı aday iş akışı ve oturum bağlamı.
+# Modul - Python Service | BURAK DEV STANDARD
+"""Trusted composition candidate; not an API, grant or route.
+
+Construct only for a separately approved local management scope. Public-facing
+controllers must call these short methods under the bound session lock. The
+worker uses the internal session identity (not a token) for final linearized
+commit. No direct user path/URL, model tool, cloud transfer, or automatic RAG.
+"""
+import hashlib
+from copy import deepcopy
+from threading import Event,Lock,Thread
+from uuid import uuid4
+
+from repositories.sqlite_knowledge import key,name_field
+from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
+from services.pdf_native_bridge import PdfBridgeError
+
+
+class KnowledgeOwner:
+    def __init__(self,repository,bridge,session):
+        self._repo=repository
+        self._bridge=bridge
+        self._session=session
+        self._lock=Lock()
+        self._binding=self._job=self._thread=None
+        self._cancel=Event()
+
+    @staticmethod
+    def _bound(binding):
+        if binding is None:raise PermissionError("KNOWLEDGE_SCOPE_DENIED")
+
+    def _busy(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def list_collections(self,binding):
+        self._bound(binding)
+        return self._repo.list_collections()
+
+    def create_collection(self,binding,fields):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"label","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        label=name_field(fields["label"])
+        ident=uuid4().hex
+        self._repo.create_collection(ident,label)
+        return {"id":ident,"label":label}
+
+    def list_documents(self,binding,collection):
+        self._bound(binding)
+        return self._repo.list_documents(key(collection))
+
+    def preview_page(self,binding,collection,sha,page):
+        self._bound(binding)
+        return self._repo.preview_page(key(collection),sha,page)
+
+    def search(self,binding,collection,query):
+        self._bound(binding)
+        return self._repo.search(key(collection),query)
+
+    def correct_page(self,binding,fields):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","sha256","page","text","expected_sha256","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        return self._repo.correct_page(fields["collection"],fields["sha256"],fields["page"],
+                                       fields["text"],fields["expected_sha256"])
+
+    def status(self,binding):
+        self._bound(binding)
+        with self._lock:
+            # No old session's document name, digest or receipt is disclosed.
+            job=deepcopy(self._job) if self._binding is binding and self._job is not None else None
+            return {"job":job,"busy":self._busy()}
+
+    def revoke(self,binding=None):
+        with self._lock:
+            if binding is None or self._binding is binding:
+                self._cancel.set()
+                self._binding=self._job=None
+
+    def stop(self):
+        self.revoke()
+        with self._lock:worker=self._thread
+        if worker is not None:worker.join(timeout=10)
+        return worker is None or not worker.is_alive()
+
+    def cancel(self,binding,job_id):
+        self._bound(binding)
+        with self._lock:
+            if self._binding is not binding or self._job is None or self._job["job_id"]!=job_id:
+                raise PermissionError("KNOWLEDGE_JOB_DENIED")
+            if self._job["phase"]=="running":
+                self._cancel.set()
+                self._job["phase"]="cancelling"
+                return {"cancelled":True}
+            return {"cancelled":self._job["phase"] in ("cancelling","cancelled")}
+
+    def start(self,binding,fields,source):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","name","source_sha256","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        collection=key(fields["collection"])
+        name=name_field(fields["name"])
+        if type(source) is not bytes or not 5<=len(source)<=MAX_PDF_BYTES or not source.startswith(b"%PDF-"):
+            raise ValueError("KNOWLEDGE_SOURCE")
+        sha=hashlib.sha256(source).hexdigest()
+        if fields["source_sha256"]!=sha:
+            raise ValueError("KNOWLEDGE_SOURCE_MISMATCH")
+        if not any(row["id"]==collection for row in self._repo.list_collections()):
+            raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
+        with self._lock:
+            if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
+            cancel=Event();ident=uuid4().hex
+            self._cancel=cancel;self._binding=binding
+            self._job={"job_id":ident,"collection":collection,"name":name,"sha256":sha,
+                       "phase":"running","error":None}
+            # Source bytes exist only in the owned worker, never in a polling
+            # response, log, chat history or automatic upload.
+            self._thread=Thread(target=self._run,args=(binding,ident,collection,name,source,cancel),
+                                daemon=True,name="nova10-knowledge-pdf")
+            try:self._thread.start()
+            except RuntimeError:
+                self._job.update(phase="failed",error="KNOWLEDGE_WORKER_UNAVAILABLE")
+                raise PdfBridgeError("KNOWLEDGE_WORKER_UNAVAILABLE") from None
+            return dict(self._job)
+
+    def _run(self,binding,ident,collection,name,source,cancel):
+        # Lock order: session -> job -> repository. Do not hold job lock
+        # when checking session identity. Logout/cancel can win before commit.
+        def allowed():
+            return self._session.current_binding() is binding
+        try:
+            wire=self._bridge.extract(source,cancel,allowed)
+            receipt=verify_pdf_receipt(source,wire)
+            def commit(current):
+                with self._lock:
+                    if (current is not binding or self._binding is not binding
+                            or self._job is None or self._job["job_id"]!=ident
+                            or cancel.is_set()):
+                        raise PermissionError("KNOWLEDGE_JOB_DENIED")
+                    result=self._repo.add_document(collection,name,source,wire)
+                    self._job.update(phase="completed",error=None,
+                        result={**result,"pages":len(receipt.pages),"text_pages":receipt.text_pages,
+                                "state":receipt.status,"ocr_performed":False})
+            self._session.run_current_binding_write(binding,commit)
+            return
+        except PermissionError:
+            phase,error="cancelled",None
+        except PdfBridgeError as exc:
+            phase,error=("cancelled",None) if str(exc)=="PDF_NATIVE_CANCELLED" else ("failed","KNOWLEDGE_PDF_REJECTED")
+        except Exception:
+            phase,error="failed","KNOWLEDGE_PDF_REJECTED"
+        with self._lock:
+            if self._binding is binding and self._job is not None and self._job["job_id"]==ident:
+                if cancel.is_set():phase,error="cancelled",None
+                self._job.update(phase=phase,error=error)

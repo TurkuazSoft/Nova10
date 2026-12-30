@@ -316,6 +316,7 @@ class Build:
         self.coding_guest=coding_guest
         self.coding_notices=coding_notices
         self.coding_runtime=None
+        self.pdf_runtime=None
         self.out=work/"out"
 
     def command(self,label,args,*,cwd=None,env=None,timeout=240):
@@ -416,6 +417,9 @@ class Build:
         self.finish_stage()
         self.stage="build"
         cli_features=[]
+        pdf_qa=b"[pdf-app-qa]" in self.git("log","-1","--format=%s")
+        need(not pdf_qa or (self.coding_guest is not None and self.coding_notices is not None),
+             "QA_PDF_HOST_NOTICE_PREREQUISITE")
         if self.coding_guest is not None or self.coding_notices is not None:
             need(self.coding_guest is not None and self.coding_notices is not None,"QA_CODING_INPUTS")
             from tools import build_coding_runtime as coding_pack
@@ -438,6 +442,20 @@ class Build:
             build_env.update(NOVA10_CODING_RUNTIME_MANIFEST_SHA256=runtime["manifest_sha256"],
                              NOVA10_CODING_RUNTIME_INVENTORY_SHA256=runtime["runtime_inventory_sha256"])
             cli_features=["--features","coding-wasi-app-qa"]
+            if pdf_qa:
+                from tools import build_pdf_runtime
+                from tools.verify_pdf_text_qa import fetch_wheel
+                from tools.verify_pdf_runtime_candidate import EXPECTED_MANIFEST,EXPECTED_INVENTORY
+                pdf_inputs=self.work/"pdf-inputs";pdf_inputs.mkdir()
+                wheel=pdf_inputs/"pypdf.whl";wheel.write_bytes(fetch_wheel())
+                worker=pdf_inputs/"worker.py";worker.write_bytes(self.git("cat-file","blob","HEAD:tools/pdf_qa/pdf_text_worker.py"))
+                self.pdf_runtime=self.work/"pdf-runtime"
+                pdf_receipt=build_pdf_runtime.build(inputs["cpython"],wheel,worker,self.pdf_runtime)
+                need(pdf_receipt["manifest_sha256"]==EXPECTED_MANIFEST
+                     and pdf_receipt["inventory_sha256"]==EXPECTED_INVENTORY
+                     and pdf_receipt["file_count"]==41,"QA_PDF_RUNTIME_PIN")
+                self.receipt["pdf_runtime"]=pdf_receipt
+                cli_features=["--features","coding-wasi-app-qa,pdf-native-app-qa"]
             self.receipt["coding_runtime"]=runtime
             deps=self.command("coding-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,*cli_features,"--edges","normal,build","--prefix","none","--format","{p}|{l}"],env=build_env).decode()
             lock=json.loads(NOTICE_LOCK.read_text(encoding="utf-8"))["nova10_host"]
@@ -488,6 +506,10 @@ class Build:
             shutil.copytree(self.coding_runtime,stage/"runtime/coding-wasi")
             from tools.build_coding_runtime import verify as verify_coding_runtime
             verify_coding_runtime(stage/"runtime/coding-wasi",self.receipt["coding_runtime"]["manifest_sha256"])
+        if self.pdf_runtime is not None:
+            shutil.copytree(self.pdf_runtime,stage/"runtime/pdf")
+            from tools.build_pdf_runtime import verify as verify_pdf_runtime
+            verify_pdf_runtime(stage/"runtime/pdf",self.receipt["pdf_runtime"]["manifest_sha256"])
         site=py/"Lib/site-packages"
         wheel_metadata(inputs["PyYAML"],"cp314-cp314-win_amd64")
         wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
@@ -544,6 +566,8 @@ class Build:
                   "files":sha_inventory(stage)}
         if self.coding_runtime is not None:
             manifest["coding_runtime"]=self.receipt["coding_runtime"]
+        if self.pdf_runtime is not None:
+            manifest["pdf_runtime"]=self.receipt["pdf_runtime"]
         manifest_path=stage/"package-manifest.json"
         manifest_path.write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
         manifest_sha=digest(manifest_path)
@@ -575,6 +599,28 @@ class Build:
             shutil.copytree(extracted,clone)
             output=self.command("coding-extracted-owner-http",[sys.executable,"-B","-m","tools.verify_coding_owner_bridge","--package",clone],env=smoke_env,timeout=240)
             self.receipt["coding_extracted_owner"]=coding_owner_receipt(output)
+
+        if self.pdf_runtime is not None:
+            output=self.command("pdf-extracted-native-bridge",
+                       [sys.executable,"-B","-m","tools.verify_pdf_packaged_bridge","--package",extracted],
+                       env=smoke_env,timeout=300)
+            matches=re.findall(rb"^QA_PDF_PACKAGED_BRIDGE_PASS (\{[^\r\n]*\})\r?$",output,re.M)
+            need(len(matches)==1,"QA_PDF_BRIDGE_RECEIPT")
+            proof=json.loads(matches[0])
+            need(proof.get("status")=="PASS" and proof.get("product_authority") is False
+                 and proof.get("runtime_manifest_sha256")==self.receipt["pdf_runtime"]["manifest_sha256"],
+                 "QA_PDF_BRIDGE_RECEIPT")
+            self.receipt["native_pdf_packaged_bridge"]=proof
+            output=self.command("pdf-extracted-knowledge-http",
+                       [sys.executable,"-B","-m","tools.verify_pdf_knowledge_http_qa","--package",extracted],
+                       env=smoke_env,timeout=180)
+            matches=re.findall(rb"^QA_PDF_KNOWLEDGE_HTTP_PASS (\{[^\r\n]*\})\r?$",output,re.M)
+            need(len(matches)==1,"QA_KNOWLEDGE_HTTP_RECEIPT")
+            proof=json.loads(matches[0])
+            need(proof.get("status")=="PASS" and proof.get("actual_native")=="PASS"
+                 and proof.get("product_release") is False,"QA_KNOWLEDGE_HTTP_RECEIPT")
+            self.receipt["native_pdf_knowledge_http"]=proof
+            verify_extracted(extracted,manifest_sha)
 
         probe="""import json,sys,sqlite3,yaml,psutil,tzdata
 from datetime import datetime,timezone

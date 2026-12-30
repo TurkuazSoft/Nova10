@@ -1,0 +1,121 @@
+# Dosya Yolu: REPO_ROOT/tools/test_knowledge_http.py
+# Amac: Gerçek yerel HTTP sınırı, PDF büyük body ön kabul ve admin scope.
+# Modul - Python Test | BURAK DEV STANDARD
+import base64
+from contextlib import closing
+import hashlib
+import http.client
+import json
+from pathlib import Path
+import socket
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+from controllers.web_workspace_controller import WebWorkspaceController,workspace_body_limit,KNOWLEDGE_UPLOAD_PATH
+from repositories.sqlite_workspace import SQLiteWorkspace
+from repositories.sqlite_knowledge import SQLiteKnowledge
+from services.knowledge_owner import KnowledgeOwner
+from services.web_workspace_chat import WorkspaceLocalChat
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.test_pdf_document_contract import SOURCE,fixture
+
+
+class KnowledgeHTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root=Path(self.tmp.name).resolve()
+        workspace=SQLiteWorkspace(root/"workspace.db");workspace.initialize()
+        self.repo=SQLiteKnowledge(root/"knowledge.db");self.repo.initialize()
+        self.session=WorkspaceSession()
+        self.bridge=Mock();self.bridge.extract.return_value=json.dumps(fixture()).encode()
+        self.owner=KnowledgeOwner(self.repo,self.bridge,self.session)
+        native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        self.controller=WebWorkspaceController(self.session,{},WorkspaceData(workspace),
+                       local_chat=WorkspaceLocalChat(workspace,None),portable_runtime=Mock(),
+                       knowledge_owner=self.owner)
+        self.server=ControlPlaneHttpServer(native,"127.0.0.1",0,2,16384,web_workspace=self.controller)
+        self.host,self.port=self.server.start()
+        self.addCleanup(self.server.stop)
+        self.origin,code=self.server.issue_workspace_pairing();self.origin=self.origin.rstrip("/")
+        self.headers={"Origin":self.origin}
+        status,login,h=self.call("POST","/api/auth/login",{"code":code})
+        self.assertEqual(status,200)
+        self.headers.update({"Cookie":h["Set-Cookie"].split(";")[0],"X-Nova10-CSRF":login["csrf"]})
+
+    def call(self,method,path,body=None,headers=None):
+        with closing(http.client.HTTPConnection(self.host,self.port,timeout=5)) as conn:
+            hs=dict(self.headers if headers is None else headers)
+            data=None
+            if body is not None:
+                hs["Content-Type"]="application/json"
+                data=json.dumps(body).encode()
+            conn.request(method,path,body=data,headers=hs)
+            response=conn.getresponse()
+            return response.status,json.loads(response.read()),dict(response.getheaders())
+
+    def create(self,label):
+        status,data,_=self.call("POST","/api/knowledge/collections/create",{"label":label,"confirm":True})
+        self.assertEqual(status,201)
+        return data["collection"]["id"]
+
+    def test_scope_and_before_body_denial(self):
+        me=self.call("GET","/api/auth/me")[1]
+        self.assertIn("knowledge.manage",me["permissions"])
+        self.assertNotIn("admin.panel.view",me["permissions"])
+        self.assertEqual(self.call("GET","/api/knowledge/status",headers={"Origin":self.origin})[0],403)
+        self.assertGreater(workspace_body_limit("POST",KNOWLEDGE_UPLOAD_PATH),16*1024**2)
+        # No Content-Length body is sent; server must reply before reading.
+        with socket.create_connection((self.host,self.port),timeout=1.2) as s:
+            s.sendall((f"POST {KNOWLEDGE_UPLOAD_PATH} HTTP/1.1\r\nHost: {self.host}:{self.port}\r\n"
+                       "Content-Type: application/json\r\nContent-Length: 10000000\r\n"
+                       f"Origin: {self.origin}\r\nConnection: close\r\n\r\n").encode())
+            response=bytearray()
+            while len(response)<4096:
+                chunk=s.recv(1024)
+                if not chunk:break
+                response.extend(chunk)
+            self.assertIn(b"403",response.split(b"\r\n")[0])
+        self.bridge.extract.assert_not_called()
+
+    def test_worker_commit_scope_search_and_revision(self):
+        a,b=self.create("Parts"),self.create("Other")
+        sha=hashlib.sha256(SOURCE).hexdigest()
+        payload={"collection":a,"name":"fixture.pdf","source_sha256":sha,"confirm":True,
+                 "data_base64":base64.b64encode(SOURCE).decode()}
+        for update in ({"confirm":False},{"source_sha256":"0"*64},{"data_base64":"!!!!"}):
+            self.assertEqual(self.call("POST",KNOWLEDGE_UPLOAD_PATH,{**payload,**update})[0],400)
+        self.assertEqual(self.call("POST",KNOWLEDGE_UPLOAD_PATH,payload,
+                                   headers={"Origin":self.origin,"Cookie":self.headers["Cookie"]})[0],403)
+        self.bridge.extract.assert_not_called()
+        self.assertEqual(self.call("POST",KNOWLEDGE_UPLOAD_PATH,payload)[0],202)
+        end=time.monotonic()+5
+        while time.monotonic()<end:
+            job=self.call("GET","/api/knowledge/status")[1]["job"]
+            if job["phase"]!="running":break
+            time.sleep(.025)
+        self.assertEqual(job["phase"],"completed")
+        self.bridge.extract.assert_called_once()
+        self.assertEqual(self.call("POST","/api/knowledge/documents",{"collection":b})[1]["documents"],[])
+        self.assertEqual(self.call("POST","/api/knowledge/page",{"collection":b,"sha256":sha,"page":1})[0],400)
+        original=self.call("POST","/api/knowledge/page",{"collection":a,"sha256":sha,"page":1})[1]["page"]
+        hit=self.call("POST","/api/knowledge/search",{"collection":a,"query":"9807289880"})[1]["matches"]
+        self.assertEqual(hit[0]["page"],1)
+        correction={"collection":a,"sha256":sha,"page":1,"text":"OEM 1234567","expected_sha256":original["text_sha"],"confirm":True}
+        self.assertEqual(self.call("POST","/api/knowledge/correct",correction)[0],200)
+        self.assertEqual(self.call("POST","/api/knowledge/correct",correction)[0],400)
+        current=self.call("POST","/api/knowledge/page",{"collection":a,"sha256":sha,"page":1})[1]["page"]
+        self.assertEqual(current["original_text"],original["original_text"])
+        self.assertEqual(current["revision"],1)
+        self.assertEqual(self.call("POST","/api/knowledge/search",{"collection":a,"query":"1234567"})[1]["matches"][0]["page"],1)
+        self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
+        self.assertEqual(self.call("GET","/api/knowledge/collections")[0],403)
+
+
+if __name__=="__main__":
+    unittest.main()

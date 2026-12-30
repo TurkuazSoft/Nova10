@@ -1,0 +1,98 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_knowledge_browser_smoke.py
+# Amac: Mevcut management ekranı gerçek React+HTTP, sabit sentetik PDF.
+# Modul - Python QA | BURAK DEV STANDARD
+"""Browser fixture only; actual PDF native host separately verified on Windows."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from playwright.sync_api import sync_playwright,expect
+from controllers.web_workspace_controller import WebWorkspaceController
+from repositories.sqlite_workspace import SQLiteWorkspace
+from repositories.sqlite_knowledge import SQLiteKnowledge
+from services.knowledge_owner import KnowledgeOwner
+from services.web_workspace_chat import WorkspaceLocalChat
+from services.web_workspace_data import WorkspaceData
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.verify_browser_smoke import pair
+from tools.verify_pdf_text_qa import pdf_fixture
+from tools.webui_assets import load_webui_assets
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def run(chromium):
+    with tempfile.TemporaryDirectory(prefix="nova10-knowledge-browser-") as temp,sync_playwright() as driver:
+        root=Path(temp).resolve()
+        source=pdf_fixture(["OEM 9807289880","OEM 1610428480",None])
+        fixture=root/"catalog.pdf";fixture.write_bytes(source)
+        sha=hashlib.sha256(source).hexdigest()
+        receipt={"ok":True,"schema":"nova10.pdf-text.v1","state":"partial_text","source_sha256":sha,
+                 "parser_version":"7.4.2","page_count":3,"text_pages":2,"ocr_performed":False,
+                 "pages":[{"page":1,"state":"text","text":"OEM 9807289880"},
+                          {"page":2,"state":"text","text":"OEM 1610428480"},
+                          {"page":3,"state":"no_extractable_text","text":""}]}
+        workspace=SQLiteWorkspace(root/"workspace.db");workspace.initialize()
+        repo=SQLiteKnowledge(root/"knowledge.db");repo.initialize()
+        session=WorkspaceSession()
+        bridge=Mock()
+        def extract(data,cancel,allowed):
+            if data!=source or cancel.is_set() or not allowed():
+                raise RuntimeError("BROWSER_QA_SOURCE")
+            return json.dumps(receipt).encode()
+        bridge.extract.side_effect=extract
+        owner=KnowledgeOwner(repo,bridge,session)
+        controller=WebWorkspaceController(session,load_webui_assets(ROOT/"webui/dist"),WorkspaceData(workspace),
+                  local_chat=WorkspaceLocalChat(workspace,None),portable_runtime=Mock(),knowledge_owner=owner)
+        native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+        server=ControlPlaneHttpServer(native,"127.0.0.1",8766,3,16384,web_workspace=controller)
+        server.start()
+        try:
+            _,code=server.issue_workspace_pairing()
+            browser=driver.chromium.launch(executable_path=str(chromium.resolve(strict=True)),headless=True)
+            try:
+                context,page=pair(browser,code)
+                try:
+                    page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+                    nav=page.get_by_role("navigation",name="Yönetim bölümleri")
+                    expect(nav.get_by_text("Kullanıcılar",exact=True)).to_have_count(0)
+                    nav.get_by_text("Bilgi Tabanı",exact=True).click()
+                    panel=page.get_by_label("Yerel PDF bilgi tabanı",exact=True)
+                    expect(panel).to_be_visible()
+                    panel.get_by_label("Yeni koleksiyon").fill("Otomotiv QA")
+                    panel.get_by_role("button",name="Koleksiyon oluştur").click()
+                    expect(panel.get_by_label("Koleksiyon",exact=True)).to_contain_text("Otomotiv QA")
+                    panel.get_by_label("PDF dosyası").set_input_files(str(fixture))
+                    expect(panel.get_by_text("SHA-256: "+sha,exact=True)).to_be_visible()
+                    bridge.extract.assert_not_called()
+                    panel.get_by_role("button",name="Seçilen PDF'yi işle ve kaydet").click()
+                    expect(panel.get_by_text("catalog.pdf",exact=True)).to_be_visible(timeout=15000)
+                    expect(panel.get_by_text("2/3 metinli sayfa",exact=False)).to_be_visible()
+                    bridge.extract.assert_called_once()
+                    panel.get_by_label("OEM kodunu birebir ara").fill("9807289880")
+                    panel.get_by_role("button",name="Ara",exact=True).click()
+                    expect(panel.get_by_text("catalog.pdf · Sayfa 1 · 9807289880",exact=True)).to_be_visible()
+                    panel.get_by_role("button",name="Kaynağı göster").click()
+                    expect(panel.get_by_label("Güncel metin · Revizyon 0")).to_have_value("OEM 9807289880")
+                    panel.get_by_label("Güncel metin · Revizyon 0").fill("OEM 1234567")
+                    panel.get_by_role("button",name="Düzeltmeyi kaydet").click()
+                    expect(panel.get_by_label("Güncel metin · Revizyon 1")).to_have_value("OEM 1234567")
+                    panel.get_by_text("Orijinal metin (değişmez)",exact=True).click()
+                    expect(panel.get_by_text("OEM 9807289880",exact=True).first).to_be_visible()
+                    page.set_viewport_size({"width":390,"height":844})
+                    if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
+                        raise RuntimeError("KNOWLEDGE_BROWSER_MOBILE_OVERFLOW")
+                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true")
+                finally:context.close()
+            finally:browser.close()
+        finally:server.stop()
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser();parser.add_argument("--chromium",type=Path,required=True)
+    run(parser.parse_args().chromium)

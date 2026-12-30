@@ -6,6 +6,7 @@
 # Bagimli Oldugu Katman: Service | View
 
 import json
+import base64
 import hashlib
 import secrets
 import time
@@ -19,6 +20,8 @@ from services.coding_bundle import MAX_BODY as BUNDLE_BODY_LIMIT
 from services.web_workspace_tasks import controlled_execution_preview
 from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
+from services.pdf_document_contract import MAX_PDF_BYTES
+from services.pdf_native_bridge import PdfBridgeError
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -32,8 +35,18 @@ CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
 BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/restore")
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
+KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
+KNOWLEDGE_UPLOAD_MAX = 4*((MAX_PDF_BYTES+2)//3)+4096
+KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
+                        "/api/knowledge/page","/api/knowledge/search")
+KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,
+                         "/api/knowledge/cancel","/api/knowledge/correct")
 
 def workspace_body_limit(method, path):
+    if method=="POST" and path==KNOWLEDGE_UPLOAD_PATH:
+        return KNOWLEDGE_UPLOAD_MAX
+    if method=="POST" and path=="/api/knowledge/correct":
+        return 262144
     if method == "POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/save",path):
         return CODING_BODY_LIMIT
     if method=="POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/(?:preview|save)",path):
@@ -84,7 +97,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None, model_providers=None,bilge_tasks=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None, model_providers=None,bilge_tasks=None,knowledge_owner=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -119,10 +132,14 @@ class WebWorkspaceController:
         self._acquire = model_acquisition
         self._desktop_handoff = desktop_handoff is True
         self._bilge=bilge_tasks
+        self._knowledge=knowledge_owner
+        if knowledge_owner is not None and (local_chat is None or fixture_chat is not None or portable_runtime is None or data is None):
+            raise ValueError("KNOWLEDGE_REQUIRES_LOCAL_DESKTOP")
         if bilge_tasks is not None and (local_chat is None or fixture_chat is not None or portable_runtime is None or model_providers is None):
             raise ValueError("BILGE_REQUIRES_OWNED_LOCAL_MODELS")
 
     def stop_chat(self):
+        if self._knowledge is not None:self._knowledge.stop()
         if self._bilge is not None: self._bilge.revoke()
         if self._coding_runner is not None: self._coding_runner.revoke()
         if self._research is not None: self._research.revoke()
@@ -139,6 +156,15 @@ class WebWorkspaceController:
         # Reject unauthorized large bodies before reading them, with the same
         # session/origin proof rechecked in the normal dispatch after reading.
         return (self._data is not None and origin is not None
+                and headers.get("Host")==origin.removeprefix("http://")
+                and headers.get("Origin")==origin
+                and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
+                and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
+                and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
+
+    def knowledge_upload_admitted(self,headers,origin):
+        # Exact same-origin and session proof before any large PDF body read.
+        return (self._knowledge is not None and self._data is not None and origin is not None
                 and headers.get("Host")==origin.removeprefix("http://")
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
@@ -171,6 +197,8 @@ class WebWorkspaceController:
                     permissions.append("models.providers")
                 if self._bilge is not None:
                     permissions.append("bilge.tasks")
+                if self._knowledge is not None:
+                    permissions.append("knowledge.manage")
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
                 if self._coding_runner is not None:
@@ -210,6 +238,7 @@ class WebWorkspaceController:
             if new_token is None:
                 return denied()
             cookie, proof = new_token
+            if self._knowledge is not None:self._knowledge.revoke()
             if self._coding_runner is not None: self._coding_runner.revoke()
             if self._research is not None: self._research.revoke()
             if self._model_providers is not None: self._model_providers.revoke()
@@ -220,6 +249,7 @@ class WebWorkspaceController:
             def revoke_binding(binding):
                 if self._memory is not None:self._memory.revoke_binding(binding)
                 if self._bilge is not None:self._bilge.revoke(binding)
+                if self._knowledge is not None:self._knowledge.revoke(binding)
             if self.session.logout(token, headers.get(CSRF_HEADER), revoke=revoke_binding):
                 self._backup_preview=None
                 if self._coding_runner is not None: self._coding_runner.revoke()
@@ -256,6 +286,18 @@ class WebWorkspaceController:
             except (ValueError, UnicodeError):
                 return denied(400)
             except Exception:
+                return denied(503)
+        if path in KNOWLEDGE_READ_PATHS+KNOWLEDGE_WRITE_PATHS:
+            if self._knowledge is None:return denied()
+            try:
+                run=self.session.run_bound_write if path in KNOWLEDGE_WRITE_PATHS else self.session.run_bound
+                return run(token,headers.get(CSRF_HEADER),lambda binding:
+                           self._route_knowledge(method,path,headers,body,binding))
+            except PermissionError:
+                return denied()
+            except (ValueError,UnicodeError):
+                return denied(400)
+            except (sqlite3.Error,PdfBridgeError):
                 return denied(503)
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
@@ -295,6 +337,39 @@ class WebWorkspaceController:
         if type(value) is not dict:
             raise ValueError("WORKSPACE_BODY_INVALID")
         return value
+
+    def _route_knowledge(self,method,path,headers,body,binding):
+        owner=self._knowledge
+        if method=="GET" and not body:
+            if path=="/api/knowledge/status":
+                return _json(200,{"ok":True,**owner.status(binding)})
+            if path=="/api/knowledge/collections":
+                return _json(200,{"ok":True,"collections":owner.list_collections(binding)})
+            return denied()
+        if method!="POST":return denied()
+        fields=self._body(headers,body)
+        if path=="/api/knowledge/collections/create":
+            return _json(201,{"ok":True,"collection":owner.create_collection(binding,fields)})
+        if path=="/api/knowledge/documents" and set(fields)=={"collection"}:
+            return _json(200,{"ok":True,"documents":owner.list_documents(binding,fields["collection"])})
+        if path=="/api/knowledge/page" and set(fields)=={"collection","sha256","page"}:
+            return _json(200,{"ok":True,"page":owner.preview_page(binding,fields["collection"],fields["sha256"],fields["page"])})
+        if path=="/api/knowledge/search" and set(fields)=={"collection","query"}:
+            return _json(200,{"ok":True,"matches":owner.search(binding,fields["collection"],fields["query"])})
+        if path=="/api/knowledge/correct":
+            return _json(200,{"ok":True,"page":owner.correct_page(binding,fields)})
+        if path=="/api/knowledge/cancel" and set(fields)=={"job_id","confirm"} and fields["confirm"] is True:
+            return _json(200,{"ok":True,**owner.cancel(binding,fields["job_id"])})
+        if path==KNOWLEDGE_UPLOAD_PATH and set(fields)=={"collection","name","source_sha256","confirm","data_base64"}:
+            if fields["confirm"] is not True:return denied(400)
+            encoded=fields.pop("data_base64")
+            if type(encoded) is not str or not encoded.isascii() or len(encoded)>4*((MAX_PDF_BYTES+2)//3):
+                return denied(400)
+            source=base64.b64decode(encoded,validate=True)
+            if len(source)>MAX_PDF_BYTES or base64.b64encode(source).decode("ascii")!=encoded:
+                return denied(400)
+            return _json(202,{"ok":True,**owner.start(binding,fields,source)})
+        return denied(400)
 
     def _route_memory(self, binding, path, headers, body):
         fields = self._body(headers, body)

@@ -74,6 +74,14 @@ fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+/// Exact source fingerprint for bounded PDF bytes, not an admission grant.
+pub fn source_fingerprint(data: &[u8]) -> Result<String, PdfNativeError> {
+    if data.len() > 16 * 1024 * 1024 || !data.starts_with(b"%PDF-") {
+        return Err(PdfNativeError::Source);
+    }
+    Ok(digest(data))
+}
+
 fn is_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash

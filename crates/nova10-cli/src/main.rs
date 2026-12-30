@@ -8,6 +8,8 @@
 mod authority_query;
 #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
 mod coding_stdio;
+#[cfg(all(feature = "pdf-native-app-qa", any(windows, test)))]
+mod pdf_stdio;
 
 use std::{
     env,
@@ -376,6 +378,10 @@ fn coding_runtime_fixed_qa() -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        #[cfg(all(windows, feature = "pdf-native-app-qa"))]
+        [arg] if arg == "--pdf-runtime-status-qa" => pdf_stdio::status(),
+        #[cfg(all(windows, feature = "pdf-native-app-qa"))]
+        [arg] if arg == "--pdf-read-stdio-qa" => pdf_stdio::run(),
         #[cfg(all(feature = "coding-wasi", any(windows, target_os = "linux")))]
         [arg] if arg == "--coding-runtime-status" => coding_runtime_status(false),
         #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]

@@ -25,6 +25,7 @@ from services.project_memory_web_review import WebMemoryReview
 from controllers.memory_web_controller import MemoryWebController
 import os
 import sys
+import sqlite3
 from controllers.web_workspace_controller import WebWorkspaceController
 from services.web_workspace_session import WorkspaceSession
 from services.web_workspace_memory_access import WorkspaceMemoryAccess
@@ -685,6 +686,38 @@ class RuntimeCompositionRoot:
                 from services.bilge_task_worker import BilgeTaskWorker
                 bilge_tasks=BilgeTaskWorker(package_root/"runtime/model-providers/huggingface",portable_runtime,
                     converter.installer,lambda binding:workspace_session.current_binding() is binding)
+            knowledge_owner=None
+            # Canonical local Windows desktop QA package only; no account
+            # admin/native owner role inheritance, and no implicit download.
+            if portable_ollama and not fixture_enabled and not workspace_memory_storage:
+                package_root=Path(__file__).resolve().parents[2]
+                try:
+                    if (package_root/"runtime"/"pdf"/"runtime-manifest.json").is_file():
+                        from services.pdf_native_bridge import InstalledPdfCandidate
+                        from services.knowledge_owner import KnowledgeOwner
+                        from repositories.sqlite_knowledge import SQLiteKnowledge
+                        bridge=InstalledPdfCandidate(package_root)
+                        if bridge.status():
+                            import stat
+                            knowledge_root=default_data_root()/"knowledge"
+                            knowledge_root.mkdir(parents=True,exist_ok=True)
+                            meta=knowledge_root.lstat()
+                            if (knowledge_root.resolve()!=knowledge_root or not stat.S_ISDIR(meta.st_mode)
+                                    or getattr(meta,"st_file_attributes",0)&0x400):
+                                raise PermissionError("KNOWLEDGE_ROOT_REDIRECTED")
+                            db=knowledge_root/"knowledge.sqlite3"
+                            if db.exists() or db.is_symlink():
+                                meta=db.lstat()
+                                if (db.resolve()!=db or not stat.S_ISREG(meta.st_mode)
+                                        or getattr(meta,"st_file_attributes",0)&0x400):
+                                    raise PermissionError("KNOWLEDGE_DB_REDIRECTED")
+                            repository=SQLiteKnowledge(db)
+                            repository.initialize()
+                            knowledge_owner=KnowledgeOwner(repository,bridge,workspace_session)
+                except (OSError,ValueError,PermissionError,sqlite3.Error):
+                    # A failed optional PDF database must not stop existing
+                    # chat/model/workspace functions or reset the user's data.
+                    knowledge_owner=None
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
@@ -692,7 +725,7 @@ class RuntimeCompositionRoot:
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
                 coding_workspace=coding_workspace,time_context=time_context,coding_runner=coding_runner,
-                model_providers=model_providers,bilge_tasks=bilge_tasks)
+                model_providers=model_providers,bilge_tasks=bilge_tasks,knowledge_owner=knowledge_owner)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

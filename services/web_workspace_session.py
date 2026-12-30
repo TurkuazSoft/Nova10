@@ -154,6 +154,20 @@ class WorkspaceSession:
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return operation(self._binding)
 
+    def run_current_binding_write(self, binding, operation):
+        """Trusted in-process async worker only; serialize final data commit.
+
+        Never accept this object identity from HTTP input. The caller must
+        separately enforce the applicable scope. Do not hold the session lock
+        for parsing, native inference or long-running work.
+        """
+        with self._lock:
+            now = self._now()
+            if (binding is None or now is None or now >= self._session_until
+                    or self._session is None or self._binding is not binding):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            return operation(binding)
+
     def logout(self, token, csrf, *, revoke=None):
         with self._lock:
             now = self._now()

@@ -315,3 +315,48 @@ collection lookup and correction of a corrupted source are rejected.
 24 focused PDF/SQLite tests pass locally. These methods are trusted repository
 interfaces only, not a route or a grant; existing AdminPanel will be used
 after native permission integration. No user data or live collection changes.
+
+
+### P0.79f — paired PDF management and packaged native bridge QA candidate
+
+- P79e exact source edbbb46 Foundation CI 52764970215 4/4 PASS, actual
+  native Windows host fixed synthetic catalog/blank/malformed/invalid
+  and pre-cancel proof; actual user PDFs and mid-parse cancel still NOT_RUN.
+- Keep SQLite as local durable source of record. The repository layer is
+  separate from UI and model logic; an eventual MariaDB adapter/migration
+  for high-concurrency centralized usage is a separate decision/test.
+  Qdrant Edge is optional semantic retrieval later, not a required
+  dependency; exact OEM stays literal and source-grounded. No new
+  external service, server or model installation in this phase.
+- Explicit marker [pdf-app-qa] enables new default-off Windows CLI feature
+  and separately licensed runtime/pdf in exact QA package, alongside
+  established coding-wasi notice/locked dependency gate (dependency graph
+  unchanged). Fixed binary packet/source SHA checked before native stage,
+  READY/G handshake and C/EOF cancellation; only own executable's pinned
+  runtime; no path/command/model authority. Actual package QA includes
+  real fixed native source/blank/malformed/deny, exact Python transport,
+  paired HTTP ingest, page/source and correction, reopen, CSRF/logout.
+- Scoped candidate `knowledge.manage` only when genuine local desktop
+  portable native runtime verifies, not inherited from web admin or native
+  OWNER. Existing management panel tab contains collection, explicit local
+  PDF selection + SHA and confirmation, asynchronous job, cancel, literal
+  OEM lookup, page provenance and explicit correction with original
+  immutable. Administrator knowledge DB is separate from personal workspace
+  backup; no automatic RAG, training, sharing or cloud. Unknown/absent
+  runtime leaves feature unavailable; no overwrite/reset of existing DB.
+- Before reading a large PDF body: exact route/size/content type/Host/Origin/
+  CSRF/current paired session, reject unauthenticated headers without body.
+  Bind to exact selected bytes, one job; final write rechecks internal
+  session identity under session lock, then job lock and DB transaction.
+  Cancellation/logout/expiry prevents late commit; raw input and result
+  frames not stored in poll/chat. Data remains fully local.
+- Local Linux transport/parser unit tests and real HTTP fixture, pinned
+  Windows Rust bridge typecheck in isolated module harness (full local
+  Windows CLI check blocked on absent rc.exe, actual CI resource build
+  remains mandatory), actual native packaged bridge/HTTP proof pending.
+  React typecheck/contract/53 unit checks; Chromium fixture browser test
+  exercises genuine collection/upload/OEM/page correction+mobile layout
+  with fixed synthetic bridge, not live native product acceptance.
+- Mid-parse cancellation of real native worker, production/physical Windows
+  and Linux product reading and knowledge-specific backup/restore still
+  pending. No main merge or release.

@@ -19,3 +19,9 @@ test("web admin retains existing account administration without implied native m
   assert.deepEqual(ids(true,["settings.personal"]),["overview","users","models","smtp"]);
   assert.deepEqual(ids(true,["models.acquire","models.providers"]),["overview","users","models","smtp","providers"]);
 });
+
+test("knowledge tab only with the separate paired management capability",()=>{
+  assert.deepEqual(ids(false,["knowledge.manage"]),["overview","knowledge"]);
+  assert.equal(ids(true,["admin.panel.view"]).includes("knowledge"),false);
+  assert.equal(ids(false,["knowledge.search"]).includes("knowledge"),false);
+});
