@@ -999,7 +999,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                     while time.monotonic()<converter_deadline:
                         progress,_=request("GET","/api/model-providers/status",200,headers=headers)
                         converter=progress["converter"]
-                        if converter["phase"]=="ready":break
+                        if converter["phase"]=="ready":
+                            print("QA_DESKTOP_CONVERTER_PAIRED_PREPARE_PASS",flush=True)
+                            break
                         if converter["phase"]=="failed":
                             code=str(converter.get("error",""))
                             raise RuntimeError("QA_DESKTOP_"+code if re.fullmatch(r"CONVERTER_[A-Z0-9_]+",code) else "QA_DESKTOP_CONVERTER_PREPARE_FAILED")

@@ -68,3 +68,15 @@ class ConverterTests(TestCase):
         with self.assertRaises(PermissionError):svc.start()
         svc.cancel();svc._worker.join(3)
         self.assertEqual(svc.status()["phase"],"cancelled")
+
+    def test_qa_metadata_probe_uses_selected_architecture_and_bounded_errors(self):
+        from tools.verify_hf_gguf_conversion import _probe_arguments,_converter_failure
+        root=Path("fixture")
+        for arch in ("qwen3","gemma3"):
+            for deps in (None,root/"deps"):
+                args=_probe_arguments(root/"python.exe",root/"source",root/"file.gguf",arch,deps)
+                self.assertEqual(args[-1],arch)
+                self.assertIn("==sys.argv[3]",args[args.index("-c")+1])
+        self.assertEqual(_converter_failure(b"private path WinError 126 private token"),"DLL_MISSING")
+        self.assertEqual(_converter_failure(b"unrecognized private data"),"CONVERTER_REJECTED")
+        self.assertEqual(_converter_failure(b"ModuleNotFoundError: private module"),"MODULE_MISSING")

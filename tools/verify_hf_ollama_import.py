@@ -3,6 +3,7 @@
 # Modul - Python QA | Version: 0.1.0
 # Aciklama: Gated Bilge veya kullanici modeli degil, test fixture; user runtime'da calistirma
 # Bagimli Oldugu Katman: Windows QA
+import re
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -120,12 +121,15 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
     cancel=Event()
     try:
         installed=preparer.prepare(cancel,lambda phase,done,total:None)
+        print("QA_DESKTOP_PORTABLE_CONVERTER_PREPARED",flush=True)
         # Reauthenticate every installed file; never re-download an existing payload.
         same=preparer.prepare(cancel,lambda phase,done,total:None)
         if same!=installed:raise RuntimeError("QA_DESKTOP_CONVERTER_REUSE")
+        print("QA_DESKTOP_PORTABLE_CONVERTER_REHASHED",flush=True)
         input_root=Path(qa_root)/"runtime/model-providers/huggingface"
         input_id=stage_snapshot(input_root,None,PUBLIC_QWEN_GGUF,cancel,lambda n:None,
             transport=lambda *args: (_ for _ in ()).throw(RuntimeError("QA_DESKTOP_CONVERTER_UNEXPECTED_DOWNLOAD")))
+        print("QA_DESKTOP_PORTABLE_QWEN_SOURCE_VERIFIED",flush=True)
         work=Path(app_root)/"runtime/model-providers/gguf-converter-native-qa"
         work.mkdir()
         commit=preparer.manifest["converter_commit"]
@@ -133,6 +137,7 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
         result=verify_public_gguf_import(app_root,guard,work,converter_commit=commit)
         # Separate JSON-only Gemma3 analogue; no unofficial tokenizer reconstruction.
         gemma_id=stage_snapshot(input_root,None,PUBLIC_GEMMA_GGUF,cancel,lambda n:None,transport=public_fixture_transport)
+        print("QA_DESKTOP_PORTABLE_GEMMA_SOURCE_VERIFIED",flush=True)
         gemma_work=work/"gemma";gemma_work.mkdir()
         convert_fixture(gemma_work,installed/"python/python.exe",installed/"source",input_root/gemma_id,
                         deps=installed/"deps",snapshot=PUBLIC_GEMMA_GGUF,converter_commit=commit)
@@ -143,3 +148,8 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
         return result
     except ConverterError as exc:
         raise RuntimeError("QA_DESKTOP_"+str(exc)) from None
+    except RuntimeError as exc:
+        code=str(exc)
+        if re.fullmatch(r"QA_GGUF_[A-Z0-9_]+",code):
+            raise RuntimeError("QA_DESKTOP_"+code) from None
+        raise

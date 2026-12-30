@@ -415,3 +415,21 @@ satın alma/PRO ayrıdır. İki resmî Bilge için public Hub metadata
 expand=inferenceProviderMapping sonucu boş mapping; provider deployment
 yok. UI ayrı Hub ve Inference durumunu ve ücret uyarısını gösterir;
 hesap doğrulama modeli bulutta çalıştırmaz, billable çağrı yok.
+
+### P0.76b native QA diagnostic correction
+
+Exact P0.76 run 52706361896, Ubuntu/Windows Foundation and dependency
+review PASS; Windows portable QA failed in `native-windows-model-acquisition`
+with `QA_LOCAL_MODEL_RUNTIME_ERROR`. Previous model pull, owned portable
+Ollama, and package-integrity stages passed. Failed receipt artifact
+18222501492; no test package published. The sanitized receipt did not
+identify the specific converter step, so conversion failure root cause
+is not confirmed. Distinguish paired prepare, exact payload rehash, source
+verification, converter subprocess, GGUF metadata validation, and actual
+Ollama import. Allowlisted failure category and exit code only; no raw
+subprocess output or credentials. Fixed a separately confirmed QA bug:
+the metadata probe compared every architecture to `qwen3`, including
+Gemma3. The selected expected architecture is now passed to the probe;
+F16/type and tensor checks remain mandatory. This correction does not
+change or enable the product import gate. Rerun same explicit native QA
+markers; actual official Bilge and physical owner acceptance remain NOT_RUN.

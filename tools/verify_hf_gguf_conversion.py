@@ -93,6 +93,34 @@ def prepare_source(work):
     return directory/("llama.cpp-"+LLAMA_COMMIT)
 
 
+def _converter_failure(raw):
+    """Bounded allowlisted categories, never provider paths or token text."""
+    tail=raw[-16384:].decode("utf-8",errors="replace")
+    for pattern,code in (("extra_special_tokens","TOKENIZER_COMPATIBILITY"),
+                         ("WinError 126","DLL_MISSING"),("WinError 127","DLL_ENTRYPOINT"),
+                         ("WinError 193","DLL_ARCHITECTURE"),("WinError 1114","DLL_INITIALIZATION"),
+                         ("DLL load failed","DLL_LOAD"),("ModuleNotFoundError","MODULE_MISSING"),
+                         ("ImportError","IMPORT_FAILED"),("FileNotFoundError","FILE_MISSING"),
+                         ("MemoryError","MEMORY"),("KeyError","METADATA_KEY"),
+                         ("TypeError","TYPE_ERROR"),("ValueError","VALUE_ERROR")):
+        if pattern in tail:return code
+    return "CONVERTER_REJECTED"
+
+
+def _probe_arguments(python,source,output,arch,deps):
+    if arch not in ("qwen3","gemma3"):raise RuntimeError("QA_GGUF_PUBLIC_SCOPE")
+    # Compare against the selected architecture, not a Qwen-only literal.
+    probe=("import sys;sys.path.insert(0,sys.argv[1]);from gguf import GGUFReader;"
+           "r=GGUFReader(sys.argv[2]);"
+           "assert bytes(r.fields['general.architecture'].parts[r.fields['general.architecture'].data[0]]).decode()==sys.argv[3];"
+           "assert int(r.fields['general.file_type'].parts[r.fields['general.file_type'].data[0]][0])==1;"
+           "assert len(r.tensors)>0")
+    if deps is not None:
+        probe="import sys;sys.path.insert(0,sys.argv.pop(1));"+probe
+        return [str(python),"-I","-B","-c",probe,str(deps),str(source/"gguf-py"),str(output),arch]
+    return [str(python),"-E","-s","-B","-c",probe,str(source/"gguf-py"),str(output),arch]
+
+
 def convert_fixture(work,python,source,model,*,deps=None,snapshot=PUBLIC_QWEN_GGUF,converter_commit=LLAMA_COMMIT):
     if snapshot is PUBLIC_QWEN_GGUF:
         arch,model_name="qwen3","Nova10 QA Qwen3"
@@ -124,24 +152,21 @@ def convert_fixture(work,python,source,model,*,deps=None,snapshot=PUBLIC_QWEN_GG
         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240)
     if result.returncode!=0:
         # Public fixture: report only bounded allowlisted error categories, no paths.
-        raw=result.stdout[-8192:].decode("utf-8",errors="replace")
-        code="TOKENIZER_COMPATIBILITY" if "extra_special_tokens" in raw else "CONVERTER_REJECTED"
+        code=_converter_failure(result.stdout)
+        print("QA_GGUF_CONVERSION_FAILURE", "architecture",arch,"category",code,
+              "exit",result.returncode,"output_bytes",len(result.stdout),flush=True)
         raise RuntimeError("QA_GGUF_"+code)
     with output.open("rb") as file:
         if file.read(4)!=b"GGUF" or int.from_bytes(file.read(4),"little")!=3:
             raise RuntimeError("QA_GGUF_OUTPUT_FORMAT")
-    probe=("import sys;sys.path.insert(0,sys.argv[1]);from gguf import GGUFReader;"
-           "r=GGUFReader(sys.argv[2]);"
-           "assert bytes(r.fields['general.architecture'].parts[r.fields['general.architecture'].data[0]]).decode()=='qwen3';"
-           "assert int(r.fields['general.file_type'].parts[r.fields['general.file_type'].data[0]][0])==1;"
-           "assert len(r.tensors)>0")
-    if deps is not None:
-        probe="import sys;sys.path.insert(0,sys.argv.pop(1));"+probe
-        probe_args=[str(python),"-I","-B","-c",probe,str(deps),str(source/"gguf-py"),str(output),arch]
-    else:
-        probe_args=[str(python),"-E","-s","-B","-c",probe,str(source/"gguf-py"),str(output),arch]
-    subprocess.run(probe_args,
-        env=env,cwd=work,check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    probe_args=_probe_arguments(python,source,output,arch,deps)
+    verified=subprocess.run(probe_args,env=env,cwd=work,timeout=30,
+                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    if verified.returncode!=0:
+        code=_converter_failure(verified.stdout)
+        print("QA_GGUF_METADATA_FAILURE","architecture",arch,"category",code,
+              "exit",verified.returncode,"output_bytes",len(verified.stdout),flush=True)
+        raise RuntimeError("QA_GGUF_METADATA_"+code)
     receipt={"schema":"nova10.public-gguf-qa.v1","converter":converter_commit,"repo":snapshot.repo,
              "revision":snapshot.revision,"source_bytes":snapshot.size_bytes,
              "GGUF_sha256":_digest(output),"GGUF_bytes":output.stat().st_size,"architecture":arch,"format":"f16",
