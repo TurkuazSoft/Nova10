@@ -181,16 +181,8 @@ def convert_fixture(work,python,source,model,*,deps=None,snapshot=PUBLIC_QWEN_GG
     # QA only: pin subprocess to local snapshot, no API keys/ambient Python paths.
     home=work/"converter-home";home.mkdir()
     temp=work/"converter-temp";temp.mkdir()
-    env={"PATH":str(python.parent)+os.pathsep+os.defpath,"HOME":str(home),
-        "USERPROFILE":str(home),"LOCALAPPDATA":str(home),"APPDATA":str(home),
-        "TEMP":str(temp),"TMP":str(temp),"TMPDIR":str(temp),
-        "HF_HOME":str(home/"hf"),"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1",
-        "HF_DATASETS_OFFLINE":"1","PYTHONNOUSERSITE":"1","PYTHONDONTWRITEBYTECODE":"1",
-        "CUDA_VISIBLE_DEVICES":""}
-    if os.name=="nt":
-        for name in ("SystemRoot","WINDIR","SystemDrive"):
-            if name in os.environ:env[name]=os.environ[name]
-        if env.get("SystemRoot"):env["PATH"]+=os.pathsep+str(Path(env["SystemRoot"])/"System32")
+    from tools.portable_gguf_converter import conversion_environment
+    env=conversion_environment(python,home,temp)
     output=work/(arch+"-tiny-f16.gguf")
     if output.exists():raise RuntimeError("QA_GGUF_OUTPUT_EXISTS")
     command=[str(python),"-E","-s","-B",str(source/"convert_hf_to_gguf.py")]

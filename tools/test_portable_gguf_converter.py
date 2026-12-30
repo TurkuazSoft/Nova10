@@ -103,3 +103,27 @@ class ConverterTests(TestCase):
             good=subprocess.run([sys.executable,"-I","-B","-c",_PORTABLE_BOOT,str(deps),str(script)],
                                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
             self.assertEqual(good.returncode,0)
+
+
+    def test_fixed_converter_identity_and_cache_do_not_require_windows_pwd(self):
+        # Simulate the exact native failure, without using actual account identity.
+        import os
+        import subprocess
+        import sys
+        from unittest.mock import patch
+        from tools.portable_gguf_converter import conversion_environment
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.dict(os.environ,{"USERNAME":"private-account","HF_TOKEN":"private-token",
+                                       "TORCHINDUCTOR_CACHE_DIR":"private-cache","USER":"private-user"}):
+                env=conversion_environment(Path(sys.executable),root/"home",root/"temp")
+            self.assertEqual(env["USERNAME"],"nova10-converter")
+            self.assertEqual(env["TORCHINDUCTOR_CACHE_DIR"],str(root/"temp/torchinductor"))
+            self.assertNotIn("HF_TOKEN",env)
+            self.assertNotIn("USER",env)
+            self.assertNotIn("private-account",env.values())
+            self.assertEqual(env["HF_HUB_OFFLINE"],"1")
+            code="import sys,getpass;sys.modules['pwd']=None;assert getpass.getuser()=='nova10-converter'"
+            result=subprocess.run([sys.executable,"-I","-B","-c",code],env=env,
+                                  stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+            self.assertEqual(result.returncode,0)

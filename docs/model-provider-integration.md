@@ -457,3 +457,26 @@ or credentials), so the minimal native failing step can be diagnosed
 without repeatedly building the full package. Existing end-to-end
 Windows package obligations remain unchanged if preflight succeeds.
 No product activation or official Bilge acceptance is asserted.
+
+
+### P0.76d verified Windows getpass/cache failure
+
+P0.76c exact run 52713310323 isolated the same native Qwen failure
+before package build: `ModuleNotFoundError pwd`, causal chain from
+Transformers auto tokenization through torch/_dynamo/package.py:1173
+and torch/_inductor/runtime/cache_dir_utils.py:17,23 to CPython
+Lib/getpass.py:168. Verified exact pinned Torch wheel source:
+`cache_dir()` calls `default_cache_dir()` when
+TORCHINDUCTOR_CACHE_DIR is missing; the default calls getpass.getuser().
+The exact standalone CPython source's getuser() tries
+LOGNAME/USER/LNAME/USERNAME, then imports Unix-only pwd.
+The intentionally scrubbed child environment omitted all four.
+This is not missing model data, an Ollama fault, or a need for a
+new Python dependency. Set a non-personal fixed child USERNAME and
+explicit per-job temp TORCHINDUCTOR_CACHE_DIR, keep all secrets and
+real identity out, keep offline and hash/ownership gates. Shared
+conversion_environment is fixed for subsequent product work; no
+changes to pinned assets or global configuration. Regression proves
+getpass.getuser() still works when pwd is deliberately unavailable.
+Real isolated Windows preflight and full package test are both
+required before reporting the newer converter ready.
