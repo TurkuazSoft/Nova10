@@ -7,6 +7,8 @@
 import hashlib
 import http.client
 import json
+import os
+import stat
 import re
 import shutil
 import ssl
@@ -17,7 +19,8 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from urllib.parse import parse_qsl, urlsplit
 
-from tools.portable_ollama import _mkdir
+from tools.portable_ollama import _mkdir, _plain
+from tools.runtime_instance_lock import hold_runtime_instance, RuntimeInstanceBusyError
 
 HOST = "huggingface.co"
 CDN_HOSTS = frozenset(("cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co",
@@ -122,9 +125,7 @@ def download_file(key, snapshot, item, write, cancel, deadline):
     raise SnapshotError("REDIRECT_DENIED")
 
 
-def stage_snapshot(root, key, snapshot, cancel, progress, *, transport=download_file,
-                   free_space=shutil.disk_usage):
-    """New exclusively-created directory, never overwrite an installed snapshot."""
+def _validate_manifest(snapshot):
     if not re.fullmatch(r"[0-9a-f]{40}", snapshot.revision):
         raise SnapshotError("MANIFEST_INVALID")
     if (not snapshot.files or len({f.name.lower() for f in snapshot.files}) != len(snapshot.files) or
@@ -134,47 +135,181 @@ def stage_snapshot(root, key, snapshot, cancel, progress, *, transport=download_
                         or (f.digest_type == "git-blob-sha1" and re.fullmatch(r"[0-9a-f]{40}", f.digest)))
                 for f in snapshot.files)):
         raise SnapshotError("MANIFEST_INVALID")
+
+
+def _file_info(path):
+    try:
+        _plain(path)
+        info=path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SnapshotError("LOCAL_FILE_INVALID")
+    return info
+
+
+def _new_digest(item):
+    digest=hashlib.sha256() if item.digest_type == "sha256" else hashlib.sha1(usedforsecurity=False)
+    if item.digest_type=="git-blob-sha1":
+        digest.update(f"blob {item.bytes}\0".encode("ascii"))
+    return digest
+
+
+def _verify_file(path,item,cancel,deadline):
+    before=_file_info(path)
+    if before is None or before.st_size!=item.bytes:
+        raise SnapshotError("LOCAL_FILE_CHANGED")
+    digest=_new_digest(item)
+    size=0
+    with path.open("rb") as source:
+        if (os.fstat(source.fileno()).st_ino,os.fstat(source.fileno()).st_dev)!=(before.st_ino,before.st_dev):
+            raise SnapshotError("LOCAL_FILE_CHANGED")
+        while block:=source.read(CHUNK):
+            _guard(cancel,deadline)
+            size+=len(block)
+            digest.update(block)
+    after=_file_info(path)
+    # atime can change on read; identity, mtime and size may not.
+    def identity(s):
+        return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns) if s else None
+    if size!=item.bytes or digest.hexdigest()!=item.digest or identity(before)!=identity(after):
+        raise SnapshotError("LOCAL_FILE_CHANGED")
+
+
+def _candidate(root,snapshot):
+    """Bounded, read-only discovery; sizes are hints, never verification."""
+    prefix=snapshot.revision[:12]+"-"
+    candidates=[]
+    count=0
+    for path in root.iterdir():
+        count+=1
+        if count>256:
+            raise SnapshotError("LOCAL_LIBRARY_LIMIT")
+        if not path.name.startswith(prefix) or not re.fullmatch(r"[a-z0-9_-]{13,100}",path.name):
+            continue
+        _plain(path)
+        if not path.is_dir():
+            continue
+        present=0
+        for item in snapshot.files:
+            info=_file_info(path/item.name)
+            if info is not None:
+                if info.st_size!=item.bytes:
+                    raise SnapshotError("LOCAL_FILE_CHANGED")
+                present+=item.bytes
+        if present:
+            candidates.append((present,path.name,path))
+    return max(candidates,default=(0,"",None))
+
+
+def local_snapshot_status(root,snapshot):
+    """No expensive hashing from status polling and no local path disclosure."""
+    try:
+        for folder in (root.parent.parent,root.parent,root):
+            _plain(folder)
+            if not folder.exists():
+                return {"state":"absent","present_bytes":0}
+        present,_,_= _candidate(root,snapshot)
+        return {"state":"present_unverified" if present==snapshot.size_bytes else
+                       "partial_unverified" if present else "absent","present_bytes":present}
+    except Exception:
+        return {"state":"attention","present_bytes":0}
+
+
+def stage_snapshot(root, key, snapshot, cancel, progress, *, transport=download_file,
+                   free_space=shutil.disk_usage):
+    """Retain independently verified files; never replace a local file."""
+    _validate_manifest(snapshot)
     for folder in (root.parent.parent, root.parent, root):
         _mkdir(folder)
-    if free_space(root).free < snapshot.size_bytes + MARGIN:
-        raise SnapshotError("DISK_SPACE")
-    _guard(cancel, float("inf"))
-    directory = Path(tempfile.mkdtemp(prefix=snapshot.revision[:12]+"-",dir=root))
-    deadline = time.monotonic() + 48 * 3600
-    total = 0
+    _guard(cancel,float("inf"))
+    _plain(root/"runtime.lock")
     try:
+        with hold_runtime_instance(root):
+            return _stage_locked(root,key,snapshot,cancel,progress,transport,free_space)
+    except RuntimeInstanceBusyError:
+        raise SnapshotError("SNAPSHOT_BUSY") from None
+
+
+def _stage_locked(root,key,snapshot,cancel,progress,transport,free_space):
+    present,_,directory=_candidate(root,snapshot)
+    deadline=time.monotonic()+48*3600
+    total=0
+    verified=set()
+    # Validate all retained bytes before downloading anything, never trust marker.
+    if directory is not None:
         for item in snapshot.files:
-            _guard(cancel, deadline)
-            if free_space(root).free < snapshot.size_bytes - total + MARGIN:
-                raise SnapshotError("DISK_SPACE")
-            digest = hashlib.sha256() if item.digest_type == "sha256" else hashlib.sha1(usedforsecurity=False)
-            if item.digest_type == "git-blob-sha1":
-                digest.update(f"blob {item.bytes}\0".encode("ascii"))
-            size = 0
-            with (directory/item.name).open("xb") as output:
+            path=directory/item.name
+            if _file_info(path) is not None:
+                _verify_file(path,item,cancel,deadline)
+                total+=item.bytes
+                verified.add(item.name)
+                progress(total)
+    if total!=present:
+        raise SnapshotError("LOCAL_FILE_CHANGED")
+    if total<snapshot.size_bytes and free_space(root).free<snapshot.size_bytes-total+MARGIN:
+        raise SnapshotError("DISK_SPACE")
+    created=directory is None
+    if created:
+        directory=Path(tempfile.mkdtemp(prefix=snapshot.revision[:12]+"-",dir=root))
+    try:
+        return _finish_stage(root,directory,key,snapshot,cancel,progress,transport,free_space,deadline,total,verified)
+    finally:
+        if created:
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+
+
+def _finish_stage(root,directory,key,snapshot,cancel,progress,transport,free_space,deadline,total,verified):
+    for item in snapshot.files:
+        _guard(cancel,deadline)
+        path=directory/item.name
+        if item.name in verified:
+            continue
+        if _file_info(path) is not None:
+            raise SnapshotError("LOCAL_FILE_CHANGED")
+        if free_space(root).free<snapshot.size_bytes-total+MARGIN:
+            raise SnapshotError("DISK_SPACE")
+        digest=_new_digest(item)
+        size=0
+        fd,temp_name=tempfile.mkstemp(prefix=".part-",dir=directory)
+        temporary=Path(temp_name)
+        try:
+            with os.fdopen(fd,"wb") as output:
                 def write(block):
-                    nonlocal size, total
-                    _guard(cancel, deadline)
+                    nonlocal size
+                    _guard(cancel,deadline)
                     if not block or size+len(block)>item.bytes:
                         raise SnapshotError("SIZE_MISMATCH")
                     output.write(block)
                     digest.update(block)
-                    size += len(block)
-                    total += len(block)
-                    progress(total)
+                    size+=len(block)
+                    progress(total+size)
                 transport(key,snapshot,item,write,cancel,deadline)
-            if size != item.bytes or digest.hexdigest() != item.digest:
+                output.flush()
+                os.fsync(output.fileno())
+            if size!=item.bytes or digest.hexdigest()!=item.digest:
                 raise SnapshotError("DIGEST_MISMATCH")
-        _guard(cancel, deadline)
-        with (directory/"snapshot-verified.json").open("x",encoding="utf-8") as marker:
+            _guard(cancel,deadline)
+            # Atomic no-replace publication. Windows rename fails if occupied;
+            # Linux hardlink publication fails if occupied.
+            if os.name=="nt":
+                os.rename(temporary,path)
+            else:
+                os.link(temporary,path)
+            total+=size
+        finally:
+            temporary.unlink(missing_ok=True)
+    _guard(cancel,deadline)
+    marker=directory/"snapshot-verified.json"
+    if _file_info(marker) is None:
+        with marker.open("x",encoding="utf-8") as output:
             json.dump({"repo":snapshot.repo,"revision":snapshot.revision,
                        "files":[{"name":f.name,"bytes":f.bytes,"digest_type":f.digest_type,"digest":f.digest}
-                                for f in snapshot.files],"imported":False},marker,sort_keys=True)
-        return directory.name
-    except BaseException:
-        # Only remove the directory created by this attempt, never preexisting models.
-        shutil.rmtree(directory,ignore_errors=True)
-        raise
+                                for f in snapshot.files],"imported":False},output,sort_keys=True)
+    return directory.name
 
 
 class SnapshotDownload:
@@ -185,6 +320,9 @@ class SnapshotDownload:
         self._cancel = Event()
         self._worker = None
         self._job = None
+
+    def local_status(self,snapshot):
+        return local_snapshot_status(self.root,snapshot)
 
     def cancel(self):
         with self._lock:
@@ -208,8 +346,11 @@ class SnapshotDownload:
                 try:
                     result=self._stage(self.root,key,snapshot,self._cancel,progress)
                     phase,error = "verified",None
+                    from services.hf_snapshot_inspection import preview_snapshot_import
+                    preview=preview_snapshot_import(self.root,snapshot,result) if isinstance(result,str) else None
                     with self._lock:
                         self._job["snapshot_id"]=result
+                        self._job["import_preview"]=preview
                 except SnapshotError as e:
                     phase,error = ("cancelled",None) if self._cancel.is_set() else ("failed",str(e))
                 except Exception:

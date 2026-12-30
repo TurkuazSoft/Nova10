@@ -5,6 +5,7 @@
 # Aciklama: Sentetik HTTP, disk, digest, iptal ve owner erisim kontrolleri
 # Bagimli Oldugu Katman: Test | Service
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,8 +14,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from services.hf_model_manifest import Snapshot, SnapshotFile, SNAPSHOTS
-from services.hf_snapshot_download import SnapshotError, stage_snapshot, download_file, SnapshotDownload, _redirect
+from services.hf_snapshot_download import SnapshotError, stage_snapshot, download_file, SnapshotDownload, _redirect, local_snapshot_status
 from services.model_provider_connections import ModelProviderConnections
+from services.hf_snapshot_inspection import preview_snapshot_import
 from tools.test_model_provider_connections import HUB, INFERENCE
 
 DATA = b"verified fixture"
@@ -45,8 +47,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual((self.root/first/"config.json").read_bytes(),META)
         self.assertTrue((self.root/first/"snapshot-verified.json").is_file())
         self.assertNotIn(HUB,(self.root/first/"snapshot-verified.json").read_text())
-        second=self.stage()
-        self.assertNotEqual(first,second)
+        second=self.stage(transport=Mock(side_effect=AssertionError("download not needed")))
+        self.assertEqual(first,second)
         self.assertEqual((self.root/first/"model.safetensors").read_bytes(),DATA)
 
     def test_bad_digest_size_cancel_disk_no_partial_ready(self):
@@ -56,11 +58,51 @@ class DownloadTests(unittest.TestCase):
             self.cancel.clear()
             with self.assertRaises(SnapshotError):
                 self.stage(transport=fun)
-            self.assertEqual(list(self.root.iterdir()),[])
+            self.assertEqual([p for p in self.root.iterdir() if p.name!="runtime.lock"],[])
         self.cancel.clear()
         with self.assertRaisesRegex(SnapshotError,"DISK_SPACE"):
             self.stage(free_space=lambda _:SimpleNamespace(free=1))
-        self.assertEqual(list(self.root.iterdir()),[])
+        self.assertEqual([p for p in self.root.iterdir() if p.name!="runtime.lock"],[])
+
+    def test_resume_after_second_file_failure_no_redownload(self):
+        def fail(key,snap,item,write,cancel,deadline):
+            if item.name=="config.json":
+                raise SnapshotError("NETWORK_FAILED")
+            transport(key,snap,item,write,cancel,deadline)
+        with self.assertRaisesRegex(SnapshotError,"NETWORK_FAILED"):
+            self.stage(transport=fail)
+        self.assertEqual(local_snapshot_status(self.root,MODEL),{"state":"partial_unverified","present_bytes":len(DATA)})
+        again=Mock(side_effect=transport)
+        result=self.stage(transport=again)
+        self.assertEqual(again.call_count,1)
+        self.assertEqual(again.call_args.args[2].name,"config.json")
+        self.assertEqual((self.root/result/"model.safetensors").read_bytes(),DATA)
+        self.assertEqual(local_snapshot_status(self.root,MODEL)["state"],"present_unverified")
+
+    def test_tamper_existing_same_size_is_not_overwritten(self):
+        directory=self.root/self.stage()
+        path=directory/"model.safetensors"
+        path.write_bytes(b"x"*len(DATA))
+        transport_mock=Mock()
+        with self.assertRaisesRegex(SnapshotError,"LOCAL_FILE_CHANGED"):
+            self.stage(transport=transport_mock)
+        transport_mock.assert_not_called()
+        self.assertEqual(path.read_bytes(),b"x"*len(DATA))
+
+    def test_compatibility_preview_reads_pinned_config_and_safetensors_only(self):
+        header=json.dumps({"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).encode()
+        weight=len(header).to_bytes(8,"little")+header+b"abcd"
+        config=json.dumps({"architectures":["Qwen3ForCausalLM"],"model_type":"qwen3"}).encode()
+        contents={"config.json":config,"model.safetensors":weight}
+        snap=Snapshot(SNAPSHOTS[0].repo,MODEL.revision,tuple(
+            SnapshotFile(name,len(data),"sha256",hashlib.sha256(data).hexdigest()) for name,data in contents.items()))
+        result=stage_snapshot(self.root,HUB,snap,self.cancel,Mock(),free_space=self.space,
+            transport=lambda key,snapshot,item,write,cancel,deadline:write(contents[item.name]))
+        preview=preview_snapshot_import(self.root,snap,result)
+        self.assertEqual(preview,{"state":"format_checked_engine_pending","purpose":"completion","architecture":"Qwen3ForCausalLM"})
+        self.assertEqual(preview_snapshot_import(self.root,snap,"../other")["state"],"format_rejected")
+        (self.root/result/"config.json").write_bytes(config.replace(b"qwen3",b"qwen2"))
+        self.assertEqual(preview_snapshot_import(self.root,snap,result)["state"],"format_rejected")
 
     def test_symlink_root_rejected(self):
         self.root.parent.mkdir(parents=True)

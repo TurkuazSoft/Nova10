@@ -20,9 +20,9 @@ type Auth = "not_checked" | "verified" | "denied" | "scope_denied" | "unavailabl
 type Access = "not_checked" | "authorized" | "denied" | "auth_denied" | "unavailable" | "rate_limited" | "identity_mismatch";
 type Snapshot = {
   connections:{id:ProviderId; configured:boolean; authentication:Auth}[];
-  hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access}[];
+  hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access; local:{state:"absent"|"partial_unverified"|"present_unverified"|"attention";present_bytes:number}}[];
   download_available:boolean; inference_available:false;
-  download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled";done:number;total:number;error:string|null}|null;
+  download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled";done:number;total:number;error:string|null;import_preview?:{state:"format_checked_engine_pending"|"format_rejected"|"unsupported";purpose:string;architecture:string|null}|null}|null;
 };
 const authText:Record<Auth,string> = {
   not_checked:"Hesap doğrulanmadı", verified:"Hesap doğrulandı", denied:"Anahtar reddedildi veya erişim yok",
@@ -44,7 +44,9 @@ function decode(value:unknown):Snapshot {
       !Array.isArray(v.hub_models) || v.hub_models.length!==models.length ||
       !models.every(m=>v.hub_models.filter(x=>x?.id===m.id && /^[a-f0-9]{40}$/.test(x.revision) &&
         Number.isSafeInteger(x.size_bytes) && x.size_bytes>0 && Number.isSafeInteger(x.file_count) &&
-        x.file_count>0 && Object.hasOwn(accessText,x.access)).length===1)) throw new Error("PROVIDER_STATUS_INVALID");
+        x.file_count>0 && Object.hasOwn(accessText,x.access) && x.local &&
+        ["absent","partial_unverified","present_unverified","attention"].includes(x.local.state) &&
+        Number.isSafeInteger(x.local.present_bytes) && x.local.present_bytes>=0 && x.local.present_bytes<=x.size_bytes).length===1)) throw new Error("PROVIDER_STATUS_INVALID");
   if (v.download_job!==null) {
     const j=v.download_job;
     if (!v.download_available || !j || !models.some(m=>m.id===j.model) ||
@@ -145,9 +147,11 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
               <strong>{m.title}</strong><span>{m.type} · {row.file_count} dosya · {(row.size_bytes/1e9).toLocaleString("tr-TR",{maximumFractionDigits:2})} GB ham model</span>
               <a href={"https://huggingface.co/"+m.id} target="_blank" rel="noopener noreferrer">Resmî model sayfası</a>
               <span role="status">{accessText[row.access]}</span>
-              {snapshot.download_available&&<button type="button" disabled={busy||row.access!=="authorized"||snapshot.download_job?.phase==="downloading"}
-                onClick={()=>setConfirmModel(m.id)}>Dosyaları indir</button>}
-              {confirmModel===m.id&&<div><p>{(row.size_bytes/1e9).toFixed(2)} GB diske indirilecek. Ollama aktarımı yapılmayacak.</p>
+              {row.local.state==="attention"?<span role="alert">Yerel dosya kontrolü gerekli; mevcut dosyalar değiştirilmedi.</span>:
+                row.local.state!=="absent"&&<span>Diskte {(row.local.present_bytes/1e9).toFixed(2)} GB bulundu; içeriği tekrar doğrulanacak.</span>}
+              {snapshot.download_available&&<button type="button" disabled={busy||row.access!=="authorized"||snapshot.download_job?.phase==="downloading"||row.local.state==="attention"}
+                onClick={()=>setConfirmModel(m.id)}>{row.local.state==="present_unverified"?"Dosyaları doğrula":row.local.state==="partial_unverified"?"İndirmeye devam et":"Dosyaları indir"}</button>}
+              {confirmModel===m.id&&<div><p>Mevcut dosyalar doğrulanacak; eksikler indirilecek (en fazla {(row.size_bytes/1e9).toFixed(2)} GB). Ollama aktarımı yapılmayacak.</p>
                 <button type="button" disabled={busy||row.access!=="authorized"} onClick={()=>{setConfirmModel("");void action("download","hf-hub",m.id);}}>İndirmeyi onayla</button>
                 <button type="button" onClick={()=>setConfirmModel("")}>Vazgeç</button></div>}
               {snapshot.download_job?.model===m.id&&<div role="status">
@@ -156,7 +160,9 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
                   <span>{(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)}%</span>
                   <button type="button" disabled={busy} onClick={()=>{void action("cancel","hf-hub");}}>İndirmeyi iptal et</button>
                 </>:snapshot.download_job.phase==="verified"?"Dosyalar doğrulandı; henüz yerel motora aktarılmadı.":
-                  snapshot.download_job.phase==="cancelled"?"İptal edildi.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
+                  snapshot.download_job.phase==="cancelled"?"İptal edildi; tamamlanan dosyalar korundu.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
+                {snapshot.download_job.import_preview?.state==="format_checked_engine_pending"&&<span>Kaynak biçimi doğrulandı; motor aktarımı henüz test edilmedi.</span>}
+                {snapshot.download_job.import_preview?.state==="format_rejected"&&<span role="alert">Kaynak biçimi aktarım ön kontrolünden geçmedi.</span>}
               </div>}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;

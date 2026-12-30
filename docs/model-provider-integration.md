@@ -198,3 +198,43 @@ P0.71 Foundation CI 52688009815 basarili.
 P0.72 880 testlik tam yerel Python kesfi (1 mevcut skip),
 son degisiklikler icin 14 owner paired HTTP + transport/disk/iptal odakli test,
 WebUI 49 unit ve TypeScript/Vite/static contract PASS.
+
+## P0.73 — dosya bazinda devam ve source-format on kontrol
+
+- Tamamlanmis her dosya boyut/digest eslesmesinden sonra benzersiz
+  gecici dosyadan no-replace olarak yayinlanir. Kesilen mevcut dosya
+  temizlenir, onceki dogrulanmis dosyalar kalir. Surec kesilirse
+  kalan `.part-*` dosyalari otomatik silinmez veya kullanilmaz.
+- Ayni pinned snapshot'in mevcut dosyalari bastan byte-level rehash
+  edilir. Marker, dosya boyutu veya UI bilgisi tek basina guven
+  kaniti degildir. Hatali yerel dosya uzerine yazilmaz veya otomatik
+  yeniden indirilmez; acik uyari verilir. Tam snapshot rehash sonrasi
+  ag istegi olmadan yeniden kullanilir. Eksikler icin disk on kontrolu
+  kalan boyut + pay ile hesaplanir. OS kilidi eszamanli stage islemini
+  engeller; kaza sonrasi kilit otomatik serbest kalir.
+- Ayarlar karti oturumlar arasinda diskte bulunan tam/eksik dosya
+  boyutunu salt okunur gosterir; olcum **dogrulanmamis** olarak
+  etiketlenir. Indirme/tekrar acik kullanici onayi ve yetkili HF
+  erisimi gerektirir.
+- Resmi public HF API metadata (pinned P0.71 revizyonlar) mimarileri
+  `Qwen3ForCausalLM`/qwen3 (9B completion), ve
+  `Gemma3ForConditionalGeneration`/gemma3 (27B translation).
+  `config.json` exact digest, bounded JSON, Safetensors header
+  offsets ve shard index uyumu yerel snapshot sahasinda kontrol
+  edilir. Remote code veya model calistirma yok; kaynak on kontrolu
+  gecerli olsa dahi motor uyumlulugu test edilmeden import edilmez.
+- Sabit Ollama v0.40.26 kaynak commit
+  `e26e8ad74e547a85e3c723c7410cee2ffe87cedf` icin
+  [import dokumani](https://github.com/ollama/ollama/blob/v0.40.26/docs/import.mdx)
+  directory tabanli `ollama create` ve GGUF import yolunu tanimliyor,
+  fakat iki resmi modelin exact mimarisi/agirliklarinin basarili
+  calismasini garanti etmiyor. Native import, quantization ve model
+  kullanim testi sonraki kapidir; burada import yetkisi acilmadi.
+- Gercek public analog, pinli tiny-random-bert config + Safetensors:
+  ilk denemede config tamamlandi, kontrollu kesinti; tekrar yalniz
+  520212-byte agirlik dosyasini indirdi; tam snapshot rehash tekrarinda
+  sifir ag istegi. Toplam 520760 byte, iki HTTP dosya istegi.
+  Public cloud proxy test transportu; resmi gated / urun direct TLS /
+  Windows import ve inference NOT_RUN. Synthetic format preview ve
+  51 odakli Python testi, 49 WebUI unit, TypeScript/Vite ve
+  static contract PASS. P0.72 Foundation CI 52691640503 PASS.

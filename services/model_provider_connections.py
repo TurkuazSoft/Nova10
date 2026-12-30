@@ -147,7 +147,8 @@ class ModelProviderConnections:
             "hub_models":[{"id":snapshot.repo,"revision":snapshot.revision,
                            "size_bytes":snapshot.size_bytes,
                            "file_count":len(snapshot.files),
-                           "access":self._access.get(snapshot.repo,"not_checked")}
+                           "access":self._access.get(snapshot.repo,"not_checked"),
+                           "local":self._downloads.local_status(snapshot) if self._downloads is not None else {"state":"absent","present_bytes":0}}
                           for snapshot in SNAPSHOTS],
             "download_available":self._downloads is not None, "inference_available":False,
             "download_job":self._downloads.status() if self._downloads is not None else None,

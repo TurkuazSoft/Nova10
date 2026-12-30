@@ -121,6 +121,7 @@ class ProviderHttpTests(unittest.TestCase):
     def test_snapshot_routes_require_exact_owner_and_access(self):
         downloads=Mock()
         downloads.status.return_value=None
+        downloads.local_status.return_value={"state":"absent","present_bytes":0}
         self.service._downloads=downloads
         fields={"provider":"hf-hub","model":MODEL.repo,"confirm":True}
         self.assertEqual(self.call("POST","download",fields)[0],403)
