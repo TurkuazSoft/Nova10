@@ -275,3 +275,43 @@ list, activation, chat admission/status and persisted history. Exact
 HTTP status, model digest, actual response and persistence still required.
 Do not replay mutation requests, change product timeouts or assume network
 failure. Next exact CI must establish actual failure/success point.
+
+
+### P0.79e — dedicated Rust native PDF host candidate
+
+- P79d exact source 217b0a4: Linux and Windows verify jobs both passed,
+  including SQLite file closing, exact 41-file licensed candidate reproducible
+  manifest/inventory, and prior native fixed PDF custody. Separate Windows
+  portable package result still pending when preparing this candidate.
+- New default-off pdf-native-qa feature, no CLI, HTTP or model entrypoint.
+  Fixed compile-time manifest/inventory SHA, strict flat names, bounded exact
+  file count/bytes, no links/reparse, stage from owned bytes rather than
+  reopening install paths. Real vendor candidate Rust pin verification and
+  2 targeted unit tests passed locally; pinned Rust 1.85.1 Windows x64
+  cross-check compiled including test, not native execution. Exact pinned
+  Rustfmt and Clippy (Linux + Windows x64 cross-target) passed. Actual vendor
+  runtime Rust pin test verified all 41 payloads locally.
+- Windows host stages selected bytes in fresh host/SYSTEM ACL directory and
+  exposes only fixed readonly pinned runtime; creation-time one-process
+  256 MiB Job, random zero-cap AppContainer, verifies suspended image,
+  network capability denial and Job readback; explicit inherited standard
+  handles; 25s processing deadline, 4 MiB result/4 KiB stderr, cancel before
+  launch and during wait, kill/join and cleanup, source/runtime byte checks.
+  No document data in logs; only exact previously verified CPython path warning.
+- Actual native fixed Windows QA invokes the same candidate host and verifies
+  strict catalog receipt, exact OEM page 1/2, blank/no OCR, invalid/malformed,
+  pre-cancel, no mutation of source/runtime. Native run pending; mid-parse
+  cancellation and real packaged entrypoint remain NOT_RUN. No user PDF,
+  product authority, generic Python dispatch or Linux native host claim.
+- Next: actual candidate Windows QA, feature-gated native composition for
+  authenticated operator, portable package and user-selected source; separate
+  Linux native host/runtime, admin data scope, real WebUI.
+
+Management data-only addition: list collection counts, list documents within
+an exact collection (name/source SHA/page/text/revision counts, no PDF bytes),
+preview immutable extracted page and current human revision (exact source
+and lineage verified). Unknown parser metadata, source changes, cross-
+collection lookup and correction of a corrupted source are rejected.
+24 focused PDF/SQLite tests pass locally. These methods are trusted repository
+interfaces only, not a route or a grant; existing AdminPanel will be used
+after native permission integration. No user data or live collection changes.

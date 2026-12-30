@@ -82,6 +82,52 @@ class TestKnowledge(unittest.TestCase):
             c.execute("UPDATE documents SET source_bytes=? WHERE collection_id=?",(SOURCE,A))
             c.execute("DELETE FROM pages WHERE collection_id=? AND page=3",(A,))
         with self.assertRaisesRegex(ValueError,"PAGE_COUNT"):self.repo.search(A,"9807289880")
+    def test_management_metadata_scoped_and_page_preview(self):
+        self.add()
+        collections=self.repo.list_collections()
+        self.assertEqual({row["id"]:row["documents"] for row in collections},{A:1,B:0})
+        records=self.repo.list_documents(A)
+        self.assertEqual(len(records),1)
+        doc=records[0]
+        self.assertEqual(doc["sha256"],SHA)
+        self.assertEqual(doc["source_bytes"],len(SOURCE))
+        self.assertEqual(doc["pages"],3)
+        self.assertEqual(doc["text_pages"],2)
+        self.assertFalse(doc["ocr_performed"])
+        self.assertEqual(self.repo.list_documents(B),())
+        original=self.repo.preview_page(A,SHA,1)
+        self.assertEqual(original["original_text"],original["text"])
+        self.assertEqual(original["revision"],0)
+        self.repo.correct_page(A,SHA,1,"OEM 1234567",original["text_sha"])
+        changed=self.repo.preview_page(A,SHA,1)
+        self.assertEqual(changed["original_text"],original["text"])
+        self.assertEqual(changed["text"],"OEM 1234567")
+        self.assertEqual(changed["revision"],1)
+        self.assertEqual(self.repo.list_documents(A)[0]["revisions"],1)
+        with self.assertRaisesRegex(ValueError,"DOCUMENT_MISSING"):
+            self.repo.preview_page(B,SHA,1)
+
+    def test_management_source_corruption_blocks_preview_and_correction(self):
+        self.add()
+        baseline=self.repo.preview_page(A,SHA,1)
+        with fixture_transaction(self.path) as c:
+            c.execute("UPDATE documents SET source_bytes=? WHERE collection_id=?",(SOURCE+b"x",A))
+        for op in (lambda:self.repo.list_documents(A),lambda:self.repo.preview_page(A,SHA,1),
+                   lambda:self.repo.correct_page(A,SHA,1,"OEM 1234567",baseline["text_sha"])):
+            with self.assertRaisesRegex(ValueError,"SOURCE_MISMATCH"):
+                op()
+        with fixture_transaction(self.path) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM page_revisions").fetchone()[0],0)
+
+    def test_management_unknown_parser_metadata_denied(self):
+        self.add()
+        with fixture_transaction(self.path) as c:
+            c.execute("UPDATE documents SET parser='unknown' WHERE collection_id=?",(A,))
+        with self.assertRaisesRegex(ValueError,"DOCUMENT_STATE"):
+            self.repo.list_documents(A)
+        with self.assertRaisesRegex(ValueError,"DOCUMENT_STATE"):
+            self.repo.preview_page(A,SHA,1)
+
     def test_fixture_transaction_releases_connection(self):
         other=Path(self.tmp.name)/"close.db"
         with fixture_transaction(other) as c:

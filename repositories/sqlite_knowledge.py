@@ -12,7 +12,7 @@ import re
 import sqlite3
 from services.pdf_document_contract import (
     verify_pdf_receipt, find_exact_oem, PdfTextReceipt, PdfPage, MAX_RESULTS,
-    MAX_PAGE_BYTES, MAX_PAGES,
+    MAX_PAGE_BYTES, MAX_PAGES, MAX_PDF_BYTES, PINNED_PARSER_VERSION,
 )
 
 APP_ID=0x4E31304B
@@ -122,6 +122,62 @@ class SQLiteKnowledge:
             need(not c.execute("SELECT 1 FROM collections WHERE id=?",(ident,)).fetchone(),"KNOWLEDGE_COLLECTION_DUPLICATE")
             c.execute("INSERT INTO collections(id,label) VALUES(?,?)",(ident,label))
 
+    def list_collections(self):
+        """Trusted management service metadata only; no source bytes."""
+        with self._connection() as c:
+            return tuple({"id":row["id"],"label":row["label"],"documents":row["documents"]}
+                         for row in c.execute("""SELECT c.id,c.label,COUNT(d.sha256) AS documents
+                            FROM collections c LEFT JOIN documents d ON c.id=d.collection_id
+                            GROUP BY c.id,c.label ORDER BY c.label,c.id"""))
+
+    def _document(self,c,collection,source_sha):
+        self._collection(c,collection); self._sha(source_sha)
+        row=c.execute("""SELECT sha256,name,parser,status,page_count,source_bytes
+                         FROM documents WHERE collection_id=? AND sha256=?""",
+                      (collection,source_sha)).fetchone()
+        need(row is not None,"KNOWLEDGE_DOCUMENT_MISSING")
+        data=row["source_bytes"]
+        need(type(data) is bytes and 0<len(data)<=MAX_PDF_BYTES and digest(data)==source_sha,
+             "KNOWLEDGE_SOURCE_MISMATCH")
+        need(row["parser"]==PINNED_PARSER_VERSION and row["status"] in
+             ("text_extracted","partial_text","no_extractable_text")
+             and type(row["page_count"]) is int and 1<=row["page_count"]<=MAX_PAGES,
+             "KNOWLEDGE_DOCUMENT_STATE")
+        count=c.execute("SELECT COUNT(*) FROM pages WHERE collection_id=? AND source_sha=?",
+                        (collection,source_sha)).fetchone()[0]
+        need(count==row["page_count"],"KNOWLEDGE_PAGE_COUNT")
+        return row
+
+    def list_documents(self,collection):
+        """Collection scope is mandatory; no global document index exposed."""
+        with self._connection() as c:
+            self._collection(c,collection)
+            ids=tuple(row[0] for row in c.execute(
+                "SELECT sha256 FROM documents WHERE collection_id=? ORDER BY name,sha256",(collection,)))
+            documents=[]
+            for source_sha in ids:
+                row=self._document(c,collection,source_sha)
+                text_count=0
+                revisions=0
+                for page in range(1,row["page_count"]+1):
+                    page_info=self._page(c,collection,source_sha,page)
+                    text_count+=bool(page_info["original_text"].strip())
+                    revisions+=page_info["revision"]
+                status="text_extracted" if text_count==row["page_count"] else "partial_text" if text_count else "no_extractable_text"
+                need(status==row["status"],"KNOWLEDGE_DOCUMENT_STATE")
+                documents.append({"sha256":source_sha,"name":row["name"],"parser":row["parser"],
+                                  "state":status,"pages":row["page_count"],"text_pages":text_count,
+                                  "source_bytes":len(row["source_bytes"]),"revisions":revisions,"ocr_performed":False})
+            return tuple(documents)
+
+    def preview_page(self,collection,source_sha,page):
+        """Return exact original and current revision, never fake OCR."""
+        with self._connection() as c:
+            doc=self._document(c,collection,source_sha)
+            row=self._page(c,collection,source_sha,page)
+            return {"sha256":source_sha,"name":doc["name"],"page":page,
+                    "page_count":doc["page_count"],"ocr_performed":False,**row}
+
     def add_document(self, collection, name, source, verified_wire):
         # The service must supply ONLY the exact result of the authorized
         # native host, never an HTTP-provided parser receipt.
@@ -170,6 +226,7 @@ class SQLiteKnowledge:
         # Explicit human correction only; preserve source and parsed original.
         new_text=text_field(new_text,MAX_PAGE_BYTES,nonempty=False);self._sha(expected_sha)
         with self._connection(write=True) as c:
+            self._document(c,collection,source_sha)
             row=self._page(c,collection,source_sha,page)
             need(row["text_sha"]==expected_sha,"KNOWLEDGE_PAGE_CHANGED")
             need(row["revision"]<MAX_REVISIONS_PER_PAGE,"KNOWLEDGE_REVISION_LIMIT")

@@ -88,7 +88,27 @@ jobs:
         env:
           EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          cargo clippy --locked -p nova10-runtime --features pdf-native-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-runtime --features pdf-native-qa --lib pdf_native:: -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m tools.verify_pdf_runtime_candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Rust PDF native host candidate (fixed Windows synthetic documents)
+        if: >-
+          runner.os == 'Windows' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -B -m tools.verify_pdf_native_host_qa
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Native Linux PDF parser custody (fixed synthetic only)

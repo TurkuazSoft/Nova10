@@ -15,6 +15,8 @@ pub mod diagnostic_policy;
 pub mod identity;
 pub mod memory_authority;
 pub mod observed_child;
+#[cfg(feature = "pdf-native-qa")]
+pub mod pdf_native;
 pub mod pipe_observer;
 #[cfg(all(feature = "experimental-auth", any(target_os = "linux", windows)))]
 pub mod process_proof;

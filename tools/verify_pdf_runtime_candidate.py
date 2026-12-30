@@ -4,6 +4,7 @@
 """Exact vendor artifact proof; does not execute a Windows binary on Linux."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,8 +42,19 @@ def run():
                         and receipt["inventory_sha256"]==EXPECTED_INVENTORY
                         and receipt["file_count"]==41,"PDF_RUNTIME_QA_EXPECTED")
         runtime.verify(p/"pdf",EXPECTED_MANIFEST)
+        env=dict(os.environ,NOVA10_PDF_RUNTIME_PIN_QA="fixed-only",NOVA10_PDF_RUNTIME_PIN_ROOT=str(p/"pdf"))
+        checked=subprocess.run(["cargo","test","--locked","-p","nova10-runtime","--features","pdf-native-qa",
+                                "--lib","--","--ignored","--exact","pdf_native::tests::exact_published_runtime","--nocapture"],
+                               cwd=ROOT,env=env,capture_output=True,timeout=180)
+        if checked.returncode!=0:
+            evidence=(checked.stdout+checked.stderr).decode("utf-8",errors="replace")
+            print("PDF_RUNTIME_RUST_PIN_FAIL",checked.returncode,
+                  "rust_codes",sorted(set(re.findall(r"error\[E[0-9]{4}\]",evidence))),
+                  "test_lines",sorted(set(re.findall(r"pdf_native\.rs:[0-9]+:[0-9]+",evidence))))
+        runtime.require(checked.returncode==0 and b"PDF_RUNTIME_RUST_PIN_PASS" in checked.stdout,
+                        "PDF_RUNTIME_RUST_PIN_QA")
         print("PDF_RUNTIME_CANDIDATE_QA",json.dumps({
-            **receipt,"source":source,"status":"PASS","native_execution":"NOT_RUN",
+            **receipt,"source":source,"status":"PASS","rust_exact_pin":"PASS","native_execution":"NOT_RUN",
             "product_admission":"NOT_RUN"},sort_keys=True))
 
 
