@@ -675,3 +675,24 @@ Burak PostgreSQL'i seçti; MySQL planı iptal. İlgili gerçek kaynak
 envanteri, şema/yetki ve güvenli geçiş kapıları:
 [PostgreSQL migration](postgresql-migration.md).
 Mevcut SQLite depoları migration/rollback için korunur.
+
+### P0.80a.2 — native QA fixture isolation
+
+P0.80a.1 exact a59b70c11a6c7b40b6b8f8aa57ba288def92bc45,
+tree 92dda39b2b81b0d87135db63ab1a060b52a0d224, CI 52848900993
+3/4; failed Windows artifact 18281442678 outer SHA256
+b3aa7e1676fa6b9f741df9d7a60970c26561ef09e144436e9ddf736d2fbcf39d
+verified exact source/tree/CRC/status FAIL/integrity PASS. Actual native
+PDF/restore/scoped lookup PASS. Real Windows selected PDF -> local
+Qwen3 codeword/citation verification passed before HISTORY and REVOKE /
+REVOKED_DENY markers; prior file/profile/note tests also passed. Overall
+native package FAILED afterward in reopened file assertion
+QA_DESKTOP_FILE_PERSISTENCE. Earlier workspace text fixture was held
+by local `payload`, inadvertently overwritten by the new PDF ingestion
+dict. This is an exact harness identity collision, not evidence of
+lost persisted data. Keep all original reopened-file and knowledge
+acceptance checks. Factored selected PDF scenario into a separate
+function with explicit arguments and return receipt; original
+workspace file bytes have distinct name and one assignment. Regression
+checks isolation and exact mocked API calls/bytes/stale and revoked
+denial, not actual Windows/model proof. Full native QA still required.

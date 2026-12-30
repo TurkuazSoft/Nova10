@@ -211,6 +211,59 @@ def knowledge_ingest_payload(pdf_bytes, collection):
             "confirm":True,"data_base64":base64.b64encode(pdf_bytes).decode("ascii")}
 
 
+def verify_selected_pdf_model_context(request, require, *, headers, status, knowledge_pdf_bytes, model_id):
+    """Run one synthetic knowledge scenario, with no shared desktop QA locals."""
+    import uuid
+
+    require("knowledge.manage" in status["permissions"] and "knowledge.lookup" in status["permissions"],
+            "QA_DESKTOP_PDF_COMPOSITION")
+    require(knowledge_pdf_bytes is not None,"QA_DESKTOP_KNOWLEDGE_FIXTURE_MISSING")
+    print("QA_DESKTOP_KNOWLEDGE_COMPOSITION_PASS",flush=True)
+    entry,_=knowledge_qa_request(request,"CREATE","POST","/api/knowledge/collections/create",201,{"label":"QA OEM","confirm":True},headers)
+    collection=entry["collection"]["id"]
+    payload=knowledge_ingest_payload(knowledge_pdf_bytes,collection)
+    pdf_sha=payload["source_sha256"]
+    knowledge_qa_request(request,"INGEST","POST","/api/knowledge/ingest",202,payload,headers)
+    deadline=time.monotonic()+100
+    while time.monotonic()<deadline:
+        pdf_job,_=knowledge_qa_request(request,"PDF_STATUS","GET","/api/knowledge/status",200,headers=headers)
+        if pdf_job["job"]["phase"]=="completed":break
+        if pdf_job["job"]["phase"]=="failed":raise RuntimeError("QA_DESKTOP_PDF_INGEST_FAILED")
+        time.sleep(.3)
+    else:raise RuntimeError("QA_DESKTOP_PDF_INGEST_TIMEOUT")
+    granted,_=knowledge_qa_request(request,"GRANT","POST","/api/knowledge/lookup/grant",200,{"collection":collection,"confirm":True},headers)
+    fields={"collection":collection,"epoch":granted["grant"]["epoch"],"query":"9807289880"}
+    found,_=knowledge_qa_request(request,"LOOKUP","POST","/api/knowledge/lookup",200,fields,headers)
+    require(len(found["matches"])==1,"QA_DESKTOP_KNOWLEDGE_MATCH")
+    hit=found["matches"][0]
+    selected={**fields,"confirm":True,"ref":{k:hit[k] for k in
+        ("sha256","page","offset","original_page_sha","text_sha","revision")}}
+    record,_=knowledge_qa_request(request,"CONVERSATION","POST","/api/conversations",201,{"mode":"Ask"},headers)
+    cid=record["conversation"]["id"];rid=uuid.uuid4().hex
+    question="What is the codeword in the selected OEM reference? Reply with just the codeword."
+    job={"model":model_id,"mode":"Ask","conversation_id":cid,"request_id":rid,
+         "messages":[{"role":"user","content":question}],"knowledge_selection":selected}
+    knowledge_qa_request(request,"STALE_DENY","POST","/api/chat",400,{**job,"knowledge_selection":{**selected,"ref":{**selected["ref"],"text_sha":"0"*64}}},headers)
+    knowledge_qa_request(request,"CHAT_ADMIT","POST","/api/chat",202,job,headers)
+    deadline=time.monotonic()+100
+    while time.monotonic()<deadline:
+        result,_=knowledge_qa_request(request,"CHAT_STATUS","GET","/api/chat/"+rid,200,headers=headers)
+        if result["status"]=="completed":break
+        if result["status"]=="failed":raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_FAILED")
+        time.sleep(.5)
+    else:raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_TIMEOUT")
+    answer=result.get("answer","")
+    require(result.get("provider")=="ollama-local" and bool(re.search(r"\blantern\b",answer,re.IGNORECASE))
+         and pdf_sha in answer and "sayfa 1" in answer,"QA_DESKTOP_KNOWLEDGE_ACTUAL_MODEL")
+    history,_=knowledge_qa_request(request,"HISTORY","GET","/api/conversations/"+cid,200,headers=headers)
+    require(len(history["messages"])==2 and history["messages"][0]["content"]==question
+         and history["messages"][1]["content"]==answer,"QA_DESKTOP_KNOWLEDGE_HISTORY")
+    knowledge_qa_request(request,"REVOKE","POST","/api/knowledge/lookup/grant",200,{"collection":None,"confirm":True},headers)
+    knowledge_qa_request(request,"REVOKED_DENY","POST","/api/chat",403,{**job,"request_id":uuid.uuid4().hex},headers)
+    return {"actual_model_response":"PASS","native_pdf":"PASS",
+         "exact_question":"PASS","server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"}
+
+
 def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, expect_pdf_runtime=False, hf_import_qa=False, hf_gguf_qa=None, hf_portable_converter_qa=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     knowledge_pdf_bytes=None
@@ -436,19 +489,19 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
 
         # Real packaged HTTP/SQLite resource acceptance. Synthetic bytes only.
         import base64, hashlib
-        payload=b"Nova10 native QA: selected text copy\n"+("Turkish Çığış "*2000).encode("utf-8")
+        workspace_file_bytes=b"Nova10 native QA: selected text copy\n"+("Turkish Çığış "*2000).encode("utf-8")
         created,_=request("POST","/api/projects",201,{"name":"Native file QA"},headers)
         project=created["project"]["id"]
         other,_=request("POST","/api/projects",201,{"name":"Native file QA isolated"},headers)
         other_id=other["project"]["id"]
         file_path=f"/api/projects/{project}/files"
-        candidate={"name":"qa.txt","content_base64":base64.b64encode(payload).decode("ascii")}
+        candidate={"name":"qa.txt","content_base64":base64.b64encode(workspace_file_bytes).decode("ascii")}
         created,_=request("POST",file_path,201,candidate,headers)
         resource=created["file"]; file_id=resource["id"]
-        require(resource["size"]==len(payload) and resource["sha256"]==hashlib.sha256(payload).hexdigest(),
+        require(resource["size"]==len(workspace_file_bytes) and resource["sha256"]==hashlib.sha256(workspace_file_bytes).hexdigest(),
                 "QA_DESKTOP_FILE_METADATA")
         response,_=request("GET",file_path+"/"+file_id,200,headers=headers)
-        require(base64.b64decode(response["file"]["content_base64"])==payload,"QA_DESKTOP_FILE_BYTES")
+        require(base64.b64decode(response["file"]["content_base64"])==workspace_file_bytes,"QA_DESKTOP_FILE_BYTES")
         listed,_=request("GET",file_path,200,headers=headers)
         require(listed["files"]==[resource],"QA_DESKTOP_FILE_LIST")
         request("GET",f"/api/projects/{other_id}/files/{file_id}",404,headers=headers)
@@ -914,53 +967,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 model_result["file_attachments"]={"actual_model_response":"PASS","scoped_denial":"PASS",
                     "source_label":"PASS","question_exact":"PASS"}
                 if expect_pdf_runtime:
-                    require("knowledge.manage" in status["permissions"] and "knowledge.lookup" in status["permissions"],
-                            "QA_DESKTOP_PDF_COMPOSITION")
-                    require(knowledge_pdf_bytes is not None,"QA_DESKTOP_KNOWLEDGE_FIXTURE_MISSING")
-                    print("QA_DESKTOP_KNOWLEDGE_COMPOSITION_PASS",flush=True)
-                    entry,_=knowledge_qa_request(request,"CREATE","POST","/api/knowledge/collections/create",201,{"label":"QA OEM","confirm":True},headers)
-                    collection=entry["collection"]["id"]
-                    payload=knowledge_ingest_payload(knowledge_pdf_bytes,collection)
-                    pdf_sha=payload["source_sha256"]
-                    knowledge_qa_request(request,"INGEST","POST","/api/knowledge/ingest",202,payload,headers)
-                    deadline=time.monotonic()+100
-                    while time.monotonic()<deadline:
-                        pdf_job,_=knowledge_qa_request(request,"PDF_STATUS","GET","/api/knowledge/status",200,headers=headers)
-                        if pdf_job["job"]["phase"]=="completed":break
-                        if pdf_job["job"]["phase"]=="failed":raise RuntimeError("QA_DESKTOP_PDF_INGEST_FAILED")
-                        time.sleep(.3)
-                    else:raise RuntimeError("QA_DESKTOP_PDF_INGEST_TIMEOUT")
-                    granted,_=knowledge_qa_request(request,"GRANT","POST","/api/knowledge/lookup/grant",200,{"collection":collection,"confirm":True},headers)
-                    fields={"collection":collection,"epoch":granted["grant"]["epoch"],"query":"9807289880"}
-                    found,_=knowledge_qa_request(request,"LOOKUP","POST","/api/knowledge/lookup",200,fields,headers)
-                    require(len(found["matches"])==1,"QA_DESKTOP_KNOWLEDGE_MATCH")
-                    hit=found["matches"][0]
-                    selected={**fields,"confirm":True,"ref":{k:hit[k] for k in
-                        ("sha256","page","offset","original_page_sha","text_sha","revision")}}
-                    record,_=knowledge_qa_request(request,"CONVERSATION","POST","/api/conversations",201,{"mode":"Ask"},headers)
-                    cid=record["conversation"]["id"];rid=uuid.uuid4().hex
-                    question="What is the codeword in the selected OEM reference? Reply with just the codeword."
-                    job={"model":reasoning.id,"mode":"Ask","conversation_id":cid,"request_id":rid,
-                         "messages":[{"role":"user","content":question}],"knowledge_selection":selected}
-                    knowledge_qa_request(request,"STALE_DENY","POST","/api/chat",400,{**job,"knowledge_selection":{**selected,"ref":{**selected["ref"],"text_sha":"0"*64}}},headers)
-                    knowledge_qa_request(request,"CHAT_ADMIT","POST","/api/chat",202,job,headers)
-                    deadline=time.monotonic()+100
-                    while time.monotonic()<deadline:
-                        result,_=knowledge_qa_request(request,"CHAT_STATUS","GET","/api/chat/"+rid,200,headers=headers)
-                        if result["status"]=="completed":break
-                        if result["status"]=="failed":raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_FAILED")
-                        time.sleep(.5)
-                    else:raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_TIMEOUT")
-                    answer=result.get("answer","")
-                    require(result.get("provider")=="ollama-local" and bool(re.search(r"\blantern\b",answer,re.IGNORECASE))
-                         and pdf_sha in answer and "sayfa 1" in answer,"QA_DESKTOP_KNOWLEDGE_ACTUAL_MODEL")
-                    history,_=knowledge_qa_request(request,"HISTORY","GET","/api/conversations/"+cid,200,headers=headers)
-                    require(len(history["messages"])==2 and history["messages"][0]["content"]==question
-                         and history["messages"][1]["content"]==answer,"QA_DESKTOP_KNOWLEDGE_HISTORY")
-                    knowledge_qa_request(request,"REVOKE","POST","/api/knowledge/lookup/grant",200,{"collection":None,"confirm":True},headers)
-                    knowledge_qa_request(request,"REVOKED_DENY","POST","/api/chat",403,{**job,"request_id":uuid.uuid4().hex},headers)
-                    model_result["knowledge_context"]={"actual_model_response":"PASS","native_pdf":"PASS",
-                         "exact_question":"PASS","server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"}
+                    model_result["knowledge_context"]=verify_selected_pdf_model_context(
+                        request,require,headers=headers,status=status,
+                        knowledge_pdf_bytes=knowledge_pdf_bytes,model_id=reasoning.id)
                 # Project notes are explicitly selected, never automatic
                 # memory. Verify independent note data in a real model reply.
                 note_record,_=request("POST","/api/projects/"+file_pid+"/notes",201,
@@ -1174,7 +1183,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         from repositories.sqlite_workspace import SQLiteWorkspace
         reopened=SQLiteWorkspace(expected_state/"workspace"/"workspace.sqlite3")
         reopened.initialize()
-        require(reopened.read_file(project,file_id)==(resource,payload),"QA_DESKTOP_FILE_PERSISTENCE")
+        require(reopened.read_file(project,file_id)==(resource,workspace_file_bytes),"QA_DESKTOP_FILE_PERSISTENCE")
         require(reopened.list_files(project)==[resource] and reopened.list_files(other_id)==[],
                 "QA_DESKTOP_FILE_PERSISTENCE_SCOPE")
         file_result["reopened_db"]="PASS"

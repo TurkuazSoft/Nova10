@@ -95,3 +95,48 @@ gerçek PostgreSQL'de reddetmelidir.
 migration, pgvector ve portable Windows acceptance NOT_RUN. Önceki
 SQLite native package ve OCR local proof ayrı; hiçbir kullanıcı verisi
 değişmedi.
+
+## Open WebUI kaynak deneyimi — 31 Aralık
+
+Güncel upstream exact commit
+[8f8ff29](https://github.com/open-webui/open-webui/commit/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4),
+resmi [şema](https://docs.openwebui.com/reference/database-schema/),
+[ölçekleme](https://docs.openwebui.com/getting-started/advanced-topics/scaling/),
+[migration](https://docs.openwebui.com/getting-started/advanced-topics/database-migration/),
+[backup](https://docs.openwebui.com/tutorials/maintenance/backups/).
+Mimari deneyimden yararlan; uygulama kodunu kopyalama.
+
+| Gözlem | Nova10 kararı / kabul |
+| --- | --- |
+| [DB adapter](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/backend/open_webui/internal/db.py): psycopg 3, ayrı süreç başına pool, kısa session/transaction, mevcut aktif transaction paylaşımı | Mevcut repository interface koru; küçük bounded pool ve toplam connection budget. Model/network/OCR sırasında DB transaction tutulmaz. Cancel/restart ve pooled role/owner isolation test. Async rewrite/Redis/PgBouncer ancak ölçülmüş ihtiyaç. |
+| [Config](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/backend/open_webui/models/config.py): her ayar kendi kayıt anahtarı, atomik upsert | Typed per-key instance/user ayarı, güvenli precedence, concurrent update/version, no plaintext credential export. Export Config'in secret içerdiği upstream uyarısını Nova10'a taşımama. |
+| [ChatMessage](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/backend/open_webui/models/chat_messages.py): mesaj başına satır, meta-only projection, chat/parent ve user/time indexes | Mevcut normalized messages ve exact question/answer receipt korunur; user/conversation/sequence index, bounded page/list projection, kaynak revision/hash ve idempotency, no chat-wide JSON blob. Bounded flexible metadata JSONB, exact bytes/hash ayrı. |
+| [Resource grants](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/backend/open_webui/models/access_grants.py): normalize owner/group/resource grant | Owner identity ve explicit read/write source scope, no default public/admin bypass, no imported rights. PostgreSQL [RLS](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) defense in depth: app not owner/superuser/BYPASSRLS; default deny/USING/WITH CHECK; connection reuse tenant leakage test. |
+| [Chat migration](https://github.com/open-webui/open-webui/blob/8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4/backend/open_webui/migrations/versions/8452d01d26d7_add_chat_message_table.py): stream old rows in 1000 fetch batches, bulk insert 5000 messages | Prior user-reported OOM prompted bounded processing pattern; require bytes/rows caps, staged import, resumable checkpoint, one migration writer, preserved counts/digests/IDs/refs. Upstream may skip/normalize invalid legacy records; Nova10 explicitly quarantine/report and keep original, no silent loss. Real large synthetic RSS/duration/cancel/rollback and schema-head mismatch deny. |
+| File metadata plus separate storage, knowledge/file relation, memory explicit/context & folder ownership, independent derived vector indexing | Keep exact source bytes/hash and revisions currently stored in SQLite initially; only consider immutable content-addressed blob storage after measured load. B-tree exact OEM with owner/collection/page revision, full text optional; pgvector later scoped recall/latency, never fuzzy OEM substitute. Derived index rebuilt or invalidated on edit/delete/revoke. |
+| [PostgreSQL dump snapshot](https://www.postgresql.org/docs/16/backup-dump.html): multiple databases lack synchronized pg_dump snapshots; global roles not in per-DB dump | One DB system/data schema candidate reinforced by account FK, atomic revoke, backup consistency. Separate roles and tightly qualified schema names; role/extension manifest and actual restore; physical separation only if proven necessary. |
+
+## Kullanıcı taşınabilir verisi — açık kullanıcı onayı 01:10
+
+Kullanıcı Ayarları > Veriler, kendi kayıtlarını indirebilme ve yeniden
+yükleme. Yönetim Merkezi > Sistem Bakımı ayrı, yalnız gerçek system
+yetkisi. Mevcut schema12 `services/workspace_backup.py` fixed table
+manifest, digest, reference/quota ve controller inspect/restore
+akışlarını genişlet; tek-paired mevcut yedeği multi-user sahibi
+varsayarak sunma. Kullanıcı scope export kişisel ayarlar, sohbet,
+projeler, dosya/not/prompt, izinli personal memory ve kendi knowledge/OCR
+orijinalleri/düzeltme tarihçesi; ortak belge erişimi sahiplik veya export
+yetkisi değildir. Exact source/IDs korunmalı; completed history
+pasiftir, pending jobs ve execution authority geri yüklenmez.
+Kimlik/parola hash, session, grants/roles, global/panel config, audit,
+provider/API key, system prompt veya native authority dahil edilmez.
+Bundle version/checksum, limits, immutable provenance, explicit preview
+and confirm, no overwrite by default, authenticated destination
+owner bound server-side, no imported owner/credential, ID collision
+preserve or explicit deterministic remap with references. Malformed
+bundle, SQL/script/path/zip bomb and forged/cross-user records denied.
+Large bundle bounded streaming with legacy compatibility; distinct
+system backup, per-user export never raw DB dump. Real PostgreSQL
+roundtrip of two isolated owners, deny A/B cross-data, import
+duplicate/stale and rollback, user ownership unchanged. Migration to
+PostgreSQL and export/restore acceptance not yet implemented.

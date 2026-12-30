@@ -105,6 +105,51 @@ class WindowsQAPackageTests(unittest.TestCase):
         validate_native_qa_prerequisites(
             b"[hf-gguf-qa] [hf-portable-converter-qa] [coding-portable-package-qa] [pdf-app-qa]",object(),object())
 
+    def test_pdf_model_scenario_isolated_from_workspace_file_fixture(self):
+        import ast
+        import base64
+        import inspect
+        from unittest.mock import Mock
+        from tools.verify_pdf_text_qa import knowledge_model_fixture,KNOWLEDGE_MODEL_FIXTURE_SHA
+        from tools.verify_windows_console_session import verify_native_desktop,verify_selected_pdf_model_context
+        # Previous real native test evaluated its reopened-file comparison
+        # against the PDF POST dict, not the independently persisted bytes.
+        original=b"workspace fixture"
+        self.assertNotEqual(original,{"source_sha256":KNOWLEDGE_MODEL_FIXTURE_SHA})
+        function=ast.parse(inspect.getsource(verify_native_desktop))
+        file_writes=[n for n in ast.walk(function) if isinstance(n,ast.Name)
+                     and n.id=="workspace_file_bytes" and isinstance(n.ctx,ast.Store)]
+        self.assertEqual(len(file_writes),1)
+        self.assertFalse(any(isinstance(n,ast.Name) and n.id=="payload" and isinstance(n.ctx,ast.Store)
+                             for n in ast.walk(function)))
+        self.assertIn("reopened.read_file(project,file_id)==(resource,workspace_file_bytes)",inspect.getsource(verify_native_desktop))
+        # Exercise the exact factored orchestration without pretending a
+        # mocked reply is actual Windows/model acceptance.
+        fixture=knowledge_model_fixture()
+        hit={"sha256":KNOWLEDGE_MODEL_FIXTURE_SHA,"page":1,"offset":4,
+             "original_page_sha":"1"*64,"text_sha":"2"*64,"revision":0}
+        answer="LANTERN; sayfa 1 "+KNOWLEDGE_MODEL_FIXTURE_SHA
+        question="What is the codeword in the selected OEM reference? Reply with just the codeword."
+        request=Mock(side_effect=[(row,None) for row in (
+            {"collection":{"id":"fixture"}},{},{"job":{"phase":"completed"}},
+            {"grant":{"epoch":"epoch"}},{"matches":[hit]},{"conversation":{"id":"conversation"}},
+            {},{},{"status":"completed","provider":"ollama-local","answer":answer},
+            {"messages":[{"content":question},{"content":answer}]},{},{})])
+        def require(ok,code):
+            if not ok:raise RuntimeError(code)
+        result=verify_selected_pdf_model_context(request,require,headers={},
+            status={"permissions":["knowledge.manage","knowledge.lookup"]},
+            knowledge_pdf_bytes=fixture,model_id="qa-model")
+        self.assertEqual(result,{"actual_model_response":"PASS","native_pdf":"PASS",
+            "exact_question":"PASS","server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"})
+        calls=request.call_args_list
+        self.assertEqual([c.args[2] for c in calls],[201,202,200,200,200,201,400,202,200,200,200,403])
+        self.assertEqual(base64.b64decode(calls[1].args[3]["data_base64"]),fixture)
+        self.assertEqual(calls[6].args[3]["knowledge_selection"]["ref"]["text_sha"],"0"*64)
+        self.assertEqual(calls[7].args[3]["knowledge_selection"]["ref"],hit)
+        self.assertEqual(calls[7].args[3]["messages"],[{"role":"user","content":question}])
+        self.assertNotEqual(calls[7].args[3]["request_id"],calls[11].args[3]["request_id"])
+
     def test_bad_windows_paths(self):
         for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
                      "dir/NUL","trail. ","a:stream","a/./b"):
