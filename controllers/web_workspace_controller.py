@@ -339,7 +339,7 @@ class WebWorkspaceController:
         if coding:
             if self._coding_workspace is None or method!="POST":return denied()
             return _json(201,{"ok":True,"artifact":self._coding_workspace.save(coding[1],self._body(headers,body))})
-        provider_route = re.fullmatch(r"/api/model-providers/(status|configure|check|remove|access|download|import|cancel)",path)
+        provider_route = re.fullmatch(r"/api/model-providers/(status|configure|check|remove|access|download|import|cancel|prepare-converter|cancel-converter)",path)
         if provider_route:
             if self._model_providers is None:
                 return denied()
@@ -347,16 +347,18 @@ class WebWorkspaceController:
             if method == "GET" and operation == "status" and not body:
                 return _json(200,{"ok":True,**self._model_providers.status(binding)})
             if method == "POST" and operation != "status":
-                if operation in ("download","import") and self._acquire is not None and self._acquire.busy():
+                if operation in ("download","import","prepare-converter") and self._acquire is not None and self._acquire.busy():
                     raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
-                if operation in ("download","import") and self._portable is not None and self._portable.status()["phase"] not in ("idle","ready","failed","stopped"):
+                if operation in ("download","import","prepare-converter") and self._portable is not None and self._portable.status()["phase"] not in ("idle","ready","failed","stopped"):
                     raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
                 if operation=="import" and self._local_chat is not None and self._local_chat.busy():
                     raise WorkspaceConflict("CHAT_BUSY")
                 actions = {"configure":self._model_providers.configure,
                            "check":self._model_providers.check,"remove":self._model_providers.remove,
                            "access":self._model_providers.access,
-                           "download":self._model_providers.download,"import":self._model_providers.import_model,"cancel":self._model_providers.cancel}
+                           "download":self._model_providers.download,"import":self._model_providers.import_model,"cancel":self._model_providers.cancel,
+                           "prepare-converter":self._model_providers.prepare_converter,
+                           "cancel-converter":self._model_providers.cancel_converter}
                 return _json(200,{"ok":True,**actions[operation](binding,self._body(headers,body))})
             return denied()
         if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):

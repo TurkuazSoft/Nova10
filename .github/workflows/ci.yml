@@ -29,7 +29,7 @@ jobs:
       - name: Persistent memory repository and host contracts
         shell: pwsh
         run: |
-          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Foundation platform verification
         shell: pwsh
@@ -81,6 +81,28 @@ jobs:
           python -B -m tools.verify_fixed_wasi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check exact Linux GGUF QA marker
+        id: linux_gguf_marker
+        if: >-
+          runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: bash
+        working-directory: fixed-wasi-qa-source
+        run: |
+          if git log -1 --format=%s | grep -qF '[hf-gguf-qa]'; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Provision Python 3.12 for Linux GGUF QA
+        if: steps.linux_gguf_marker.outputs.enabled == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12.16'
       - name: Public GGUF conversion and CPU inference (explicit Linux QA only)
         if: >-
           runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
@@ -98,9 +120,10 @@ jobs:
             exit 0
           fi
           root="$RUNNER_TEMP/n10-gguf-linux-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          python3.12 -m venv "$root-venv"
+          python -c 'import sys; assert sys.version_info[:3] == (3, 12, 16)'
+          python -m venv "$root-venv"
           "$root-venv/bin/python" -m pip install --require-hashes --only-binary=:all: --disable-pip-version-check -r tools/gguf-qa/requirements-linux-py312.lock
-          python3.12 -B -m tools.verify_hf_gguf_conversion "$root" "$root-venv/bin/python" --linux-native
+          python -B -m tools.verify_hf_gguf_conversion "$root" "$root-venv/bin/python" --linux-native
 
   dependency-review:
     runs-on: ubuntu-latest
@@ -223,6 +246,7 @@ jobs:
           "package_dir=$(Join-Path $qa 'out')" >> $env:GITHUB_OUTPUT
           $packageArgs = @()
           if ((git log -1 --format=%s) -match '\[hf-import-qa\]') { $env:NOVA10_HF_IMPORT_QA = "1" }
+          if ((git log -1 --format=%s) -match '\[hf-portable-converter-qa\]') { $env:NOVA10_HF_PORTABLE_CONVERTER_QA = "1" }
           if ('${{ steps.coding_package.outputs.enabled }}' -eq 'true') {
             $packageArgs += @('--coding-guest-archive', "$env:RUNNER_TEMP/coding-portable-inputs/guest/guest.zip",
               '--coding-notices', "$env:RUNNER_TEMP/coding-portable-inputs/notices/THIRD-PARTY-NOTICES.zip")

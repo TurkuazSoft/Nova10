@@ -33,6 +33,17 @@ PUBLIC_QWEN_GGUF=Snapshot("onnx-internal-testing/tiny-random-Qwen3ForCausalLM","
     SnapshotFile("vocab.json",2776833,"git-blob-sha1","4783fe10ac3adce15ac8f358ef5462739852c569"),
 ))
 
+PUBLIC_GEMMA_GGUF=Snapshot("onnx-internal-testing/tiny-random-Gemma3ForConditionalGeneration","d9b652fa5a39faa97dd62d521ccc65e7db5d9547",(
+    SnapshotFile("chat_template.jinja",1532,"git-blob-sha1","1117055ab8e8c90e1b200be00cddb78943616d9e"),
+    SnapshotFile("config.json",2280,"git-blob-sha1","db6a1c345ce9bbcb0e5d06e963d8c5dbbb576fe5"),
+    SnapshotFile("generation_config.json",239,"git-blob-sha1","d088975a0c1ae8fff8d190d528b9663283f8f7f4"),
+    SnapshotFile("model.safetensors",67621368,"sha256","fb5803777e77b9b75df7dc36874af6fb3246120a5b1e5102a87420748ee94491"),
+    SnapshotFile("preprocessor_config.json",482,"git-blob-sha1","b93992f4cd21c594fb98d1630bebc25cf006005b"),
+    SnapshotFile("processor_config.json",556,"git-blob-sha1","311cd2b3dc246b2cd2f2a6fabf94ae5f2e409798"),
+    SnapshotFile("tokenizer.json",20323105,"sha256","b472c7c2d1a2ac607daa53c794575e59504c06b39579a0f2399bb95cea6a4949"),
+    SnapshotFile("tokenizer_config.json",2327,"git-blob-sha1","0c758698810651433af97bd3effdda30e5de943e"),
+))
+
 
 def _digest(path):
     h=hashlib.sha256()
@@ -43,7 +54,7 @@ def _digest(path):
 
 def public_fixture_transport(key,snapshot,item,write,cancel,deadline):
     # Only for credential-free public QA. Product uses its own fixed TLS transport.
-    if key is not None or snapshot is not PUBLIC_QWEN_GGUF:
+    if key is not None or (snapshot is not PUBLIC_QWEN_GGUF and snapshot is not PUBLIC_GEMMA_GGUF):
         raise RuntimeError("QA_GGUF_PUBLIC_SCOPE")
     class FixedRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,req,fp,code,msg,h,newurl):
@@ -82,7 +93,13 @@ def prepare_source(work):
     return directory/("llama.cpp-"+LLAMA_COMMIT)
 
 
-def convert_fixture(work,python,source,model):
+def convert_fixture(work,python,source,model,*,deps=None,snapshot=PUBLIC_QWEN_GGUF,converter_commit=LLAMA_COMMIT):
+    if snapshot is PUBLIC_QWEN_GGUF:
+        arch,model_name="qwen3","Nova10 QA Qwen3"
+    elif snapshot is PUBLIC_GEMMA_GGUF:
+        arch,model_name="gemma3","Nova10 QA Gemma3"
+        if (model/"tokenizer.model").exists():raise RuntimeError("QA_GEMMA_JSON_ONLY")
+    else:raise RuntimeError("QA_GGUF_PUBLIC_SCOPE")
     # QA only: pin subprocess to local snapshot, no API keys/ambient Python paths.
     home=work/"converter-home";home.mkdir()
     temp=work/"converter-temp";temp.mkdir()
@@ -95,10 +112,15 @@ def convert_fixture(work,python,source,model):
     if os.name=="nt":
         for name in ("SystemRoot","WINDIR","SystemDrive"):
             if name in os.environ:env[name]=os.environ[name]
-    output=work/"qwen3-tiny-f16.gguf"
+        if env.get("SystemRoot"):env["PATH"]+=os.pathsep+str(Path(env["SystemRoot"])/"System32")
+    output=work/(arch+"-tiny-f16.gguf")
     if output.exists():raise RuntimeError("QA_GGUF_OUTPUT_EXISTS")
-    result=subprocess.run([str(python),"-E","-s","-B",str(source/"convert_hf_to_gguf.py"),
-        str(model),"--outfile",str(output),"--outtype","f16","--model-name","Nova10 QA Qwen3"],env=env,cwd=work,
+    command=[str(python),"-E","-s","-B",str(source/"convert_hf_to_gguf.py")]
+    if deps is not None:
+        # Portable production-shaped interpreter with deterministic extracted wheel layout.
+        boot="import sys,runpy,os;sys.path.insert(0,sys.argv.pop(1));sys.argv=sys.argv[1:];sys.path.insert(0,os.path.dirname(sys.argv[0]));runpy.run_path(sys.argv[0],run_name='__main__')"
+        command=[str(python),"-I","-B","-c",boot,str(deps),str(source/"convert_hf_to_gguf.py")]
+    result=subprocess.run([*command,str(model),"--outfile",str(output),"--outtype","f16","--model-name",model_name],env=env,cwd=work,
         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240)
     if result.returncode!=0:
         # Public fixture: report only bounded allowlisted error categories, no paths.
@@ -113,14 +135,19 @@ def convert_fixture(work,python,source,model):
            "assert bytes(r.fields['general.architecture'].parts[r.fields['general.architecture'].data[0]]).decode()=='qwen3';"
            "assert int(r.fields['general.file_type'].parts[r.fields['general.file_type'].data[0]][0])==1;"
            "assert len(r.tensors)>0")
-    subprocess.run([str(python),"-E","-s","-B","-c",probe,str(source/"gguf-py"),str(output)],
+    if deps is not None:
+        probe="import sys;sys.path.insert(0,sys.argv.pop(1));"+probe
+        probe_args=[str(python),"-I","-B","-c",probe,str(deps),str(source/"gguf-py"),str(output),arch]
+    else:
+        probe_args=[str(python),"-E","-s","-B","-c",probe,str(source/"gguf-py"),str(output),arch]
+    subprocess.run(probe_args,
         env=env,cwd=work,check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    receipt={"schema":"nova10.public-gguf-qa.v1","converter":LLAMA_COMMIT,"repo":PUBLIC_QWEN_GGUF.repo,
-             "revision":PUBLIC_QWEN_GGUF.revision,"source_bytes":PUBLIC_QWEN_GGUF.size_bytes,
-             "GGUF_sha256":_digest(output),"GGUF_bytes":output.stat().st_size,"architecture":"qwen3","format":"f16",
+    receipt={"schema":"nova10.public-gguf-qa.v1","converter":converter_commit,"repo":snapshot.repo,
+             "revision":snapshot.revision,"source_bytes":snapshot.size_bytes,
+             "GGUF_sha256":_digest(output),"GGUF_bytes":output.stat().st_size,"architecture":arch,"format":"f16",
              "official_bilge":"NOT_RUN"}
     (work/"gguf-qa-receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf-8")
-    print("QA_PUBLIC_QWEN_GGUF_CONVERSION_PASS",json.dumps(receipt,sort_keys=True),flush=True)
+    print("QA_PUBLIC_GGUF_CONVERSION_PASS",json.dumps(receipt,sort_keys=True),flush=True)
     return output
 
 

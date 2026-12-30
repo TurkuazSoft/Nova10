@@ -153,6 +153,21 @@ class ProviderHttpTests(unittest.TestCase):
         self.assertEqual(self.call("POST","import",fields)[0],200)
         downloads.start_import.assert_called_once_with(MODEL)
 
+    def test_converter_prepare_is_owner_only_and_explicit(self):
+        converter=Mock()
+        converter.status.return_value={"phase":"absent","done":0,"total":2,"error":None,
+            "download_bytes":2,"disk_required":4,"purpose":"qwen3-gemma3"}
+        converter.busy.return_value=False
+        self.service._converter=converter
+        fields={"provider":"hf-hub","confirm":True}
+        self.assertEqual(self.call("POST","prepare-converter",{**fields,"path":"C:/other"})[0],400)
+        self.assertEqual(self.request("POST","/api/model-providers/prepare-converter",fields,{"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        converter.start.assert_not_called()
+        self.assertEqual(self.call("POST","prepare-converter",fields)[0],200)
+        converter.start.assert_called_once()
+        self.assertEqual(self.call("POST","cancel-converter",fields)[0],200)
+        converter.cancel.assert_called()
+
     def test_logout_revokes_both(self):
         self.configure("hf-hub",HUB)
         self.configure("hf-inference",INFERENCE)

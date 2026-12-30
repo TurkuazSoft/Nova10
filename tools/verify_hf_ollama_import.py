@@ -55,7 +55,7 @@ def verify_public_qwen_import(app_root,guard):
         raise RuntimeError("QA_DESKTOP_HF_IMPORT_RUNTIME") from None
 
 
-def verify_public_gguf_import(app_root,guard,qa_root):
+def verify_public_gguf_import(app_root,guard,qa_root,*,gemma=False,converter_commit=None):
     """Only QA-generated public GGUF, never an arbitrary product import path."""
     from pathlib import Path
     from types import SimpleNamespace
@@ -65,14 +65,17 @@ def verify_public_gguf_import(app_root,guard,qa_root):
     import time
     from services.hf_ollama_import import _upload,_create
     from services.hf_model_manifest import SnapshotFile
-    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,LLAMA_COMMIT
+    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,PUBLIC_GEMMA_GGUF,LLAMA_COMMIT
+    fixture=PUBLIC_GEMMA_GGUF if gemma else PUBLIC_QWEN_GGUF
+    architecture="gemma3" if gemma else "qwen3"
+    converter_commit=converter_commit or LLAMA_COMMIT
     root=Path(qa_root)
     receipt=json.loads((root/"gguf-qa-receipt.json").read_text(encoding="utf-8"))
-    if (receipt.get("schema")!="nova10.public-gguf-qa.v1" or receipt.get("converter")!=LLAMA_COMMIT
-            or receipt.get("repo")!=PUBLIC_QWEN_GGUF.repo or receipt.get("revision")!=PUBLIC_QWEN_GGUF.revision
-            or receipt.get("architecture")!="qwen3" or receipt.get("format")!="f16"):
+    if (receipt.get("schema")!="nova10.public-gguf-qa.v1" or receipt.get("converter")!=converter_commit
+            or receipt.get("repo")!=fixture.repo or receipt.get("revision")!=fixture.revision
+            or receipt.get("architecture")!=architecture or receipt.get("format")!="f16"):
         raise RuntimeError("QA_DESKTOP_GGUF_PROVENANCE")
-    source=root/"qwen3-tiny-f16.gguf"
+    source=root/(architecture+"-tiny-f16.gguf")
     h=hashlib.sha256()
     with source.open("rb") as file:
         if file.read(4)!=b"GGUF":raise RuntimeError("QA_DESKTOP_GGUF_MAGIC")
@@ -85,7 +88,7 @@ def verify_public_gguf_import(app_root,guard,qa_root):
     original=provider.inventory(include_specialized=True)
     if provider._request("GET","/api/version",timeout=3).get("version")!="0.40.26":
         raise RuntimeError("QA_DESKTOP_GGUF_VERSION")
-    alias="nova10-bilge-9b-base:qa-"+secrets.token_hex(8)
+    alias=("nova10-bilge-27b-translate:qa-" if gemma else "nova10-bilge-9b-base:qa-")+secrets.token_hex(8)
     if alias in original:raise RuntimeError("QA_DESKTOP_GGUF_COLLISION")
     item=SnapshotFile(source.name,size,"sha256",h.hexdigest())
     cancel=Event()
@@ -103,7 +106,40 @@ def verify_public_gguf_import(app_root,guard,qa_root):
         "stream":False,"options":{"num_predict":1,"num_ctx":128},"keep_alive":0},timeout=100)
     if generated.get("done") is not True or int(generated.get("eval_count",0))<1:
         raise RuntimeError("QA_DESKTOP_GGUF_INFERENCE")
-    return {"public_qwen3_conversion":"PASS","converter":LLAMA_COMMIT,
+    return {"public_conversion":"PASS","architecture":architecture,"converter":converter_commit,
             "GGUF_sha256":h.hexdigest(),"GGUF_bytes":size,
             "local_engine_import":"PASS","actual_inference":"PASS",
             "existing_models_preserved":"PASS","normal_selection_excluded":"PASS","official_bilge":"NOT_RUN"}
+
+def verify_portable_converter_runtime(app_root,guard,qa_root):
+    """Install exact product-shaped payload, convert public fixture, then use same owned motor."""
+    from pathlib import Path
+    from tools.portable_gguf_converter import PortableGgufConverter,ConverterError
+    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,PUBLIC_GEMMA_GGUF,convert_fixture,public_fixture_transport
+    preparer=PortableGgufConverter(app_root)
+    cancel=Event()
+    try:
+        installed=preparer.prepare(cancel,lambda phase,done,total:None)
+        # Reauthenticate every installed file; never re-download an existing payload.
+        same=preparer.prepare(cancel,lambda phase,done,total:None)
+        if same!=installed:raise RuntimeError("QA_DESKTOP_CONVERTER_REUSE")
+        input_root=Path(qa_root)/"runtime/model-providers/huggingface"
+        input_id=stage_snapshot(input_root,None,PUBLIC_QWEN_GGUF,cancel,lambda n:None,
+            transport=lambda *args: (_ for _ in ()).throw(RuntimeError("QA_DESKTOP_CONVERTER_UNEXPECTED_DOWNLOAD")))
+        work=Path(app_root)/"runtime/model-providers/gguf-converter-native-qa"
+        work.mkdir()
+        commit=preparer.manifest["converter_commit"]
+        convert_fixture(work,installed/"python/python.exe",installed/"source",input_root/input_id,deps=installed/"deps",converter_commit=commit)
+        result=verify_public_gguf_import(app_root,guard,work,converter_commit=commit)
+        # Separate JSON-only Gemma3 analogue; no unofficial tokenizer reconstruction.
+        gemma_id=stage_snapshot(input_root,None,PUBLIC_GEMMA_GGUF,cancel,lambda n:None,transport=public_fixture_transport)
+        gemma_work=work/"gemma";gemma_work.mkdir()
+        convert_fixture(gemma_work,installed/"python/python.exe",installed/"source",input_root/gemma_id,
+                        deps=installed/"deps",snapshot=PUBLIC_GEMMA_GGUF,converter_commit=commit)
+        result["gemma3"]=verify_public_gguf_import(app_root,guard,gemma_work,gemma=True,converter_commit=commit)
+        result["portable_converter_payload"]="PASS"
+        result["portable_converter_reuse"]="PASS"
+        result["portable_converter_files"]=preparer.manifest["payload"]["files"]
+        return result
+    except ConverterError as exc:
+        raise RuntimeError("QA_DESKTOP_"+str(exc)) from None

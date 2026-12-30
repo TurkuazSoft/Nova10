@@ -1,0 +1,70 @@
+# Dosya Yolu: REPO_ROOT/tools/test_portable_gguf_converter.py
+# Amac: Converter varlik/payload pinleri, path sinirlari ve owner prepare state
+# Modul - Python Test | Version: 0.1.0
+# Bagimli Oldugu Katman: Model Provider
+import hashlib
+import io
+from pathlib import Path
+import tempfile
+from threading import Event
+from unittest import TestCase
+import zipfile
+
+from tools.portable_gguf_converter import (_Extractor,_parts,_wheel,ConverterError,load_manifest,verify_payload,
+                                           inventory_digest)
+from services.hf_converter_runtime import ConverterPreparation
+
+class ConverterTests(TestCase):
+    def test_manifest_and_payload_pinned(self):
+        m=load_manifest()
+        self.assertEqual(len(m["wheels"]),27)
+        self.assertEqual(m["payload"],{"files":21962,"bytes":737337348,
+            "sha256":"7a9f61c50a899d347e429e418b8f2d59d0753152cc654ef12e330c7dc6424daf"})
+        self.assertEqual(sum(a["size"] for a in [m["python"],m["source"],*m["wheels"]]),244172301)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad=Path(tmp)/"manifest.json";bad.write_text("{}")
+            with self.assertRaisesRegex(ConverterError,"CONVERTER_MANIFEST_CHANGED"):load_manifest(bad)
+
+    def test_extract_rejects_traversal_and_case_collision(self):
+        for path in ("../bad","C:/bad","/absolute","x/CON.txt","x/a\\b","x/..","x/trailing."):
+            with self.assertRaises(ConverterError):_parts(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"payload";root.mkdir()
+            e=_Extractor(root,Event())
+            e.add(("deps","Foo.py"),io.BytesIO(b"a"),1)
+            with self.assertRaises(ConverterError):e.add(("deps","foo.py"),io.BytesIO(b"b"),1)
+            with self.assertRaises(ConverterError):e.add(("Deps","Bar.py"),io.BytesIO(b"b"),1)
+            self.assertEqual((root/"deps/Foo.py").read_bytes(),b"a")
+
+    def test_wheel_data_not_importable_and_verify_tamper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);wheel=base/"fixture.whl";payload=base/"payload";payload.mkdir()
+            with zipfile.ZipFile(wheel,"w") as archive:
+                archive.writestr("package/__init__.py",b"abc")
+                archive.writestr("package-0.1.data/scripts/tool.py",b"def")
+                archive.writestr("package-0.1.data/purelib/other.py",b"ghi")
+            e=_Extractor(payload,Event());_wheel(e,wheel)
+            self.assertTrue((payload/"deps/package/__init__.py").is_file())
+            self.assertTrue((payload/"wheel-data/package-0.1.data/scripts/tool.py").is_file())
+            self.assertFalse((payload/"deps/tool.py").exists())
+            self.assertTrue((payload/"deps/other.py").is_file())
+            manifest={"payload":{"bytes":e.total,"files":len(e.files),"sha256":inventory_digest(e.files)}}
+            self.assertEqual(verify_payload(payload,manifest,Event()),payload)
+            (payload/"deps/other.py").write_bytes(b"xxx")
+            with self.assertRaisesRegex(ConverterError,"CONVERTER_PAYLOAD_CHANGED"):verify_payload(payload,manifest,Event())
+
+    def test_prepare_cancelled_and_no_global_install(self):
+        class Fake:
+            manifest=load_manifest()
+            def status(self):return "absent"
+            def prepare(self,cancel,progress):
+                progress("downloading",1,2)
+                cancel.wait(2)
+                raise ConverterError("CONVERTER_CANCELLED")
+        svc=ConverterPreparation(Path("."),installer=Fake())
+        self.assertEqual(svc.status()["phase"],"absent")
+        svc.start()
+        self.assertTrue(svc.busy())
+        with self.assertRaises(PermissionError):svc.start()
+        svc.cancel();svc._worker.join(3)
+        self.assertEqual(svc.status()["phase"],"cancelled")

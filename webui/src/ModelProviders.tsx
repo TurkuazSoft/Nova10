@@ -22,6 +22,7 @@ type Snapshot = {
   connections:{id:ProviderId; configured:boolean; authentication:Auth}[];
   hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access; local:{state:"absent"|"partial_unverified"|"present_unverified"|"attention";present_bytes:number;import_record_present?:boolean}}[];
   download_available:boolean; import_available:boolean; inference_available:false;
+  converter:{phase:"absent"|"present_unverified"|"attention"|"verifying"|"downloading"|"ready"|"failed"|"cancelled";done:number;total:number;download_bytes:number;disk_required:number;purpose:"qwen3-gemma3";error:string|null}|null;
   download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled"|"importing"|"imported";done:number;total:number;error:string|null;import_result?:{alias:string;digest:string;purpose:string;state:string};import_preview?:{state:"format_checked_engine_pending"|"format_rejected"|"unsupported";purpose:string;architecture:string|null}|null}|null;
 };
 const authText:Record<Auth,string> = {
@@ -56,6 +57,12 @@ function decode(value:unknown):Snapshot {
       (j.error!==null && (typeof j.error!=="string"||!/^[A-Z_]+$/.test(j.error))))
       throw new Error("PROVIDER_STATUS_INVALID");
   }
+  if(v.converter!==null){
+    const c=v.converter;
+    if(!c || c.purpose!=="qwen3-gemma3"||!["absent","present_unverified","attention","verifying","downloading","ready","failed","cancelled"].includes(c.phase)||
+      ![c.done,c.total,c.download_bytes,c.disk_required].every(x=>Number.isSafeInteger(x)&&x>=0)||c.done>c.total)
+      throw new Error("PROVIDER_STATUS_INVALID");
+  }
   return v;
 }
 
@@ -66,6 +73,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
   const [error,setError]=useState("");
   const [confirmModel,setConfirmModel]=useState("");
   const [confirmImport,setConfirmImport]=useState("");
+  const [confirmConverter,setConfirmConverter]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
     const timer=window.setTimeout(()=>controller.abort(),10000);
@@ -80,7 +88,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
     return ()=>{active=false;controller.abort();window.clearTimeout(timer);};
   },[csrf]);
   useEffect(()=>{
-    if(!snapshot?.download_job || !["downloading","importing"].includes(snapshot.download_job.phase) || busy) return;
+    if(busy||(!["downloading","importing"].includes(snapshot?.download_job?.phase??"")&&!["downloading","verifying"].includes(snapshot?.converter?.phase??""))) return;
     const c=new AbortController();
     const timer=window.setTimeout(()=>{
       fetch("/api/model-providers/status",{credentials:"same-origin",cache:"no-store",signal:c.signal,
@@ -91,7 +99,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
     },1000);
     return ()=>{window.clearTimeout(timer);c.abort();};
   },[csrf,snapshot,busy]);
-  const action=async(op:"configure"|"check"|"remove"|"access"|"download"|"import"|"cancel",provider:ProviderId,model?:string)=>{
+  const action=async(op:"configure"|"check"|"remove"|"access"|"download"|"import"|"cancel"|"prepare-converter"|"cancel-converter",provider:ProviderId,model?:string)=>{
     if (busy || !snapshot) return;
     setBusy(true);setError("");
     const payload:Record<string,string|boolean>={provider,confirm:true};
@@ -142,6 +150,21 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
         </form>
         {p.id==="hf-hub"?<div>
           <small><a href="https://bilge.gov.tr/license/" target="_blank" rel="noopener noreferrer">Built with Bilge · Kullanım koşulları</a>. Koşulları resmi model sayfasında kabul et.</small>
+          {snapshot.converter&&<div className="nova-settings-field">
+            <strong>GGUF dönüştürücü · Qwen3 / Gemma3</strong>
+            <span>Taşınabilir bağımlılıklar: {(snapshot.converter.download_bytes/1e6).toFixed(0)} MB indirme · {(snapshot.converter.disk_required/1e9).toFixed(1)} GB boş alan</span>
+            <span role="status">{snapshot.converter.phase==="ready"?"Dosyalar doğrulandı; dönüştürme iş akışı henüz ayrı test ediliyor.":
+              snapshot.converter.phase==="present_unverified"?"Kurulum bulundu; yeniden doğrulanacak.":snapshot.converter.phase==="attention"?"Yerel kurulum kontrol edilmeli.":
+              snapshot.converter.phase==="failed"?"Kurulum başarısız: "+(snapshot.converter.error??""):snapshot.converter.phase==="cancelled"?"İptal edildi.":snapshot.converter.phase==="absent"?"Kurulu değil":snapshot.converter.phase==="verifying"?"Dosyalar doğrulanıyor…":"İndiriliyor…"}</span>
+            {["downloading","verifying"].includes(snapshot.converter.phase)?<>
+              {snapshot.converter.total>0&&<progress value={snapshot.converter.done} max={snapshot.converter.total}/>}
+              <button type="button" disabled={busy} onClick={()=>{void action("cancel-converter","hf-hub");}}>Kurulumu iptal et</button>
+            </>:<button type="button" disabled={busy||snapshot.converter.phase==="attention"||["downloading","importing"].includes(snapshot.download_job?.phase??"")}
+               onClick={()=>setConfirmConverter(true)}>{snapshot.converter.phase==="ready"||snapshot.converter.phase==="present_unverified"?"Dönüştürücüyü doğrula":"Dönüştürücüyü hazırla"}</button>}
+            {confirmConverter&&<div><p>Python ve gerekli dosyalar Nova10 içinde ayrı klasöre kurulacak. Sistem kurulumu yapılmayacak.</p>
+              <button type="button" disabled={busy} onClick={()=>{setConfirmConverter(false);void action("prepare-converter","hf-hub");}}>Hazırlamayı onayla</button>
+              <button type="button" onClick={()=>setConfirmConverter(false)}>Vazgeç</button></div>}
+          </div>}
           {models.map(m=>{
             const row=snapshot.hub_models.find(x=>x.id===m.id)!;
             return <div className="nova-settings-field" key={m.id}>
@@ -174,8 +197,8 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;
           })}
-          <small>Doğrulanmış dosyalar portable runtime içine alınır. Windows yerel aktarımı için GGUF dönüşüm desteği doğrulanıyor; bu aşamada aktarım kapalıdır.</small>
-        </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Bulut model çağrısı henüz etkin değil.</small>}
+          <small>Doğrulanmış dosyalar portable runtime içine alınır. Windows yerel aktarımı için GGUF dönüştürme iş akışı ayrı doğrulanıyor; aktarım henüz kapalıdır.</small>
+        </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Resmî Bilge modelleri şu anda Inference Providers üzerinde sunulmuyor. Ücretsiz hesapta dahil bulut işlem kredisi yoktur; ücretli kullanım için ayrıca kredi gerekir. Bulut çağrısı henüz etkin değil.</small>}
       </section>;
     })}
   </div>;

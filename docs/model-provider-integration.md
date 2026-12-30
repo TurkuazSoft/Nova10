@@ -342,3 +342,76 @@ GGUF alternatifinin secimi ve gercek kaniti:
 - 66 focused Python testi PASS. P0.74 Windows raw import FAIL
   korunuyor; resmi gated Bilge, 27B converter, gercek Windows
   owner testleri ve product portable converter henüz NOT_RUN.
+
+## P0.76 — tek portable dönüştürücü ve JSON-only Gemma3 kanıtı
+
+P0.75 exact CI 52700897729: Windows portable QA
+(job 163099779915) PASS, gerçek public Qwen3 GGUF Ollama import
+ve en az bir actual token PASS. Hosted Linux (job 163099779533)
+dönüşümden önce Python3.12 komutu yok (127) FAIL; Linux yerel
+CPU kanıtı ayrıdır. Exact official actions/setup-python v6
+ece7cb06caefa5fff74198d8649806c4678c61a1 ile yalnız QA
+marker için Python 3.12.16 provisioning eklendi.
+
+Kullanıcının iki ayrı runtime biriktirmemesi için ilk b6000
+ürün hazırlığı **yayınlanmadan** tek yeni model dönüştürücüsüne
+geçildi. Official llama.cpp b13043 commit
+6606b17dd38199a6320ea788536ab14007ebe60c, source archive
+40,458,891 byte SHA256
+ab53b854c9eb6a066eef635cc4996708b58f5e189be42943b11396e7a1ea96a3.
+[Gemma source](https://github.com/ggml-org/llama.cpp/blob/6606b17dd38199a6320ea788536ab14007ebe60c/conversion/gemma.py)
+exact JSON tokenizer fallback içerir; tokenizer.model uydurulmadı.
+PyTorch 2.11.0 CPU, Transformers 4.57.6, NumPy 2.2.6
+ile hash-locked isolated Linux QA venv (27 wheels).
+
+Gerçek public mekanik proof (resmî Bilge ağırlıkları değil):
+- Qwen3 fixture önceki pin, 35,383,435 source byte; yeni converter
+  F16 output 15,683,680 byte, SHA256
+  63f5d2862d10f81594ca5442cc6ab1cacb174402501be1a963113543458b9027.
+- JSON-only Gemma3 ConditionalGeneration fixture
+  onnx-internal-testing/tiny-random-Gemma3ForConditionalGeneration@d9b652fa5a39faa97dd62d521ccc65e7db5d9547
+  87,951,889 source byte; exact F16 text GGUF 48,357,984 byte,
+  SHA256 949dff2b5092f10dfe23db4159c949f00845e3e8fcb45b446fdb3ff6776064db.
+- Official llama.cpp Linux CPU b13043 archive 23,819,006 byte,
+  SHA256 97afa2b9ca26cbec258f5dccd9f1dc05a0d3ec2b498fef13df67a8ab12a16831;
+  iki GGUF ayrı gerçek CPU completion bir token PASS.
+  Gemma HF AutoTokenizer vs GGUF llama-tokenize Türkçe diakritik,
+  decimal, CRLF/menu placeholder ve chat-control örnekleri: 4/4 exact
+  token ID parity. Random ağırlıklar çeviri kalitesini kanıtlamaz.
+  Yeni converter Windows Ollama import ve actual token CI bekliyor.
+
+### Portable runtime hazırlığı (owner onaylı, modelden bağımsız)
+
+runtime/model-providers/gguf-converter/b13043-py312/:
+Py standalone official Windows amd64 CPython 3.12.16 release 20261215
+47,572,318 byte SHA256
+b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81.
+27 exact Windows wheel + exact converter archive + Python,
+toplam 244,172,301 byte, fixed HTTPS host allowlist ve SHA-256.
+config/gguf-converter-win-amd64.json byte pin, bütün 29
+asset gerçekten indirildi ve hash doğrulandı; deterministic wheel
+extraction (pip ve wheel script execution yok), archive paths/link/
+case-collision/limit controls. Windows purelib/platlib placement,
+nonimportable wheel data ayrı. Yerel gerçek payload 21,962 files,
+737,337,348 byte, SHA256 inventory
+7a9f61c50a899d347e429e418b8f2d59d0753152cc654ef12e330c7dc6424daf,
+tam rehash PASS. 2 GiB install disk preflight; model dönüşüm alanı
+ayrıdır. Existing payload overwritten değil; lock, unique staging,
+cancel ve corrupt payload fail closed. No global PATH, no automatic
+install, no token forwarded. Hazırlama / cancel owner+CSRF API ve
+provider kartında gerçek iş var; model dönüştürme/aktarımı henüz
+kullanıcıya açılmadı. Native QA marker
+[hf-portable-converter-qa] gerçek paired product prepare route,
+exact reuse, extracted portable Python+deps+source ile Qwen/Gemma
+public fixture conversion ve owned Windows Ollama import/inference
+test eder; CI sonucu henüz NOT_RUN. Mevcut kullanıcı Ollama
+modelleri korunur; resmî gated modeller kullanıcı yetkisi olmadan
+indirilmez, real owner acceptance NOT_RUN. 71 focused Python,
+49 Node ve TypeScript/Vite/static PASS.
+
+HF Inference Providers [official pricing](https://huggingface.co/docs/inference-providers/en/pricing)
+30 Aralık: ücretsiz hesapta dahil inference kredisi yok; kredi
+satın alma/PRO ayrıdır. İki resmî Bilge için public Hub metadata
+expand=inferenceProviderMapping sonucu boş mapping; provider deployment
+yok. UI ayrı Hub ve Inference durumunu ve ücret uyarısını gösterir;
+hesap doğrulama modeli bulutta çalıştırmaz, billable çağrı yok.

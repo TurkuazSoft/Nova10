@@ -135,7 +135,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, hf_import_qa=False, hf_gguf_qa=None):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, hf_import_qa=False, hf_gguf_qa=None, hf_portable_converter_qa=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -985,12 +985,30 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             backup_result={"export":"PASS","exact_sha256":source_sha,"source_preserved":"PASS","proof_denied":"PASS","prompt_library":"PASS"}
         if hf_import_qa or hf_gguf_qa is not None:
             require(prepare_engine and import_source is not None,"QA_DESKTOP_HF_TEST_SCOPE")
-            from tools.verify_hf_ollama_import import verify_public_qwen_import,verify_public_gguf_import
+            from tools.verify_hf_ollama_import import verify_public_qwen_import,verify_public_gguf_import,verify_portable_converter_runtime
             def guard_hf_qa():
                 state,_=request("GET","/api/models/local/portable",200,headers=headers)
                 require(state["runtime"]["phase"]=="ready","QA_DESKTOP_HF_ENGINE_OWNERSHIP")
             if hf_gguf_qa is not None:
-                model_result["hf_public_gguf_import"]=verify_public_gguf_import(Path(exe).parent,guard_hf_qa,hf_gguf_qa)
+                if hf_portable_converter_qa:
+                    cfg={"provider":"hf-hub","confirm":True}
+                    request("POST","/api/model-providers/prepare-converter",403,cfg,{"Cookie":headers["Cookie"],"Origin":URL})
+                    request("POST","/api/model-providers/prepare-converter",400,{**cfg,"confirm":False},headers)
+                    request("POST","/api/model-providers/prepare-converter",200,cfg,headers)
+                    converter_deadline=time.monotonic()+600
+                    while time.monotonic()<converter_deadline:
+                        progress,_=request("GET","/api/model-providers/status",200,headers=headers)
+                        converter=progress["converter"]
+                        if converter["phase"]=="ready":break
+                        if converter["phase"]=="failed":
+                            code=str(converter.get("error",""))
+                            raise RuntimeError("QA_DESKTOP_"+code if re.fullmatch(r"CONVERTER_[A-Z0-9_]+",code) else "QA_DESKTOP_CONVERTER_PREPARE_FAILED")
+                        time.sleep(1)
+                    else:raise RuntimeError("QA_DESKTOP_CONVERTER_PREPARE_TIMEOUT")
+                    model_result["hf_public_gguf_import"]=verify_portable_converter_runtime(Path(exe).parent,guard_hf_qa,hf_gguf_qa)
+                    model_result["hf_public_gguf_import"]["paired_prepare_route"]="PASS"
+                else:
+                    model_result["hf_public_gguf_import"]=verify_public_gguf_import(Path(exe).parent,guard_hf_qa,hf_gguf_qa)
             else:
                 model_result["hf_public_import"]=verify_public_qwen_import(Path(exe).parent,guard_hf_qa)
         request("POST", "/api/auth/logout", 200, headers=headers)

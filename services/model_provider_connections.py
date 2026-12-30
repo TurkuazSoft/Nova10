@@ -108,9 +108,10 @@ def _request(key, *, snapshot=None):
 
 class ModelProviderConnections:
     """Session-local, non-authoritative external model account settings."""
-    def __init__(self, transport=_request, *, downloads=None):
+    def __init__(self, transport=_request, *, downloads=None, converter=None):
         self._transport = transport
         self._downloads = downloads
+        self._converter = converter
         self._lock = Lock()
         self._binding = None
         self._keys = {}
@@ -118,6 +119,7 @@ class ModelProviderConnections:
         self._access = {}
 
     def download_busy(self):
+        if self._converter is not None and self._converter.busy():return True
         job=self._downloads.status() if self._downloads is not None else None
         return job is not None and job["phase"] in ("downloading","importing")
 
@@ -130,6 +132,7 @@ class ModelProviderConnections:
             self._clear(None)
 
     def _clear(self, binding):
+        if self._converter is not None:self._converter.cancel()
         if self._downloads is not None:
             self._downloads.cancel()
         self._binding = binding
@@ -157,6 +160,7 @@ class ModelProviderConnections:
             "download_available":self._downloads is not None, "inference_available":False,
             "import_available":self._downloads.import_available() if self._downloads is not None else False,
             "download_job":self._downloads.status() if self._downloads is not None else None,
+            "converter":self._converter.status() if self._converter is not None else None,
         }
 
     def status(self,binding):
@@ -250,6 +254,7 @@ class ModelProviderConnections:
             if (self._downloads is None or key is None or self._auth.get(provider) != "verified"
                     or self._access.get(model) != "authorized"):
                 raise PermissionError("PROVIDER_DOWNLOAD_DENIED")
+            if self._converter is not None and self._converter.busy():raise PermissionError("CONVERTER_BUSY")
             self._downloads.start(key,BY_REPO[model])
             return self._view()
 
@@ -274,4 +279,25 @@ class ModelProviderConnections:
             if self._downloads.local_status(BY_REPO[model])["state"]!="present_unverified":
                 raise PermissionError("PROVIDER_IMPORT_SNAPSHOT_MISSING")
             self._downloads.start_import(BY_REPO[model])
+            return self._view()
+
+    def prepare_converter(self,binding,fields):
+        provider=self._provider(fields,{"provider","confirm"})
+        with self._lock:
+            self._admit(binding)
+            if provider!="hf-hub" or self._converter is None:
+                raise PermissionError("CONVERTER_DENIED")
+            job=self._downloads.status() if self._downloads is not None else None
+            if job and job["phase"] in ("downloading","importing"):
+                raise PermissionError("SNAPSHOT_BUSY")
+            self._converter.start()
+            return self._view()
+
+    def cancel_converter(self,binding,fields):
+        provider=self._provider(fields,{"provider","confirm"})
+        with self._lock:
+            self._admit(binding)
+            if provider!="hf-hub" or self._converter is None:
+                raise PermissionError("CONVERTER_DENIED")
+            self._converter.cancel()
             return self._view()

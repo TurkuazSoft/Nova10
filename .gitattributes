@@ -4,3 +4,7 @@ webui/public/assets/nova10.svg text eol=lf
 # Both are byte-pinned against the upstream notice inventory (all platforms).
 Cargo.lock text eol=lf
 tools/coding-notices-lock.json text eol=lf
+
+# Exact converter asset pins are byte-verified at runtime.
+config/gguf-converter-win-amd64.json text eol=lf
+tools/gguf-qa/*.lock text eol=lf
