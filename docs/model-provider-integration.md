@@ -433,3 +433,27 @@ Gemma3. The selected expected architecture is now passed to the probe;
 F16/type and tensor checks remain mandatory. This correction does not
 change or enable the product import gate. Rerun same explicit native QA
 markers; actual official Bilge and physical owner acceptance remain NOT_RUN.
+
+
+### P0.76c Windows failure isolated to portable conversion
+
+Exact P0.76b run 52707582315: dependency review and Windows/Linux
+Foundation PASS; actual Windows portable QA failed after the paired
+prepare, installed payload rehash and exact Qwen source verification.
+Native b13043 Qwen conversion exited 1 after about 7 seconds with
+`QA_GGUF_CONVERSION_FAILURE architecture qwen3 category MODULE_MISSING`
+(12,236 output bytes). This is before new converter GGUF metadata
+validation and Ollama import, not an Ollama engine failure. Actual
+missing module identity not yet proven. Independent exact upstream
+archive and Windows Python/Torch/Transformers/NumPy/setuptools wheels
+were downloaded and SHA-256 verified; no missing dependency assumed
+from the generic exception.
+
+Added an explicit-marker early Windows preflight of the same product
+payload and pinned Qwen fixture, before the package build. Diagnostic
+bootstrap reports only bounded module identifiers and pinned
+payload-relative traceback frames (no exception text, absolute paths,
+or credentials), so the minimal native failing step can be diagnosed
+without repeatedly building the full package. Existing end-to-end
+Windows package obligations remain unchanged if preflight succeeds.
+No product activation or official Bilge acceptance is asserted.

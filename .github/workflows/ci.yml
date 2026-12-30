@@ -175,6 +175,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Isolated Windows portable converter preflight (explicit QA marker only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[hf-portable-converter-qa\]') {
+            Write-Output "HF_PORTABLE_CONVERTER_PREFLIGHT_NOT_RUN"
+            exit 0
+          }
+          $base = Join-Path $env:RUNNER_TEMP "n10-converter-preflight-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          py -3.12 -B -m tools.verify_hf_gguf_conversion --portable-preflight $base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retrieve exact previous schema-4 QA package (read-only)
         shell: pwsh
         env:

@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -107,6 +108,55 @@ def _converter_failure(raw):
     return "CONVERTER_REJECTED"
 
 
+# Fixed public-fixture QA only. Report exception module identities and pinned
+# payload-relative frames, never raw exception text or local absolute paths.
+_PORTABLE_BOOT = r"""
+import sys,runpy,os,re
+deps=sys.argv.pop(1)
+sys.argv=sys.argv[1:]
+source=os.path.dirname(sys.argv[0])
+sys.path.insert(0,deps)
+sys.path.insert(0,source)
+try:
+    runpy.run_path(sys.argv[0],run_name='__main__')
+except Exception as error:
+    seen=set()
+    while error is not None and id(error) not in seen and len(seen)<8:
+        seen.add(id(error))
+        exc_type=type(error).__name__
+        name=getattr(error,'name',None)
+        module=name if isinstance(name,str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*',name) and len(name)<=96 else 'unknown'
+        if isinstance(error,ImportError):
+            print('QA_GGUF_IMPORT_EXCEPTION',exc_type,module,flush=True)
+        frames=[]
+        tb=error.__traceback__
+        while tb is not None:
+            filename=os.path.abspath(tb.tb_frame.f_code.co_filename)
+            for label,root in (('source',source),('deps',deps),('python',sys.prefix)):
+                try:
+                    if os.path.commonpath((filename,root))!=os.path.abspath(root):
+                        continue
+                    relative=os.path.relpath(filename,root).replace(os.sep,'/')
+                    if re.fullmatch(r'[A-Za-z0-9_./+-]{1,180}',relative):
+                        frames.append((label,relative,tb.tb_lineno))
+                except ValueError:
+                    pass
+            tb=tb.tb_next
+        for label,relative,line in frames[-5:]:
+            print('QA_GGUF_PINNED_FRAME',label,relative,line,flush=True)
+        error=error.__cause__ or error.__context__
+    raise SystemExit(1) from None
+"""
+
+
+def _portable_diagnostic(raw):
+    # Only structured records emitted by the fixed subprocess bootstrap.
+    # Ignore arbitrary surrounding subprocess text.
+    tail=raw[-16384:].decode("utf-8",errors="replace")
+    pattern=re.compile(r"QA_GGUF_IMPORT_EXCEPTION (?:ModuleNotFoundError|ImportError) [A-Za-z_][A-Za-z0-9_.]{0,95}|QA_GGUF_PINNED_FRAME (?:source|deps|python) [A-Za-z0-9_./+-]{1,180} [0-9]{1,8}")
+    return [line for line in tail.splitlines() if pattern.fullmatch(line)][-32:]
+
+
 def _probe_arguments(python,source,output,arch,deps):
     if arch not in ("qwen3","gemma3"):raise RuntimeError("QA_GGUF_PUBLIC_SCOPE")
     # Compare against the selected architecture, not a Qwen-only literal.
@@ -146,13 +196,15 @@ def convert_fixture(work,python,source,model,*,deps=None,snapshot=PUBLIC_QWEN_GG
     command=[str(python),"-E","-s","-B",str(source/"convert_hf_to_gguf.py")]
     if deps is not None:
         # Portable production-shaped interpreter with deterministic extracted wheel layout.
-        boot="import sys,runpy,os;sys.path.insert(0,sys.argv.pop(1));sys.argv=sys.argv[1:];sys.path.insert(0,os.path.dirname(sys.argv[0]));runpy.run_path(sys.argv[0],run_name='__main__')"
-        command=[str(python),"-I","-B","-c",boot,str(deps),str(source/"convert_hf_to_gguf.py")]
+        command=[str(python),"-I","-B","-c",_PORTABLE_BOOT,str(deps),str(source/"convert_hf_to_gguf.py")]
     result=subprocess.run([*command,str(model),"--outfile",str(output),"--outtype","f16","--model-name",model_name],env=env,cwd=work,
         stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240)
     if result.returncode!=0:
         # Public fixture: report only bounded allowlisted error categories, no paths.
         code=_converter_failure(result.stdout)
+        for line in _portable_diagnostic(result.stdout):print(line,flush=True)
+        if deps is not None and any(line.startswith("QA_GGUF_IMPORT_EXCEPTION ModuleNotFoundError ") for line in _portable_diagnostic(result.stdout)):
+            code="MODULE_MISSING"
         print("QA_GGUF_CONVERSION_FAILURE", "architecture",arch,"category",code,
               "exit",result.returncode,"output_bytes",len(result.stdout),flush=True)
         raise RuntimeError("QA_GGUF_"+code)
@@ -213,7 +265,29 @@ def verify_linux_native(work,output):
         raise RuntimeError("QA_GGUF_LINUX_INFERENCE_FAILED")
     print("QA_PUBLIC_QWEN_LLAMA_CPP_CPU_INFERENCE_PASS",flush=True)
 
+def verify_portable_preflight(root):
+    """Early native Windows check; no engine, user runtime, or provider token."""
+    from tools.portable_gguf_converter import PortableGgufConverter, verify_payload
+    if sys.platform!="win32":raise RuntimeError("QA_GGUF_WINDOWS_REQUIRED")
+    root=Path(root).absolute()
+    root.mkdir(exist_ok=False)
+    installer=PortableGgufConverter(root)
+    cancel=Event()
+    installed=installer.prepare(cancel,lambda phase,done,total:None)
+    verify_payload(installed,installer.manifest,cancel)
+    print("QA_GGUF_PORTABLE_PREFLIGHT_PAYLOAD_PASS",flush=True)
+    snapshot_root=root/"runtime/model-providers/huggingface"
+    model=snapshot_root/stage_snapshot(snapshot_root,None,PUBLIC_QWEN_GGUF,cancel,lambda n:None,
+                                     transport=public_fixture_transport)
+    work=root/"conversion";work.mkdir()
+    convert_fixture(work,installed/"python/python.exe",installed/"source",model,
+                    deps=installed/"deps",converter_commit=installer.manifest["converter_commit"])
+    print("QA_GGUF_PORTABLE_PREFLIGHT_QWEN_PASS",flush=True)
+
+
 def main():
+    if len(sys.argv)==3 and sys.argv[1]=="--portable-preflight":
+        verify_portable_preflight(sys.argv[2]);return
     if len(sys.argv) not in (3,4) or (len(sys.argv)==4 and sys.argv[3]!="--linux-native") or sys.version_info[:2]!=(3,12):
         raise RuntimeError("QA_GGUF_ARGUMENTS")
     root=Path(sys.argv[1]).resolve()

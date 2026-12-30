@@ -80,3 +80,26 @@ class ConverterTests(TestCase):
         self.assertEqual(_converter_failure(b"private path WinError 126 private token"),"DLL_MISSING")
         self.assertEqual(_converter_failure(b"unrecognized private data"),"CONVERTER_REJECTED")
         self.assertEqual(_converter_failure(b"ModuleNotFoundError: private module"),"MODULE_MISSING")
+
+
+    def test_qa_portable_bootstrap_reports_only_module_and_payload_frames(self):
+        import subprocess
+        import sys
+        from tools.verify_hf_gguf_conversion import _PORTABLE_BOOT, _portable_diagnostic
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);deps=root/"deps";deps.mkdir()
+            source=root/"source";source.mkdir()
+            script=source/"convert_hf_to_gguf.py"
+            script.write_text("import nova10_qa_fixture_missing_module\n",encoding="utf-8")
+            run=subprocess.run([sys.executable,"-I","-B","-c",_PORTABLE_BOOT,str(deps),str(script)],
+                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+            self.assertEqual(run.returncode,1)
+            records=_portable_diagnostic(run.stdout)
+            self.assertIn("QA_GGUF_IMPORT_EXCEPTION ModuleNotFoundError nova10_qa_fixture_missing_module",records)
+            self.assertIn("QA_GGUF_PINNED_FRAME source convert_hf_to_gguf.py 1",records)
+            self.assertNotIn(str(root),run.stdout.decode())
+            self.assertEqual(_portable_diagnostic(b"QA_GGUF_IMPORT_EXCEPTION ImportError /private/path\nsecret token"),[])
+            script.write_text("raise SystemExit(0)\n",encoding="utf-8")
+            good=subprocess.run([sys.executable,"-I","-B","-c",_PORTABLE_BOOT,str(deps),str(script)],
+                                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=10)
+            self.assertEqual(good.returncode,0)
