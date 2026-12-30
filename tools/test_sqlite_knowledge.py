@@ -1,6 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/test_sqlite_knowledge.py
 # Amac: Yerel bilgi tabanı scope, dedup, revision ve rollback kontrolleri.
 # Modul - Python Test | BURAK DEV STANDARD
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -11,6 +12,14 @@ from tools.test_pdf_document_contract import SOURCE,SHA,fixture
 
 A="a"*32
 B="b"*32
+
+
+@contextmanager
+def fixture_transaction(path):
+    # sqlite3.Connection context commits/rolls back but does not close;
+    # explicit close is necessary before Windows TemporaryDirectory cleanup.
+    with closing(sqlite3.connect(path)) as c, c:
+        yield c
 
 
 class TestKnowledge(unittest.TestCase):
@@ -40,7 +49,7 @@ class TestKnowledge(unittest.TestCase):
         self.assertEqual(found["original_page_sha"],hit["original_page_sha"])
         with self.assertRaisesRegex(ValueError,"PAGE_CHANGED"):
             self.repo.correct_page(A,SHA,1,"OEM 22222222",hit["text_sha"])
-        with sqlite3.connect(self.path) as c:
+        with fixture_transaction(self.path) as c:
             self.assertEqual(c.execute("SELECT source_bytes FROM documents WHERE collection_id=?",(A,)).fetchone()[0],SOURCE)
     def test_restart(self):
         self.add();reopen=SQLiteKnowledge(self.path);reopen.initialize()
@@ -55,27 +64,35 @@ class TestKnowledge(unittest.TestCase):
         self.assertEqual(self.repo.search(A,"9807289880"),())
     def test_source_page_integrity(self):
         self.add()
-        with sqlite3.connect(self.path) as c:
+        with fixture_transaction(self.path) as c:
             c.execute("UPDATE pages SET original_text='OEM 999999999' WHERE collection_id=? AND page=1",(A,))
         with self.assertRaisesRegex(ValueError,"PAGE_INTEGRITY"):self.repo.search(A,"999999999")
     def test_revision_integrity(self):
         self.add();hit=self.repo.search(A,"9807289880")[0]
         self.repo.correct_page(A,SHA,1,"OEM 1234567",hit["text_sha"])
-        with sqlite3.connect(self.path) as c:
+        with fixture_transaction(self.path) as c:
             c.execute("UPDATE page_revisions SET previous_sha=? WHERE collection_id=?",("0"*64,A))
         with self.assertRaisesRegex(ValueError,"REVISION_INTEGRITY"):self.repo.search(A,"1234567")
     def test_changed_source_and_missing_page_refused(self):
         self.add()
-        with sqlite3.connect(self.path) as c:
+        with fixture_transaction(self.path) as c:
             c.execute("UPDATE documents SET source_bytes=? WHERE collection_id=?",(SOURCE+b"x",A))
         with self.assertRaisesRegex(ValueError,"SOURCE_MISMATCH"):self.repo.search(A,"9807289880")
-        with sqlite3.connect(self.path) as c:
+        with fixture_transaction(self.path) as c:
             c.execute("UPDATE documents SET source_bytes=? WHERE collection_id=?",(SOURCE,A))
             c.execute("DELETE FROM pages WHERE collection_id=? AND page=3",(A,))
         with self.assertRaisesRegex(ValueError,"PAGE_COUNT"):self.repo.search(A,"9807289880")
+    def test_fixture_transaction_releases_connection(self):
+        other=Path(self.tmp.name)/"close.db"
+        with fixture_transaction(other) as c:
+            c.execute("CREATE TABLE fixture(x)")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            c.execute("SELECT 1")
+        other.unlink()
+        self.assertFalse(other.exists())
     def test_foreign_db_refused(self):
         other=Path(self.tmp.name)/"other.db"
-        with sqlite3.connect(other) as c:c.execute("CREATE TABLE real_data(x)")
+        with fixture_transaction(other) as c:c.execute("CREATE TABLE real_data(x)")
         with self.assertRaisesRegex(ValueError,"SCHEMA"):SQLiteKnowledge(other).initialize()
 
 

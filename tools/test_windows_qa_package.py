@@ -46,6 +46,20 @@ class WindowsQAPackageTests(unittest.TestCase):
         fake = Mock(return_value=({"status": "completed", "completed_bytes": 10}, None))
         self.assertEqual(reason_pull_status(fake, "fixture", {})["completed_bytes"], 10)
 
+    def test_reason_followup_qa_budgets_and_sanitized_timeout(self):
+        from tools.verify_windows_console_session import reason_qa_request, REASON_QA_BUDGETS
+        from unittest.mock import Mock
+        for phase,budget in REASON_QA_BUDGETS.items():
+            fake=Mock(side_effect=TimeoutError("private fixture detail"))
+            with self.assertRaisesRegex(RuntimeError, "^QA_DESKTOP_REASON_"+phase+"_HTTP_TIMEOUT$"):
+                reason_qa_request(fake,phase,"POST","/fixture",202,{}, {})
+            fake.assert_called_once_with("POST","/fixture",202,{}, {},timeout=budget)
+        fake=Mock()
+        with self.assertRaisesRegex(ValueError,"PHASE"):
+            reason_qa_request(fake,"unexpected","POST","/fixture",202)
+        fake.assert_not_called()
+        self.assertGreaterEqual(REASON_QA_BUDGETS["ACTIVATE"], 5*3)
+
     def test_bad_windows_paths(self):
         for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
                      "dir/NUL","trail. ","a:stream","a/./b"):
@@ -96,12 +110,12 @@ class WindowsQAPackageTests(unittest.TestCase):
     def test_runtime_source_allowlist(self):
         stage=self.root/"stage";stage.mkdir()
         names=[*ROOT_FILES,"config/bootstrap.yml","tools/runtime_composition_root.py",
-               "tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","data/real.db",".env","private/key.pem"]
+               "tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","data/real.db",".env","private/key.pem"]
         copied=stage_source([("100644",n) for n in names],lambda n:n.encode(),stage)
         self.assertIn("tools/runtime_composition_root.py",copied)
         self.assertTrue((stage/"app/tools/runtime_composition_root.py").is_file())
         self.assertFalse((stage/"tools").exists())
-        for name in ("tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","data/real.db",".env","private/key.pem"):
+        for name in ("tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","data/real.db",".env","private/key.pem"):
             self.assertNotIn(name,copied)
 
     def test_pe_non_windows_binary_rejected(self):

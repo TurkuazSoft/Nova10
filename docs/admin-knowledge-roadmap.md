@@ -224,3 +224,54 @@ gates are unchanged. No new package or PDF product admission yet.
   9807289880 sayfa 1, 1610428480 sayfa 2, yanlış kısa parça yok.
   Veri kontratı native kabul, güvenilir çağıran, gerçek yönetim/kişisel
   kapsamı veya API/UI yerine geçmez. Kullanıcı verisi henüz alınmadı.
+
+
+### P0.79d — separate licensed portable PDF runtime candidate
+
+- Previous exact P79b.2 CI [52755159843](https://github.com/TurkuazSoft/Nova10/actions/runs/52755159843)
+  4/4; Windows and Linux actual fixed synthetic native PDF custody PASS, Linux
+  Landlock ABI 8, Windows only pinned executable realpath warning, independent
+  model and conversion package PASS. Product authority remains false.
+- Official CPython 3.14.11 Windows x64 embed ZIP, pypdf 7.4.2 wheel and
+  exact Git worker verified; both vendor licenses retained as separate
+  files. Candidate for runtime/pdf/ (not app/ or workspace/), deterministic
+  41 payload files plus two manifest/inventory files. No existing path
+  replaced. No general runtime or arbitrary executable selection.
+- Exact locally reproduced Windows payload manifest
+  `6dd3734cd81b4af6731fc3f6f97e0c6540c56faa3667468bbe30b93d92eee1d6`
+  and inventory
+  `76afe2153ab34ff203d0ef8d730baa27578a07a0c080f3df5d03533ae3bb9b5f`.
+  8 synthetic manifest/negative tests PASS; actual vendor archive
+  candidate QA PASS on Linux builder, Windows execution NOT_RUN for this
+  candidate. New exact source CI verifies reproducibility on both OSes.
+- Build helper excluded from product payload; no candidate installation
+  or generic document execution yet. Next: dedicated Rust native host
+  validates embedded expected manifest/inventory and exact worker, stages
+  readonly fresh copy, uses fixed command/handles, per-job cancellation,
+  byte/time/resource limits and strict source-bound receipt. Then real
+  packaged Windows and Linux acceptance and authenticated existing Admin UI.
+
+
+P79c CI 52758553497 Windows unit gate: five SQLite corruption/foreign-db
+test teardowns failed WinError 32. All identified cases used direct
+sqlite3.Connection transaction context without explicit close; the
+repository itself already closes in finally. Minimal local reproduction
+confirmed the connection remains usable after leaving that context.
+Fixture transactions now close explicitly after commit/rollback; test
+asserts a closed connection and immediate file deletion. No cleanup
+error suppression or repository integrity bypass. Windows acceptance
+must run again on the exact corrected source.
+
+
+P79c package QA 52758553497 also failed independently from SQLite:
+the Reason model pull POST was admitted, then an unclassified HTTP
+TimeoutError arrived after 15s. The specifically classified pull status
+requests did not emit their timeout code. The remaining sequence used
+the old 4s deadline, while activate validates the pinned model with
+multiple serial 3s provider inventory/show checks and owned process
+proofs. A bounded QA-only deadline now covers each follow-up operation
+and logs only fixed step labels, including confirmed pull integrity,
+list, activation, chat admission/status and persisted history. Exact
+HTTP status, model digest, actual response and persistence still required.
+Do not replay mutation requests, change product timeouts or assume network
+failure. Next exact CI must establish actual failure/success point.

@@ -40,6 +40,29 @@ def reason_pull_status(request, job_id, headers):
         raise RuntimeError("QA_DESKTOP_REASON_PULL_STATUS_HTTP_TIMEOUT") from None
 
 
+# Fixed diagnostic labels and budgets. Activation performs multiple owned
+# engine and digest probes (3s each), so the old generic 4s client deadline
+# could expire while the server is still verifying the model. Never retry a
+# mutating call, nor treat an HTTP timeout as a successful action.
+REASON_QA_BUDGETS = {
+    "LIST": 15, "ACTIVATE": 30, "CONVERSATION": 10,
+    "CHAT_ADMIT": 20, "CHAT_STATUS": 10, "HISTORY": 10,
+}
+
+
+def reason_qa_request(request, phase, method, path, status, body=None, headers=None):
+    if phase not in REASON_QA_BUDGETS:
+        raise ValueError("QA_DESKTOP_REASON_PHASE")
+    try:
+        result = request(method, path, status, body, headers,
+                         timeout=REASON_QA_BUDGETS[phase])
+    except TimeoutError:
+        # Fixed label only, no URL, request ID, body, or model output.
+        raise RuntimeError("QA_DESKTOP_REASON_"+phase+"_HTTP_TIMEOUT") from None
+    print("QA_DESKTOP_REASON_PHASE_PASS", phase, flush=True) if phase!="CHAT_STATUS" else None
+    return result
+
+
 class COORD(C.Structure):
     _fields_ = [("X", W.SHORT), ("Y", W.SHORT)]
 
@@ -651,17 +674,19 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 else:raise RuntimeError("QA_DESKTOP_REASON_MODEL_PULL_TIMEOUT")
                 require(progress["completed_bytes"]==progress["total_bytes"] and progress["error"] is None,
                         "QA_DESKTOP_REASON_MODEL_INTEGRITY")
-                request("POST","/api/models/local/list",200,{},headers)
-                activated,_=request("POST","/api/models/local/activate",200,{"model":reasoning.id,"confirm":True},headers)
+                print("QA_DESKTOP_REASON_PULL_INTEGRITY_PASS",flush=True)
+                reason_qa_request(request,"LIST","POST","/api/models/local/list",200,{},headers)
+                activated,_=reason_qa_request(request,"ACTIVATE","POST","/api/models/local/activate",200,
+                    {"model":reasoning.id,"confirm":True},headers)
                 require(activated["models"][0].get("reason_supported") is True,"QA_DESKTOP_REASON_CAPABILITY")
-                record,_=request("POST","/api/conversations",201,{"mode":"Reason"},headers)
+                record,_=reason_qa_request(request,"CONVERSATION","POST","/api/conversations",201,{"mode":"Reason"},headers)
                 conversation=record["conversation"]["id"]
                 rid=uuid.uuid4().hex
-                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Reason","conversation_id":conversation,
+                reason_qa_request(request,"CHAT_ADMIT","POST","/api/chat",202,{"model":reasoning.id,"mode":"Reason","conversation_id":conversation,
                     "request_id":rid,"messages":[{"role":"user","content":"What is two plus three? Give a short final answer."}]},headers)
                 deadline=time.monotonic()+185
                 while time.monotonic()<deadline:
-                    answer,_=request("GET","/api/chat/"+rid,200,headers=headers)
+                    answer,_=reason_qa_request(request,"CHAT_STATUS","GET","/api/chat/"+rid,200,headers=headers)
                     if answer["status"]=="completed":break
                     if answer["status"]=="failed":
                         print("QA_DESKTOP_REASON_FAILURE",answer.get("error"),flush=True)
@@ -671,7 +696,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 require(answer.get("inference_mode")=="Reason" and answer.get("provider")=="ollama-local"
                         and bool(answer.get("answer","").strip()) and "thinking" not in answer,
                         "QA_DESKTOP_REASON_ACTUAL_RESPONSE")
-                saved,_=request("GET","/api/conversations/"+conversation,200,headers=headers)
+                saved,_=reason_qa_request(request,"HISTORY","GET","/api/conversations/"+conversation,200,headers=headers)
                 require(saved["conversation"]["mode"]=="Reason" and len(saved["messages"])==2
                         and saved["messages"][1]["content"]==answer["answer"]
                         and all("thinking" not in m for m in saved["messages"]),
