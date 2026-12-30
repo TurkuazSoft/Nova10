@@ -153,3 +153,48 @@ Tam yerel Python kesfi: 874 test, 1 mevcut platform skip, 0 hata.
 Paket ve composition odakli 31 test PASS. Dogrulanmis kaynak scope
 disinda degisiklik yok. Uzak CI ve gercek Windows kabul sonucu ayrica
 exact SHA ile kaydedilecek.
+
+## P0.72 — sabit HF snapshot indirme (uygulama adayi)
+
+Hugging Face Hub kartinda hesap ve ilgili sabit agirlik erisimi
+dogrulandiktan sonra kullanici dosya boyutunu gorur ve indirmeyi
+ayrica onaylar. UI ilerleme, iptal ve acik tekrar komutu sunar;
+Ollama katalogu ve HF Inference baglantisi degismez. Indirme
+yalniz portable `runtime/model-providers/huggingface/` icinde
+benzersiz yeni klasor olusturur. Mevcut model/snapshot uzerine
+yazmaz. Her dosya pinned boyut + SHA-256 veya Git blob SHA-1
+ile streaming dogrulanir; son marker ancak tum dosyalar
+eslestiginde yazilir. Import katmani dosyalari tekrar dogrulamali;
+marker tek basina motor kabul kaniti degildir. 256 MiB disk payi
+ve toplam boyut her dosya oncesi kontrol edilir. Iptal/hatada
+yalniz bu denemenin klasoru temizlenir; yarim indirme otomatik
+tekrar etmez. Onayli uzun indirme UI'nin 15 dakikalik oturum
+suresinden bagimsiz olarak yalniz sabit snapshot icin bellekte
+calisabilir; logout, yeni oturum, Hub anahtarini degistirme veya
+silme halinde iptal edilir. Anahtar kalici olarak kaydedilmez.
+Bu fazda tekrar indirme sifirdan; dosya bazli resumable aktarim
+ve mevcut dogrulanmis snapshot'i tekrar kullanma sonraki faza
+kaldi. Ayni anda Ollama motor kurulumu veya model import/pull
+baslatilmaz; yerel sohbet mevcut kurulu modelle devam edebilir.
+
+TLS sabit HF origin; git blob cache redirect yalniz exact
+repo/revizyon/dosya ve beklenen etag ile kabul edilir.
+CDN hedefleri sabit liste; Authorization asla CDN'ye iletilmez.
+HTTPS disi/unknown host, ikinci redirect, degisen boyut ve digest
+reddedilir. Signed URL ve kimlik bilgisi rapora/loga yazilmaz.
+Ollama import, quantization, sohbet ve bulut cagrisina izin
+verilmez. Resmi Bilge dosyalari/anahtari ile canli kabul NOT_RUN.
+
+Public analog: hf-internal-testing/tiny-random-bert
+`f171d7baecaf37b5da5a3616d8833b9969753535`, config.json +
+model.safetensors toplam 520760 byte. Gercek public metadata ve
+HF exact cache redirect gozlemlendi. Ortam dogrudan TLS
+baglantisini acamadi (NETWORK_FAILED); ayri kimlik bilgisi
+icermeyen bulut HTTP proxy test transportu ile iki dosya
+gercekten indirildi, staging byte/hash dogrulamasi PASS.
+Urunun dogrudan TLS happy path'i sentetik; Windows/gated
+canli test PASS degil. Hicbir resmi gated dosya indirilmedi.
+P0.71 Foundation CI 52688009815 basarili.
+P0.72 880 testlik tam yerel Python kesfi (1 mevcut skip),
+son degisiklikler icin 14 owner paired HTTP + transport/disk/iptal odakli test,
+WebUI 49 unit ve TypeScript/Vite/static contract PASS.

@@ -21,7 +21,8 @@ type Access = "not_checked" | "authorized" | "denied" | "auth_denied" | "unavail
 type Snapshot = {
   connections:{id:ProviderId; configured:boolean; authentication:Auth}[];
   hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access}[];
-  download_available:false; inference_available:false;
+  download_available:boolean; inference_available:false;
+  download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled";done:number;total:number;error:string|null}|null;
 };
 const authText:Record<Auth,string> = {
   not_checked:"Hesap doğrulanmadı", verified:"Hesap doğrulandı", denied:"Anahtar reddedildi veya erişim yok",
@@ -36,7 +37,7 @@ const accessText:Record<Access,string> = {
 };
 function decode(value:unknown):Snapshot {
   const v=value as Snapshot & {ok?:boolean};
-  if (!v || v.ok!==true || v.download_available!==false || v.inference_available!==false ||
+  if (!v || v.ok!==true || typeof v.download_available!=="boolean" || v.inference_available!==false ||
       !Array.isArray(v.connections) || v.connections.length!==providers.length ||
       !providers.every(p=>v.connections.filter(x=>x?.id===p.id && typeof x.configured==="boolean" &&
         Object.hasOwn(authText,x.authentication)).length===1) ||
@@ -44,6 +45,15 @@ function decode(value:unknown):Snapshot {
       !models.every(m=>v.hub_models.filter(x=>x?.id===m.id && /^[a-f0-9]{40}$/.test(x.revision) &&
         Number.isSafeInteger(x.size_bytes) && x.size_bytes>0 && Number.isSafeInteger(x.file_count) &&
         x.file_count>0 && Object.hasOwn(accessText,x.access)).length===1)) throw new Error("PROVIDER_STATUS_INVALID");
+  if (v.download_job!==null) {
+    const j=v.download_job;
+    if (!v.download_available || !j || !models.some(m=>m.id===j.model) ||
+      !["downloading","verified","failed","cancelled"].includes(j.phase) ||
+      !Number.isSafeInteger(j.done)|| !Number.isSafeInteger(j.total)||j.done<0||j.done>j.total||
+      j.total!==v.hub_models.find(m=>m.id===j.model)?.size_bytes ||
+      (j.error!==null && (typeof j.error!=="string"||!/^[A-Z_]+$/.test(j.error))))
+      throw new Error("PROVIDER_STATUS_INVALID");
+  }
   return v;
 }
 
@@ -52,6 +62,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
   const [keys,setKeys]=useState<Record<ProviderId,string>>({"hf-hub":"","hf-inference":""});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [confirmModel,setConfirmModel]=useState("");
   useEffect(()=>{
     const controller=new AbortController();
     const timer=window.setTimeout(()=>controller.abort(),10000);
@@ -65,7 +76,19 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
       .finally(()=>window.clearTimeout(timer));
     return ()=>{active=false;controller.abort();window.clearTimeout(timer);};
   },[csrf]);
-  const action=async(op:"configure"|"check"|"remove"|"access",provider:ProviderId,model?:string)=>{
+  useEffect(()=>{
+    if(snapshot?.download_job?.phase!=="downloading" || busy) return;
+    const c=new AbortController();
+    const timer=window.setTimeout(()=>{
+      fetch("/api/model-providers/status",{credentials:"same-origin",cache:"no-store",signal:c.signal,
+        headers:{"X-Nova10-CSRF":csrf}}).then(async r=>{
+          if(!r.ok)throw new Error("PROVIDER_STATUS_UNAVAILABLE");
+          setSnapshot(decode(await r.json()));
+        }).catch(()=>{if(!c.signal.aborted)setError("İndirme durumu okunamadı. Ayarları yeniden aç.");});
+    },1000);
+    return ()=>{window.clearTimeout(timer);c.abort();};
+  },[csrf,snapshot,busy]);
+  const action=async(op:"configure"|"check"|"remove"|"access"|"download"|"cancel",provider:ProviderId,model?:string)=>{
     if (busy || !snapshot) return;
     setBusy(true);setError("");
     const payload:Record<string,string|boolean>={provider,confirm:true};
@@ -122,10 +145,23 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
               <strong>{m.title}</strong><span>{m.type} · {row.file_count} dosya · {(row.size_bytes/1e9).toLocaleString("tr-TR",{maximumFractionDigits:2})} GB ham model</span>
               <a href={"https://huggingface.co/"+m.id} target="_blank" rel="noopener noreferrer">Resmî model sayfası</a>
               <span role="status">{accessText[row.access]}</span>
+              {snapshot.download_available&&<button type="button" disabled={busy||row.access!=="authorized"||snapshot.download_job?.phase==="downloading"}
+                onClick={()=>setConfirmModel(m.id)}>Dosyaları indir</button>}
+              {confirmModel===m.id&&<div><p>{(row.size_bytes/1e9).toFixed(2)} GB diske indirilecek. Ollama aktarımı yapılmayacak.</p>
+                <button type="button" disabled={busy||row.access!=="authorized"} onClick={()=>{setConfirmModel("");void action("download","hf-hub",m.id);}}>İndirmeyi onayla</button>
+                <button type="button" onClick={()=>setConfirmModel("")}>Vazgeç</button></div>}
+              {snapshot.download_job?.model===m.id&&<div role="status">
+                {snapshot.download_job.phase==="downloading"?<>
+                  <progress value={snapshot.download_job.done} max={snapshot.download_job.total}/>
+                  <span>{(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)}%</span>
+                  <button type="button" disabled={busy} onClick={()=>{void action("cancel","hf-hub");}}>İndirmeyi iptal et</button>
+                </>:snapshot.download_job.phase==="verified"?"Dosyalar doğrulandı; henüz yerel motora aktarılmadı.":
+                  snapshot.download_job.phase==="cancelled"?"İptal edildi.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
+              </div>}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;
           })}
-          <small>Bu aşama yalnız hesap ve dosya erişimini doğrular; indirme ve yerel model çalıştırma henüz etkin değil.</small>
+          <small>Doğrulanmış dosyalar portable runtime içine alınır. Yerel motor aktarımı ve model çalıştırma sonraki aşamadır.</small>
         </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Bulut model çağrısı henüz etkin değil.</small>}
       </section>;
     })}

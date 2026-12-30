@@ -32,6 +32,7 @@ from services.web_workspace_tasks import WorkspaceTaskAccess
 from services.web_workspace_skills import WorkspaceSkills
 from services.web_workspace_research import WorkspaceResearch
 from services.model_provider_connections import ModelProviderConnections
+from services.hf_snapshot_download import SnapshotDownload
 from services.web_workspace_memory_catalog import WorkspaceMemoryCatalog
 from services.local_memory_enrollment import LocalMemoryEnrollment
 from tools.webui_assets import load_webui_assets
@@ -679,7 +680,7 @@ class RuntimeCompositionRoot:
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
                 coding_workspace=coding_workspace,time_context=time_context,coding_runner=coding_runner,
-                model_providers=ModelProviderConnections() if portable_ollama and not fixture_enabled else None)
+                model_providers=ModelProviderConnections(downloads=SnapshotDownload(Path(__file__).resolve().parents[2])) if portable_ollama and not fixture_enabled else None)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

@@ -108,19 +108,26 @@ def _request(key, *, snapshot=None):
 
 class ModelProviderConnections:
     """Session-local, non-authoritative external model account settings."""
-    def __init__(self, transport=_request):
+    def __init__(self, transport=_request, *, downloads=None):
         self._transport = transport
+        self._downloads = downloads
         self._lock = Lock()
         self._binding = None
         self._keys = {}
         self._auth = {}
         self._access = {}
 
+    def download_busy(self):
+        job=self._downloads.status() if self._downloads is not None else None
+        return job is not None and job["phase"]=="downloading"
+
     def revoke(self):
         with self._lock:
             self._clear(None)
 
     def _clear(self, binding):
+        if self._downloads is not None:
+            self._downloads.cancel()
         self._binding = binding
         self._keys.clear()
         self._auth.clear()
@@ -142,7 +149,8 @@ class ModelProviderConnections:
                            "file_count":len(snapshot.files),
                            "access":self._access.get(snapshot.repo,"not_checked")}
                           for snapshot in SNAPSHOTS],
-            "download_available":False, "inference_available":False,
+            "download_available":self._downloads is not None, "inference_available":False,
+            "download_job":self._downloads.status() if self._downloads is not None else None,
         }
 
     def status(self,binding):
@@ -166,6 +174,8 @@ class ModelProviderConnections:
             self._keys[provider] = key
             self._auth.pop(provider,None)
             if provider == "hf-hub":
+                if self._downloads is not None:
+                    self._downloads.cancel()
                 self._access.clear()
             return self._view()
 
@@ -176,6 +186,8 @@ class ModelProviderConnections:
             self._keys.pop(provider,None)
             self._auth.pop(provider,None)
             if provider == "hf-hub":
+                if self._downloads is not None:
+                    self._downloads.cancel()
                 self._access.clear()
             return self._view()
 
@@ -194,6 +206,8 @@ class ModelProviderConnections:
                 raise PermissionError("PROVIDER_NOT_CONFIGURED")
             self._auth[provider] = result
             if provider == "hf-hub":
+                if self._downloads is not None:
+                    self._downloads.cancel()
                 self._access.clear()
             return self._view()
 
@@ -217,4 +231,27 @@ class ModelProviderConnections:
                 self._auth[provider] = "denied"
                 self._access.clear()
             self._access[model] = result
+            return self._view()
+
+    def download(self,binding,fields):
+        provider = self._provider(fields,{"provider","confirm","model"})
+        model = fields["model"]
+        if provider != "hf-hub" or type(model) is not str or model not in BY_REPO:
+            raise ValueError("PROVIDER_MODEL_INVALID")
+        with self._lock:
+            self._admit(binding)
+            key = self._keys.get(provider)
+            if (self._downloads is None or key is None or self._auth.get(provider) != "verified"
+                    or self._access.get(model) != "authorized"):
+                raise PermissionError("PROVIDER_DOWNLOAD_DENIED")
+            self._downloads.start(key,BY_REPO[model])
+            return self._view()
+
+    def cancel(self,binding,fields):
+        provider = self._provider(fields,{"provider","confirm"})
+        with self._lock:
+            self._admit(binding)
+            if provider != "hf-hub" or self._downloads is None:
+                raise PermissionError("PROVIDER_DOWNLOAD_DENIED")
+            self._downloads.cancel()
             return self._view()

@@ -222,8 +222,9 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         require("models.providers" in status["permissions"],"QA_DESKTOP_MODEL_PROVIDERS_PERMISSION")
         provider_status,_=request("GET","/api/model-providers/status",200,headers=headers)
         require([c["configured"] for c in provider_status["connections"]]==[False,False]
-                and not provider_status["download_available"] and not provider_status["inference_available"],
+                and provider_status["download_available"] and provider_status["download_job"] is None and not provider_status["inference_available"],
                 "QA_DESKTOP_PROVIDER_DEFAULT_DENY")
+        request("POST","/api/model-providers/download",403,{"provider":"hf-hub","model":"BILGEM-AI/Bilge-9B-base","confirm":True},headers)
         request("POST","/api/model-providers/check",403,{"provider":"hf-hub","confirm":True},headers)
         for provider in ("hf-hub","hf-inference"):
             # Dummy keys deliberately never sent to provider.

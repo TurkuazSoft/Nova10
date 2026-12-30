@@ -339,7 +339,7 @@ class WebWorkspaceController:
         if coding:
             if self._coding_workspace is None or method!="POST":return denied()
             return _json(201,{"ok":True,"artifact":self._coding_workspace.save(coding[1],self._body(headers,body))})
-        provider_route = re.fullmatch(r"/api/model-providers/(status|configure|check|remove|access)",path)
+        provider_route = re.fullmatch(r"/api/model-providers/(status|configure|check|remove|access|download|cancel)",path)
         if provider_route:
             if self._model_providers is None:
                 return denied()
@@ -347,9 +347,14 @@ class WebWorkspaceController:
             if method == "GET" and operation == "status" and not body:
                 return _json(200,{"ok":True,**self._model_providers.status(binding)})
             if method == "POST" and operation != "status":
+                if operation=="download" and self._acquire is not None and self._acquire.busy():
+                    raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
+                if operation=="download" and self._portable is not None and self._portable.status()["phase"] not in ("idle","ready","failed","stopped"):
+                    raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
                 actions = {"configure":self._model_providers.configure,
                            "check":self._model_providers.check,"remove":self._model_providers.remove,
-                           "access":self._model_providers.access}
+                           "access":self._model_providers.access,
+                           "download":self._model_providers.download,"cancel":self._model_providers.cancel}
                 return _json(200,{"ok":True,**actions[operation](binding,self._body(headers,body))})
             return denied()
         if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
@@ -499,10 +504,14 @@ class WebWorkspaceController:
                 if path == "/api/models/import/inspect":
                     return _json(200,{"ok":True,**self._acquire.inspect(binding,self._body(headers,body))})
                 if path == "/api/models/import":
+                    if self._model_providers is not None and self._model_providers.download_busy():
+                        raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
                     if self._local_chat.busy():
                         raise WorkspaceConflict("CHAT_BUSY")
                     return _json(202,{"ok":True,**self._acquire.begin_import(binding,self._body(headers,body))})
                 if path == "/api/models/pulls":
+                    if self._model_providers is not None and self._model_providers.download_busy():
+                        raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
                     if self._local_chat.busy():
                         raise WorkspaceConflict("CHAT_BUSY")
                     return _json(202,{"ok":True,**self._acquire.begin(self._body(headers,body))})
@@ -513,6 +522,8 @@ class WebWorkspaceController:
                         raise ValueError("MODEL_CANCEL_CONFIRM_REQUIRED")
                     return _json(200,self._acquire.cancel(cancel[1]))
             if path == "/api/models/local/prepare" and self._portable is not None:
+                if self._model_providers is not None and self._model_providers.download_busy():
+                    raise WorkspaceConflict("MODEL_DOWNLOAD_BUSY")
                 fields = self._body(headers,body)
                 if set(fields) != {"confirm"} or fields["confirm"] is not True:
                     raise ValueError("OLLAMA_PREPARE_CONFIRM_REQUIRED")

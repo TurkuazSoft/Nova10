@@ -118,6 +118,25 @@ class ProviderHttpTests(unittest.TestCase):
         self.assertEqual([x["configured"] for x in self.call("GET","status")[1]["connections"]],[False,False])
         self.assertEqual(self.call("POST","check",{"provider":"hf-inference","confirm":True})[0],403)
 
+    def test_snapshot_routes_require_exact_owner_and_access(self):
+        downloads=Mock()
+        downloads.status.return_value=None
+        self.service._downloads=downloads
+        fields={"provider":"hf-hub","model":MODEL.repo,"confirm":True}
+        self.assertEqual(self.call("POST","download",fields)[0],403)
+        self.configure("hf-hub",HUB)
+        self.call("POST","check",{"provider":"hf-hub","confirm":True})
+        self.assertEqual(self.call("POST","download",fields)[0],403)
+        self.call("POST","access",fields)
+        self.assertEqual(self.call("POST","download",{**fields,"path":"../outside"})[0],400)
+        self.assertEqual(self.request("POST","/api/model-providers/download",fields,{
+            "Cookie":self.cookie,"Origin":self.origin})[0],403)
+        downloads.start.assert_not_called()
+        self.assertEqual(self.call("POST","download",fields)[0],200)
+        downloads.start.assert_called_once_with(HUB,MODEL)
+        self.assertEqual(self.call("POST","cancel",{"provider":"hf-hub","confirm":True})[0],200)
+        downloads.cancel.assert_called()
+
     def test_logout_revokes_both(self):
         self.configure("hf-hub",HUB)
         self.configure("hf-inference",INFERENCE)
