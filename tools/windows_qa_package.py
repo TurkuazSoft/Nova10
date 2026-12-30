@@ -613,7 +613,7 @@ class Build:
             self.receipt["native_pdf_packaged_bridge"]=proof
             output=self.command("pdf-extracted-knowledge-http",
                        [sys.executable,"-B","-m","tools.verify_pdf_knowledge_http_qa","--package",extracted],
-                       env=smoke_env,timeout=180)
+                       env=smoke_env,timeout=240)
             matches=re.findall(rb"^QA_PDF_KNOWLEDGE_HTTP_PASS (\{[^\r\n]*\})\r?$",output,re.M)
             need(len(matches)==1,"QA_KNOWLEDGE_HTTP_RECEIPT")
             proof=json.loads(matches[0])

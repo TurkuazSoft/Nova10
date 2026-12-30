@@ -399,3 +399,38 @@ public Bilge analogue completion/translation and both language 30/30
 token template tests passed. Real user PDF, physical user Windows,
 native midparse cancellation and official gated model remain NOT_RUN.
 QA-only; no release or distribution authority.
+
+### P0.79h — paired document recovery management candidate
+
+P79g exact ad8c5ccb13a81215a39623866d9544ee34e7da6d, Foundation CI
+52770576812 4/4 passed. Outer artifact 18249228693 SHA256
+805aa1c038d5e2892bcf4f2bbd2f3bcac1d3c7d4057219cce762ec16b851980c,
+inner SHA256 704949ebfed11108cb9c7ea4a2edaf4bd5a517cbd3df02bf02ca1af59ee3974f,
+2105 payload files; CRC, source/tree and exact QA receipt verified. Prior
+native PDF paired HTTP and public Bilge analogue completion/translation
+checks passed. No release, official gated model or real user PDF.
+
+- Existing paired management panel now exposes document-only export and
+  restore for explicitly selected existing collection. Export is a bounded
+  direct octet-stream, no-store, fixed browser download name, displays
+  SHA-256. Restore accepts a bounded 64 MiB raw envelope (no outer base64
+  expansion), requires fixed headers, explicit confirmation, target ID,
+  exact file SHA, and same session/origin/CSRF admission before body read.
+  One knowledge transfer at a time; brief bounded handoff allows sequential
+  response close. No automatic restore, alternate endpoint, credential,
+  model or whole-collection export.
+- Existing KnowledgeOwner worker re-extracts same source with native host,
+  verifies original receipt before final session lock/commit; restore never
+  overwrites a matching source SHA. Logout/cancel denies a late commit
+  even when worker returns bytes after revocation. Human revisions are
+  labeled as user corrections, not manufacturer-verified facts. Backup
+  contains original PDF and corrections, so keep private.
+- 103 focused Python tests passed including HTTP and owner revoke; UI
+  typecheck/build/contract and 53 unit checks passed. Real Chromium fixture
+  browser download, selected-file SHA, target selection, no write before
+  confirmation, restoration and source/revision equivalence passed twice,
+  including mobile layout. Native packaged Windows QA now requires a
+  separate fresh actual extraction for the restored document and exact
+  export/restore, duplicate and confirmation denial; native run pending.
+  No physical-user Windows or actual user data test. No release.
+

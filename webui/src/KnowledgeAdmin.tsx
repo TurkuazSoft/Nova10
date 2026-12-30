@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 
 const MAX_PDF = 16 * 1024 * 1024;
+const MAX_BACKUP = 64 * 1024 * 1024;
 type Collection = { id:string; label:string; documents:number };
 type Document = {sha256:string; name:string; parser:string; state:string; pages:number; text_pages:number; source_bytes:number; revisions:number; ocr_performed:false};
 type Page = {sha256:string; name:string; page:number; page_count:number; original_text:string; original_sha:string; text:string; text_sha:string; revision:number; ocr_performed:false};
@@ -78,6 +79,7 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
   const [label,setLabel]=useState("");
   const [documents,setDocuments]=useState<Document[]>([]);
   const [selected,setSelected]=useState<Selected|null>(null);
+  const [backup,setBackup]=useState<Selected|null>(null);
   const [job,setJob]=useState<Job|null>(null);
   const [page,setPage]=useState<Page|null>(null);
   const [text,setText]=useState("");
@@ -111,7 +113,7 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
   },[csrf,version]);
   useEffect(()=>{
     const abort=new AbortController();
-    setDocuments([]);setSha("");setPage(null);setMatches([]);setSelected(null);
+    setDocuments([]);setSha("");setPage(null);setMatches([]);setSelected(null);setBackup(null);
     if(collection)void call("documents",{collection},abort.signal).then(response=>{
       if(!abort.signal.aborted)setDocuments(readDocuments(response.documents));
     }).catch(()=>{if(!abort.signal.aborted)setNotice("Belgeler okunamadı.");});
@@ -158,6 +160,43 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
     const result=await call("ingest",{collection,name:selected.file.name,source_sha256:actual,confirm:true,data_base64:toBase64(bytes)});
     setJob(readJob(result));setSelected(null);
   });
+  const chooseBackup=async(file:File|null)=>{
+    setBackup(null);
+    if(!file)return;
+    await perform(async()=>{
+      if(file.size<1||file.size>MAX_BACKUP||!file.name.toLowerCase().endsWith(".json"))throw new Error("En fazla 64 MB Nova10 belge yedeği seç.");
+      setBackup({file,sha:await fingerprint(await file.arrayBuffer())});
+    });
+  };
+  const downloadBackup=(source:string)=>perform(async()=>{
+    if(!collection||!SHA.test(source)||working)return;
+    const response=await fetch("/api/knowledge/backup/export",{method:"POST",credentials:"same-origin",cache:"no-store",
+      headers:{"X-Nova10-CSRF":csrf,"Content-Type":"application/json"},
+      body:JSON.stringify({collection,sha256:source,confirm:true})});
+    const size=Number(response.headers.get("Content-Length")||"0");
+    if(!response.ok||response.headers.get("Content-Type")!=="application/octet-stream"||
+       !integer(size,1,MAX_BACKUP))throw new Error("Belge yedeği hazırlanamadı.");
+    const bytes=await response.arrayBuffer();
+    if(bytes.byteLength!==size)throw new Error("Yedek eksik.");
+    const hash=await fingerprint(bytes);
+    const href=URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));
+    const link=document.createElement("a");link.href=href;link.download="nova10-belge-"+source+".json";
+    document.body.appendChild(link);
+    try{link.click();}finally{link.remove();window.setTimeout(()=>URL.revokeObjectURL(href),1000);}
+    setNotice("Belge yedeği indirildi. SHA-256: "+hash);
+  });
+  const restoreBackup=()=>perform(async()=>{
+    if(!backup||!collection||working)return;
+    const bytes=await backup.file.arrayBuffer();
+    const actual=await fingerprint(bytes);
+    if(actual!==backup.sha)throw new Error("Yedek değişmiş. Yeniden seç.");
+    const response=await fetch("/api/knowledge/backup/restore",{method:"POST",credentials:"same-origin",cache:"no-store",
+      headers:{"Content-Type":"application/octet-stream","X-Nova10-CSRF":csrf,"X-Nova10-Knowledge-Collection":collection,
+        "X-Nova10-Knowledge-SHA256":actual,"X-Nova10-Knowledge-Confirm":"yes"},body:bytes});
+    const result:unknown=await response.json();
+    if(!response.ok||!object(result)||result.ok!==true)throw new Error("Yedek reddedildi; aynı belge varsa üzerine yazılmaz.");
+    setJob(readJob(result));setBackup(null);
+  });
   const preview=(source:string,n:number)=>perform(async()=>{
     if(!collection||!SHA.test(source))return;
     const response=await call("page",{collection,sha256:source,page:n});
@@ -192,6 +231,15 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
       {job&&<p role="status">{job.name}: {({running:"İşleniyor",cancelling:"İptal ediliyor",completed:"Kaydedildi",cancelled:"İptal edildi",failed:"İşlenemedi"} as Record<string,string>)[job.phase]}</p>}
       {working&&job&&<button type="button" className="model-refresh" disabled={busy||job.phase==="cancelling"} onClick={()=>void perform(async()=>{await call("cancel",{job_id:job.job_id,confirm:true});setJob({...job,phase:"cancelling"});})}>İptal et</button>}
     </section>
+    <section className="settings-card nova-settings-field">
+      <h3>Belge yedeğini geri yükle</h3>
+      <p>Yedekteki PDF yeniden okunur ve orijinal sayfalar eşleşirse düzeltme geçmişi seçilen koleksiyona eklenir. Düzeltmeler kullanıcı beyanıdır; üretici doğrulaması değildir. Mevcut belge üzerine yazılmaz. Yedek orijinal PDF ve düzeltmeleri içerir, gizli tut.</p>
+      <input aria-label="Belge yedek dosyası" type="file" accept=".json,application/json" disabled={!collection||busy||working} onChange={e=>void chooseBackup(e.target.files?.[0]||null)}/>
+      {backup&&<><p>{backup.file.name} · {backup.file.size.toLocaleString("tr-TR")} bayt</p>
+        <small>Yedek SHA-256: {backup.sha}</small>
+        <p>Hedef: {collections.find(c=>c.id===collection)?.label||""}</p>
+        <button className="nova-settings-primary" type="button" disabled={busy||working||!collection} onClick={()=>void restoreBackup()}>Yedeği doğrula ve seçilen koleksiyona geri yükle</button></>}
+    </section>
     <section className="settings-card">
       <h3>Belgeler</h3>
       {!documents.length&&<p>Bu koleksiyonda belge yok.</p>}
@@ -199,6 +247,7 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
         <strong>{d.name}</strong><small>{d.text_pages}/{d.pages} metinli sayfa · {d.revisions} düzeltme</small>
         {d.state==="no_extractable_text"&&<p>Metin bulunamadı; OCR desteklenmiyor.</p>}
         <button type="button" className="model-refresh" disabled={busy} onClick={()=>void preview(d.sha256,1)}>Sayfaları aç</button>
+        <button type="button" className="model-refresh" disabled={busy||working} onClick={()=>void downloadBackup(d.sha256)}>Belge yedeğini indir</button>
       </section>)}
       {page&&<div className="nova-settings-field">
         <h4>{page.name} · Sayfa {page.page}/{page.page_count}</h4>

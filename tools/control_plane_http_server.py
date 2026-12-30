@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 from controllers.memory_web_controller import MAX_FORM_BYTES, MemoryWebController, THEME_COOKIE
 from views.memory_consent_view import denied_page
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, denied as workspace_denied, workspace_body_limit, BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER, KNOWLEDGE_UPLOAD_PATH,
+    WebWorkspaceController, denied as workspace_denied, workspace_body_limit, BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER, KNOWLEDGE_UPLOAD_PATH, KNOWLEDGE_RESTORE_PATH, KNOWLEDGE_EXPORT_PATH, KNOWLEDGE_BACKUP_HEADERS,
 )
 from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
 from services.web_workspace_tasks import TaskReadGrant
@@ -91,6 +91,7 @@ class ControlPlaneHttpServer:
         self._workspace_memory_access = workspace_memory_access
         self._workspace_task_access = workspace_task_access
         self._workspace_skills_access=workspace_skills_access
+        self._knowledge_transfer = threading.Lock()
         self._web_origin = None
         self._controller = controller
         self._bind_host = bind_host
@@ -310,11 +311,12 @@ class ControlPlaneHttpServer:
     # @contract No browser cookie or CSRF header is forwarded to the native /v1 API.
     def _handle_workspace(self, handler):
         response = workspace_denied()
+        transfer=False
         try:
             headers = {}
             for name in ("Host", "Origin", "Content-Type", "Content-Length",
                          "Transfer-Encoding", "Cookie", "X-Nova10-CSRF", BACKUP_RECEIPT_HEADER,
-                         "Sec-Fetch-Site", "Authorization", "Expect"):
+                         "Sec-Fetch-Site", "Authorization", "Expect", *KNOWLEDGE_BACKUP_HEADERS):
                 values = handler.headers.get_all(name) or []
                 if len(values) > 1:
                     raise ValueError("WEB_WORKSPACE_HEADERS")
@@ -331,9 +333,12 @@ class ControlPlaneHttpServer:
             if handler.command=="POST" and handler.path in BACKUP_UPLOAD_PATHS:
                 if not self._web_workspace.backup_upload_admitted(headers,self._web_origin):
                     raise PermissionError("WEB_WORKSPACE_DENIED")
-            if handler.command=="POST" and handler.path==KNOWLEDGE_UPLOAD_PATH:
-                if not self._web_workspace.knowledge_upload_admitted(headers,self._web_origin):
+            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_RESTORE_PATH):
+                if not self._web_workspace.knowledge_upload_admitted(headers,self._web_origin,handler.path):
                     raise PermissionError("WEB_WORKSPACE_DENIED")
+            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_RESTORE_PATH,KNOWLEDGE_EXPORT_PATH):
+                transfer=self._knowledge_transfer.acquire(timeout=0.25)
+                if not transfer:raise PermissionError("KNOWLEDGE_TRANSFER_BUSY")
             body = handler.rfile.read(int(raw))
             if len(body) != int(raw) or self._web_origin is None:
                 raise ValueError("WEB_WORKSPACE_BODY")
@@ -341,22 +346,25 @@ class ControlPlaneHttpServer:
                                                   origin=self._web_origin)
         except Exception:
             pass
-        handler.send_response(response.status)
-        for name, value in (
-            ("Content-Type", response.content_type), ("Content-Length", str(len(response.body))),
-            ("Connection", "close"), ("Cache-Control", "no-store, max-age=0"),
-            ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
-            ("X-Frame-Options", "DENY"),
-            ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
-             "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
-             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
-        ):
-            handler.send_header(name, value)
-        if response.cookie is not None:
-            handler.send_header("Set-Cookie", response.cookie)
-        handler.end_headers()
-        if handler.command != "HEAD":
-            handler.wfile.write(response.body)
+        try:
+            handler.send_response(response.status)
+            for name, value in (
+                ("Content-Type", response.content_type), ("Content-Length", str(len(response.body))),
+                ("Connection", "close"), ("Cache-Control", "no-store, max-age=0"),
+                ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff"),
+                ("X-Frame-Options", "DENY"),
+                ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+                 "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+                 "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+            ):
+                handler.send_header(name, value)
+            if response.cookie is not None:
+                handler.send_header("Set-Cookie", response.cookie)
+            handler.end_headers()
+            if handler.command != "HEAD":
+                handler.wfile.write(response.body)
+        finally:
+            if transfer:self._knowledge_transfer.release()
 
     # @dev-id NOVA10-PROJECTMEM-381
     # @purpose Serve only the explicitly enabled local review on the existing listener.

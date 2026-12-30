@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from controllers.web_workspace_controller import WebWorkspaceController,workspace_body_limit,KNOWLEDGE_UPLOAD_PATH
+from controllers.web_workspace_controller import WebWorkspaceController,workspace_body_limit,KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_RESTORE_PATH,KNOWLEDGE_EXPORT_PATH
 from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.sqlite_knowledge import SQLiteKnowledge
 from services.knowledge_owner import KnowledgeOwner
@@ -59,6 +59,12 @@ class KnowledgeHTTPTests(unittest.TestCase):
             response=conn.getresponse()
             return response.status,json.loads(response.read()),dict(response.getheaders())
 
+    def raw(self,path,body,headers):
+        with closing(http.client.HTTPConnection(self.host,self.port,timeout=5)) as conn:
+            conn.request("POST",path,body=body,headers=headers)
+            response=conn.getresponse()
+            return response.status,response.read(),dict(response.getheaders())
+
     def create(self,label):
         status,data,_=self.call("POST","/api/knowledge/collections/create",{"label":label,"confirm":True})
         self.assertEqual(status,201)
@@ -82,6 +88,47 @@ class KnowledgeHTTPTests(unittest.TestCase):
                 response.extend(chunk)
             self.assertIn(b"403",response.split(b"\r\n")[0])
         self.bridge.extract.assert_not_called()
+
+    def test_backup_restore_native_admission_and_scope(self):
+        a,b=self.create("Parts"),self.create("Other")
+        sha=hashlib.sha256(SOURCE).hexdigest()
+        self.repo.add_document(a,"fixture.pdf",SOURCE,json.dumps(fixture()).encode())
+        page=self.repo.preview_page(a,sha,1)
+        self.repo.correct_page(a,sha,1,"OEM 1234567",page["text_sha"])
+        request=json.dumps({"collection":a,"sha256":sha,"confirm":True}).encode()
+        headers={**self.headers,"Content-Type":"application/json"}
+        code,wire,reply=self.raw(KNOWLEDGE_EXPORT_PATH,request,headers)
+        self.assertEqual(code,200)
+        self.assertEqual(reply["Content-Type"],"application/octet-stream")
+        self.assertIn("no-store",reply["Cache-Control"])
+        self.assertEqual(wire,self.repo.export_document(a,sha))
+        restore={**self.headers,"Content-Type":"application/octet-stream",
+                 "X-Nova10-Knowledge-Collection":b,"X-Nova10-Knowledge-SHA256":hashlib.sha256(wire).hexdigest(),
+                 "X-Nova10-Knowledge-Confirm":"yes"}
+        for update in ({"X-Nova10-Knowledge-Confirm":"no"},{"X-Nova10-CSRF":"invalid"},
+                       {"X-Nova10-Knowledge-SHA256":"0"*64}):
+            self.assertIn(self.raw(KNOWLEDGE_RESTORE_PATH,wire,{**restore,**update})[0],(400,403))
+        # Missing proof with a declared large body, no actual upload.
+        with socket.create_connection((self.host,self.port),timeout=1.2) as sock:
+            sock.sendall((f"POST {KNOWLEDGE_RESTORE_PATH} HTTP/1.1\r\nHost: {self.host}:{self.port}\r\n"
+                          "Content-Type: application/octet-stream\r\nContent-Length: 50000000\r\n"
+                          f"Origin: {self.origin}\r\nConnection: close\r\n\r\n").encode())
+            self.assertIn(b"403",sock.recv(1024).split(b"\r\n")[0])
+        self.bridge.extract.assert_not_called()
+        self.assertEqual(self.raw(KNOWLEDGE_RESTORE_PATH,wire,restore)[0],202)
+        end=time.monotonic()+5
+        while time.monotonic()<end:
+            job=self.call("GET","/api/knowledge/status")[1]["job"]
+            if job["phase"]!="running":break
+            time.sleep(.025)
+        self.assertEqual(job["phase"],"completed")
+        self.assertEqual(job["operation"],"restore")
+        self.bridge.extract.assert_called_once()
+        self.assertEqual(self.repo.preview_page(b,sha,1),self.repo.preview_page(a,sha,1))
+        self.assertEqual(self.repo.export_document(b,sha),wire)
+        self.assertEqual(self.raw(KNOWLEDGE_RESTORE_PATH,wire,restore)[0],400)
+        self.assertEqual(self.call("POST","/api/auth/logout")[0],200)
+        self.assertEqual(self.raw(KNOWLEDGE_EXPORT_PATH,request,headers)[0],403)
 
     def test_worker_commit_scope_search_and_revision(self):
         a,b=self.create("Parts"),self.create("Other")

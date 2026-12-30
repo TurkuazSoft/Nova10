@@ -287,7 +287,12 @@ class SQLiteKnowledge:
         Restore atomically to an existing selected collection, never overwrite.
         """
         from services.knowledge_document_backup import verify_native_restore
-        payload,source,receipt,revision_bytes=verify_native_restore(backup,fresh_native_wire)
+        return self._restore_verified_document(collection,verify_native_restore(backup,fresh_native_wire))
+
+    def _restore_verified_document(self,collection,verified):
+        # Only the owning in-process worker may pass the validated tuple.
+        # No untrusted receipt or mutable HTTP object is admitted here.
+        payload,source,receipt,revision_bytes=verified
         with self._connection(write=True) as c:
             self._collection(c,collection)
             need(not c.execute("SELECT 1 FROM documents WHERE collection_id=? AND sha256=?",

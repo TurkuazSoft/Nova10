@@ -14,7 +14,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from controllers.web_workspace_controller import WebWorkspaceController,KNOWLEDGE_UPLOAD_PATH
+from controllers.web_workspace_controller import WebWorkspaceController,KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_EXPORT_PATH,KNOWLEDGE_RESTORE_PATH
 from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.sqlite_knowledge import SQLiteKnowledge
 from services.knowledge_owner import KnowledgeOwner
@@ -95,13 +95,36 @@ def verify(package):
             actual=repo.preview_page(collection,sha,1)
             require(actual["original_text"]==page["original_text"] and actual["revision"]==1
                     and actual["text"]=="OEM 1234567","QA_KNOWLEDGE_SOURCE_PRESERVED")
+            def raw(path,body,extra):
+                with closing(http.client.HTTPConnection(host,port,timeout=10)) as conn:
+                    conn.request("POST",path,body=body,headers={**headers,**extra})
+                    r=conn.getresponse()
+                    return r.status,r.read()
+            status,backup=raw(KNOWLEDGE_EXPORT_PATH,json.dumps({"collection":collection,"sha256":sha,"confirm":True}).encode(),
+                              {"Content-Type":"application/json"})
+            require(status==200 and backup==repo.export_document(collection,sha),"QA_KNOWLEDGE_EXPORT")
+            restore={"Content-Type":"application/octet-stream","X-Nova10-Knowledge-Collection":other,
+                     "X-Nova10-Knowledge-SHA256":hashlib.sha256(backup).hexdigest(),"X-Nova10-Knowledge-Confirm":"yes"}
+            require(raw(KNOWLEDGE_RESTORE_PATH,backup,{**restore,"X-Nova10-Knowledge-Confirm":"no"})[0]==403,
+                    "QA_KNOWLEDGE_RESTORE_CONFIRM")
+            require(raw(KNOWLEDGE_RESTORE_PATH,backup,restore)[0]==202,"QA_KNOWLEDGE_RESTORE_ADMITTED")
+            deadline=time.monotonic()+100
+            while time.monotonic()<deadline:
+                state=call("GET","/api/knowledge/status")[1]["job"]
+                if state["phase"]!="running":break
+                time.sleep(.25)
+            else:raise RuntimeError("QA_KNOWLEDGE_RESTORE_TIMEOUT")
+            require(state["phase"]=="completed" and state["operation"]=="restore"
+                    and repo.export_document(other,sha)==backup
+                    and repo.preview_page(other,sha,1)==actual,"QA_KNOWLEDGE_RESTORE_NATIVE")
+            require(raw(KNOWLEDGE_RESTORE_PATH,backup,restore)[0]==400,"QA_KNOWLEDGE_RESTORE_DUPLICATE")
             require(call("POST","/api/auth/logout")[0]==200 and call("GET","/api/knowledge/status")[0]==403,
                     "QA_KNOWLEDGE_LOGOUT")
             reopened=SQLiteKnowledge(root/"knowledge.db");reopened.initialize()
             require(reopened.search(collection,"1234567")[0]["revision"]==1,"QA_KNOWLEDGE_REOPEN")
             return {"status":"PASS","actual_native":"PASS","source_and_page":"PASS","correction":"PASS",
                     "csrf_denied":"PASS","unconfirmed_denied":"PASS","collection_scope":"PASS",
-                    "logout_denied":"PASS","reopen":"PASS","user_pdf":"NOT_RUN","product_release":False}
+                    "logout_denied":"PASS","reopen":"PASS","native_backup_restore":"PASS","user_pdf":"NOT_RUN","product_release":False}
         finally:server.stop()
 
 

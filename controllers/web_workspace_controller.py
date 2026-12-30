@@ -22,6 +22,7 @@ from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.pdf_document_contract import MAX_PDF_BYTES
 from services.pdf_native_bridge import PdfBridgeError
+from services.knowledge_document_backup import MAX_BACKUP_BYTES
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -36,13 +37,19 @@ MAX_BODY = 16384
 BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/restore")
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
+KNOWLEDGE_RESTORE_PATH = "/api/knowledge/backup/restore"
+KNOWLEDGE_EXPORT_PATH = "/api/knowledge/backup/export"
+KNOWLEDGE_BACKUP_HEADERS = ("X-Nova10-Knowledge-Collection","X-Nova10-Knowledge-SHA256","X-Nova10-Knowledge-Confirm")
+
 KNOWLEDGE_UPLOAD_MAX = 4*((MAX_PDF_BYTES+2)//3)+4096
 KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
-                        "/api/knowledge/page","/api/knowledge/search")
+                        "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH)
 KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,
-                         "/api/knowledge/cancel","/api/knowledge/correct")
+                         "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH)
 
 def workspace_body_limit(method, path):
+    if method=="POST" and path==KNOWLEDGE_RESTORE_PATH:
+        return MAX_BACKUP_BYTES
     if method=="POST" and path==KNOWLEDGE_UPLOAD_PATH:
         return KNOWLEDGE_UPLOAD_MAX
     if method=="POST" and path=="/api/knowledge/correct":
@@ -162,13 +169,22 @@ class WebWorkspaceController:
                 and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
                 and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
 
-    def knowledge_upload_admitted(self,headers,origin):
-        # Exact same-origin and session proof before any large PDF body read.
+    def knowledge_upload_admitted(self,headers,origin,path=KNOWLEDGE_UPLOAD_PATH):
+        # Admission before large reads. Restore is a raw fixed-size byte
+        # envelope with exact metadata (no double JSON/base64 wrapping).
+        if path==KNOWLEDGE_RESTORE_PATH:
+            if (headers.get("Content-Type")!="application/octet-stream"
+                    or not re.fullmatch(r"[a-f0-9]{32}",headers.get(KNOWLEDGE_BACKUP_HEADERS[0],""))
+                    or not re.fullmatch(r"[a-f0-9]{64}",headers.get(KNOWLEDGE_BACKUP_HEADERS[1],""))
+                    or headers.get(KNOWLEDGE_BACKUP_HEADERS[2])!="yes"):
+                return False
+        elif path!=KNOWLEDGE_UPLOAD_PATH or headers.get("Content-Type")!="application/json":
+            return False
         return (self._knowledge is not None and self._data is not None and origin is not None
                 and headers.get("Host")==origin.removeprefix("http://")
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
-                and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
+                and "Authorization" not in headers
                 and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
 
     def handle(self, method, path, headers, body, *, origin):
@@ -347,7 +363,16 @@ class WebWorkspaceController:
                 return _json(200,{"ok":True,"collections":owner.list_collections(binding)})
             return denied()
         if method!="POST":return denied()
+        if path==KNOWLEDGE_RESTORE_PATH:
+            if (headers.get("Content-Type")!="application/octet-stream"
+                    or headers.get(KNOWLEDGE_BACKUP_HEADERS[2])!="yes"):
+                return denied(400)
+            fields={"collection":headers.get(KNOWLEDGE_BACKUP_HEADERS[0]),
+                    "backup_sha256":headers.get(KNOWLEDGE_BACKUP_HEADERS[1]),"confirm":True}
+            return _json(202,{"ok":True,**owner.start_restore(binding,fields,body)})
         fields=self._body(headers,body)
+        if path==KNOWLEDGE_EXPORT_PATH:
+            return WorkspaceResponse(200,"application/octet-stream",owner.export_document(binding,fields))
         if path=="/api/knowledge/collections/create":
             return _json(201,{"ok":True,"collection":owner.create_collection(binding,fields)})
         if path=="/api/knowledge/documents" and set(fields)=={"collection"}:

@@ -99,6 +99,19 @@ class KnowledgeOwnerTests(unittest.TestCase):
         self.assertEqual(self.write(self.owner.status)["job"]["phase"],"cancelled")
         self.assertEqual(self.repo.list_documents(self.collection),())
 
+    def test_restore_revocation_blocks_late_commit(self):
+        source_collection=self.write(lambda b:self.owner.create_collection(b,{"label":"Original","confirm":True}))["id"]
+        original=self.repo.add_document(source_collection,"catalog.pdf",SOURCE,json.dumps(fixture()).encode())
+        sha=original["sha256"]
+        wire=self.repo.export_document(source_collection,sha)
+        fields={"collection":self.collection,"backup_sha256":hashlib.sha256(wire).hexdigest(),"confirm":True}
+        self.write(lambda b:self.owner.start_restore(b,fields,wire))
+        self.assertTrue(self.bridge.entered.wait(2))
+        self.assertTrue(self.session.logout(self.token,self.csrf,revoke=self.owner.revoke))
+        self.bridge.release.set();self.owner._thread.join(6)
+        self.assertEqual(self.repo.list_documents(self.collection),())
+        self.assertEqual(self.repo.export_document(source_collection,sha),wire)
+
     def test_busy_invalid_source_and_confirm_denied(self):
         for update in ({"confirm":False},{"source_sha256":"0"*64},{"collection":"0"*32}):
             with self.assertRaises(ValueError):

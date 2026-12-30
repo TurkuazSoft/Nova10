@@ -16,6 +16,7 @@ from uuid import uuid4
 from repositories.sqlite_knowledge import key,name_field
 from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
+from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
 
 
 class KnowledgeOwner:
@@ -66,6 +67,28 @@ class KnowledgeOwner:
         return self._repo.correct_page(fields["collection"],fields["sha256"],fields["page"],
                                        fields["text"],fields["expected_sha256"])
 
+    def export_document(self,binding,fields):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","sha256","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        return self._repo.export_document(key(fields["collection"]),fields["sha256"])
+
+    def start_restore(self,binding,fields,backup):
+        self._bound(binding)
+        if type(fields) is not dict or set(fields)!={"collection","backup_sha256","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_FIELDS")
+        collection=key(fields["collection"])
+        if type(backup) is not bytes or not 0<len(backup)<=MAX_BACKUP_BYTES or hashlib.sha256(backup).hexdigest()!=fields["backup_sha256"]:
+            raise ValueError("KNOWLEDGE_BACKUP_MISMATCH")
+        if not any(row["id"]==collection for row in self._repo.list_collections()):
+            raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
+        with self._lock:
+            if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
+        payload,source,recorded,_=decode_document(backup)
+        if any(row["sha256"]==recorded.sha256 for row in self._repo.list_documents(collection)):
+            raise ValueError("KNOWLEDGE_BACKUP_ALREADY_EXISTS")
+        return self._launch(binding,collection,payload["name"],source,recorded.sha256,backup)
+
     def status(self,binding):
         self._bound(binding)
         with self._lock:
@@ -109,15 +132,18 @@ class KnowledgeOwner:
             raise ValueError("KNOWLEDGE_SOURCE_MISMATCH")
         if not any(row["id"]==collection for row in self._repo.list_collections()):
             raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
+        return self._launch(binding,collection,name,source,sha,None)
+
+    def _launch(self,binding,collection,name,source,sha,backup):
         with self._lock:
             if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
             cancel=Event();ident=uuid4().hex
             self._cancel=cancel;self._binding=binding
             self._job={"job_id":ident,"collection":collection,"name":name,"sha256":sha,
-                       "phase":"running","error":None}
+                       "phase":"running","error":None,"operation":"restore" if backup is not None else "ingest"}
             # Source bytes exist only in the owned worker, never in a polling
             # response, log, chat history or automatic upload.
-            self._thread=Thread(target=self._run,args=(binding,ident,collection,name,source,cancel),
+            self._thread=Thread(target=self._run,args=(binding,ident,collection,name,source,cancel,backup),
                                 daemon=True,name="nova10-knowledge-pdf")
             try:self._thread.start()
             except RuntimeError:
@@ -125,7 +151,7 @@ class KnowledgeOwner:
                 raise PdfBridgeError("KNOWLEDGE_WORKER_UNAVAILABLE") from None
             return dict(self._job)
 
-    def _run(self,binding,ident,collection,name,source,cancel):
+    def _run(self,binding,ident,collection,name,source,cancel,backup):
         # Lock order: session -> job -> repository. Do not hold job lock
         # when checking session identity. Logout/cancel can win before commit.
         def allowed():
@@ -133,13 +159,17 @@ class KnowledgeOwner:
         try:
             wire=self._bridge.extract(source,cancel,allowed)
             receipt=verify_pdf_receipt(source,wire)
+            # Potentially large backup decode/native comparison occurs outside
+            # the session lock. Final permission check gates only DB writes.
+            verified=None if backup is None else verify_native_restore(backup,wire)
             def commit(current):
                 with self._lock:
                     if (current is not binding or self._binding is not binding
                             or self._job is None or self._job["job_id"]!=ident
                             or cancel.is_set()):
                         raise PermissionError("KNOWLEDGE_JOB_DENIED")
-                    result=self._repo.add_document(collection,name,source,wire)
+                    result=(self._repo.add_document(collection,name,source,wire) if backup is None
+                            else self._repo._restore_verified_document(collection,verified))
                     self._job.update(phase="completed",error=None,
                         result={**result,"pages":len(receipt.pages),"text_pages":receipt.text_pages,
                                 "state":receipt.status,"ocr_performed":False})

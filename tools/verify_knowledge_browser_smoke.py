@@ -84,10 +84,30 @@ def run(chromium):
                     expect(panel.get_by_label("Güncel metin · Revizyon 1")).to_have_value("OEM 1234567")
                     panel.get_by_text("Orijinal metin (değişmez)",exact=True).click()
                     expect(panel.get_by_text("OEM 9807289880",exact=True).first).to_be_visible()
+                    with page.expect_download() as download_info:
+                        panel.get_by_role("button",name="Belge yedeğini indir").click()
+                    backup=root/"backup.json"
+                    download_info.value.save_as(str(backup))
+                    original=repo.list_collections()[0]["id"]
+                    assert backup.read_bytes()==repo.export_document(original,sha)
+                    panel.get_by_label("Yeni koleksiyon").fill("Restore QA")
+                    panel.get_by_role("button",name="Koleksiyon oluştur").click()
+                    expect(panel.get_by_label("Koleksiyon",exact=True)).to_contain_text("Restore QA")
+                    target=next(c["id"] for c in repo.list_collections() if c["label"]=="Restore QA")
+                    panel.get_by_label("Koleksiyon",exact=True).select_option(target)
+                    panel.get_by_label("Belge yedek dosyası").set_input_files(str(backup))
+                    expect(panel.get_by_text("Yedek SHA-256: "+hashlib.sha256(backup.read_bytes()).hexdigest(),exact=True)).to_be_visible()
+                    expect(panel.get_by_text("Hedef: Restore QA",exact=True)).to_be_visible()
+                    assert repo.list_documents(target)==()
+                    panel.get_by_role("button",name="Yedeği doğrula ve seçilen koleksiyona geri yükle").click()
+                    expect(panel.get_by_text("catalog.pdf",exact=True)).to_be_visible(timeout=15000)
+                    expect(panel.get_by_text("2/3 metinli sayfa · 1 düzeltme",exact=True)).to_be_visible()
+                    assert repo.export_document(target,sha)==backup.read_bytes()
+                    assert bridge.extract.call_count==2
                     page.set_viewport_size({"width":390,"height":844})
                     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
                         raise RuntimeError("KNOWLEDGE_BROWSER_MOBILE_OVERFLOW")
-                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true")
+                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true backup_restore=true")
                 finally:context.close()
             finally:browser.close()
         finally:server.stop()
