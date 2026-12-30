@@ -1,0 +1,133 @@
+// Dosya Yolu: REPO_ROOT/webui/src/ModelProviders.tsx
+// Amac: Tek sekmede bagimsiz HF hesap baglantilari ve resmi model erisim kontrolu
+// Modul - View TypeScript React
+// Version: 0.1.0-preview
+// Aciklama: Anahtar yalniz yerel oturum; guvenli API kontrolu, henuz indirme/inference yok
+// Bagimli Oldugu Katman: SettingsCenter | Model Provider
+
+import { useEffect, useState } from "react";
+
+const providers = [
+  {id:"hf-hub", title:"Hugging Face Hub API", description:"Model deposu ve yetkili dosya erişimi. Yalnızca okuma yetkisi kullan."},
+  {id:"hf-inference", title:"Hugging Face Inference API", description:"İsteğe bağlı bulut modelleri. Inference yetkili ayrı anahtar kullan; hesabı doğrulamak ücretli işlem başlatmaz."},
+] as const;
+type ProviderId = typeof providers[number]["id"];
+const models = [
+  {id:"BILGEM-AI/Bilge-9B-base", title:"Bilge 9B Base", type:"Metin tamamlama"},
+  {id:"BILGEM-AI/Bilge-gemma3-27b-translate", title:"Bilge 27B Translate", type:"Türkçe–İngilizce çeviri"},
+] as const;
+type Auth = "not_checked" | "verified" | "denied" | "scope_denied" | "unavailable" | "rate_limited";
+type Access = "not_checked" | "authorized" | "denied" | "auth_denied" | "unavailable" | "rate_limited" | "identity_mismatch";
+type Snapshot = {
+  connections:{id:ProviderId; configured:boolean; authentication:Auth}[];
+  hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access}[];
+  download_available:false; inference_available:false;
+};
+const authText:Record<Auth,string> = {
+  not_checked:"Hesap doğrulanmadı", verified:"Hesap doğrulandı", denied:"Anahtar reddedildi veya erişim yok",
+  scope_denied:"Yazma yetkili veya uyumsuz anahtar; daha dar izinli anahtar kullan",
+  unavailable:"Bağlantı doğrulanamadı", rate_limited:"İstek sınırına ulaşıldı",
+};
+const accessText:Record<Access,string> = {
+  not_checked:"Erişim kontrol edilmedi", authorized:"Sabit model sürümünün ağırlık dosyasına erişim doğrulandı",
+  denied:"Erişim reddedildi; model sayfasında koşulları ve anahtar izinlerini kontrol et",
+  auth_denied:"Anahtar veya oturum geçersiz", unavailable:"Erişim doğrulanamadı", rate_limited:"İstek sınırına ulaşıldı",
+  identity_mismatch:"Beklenen dosya kimliği doğrulanamadı",
+};
+function decode(value:unknown):Snapshot {
+  const v=value as Snapshot & {ok?:boolean};
+  if (!v || v.ok!==true || v.download_available!==false || v.inference_available!==false ||
+      !Array.isArray(v.connections) || v.connections.length!==providers.length ||
+      !providers.every(p=>v.connections.filter(x=>x?.id===p.id && typeof x.configured==="boolean" &&
+        Object.hasOwn(authText,x.authentication)).length===1) ||
+      !Array.isArray(v.hub_models) || v.hub_models.length!==models.length ||
+      !models.every(m=>v.hub_models.filter(x=>x?.id===m.id && /^[a-f0-9]{40}$/.test(x.revision) &&
+        Number.isSafeInteger(x.size_bytes) && x.size_bytes>0 && Number.isSafeInteger(x.file_count) &&
+        x.file_count>0 && Object.hasOwn(accessText,x.access)).length===1)) throw new Error("PROVIDER_STATUS_INVALID");
+  return v;
+}
+
+export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}) {
+  const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
+  const [keys,setKeys]=useState<Record<ProviderId,string>>({"hf-hub":"","hf-inference":""});
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>controller.abort(),10000);
+    let active=true;
+    fetch("/api/model-providers/status",{credentials:"same-origin",cache:"no-store",signal:controller.signal,
+      headers:{"X-Nova10-CSRF":csrf}}).then(async response=>{
+      if (!response.ok) throw new Error("PROVIDER_STATUS_UNAVAILABLE");
+      const result=decode(await response.json());
+      if (active) setSnapshot(result);
+    }).catch(()=>{if (active) setError("Sağlayıcı bağlantıları okunamadı. Ayarlar sekmesini yeniden aç.");})
+      .finally(()=>window.clearTimeout(timer));
+    return ()=>{active=false;controller.abort();window.clearTimeout(timer);};
+  },[csrf]);
+  const action=async(op:"configure"|"check"|"remove"|"access",provider:ProviderId,model?:string)=>{
+    if (busy || !snapshot) return;
+    setBusy(true);setError("");
+    const payload:Record<string,string|boolean>={provider,confirm:true};
+    if(op==="configure"){
+      payload.api_key=keys[provider];
+      setKeys(old=>({...old,[provider]:""}));
+    }
+    if (model) payload.model=model;
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>controller.abort(),18000);
+    try{
+      const response=await fetch("/api/model-providers/"+op,{method:"POST",credentials:"same-origin",
+        cache:"no-store",signal:controller.signal,headers:{"Content-Type":"application/json","X-Nova10-CSRF":csrf},
+        body:JSON.stringify(payload)});
+      if (!response.ok) throw new Error("PROVIDER_ACTION_DENIED");
+      setSnapshot(decode(await response.json()));
+    }catch{setError("İşlem doğrulanamadı. Oturumu veya internet bağlantını kontrol et.");}
+    finally{window.clearTimeout(timer);setBusy(false);}
+  };
+  return <div className="nova-settings-panel">
+    <div className="settings-panel-heading"><h2>Model Sağlayıcıları</h2>
+      <p>Yerel model depoları ve bağımsız bulut bağlantıları. Yerel Ollama varsayılan kalır.</p></div>
+    <section className="settings-card settings-quick-card">
+      <div><h3>Ollama · Yerel</h3><p>Mevcut kurulu motor ve model indirme akışı değişmedi.</p></div>
+      <button type="button" className="model-refresh" onClick={onCatalog}>Model kataloğunu aç</button>
+    </section>
+    <p className="nova-settings-muted">Anahtarlar yalnız bu uygulama oturumunda tutulur. Veritabanına, yedeklere ve sohbete aktarılmaz. <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Hugging Face anahtarı oluştur</a></p>
+    {error&&<p role="alert" className="nova-settings-warning">{error}</p>}
+    {!snapshot&&!error&&<p role="status">Bağlantılar yükleniyor…</p>}
+    {snapshot&&providers.map(p=>{
+      const state=snapshot.connections.find(x=>x.id===p.id)!;
+      return <section className="settings-card" key={p.id}>
+        <h3>{p.title}</h3><p>{p.description}</p>
+        <p role="status">{state.configured?authText[state.authentication]:"Bağlı değil"}</p>
+        <form className="nova-settings-field" onSubmit={e=>{e.preventDefault();void action("configure",p.id);}}>
+          <label htmlFor={p.id+"-key"}>API anahtarı</label>
+          <input id={p.id+"-key"} type="password" autoComplete="off" spellCheck={false}
+            value={keys[p.id]} maxLength={512} disabled={busy}
+            placeholder={state.configured?"•••••••• (değiştirmek için yeni anahtar)":"hf_…"}
+            onChange={e=>setKeys(old=>({...old,[p.id]:e.target.value}))}/>
+          <div className="nova-prompt-actions">
+            <button type="submit" className="nova-settings-primary" disabled={busy||!/^hf_[A-Za-z0-9_-]{16,509}$/.test(keys[p.id])}>
+              {state.configured?"Anahtarı değiştir":"Bağlantıyı ekle"}
+            </button>
+            <button type="button" disabled={busy||!state.configured} onClick={()=>{void action("check",p.id);}}>Hesabı doğrula</button>
+            <button type="button" disabled={busy||!state.configured} onClick={()=>{setKeys(old=>({...old,[p.id]:""}));void action("remove",p.id);}}>Bağlantıyı kaldır</button>
+          </div>
+        </form>
+        {p.id==="hf-hub"?<div>
+          <small><a href="https://bilge.gov.tr/license/" target="_blank" rel="noopener noreferrer">Built with Bilge · Kullanım koşulları</a>. Koşulları resmi model sayfasında kabul et.</small>
+          {models.map(m=>{
+            const row=snapshot.hub_models.find(x=>x.id===m.id)!;
+            return <div className="nova-settings-field" key={m.id}>
+              <strong>{m.title}</strong><span>{m.type} · {row.file_count} dosya · {(row.size_bytes/1e9).toLocaleString("tr-TR",{maximumFractionDigits:2})} GB ham model</span>
+              <a href={"https://huggingface.co/"+m.id} target="_blank" rel="noopener noreferrer">Resmî model sayfası</a>
+              <span role="status">{accessText[row.access]}</span>
+              <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
+            </div>;
+          })}
+          <small>Bu aşama yalnız hesap ve dosya erişimini doğrular; indirme ve yerel model çalıştırma henüz etkin değil.</small>
+        </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Bulut model çağrısı henüz etkin değil.</small>}
+      </section>;
+    })}
+  </div>;
+}

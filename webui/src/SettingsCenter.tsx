@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LocalModelSelection } from "./LocalModelSelection";
 import { ModelDownloads } from "./ModelDownloads";
+import { ModelProviders } from "./ModelProviders";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { TimeContext } from "./TimeContext";
@@ -16,7 +17,7 @@ import { WorkspaceBackup } from "./WorkspaceBackup";
 import { SmtpSettings } from "./SmtpSettings";
 import type { AppearanceControls } from "./useAppearance";
 
-export type SettingsTab = "Model Kataloğu" | "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
+export type SettingsTab = "Model Sağlayıcıları" | "Model Kataloğu" | "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
 export type UserPreferences = {
   display_name: string;
   default_model: string;
@@ -63,6 +64,7 @@ type Props = {
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
   { tab: "Genel", symbol: "◈", desc: "Model motoru ve etkin model" },
   { tab: "Model Kataloğu", symbol: "↓", desc: "Yerel model seç ve indir" },
+  { tab: "Model Sağlayıcıları", symbol: "◎", desc: "Model kaynakları ve API bağlantıları" },
   { tab: "Arayüz", symbol: "◫", desc: "Tema, yazı boyutu ve sohbet" },
   { tab: "Hesap", symbol: "◉", desc: "Profil ve güvenlik" },
   { tab: "Veriler", symbol: "▤", desc: "Yerel veriler" },
@@ -78,7 +80,7 @@ export function SettingsCenter({
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (contentRef.current) contentRef.current.scrollTop = 0; }, [tab]);
   useEffect(() => {
-    if ((tab === "SMTP" && !canAdmin) || (tab === "Model Kataloğu" && !permissions.includes("models.acquire"))) onTab("Genel");
+    if ((tab === "SMTP" && !canAdmin) || (tab === "Model Kataloğu" && !permissions.includes("models.acquire")) || (tab === "Model Sağlayıcıları" && !permissions.includes("models.providers"))) onTab("Genel");
   }, [tab, canAdmin, permissions, onTab]);
   const [displayName, setDisplayName] = useState(preferences.display_name);
   const [assistantPrompt, setAssistantPrompt] = useState(preferences.assistant_prompt);
@@ -129,7 +131,7 @@ export function SettingsCenter({
       <div className="nova-settings-layout">
         <nav className="nova-settings-nav" aria-label="Ayar bölümleri">
           <span className="settings-nav-label">TERCİHLER</span>
-          {TABS.filter((item) => (item.tab !== "SMTP" || canAdmin) && (item.tab !== "Model Kataloğu" || permissions.includes("models.acquire"))).map((item) => <button type="button" key={item.tab}
+          {TABS.filter((item) => (item.tab !== "SMTP" || canAdmin) && (item.tab !== "Model Kataloğu" || permissions.includes("models.acquire")) && (item.tab !== "Model Sağlayıcıları" || permissions.includes("models.providers"))).map((item) => <button type="button" key={item.tab}
             className={tab === item.tab ? "active" : ""}
             aria-current={tab === item.tab ? "page" : undefined}
             onClick={() => { onTab(item.tab); setNotice(""); }}>
@@ -153,6 +155,7 @@ export function SettingsCenter({
               <button type="button" className="model-refresh" onClick={() => onTab("Arayüz")}>Görünüm ayarları</button>
             </section>
           </div>}
+          {tab === "Model Sağlayıcıları" && permissions.includes("models.providers") && <ModelProviders key={csrf} csrf={csrf} onCatalog={() => onTab("Model Kataloğu")} />}
           {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} onOpenEngine={() => onTab("Genel")} />}
           {tab === "Arayüz" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Arayüz</h2><p>Tema, okuma ve mesaj görünümü.</p></div>

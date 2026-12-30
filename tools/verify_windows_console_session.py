@@ -219,6 +219,29 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
         require(revoked==search_status,"QA_DESKTOP_RESEARCH_REVOKE")
         request("POST","/api/research/search",403,{"query":"Native QA probe","confirm":True},headers)
         research_result={"default_denied":"PASS","explicit_ephemeral_configuration":"PASS","revocation":"PASS","live_provider":"NOT_RUN"}
+        require("models.providers" in status["permissions"],"QA_DESKTOP_MODEL_PROVIDERS_PERMISSION")
+        provider_status,_=request("GET","/api/model-providers/status",200,headers=headers)
+        require([c["configured"] for c in provider_status["connections"]]==[False,False]
+                and not provider_status["download_available"] and not provider_status["inference_available"],
+                "QA_DESKTOP_PROVIDER_DEFAULT_DENY")
+        request("POST","/api/model-providers/check",403,{"provider":"hf-hub","confirm":True},headers)
+        for provider in ("hf-hub","hf-inference"):
+            # Dummy keys deliberately never sent to provider.
+            dummy="hf_native_fixture_"+provider.replace("-","_")+"_000000000"
+            configured,_=request("POST","/api/model-providers/configure",200,
+                {"provider":provider,"api_key":dummy,"confirm":True},headers)
+            require(dummy not in json.dumps(configured),"QA_DESKTOP_PROVIDER_SECRET_DISCLOSURE")
+        require([c["configured"] for c in configured["connections"]]==[True,True],
+                "QA_DESKTOP_PROVIDER_INDEPENDENT_CONFIG")
+        request("POST","/api/model-providers/access",403,{"provider":"hf-hub",
+            "model":"BILGEM-AI/Bilge-9B-base","confirm":True},headers)
+        revoked,_=request("POST","/api/model-providers/remove",200,{"provider":"hf-hub","confirm":True},headers)
+        require([c["configured"] for c in revoked["connections"]]==[False,True],
+                "QA_DESKTOP_PROVIDER_INDEPENDENT_REMOVE")
+        revoked,_=request("POST","/api/model-providers/remove",200,{"provider":"hf-inference","confirm":True},headers)
+        require(revoked==provider_status,"QA_DESKTOP_PROVIDER_REVOKE")
+        model_provider_result={"independent_connections":"PASS","default_denied":"PASS",
+                               "ephemeral_configuration":"PASS","live_provider":"NOT_RUN"}
         require("time.context" in status["permissions"],"QA_DESKTOP_TIME_CONTEXT_PERMISSION")
         time_status,_=request("GET","/api/time-context/status",200,headers=headers)
         require(time_status=={"ok":True,"configured":False,"source":"unavailable"},"QA_DESKTOP_TIME_CONTEXT_DEFAULT")
@@ -1005,7 +1028,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 "memory":{"default_denied":"PASS","noninteractive_denied":"PASS" if not any((prepare_engine,download_model,import_source,backup_export,backup_restore)) else "NOT_RUN",
                           "physical_account":"NOT_RUN"},
                 "port_closed":"PASS", "console_exit":status, "physical_browser":"NOT_RUN",
-                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result,"research":research_result,"time_context":time_context_result}
+                "portable_engine":engine_result,"local_model_acceptance":model_result,"files":file_result,"backup":backup_result,"skills":skills_result,"research":research_result,"model_providers":model_provider_result,"time_context":time_context_result}
     finally:
         terminate_exact_tree(proc)
 

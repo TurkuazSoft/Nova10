@@ -16,6 +16,8 @@ from playwright.sync_api import sync_playwright, expect
 from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.local_model_acquisition import LocalModelAcquisition
+from services.model_provider_connections import ModelProviderConnections
+from tools.test_model_provider_connections import HUB, INFERENCE
 from services.web_workspace_chat import WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
 from services.web_workspace_data import WorkspaceData
@@ -45,8 +47,9 @@ def main():
         acq=LocalModelAcquisition(runtime,port=port,free_space=lambda:10**10)
         repo=SQLiteWorkspace(root/"workspace.db");repo.initialize()
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
+        hf_transport=Mock(side_effect=lambda key,**kwargs:"authorized" if kwargs else "verified")
         controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(app_root/"webui/dist"),WorkspaceData(repo),
-            local_chat=chat,portable_runtime=runtime,model_acquisition=acq,desktop_handoff=args.desktop)
+            local_chat=chat,portable_runtime=runtime,model_acquisition=acq,desktop_handoff=args.desktop,model_providers=ModelProviderConnections(hf_transport))
         native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
         server.start()
@@ -87,6 +90,35 @@ def main():
                     expect(page.get_by_role("heading",name="Ayarlar",exact=True)).to_have_count(1)
                     nav=page.get_by_role("navigation",name="Ayar bölümleri")
                     expect(nav).to_be_visible()
+                    nav.get_by_text("Model Sağlayıcıları",exact=True).click()
+                    expect(page.get_by_role("heading",name="Model Sağlayıcıları",exact=True)).to_be_visible()
+                    hub=page.locator("section.settings-card",has=page.get_by_role("heading",name="Hugging Face Hub API",exact=True))
+                    inference=page.locator("section.settings-card",has=page.get_by_role("heading",name="Hugging Face Inference API",exact=True))
+                    expect(hub.get_by_text("Bağlı değil",exact=True)).to_be_visible()
+                    expect(inference.get_by_text("Bağlı değil",exact=True)).to_be_visible()
+                    for card,key in ((hub,HUB),(inference,INFERENCE)):
+                        password=card.get_by_label("API anahtarı",exact=True)
+                        expect(password).to_have_attribute("type","password")
+                        password.fill(key)
+                        card.get_by_role("button",name="Bağlantıyı ekle",exact=True).click()
+                        expect(password).to_have_value("")
+                        expect(card.get_by_text("Hesap doğrulanmadı",exact=True)).to_be_visible()
+                    require(not hf_transport.called,"provider configuration must not contact HF")
+                    for card in (hub,inference):
+                        card.get_by_role("button",name="Hesabı doğrula",exact=True).click()
+                        expect(card.get_by_text("Hesap doğrulandı",exact=True)).to_be_visible()
+                    hub.get_by_role("button",name="Model erişimini kontrol et",exact=True).first.click()
+                    expect(hub.get_by_text("Sabit model sürümünün ağırlık dosyasına erişim doğrulandı",exact=True)).to_be_visible()
+                    hub.get_by_role("button",name="Bağlantıyı kaldır",exact=True).click()
+                    expect(hub.get_by_text("Bağlı değil",exact=True)).to_be_visible()
+                    expect(inference.get_by_text("Hesap doğrulandı",exact=True)).to_be_visible()
+                    require(hf_transport.call_count==3,"unexpected provider network call")
+                    page.set_viewport_size({"width":390,"height":844})
+                    require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),
+                            "mobile model providers horizontal overflow")
+                    page.set_viewport_size({"width":1440,"height":900})
+                    inference.get_by_role("button",name="Bağlantıyı kaldır",exact=True).click()
+                    expect(inference.get_by_text("Bağlı değil",exact=True)).to_be_visible()
                     nav.get_by_text("Arayüz",exact=True).click()
                     expect(page.get_by_role("heading",name="Tema ve Görünüm")).to_be_visible()
                     for label in ("Açık", "Turkuaz", "Koyu"):

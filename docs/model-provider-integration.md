@@ -112,3 +112,44 @@ Resmi model adlari ve kaynak revizyonu farkli modelle degistirilmez.
 - [ModelScope CLI](https://www.modelscope.ai/docs/sdk/cli)
 - [OpenRouter API](https://openrouter.ai/docs/api_reference/overview)
 - [NVIDIA NIM](https://docs.api.nvidia.com/nim/docs/overview)
+
+## P0.71 — baglanti / erisim on kontrolu (uygulama adayi)
+
+Ayarlar > Model Saglayicilari ekraninda Ollama kataloguna baglanti ve
+iki bagimsiz HF karti var. Uygulama sadece owner-paired HTTP + CSRF
+ile `/api/model-providers/{status,configure,check,remove,access}`
+islemlerini sunar. Anahtar girisi ag istegi yapmaz; "Hesabi dogrula"
+sabit TLS `huggingface.co/api/whoami-v2` ile kimligi kontrol eder,
+write rolunu reddeder. Hesap dogrulama inference yetkisi degildir.
+Model erisim kontrolu sadece sabit repo/revizyonun ilk agirlik
+dosyasina HEAD yollar; exact commit, LFS SHA-256 ve byte boyutu
+eslesmeden yetkili gostermez. Redirect takip edilmez. HF'nin
+`401 GatedRepo` cevabi model erisimi reddi olarak ayrilir.
+
+Public repo metadata'sindan sabitlenen envanter:
+
+| Kaynak | Dosya | Ham bytes |
+| --- | ---: | ---: |
+| Bilge 9B Base | 9 | 18,074,327,024 |
+| Bilge 27B Translate | 28 | 54,899,669,658 |
+
+Bunlar indirilmis agirlik degil; `.gitattributes` haric sabit
+agirlik/katalog/dokuman metadata kaydi (LFS SHA-256 ve normal
+dosyalarda Git blob SHA-1). Public unauth HEAD her iki dosyada
+401 GatedRepo dondu. Gercek kullanici anahtari yok; olumlu canli
+erisim, tam dosya indirme, GGUF/import ve inference NOT_RUN.
+Sonraki paket: guvenli staged download ve byte-level checks ile
+HF Hub indirme; mevcut Ollama Registry pull kontrati degismez.
+
+Yerel: 7 yeni paired HTTP ve transport testi, 61 odakli regresyon
+testi, 49 Node testi, TypeScript/Vite build ve static contract PASS.
+Gercek browser smoke senaryosu eklendi, bu runner'da Chromium
+wrapper binary'si yoktu (exit 127); pinli Playwright browser
+indirmesi HTTP 403. Dolayisiyla browser runtime NOT_RUN; native
+Windows paket testi CI adayi icin eklenmistir, bu anda NOT_RUN.
+Dogru npm cache yolu ile ilk ortam cache hatasi giderildi.
+
+Tam yerel Python kesfi: 874 test, 1 mevcut platform skip, 0 hata.
+Paket ve composition odakli 31 test PASS. Dogrulanmis kaynak scope
+disinda degisiklik yok. Uzak CI ve gercek Windows kabul sonucu ayrica
+exact SHA ile kaydedilecek.

@@ -84,7 +84,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None, model_providers=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -93,6 +93,9 @@ class WebWorkspaceController:
         self._task_access = task_access
         self._skills_access=skills_access
         self._research=research_access
+        self._model_providers=model_providers
+        if model_providers is not None and (local_chat is None or fixture_chat is not None):
+            raise ValueError("MODEL_PROVIDERS_REQUIRE_LOCAL_CHAT")
         self._coding_workspace=coding_workspace
         self._coding_runner=coding_runner
         if coding_runner is not None and coding_workspace is None:
@@ -119,6 +122,7 @@ class WebWorkspaceController:
     def stop_chat(self):
         if self._coding_runner is not None: self._coding_runner.revoke()
         if self._research is not None: self._research.revoke()
+        if self._model_providers is not None: self._model_providers.revoke()
         if self._time_context is not None: self._time_context.revoke()
         if self._acquire is not None:
             self._acquire.stop()
@@ -159,6 +163,8 @@ class WebWorkspaceController:
                     permissions.append("skills.preview")
                 if self._research is not None:
                     permissions.append("research.configure")
+                if self._model_providers is not None:
+                    permissions.append("models.providers")
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
                 if self._coding_runner is not None:
@@ -200,6 +206,7 @@ class WebWorkspaceController:
             cookie, proof = new_token
             if self._coding_runner is not None: self._coding_runner.revoke()
             if self._research is not None: self._research.revoke()
+            if self._model_providers is not None: self._model_providers.revoke()
             if self._time_context is not None: self._time_context.revoke()
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
                          _cookie(cookie, SESSION_SECONDS))
@@ -210,6 +217,7 @@ class WebWorkspaceController:
                 if self._coding_runner is not None: self._coding_runner.revoke()
                 if self._skills_access is not None: self._skills_access.revoke()
                 if self._research is not None: self._research.revoke()
+                if self._model_providers is not None: self._model_providers.revoke()
                 if self._time_context is not None: self._time_context.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
             return denied()
@@ -331,6 +339,19 @@ class WebWorkspaceController:
         if coding:
             if self._coding_workspace is None or method!="POST":return denied()
             return _json(201,{"ok":True,"artifact":self._coding_workspace.save(coding[1],self._body(headers,body))})
+        provider_route = re.fullmatch(r"/api/model-providers/(status|configure|check|remove|access)",path)
+        if provider_route:
+            if self._model_providers is None:
+                return denied()
+            operation = provider_route[1]
+            if method == "GET" and operation == "status" and not body:
+                return _json(200,{"ok":True,**self._model_providers.status(binding)})
+            if method == "POST" and operation != "status":
+                actions = {"configure":self._model_providers.configure,
+                           "check":self._model_providers.check,"remove":self._model_providers.remove,
+                           "access":self._model_providers.access}
+                return _json(200,{"ok":True,**actions[operation](binding,self._body(headers,body))})
+            return denied()
         if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
             if self._research is None:return denied()
             if method=="GET" and path=="/api/research/status" and not body:
