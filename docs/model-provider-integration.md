@@ -1,0 +1,114 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/model-provider-integration.md
+Amac: Birlesik model saglayici ayarlari ve guvenli model edinme kontrati
+Modul - Markdown Documentation
+Version: 0.1.0
+Aciklama: P0.71 ve sonrasi, kullanici onayli kapsam; PLAN, henuz uygulanmadi
+Bagimli Oldugu Katman: WebUI | Service | Provider Adapter | Portable Runtime
+-->
+
+# Model saglayicilari — P0.71+ gelistirme kontrati
+
+Durum: PLAN. Baslangic SHA: `d037345ce70f3045f6468ded8631e72b5e1c49ea`.
+30 Aralik 2026 kullanici istegi: resmi Bilge dahil birden fazla model
+kaynagi ve bulut API'si, tek Ayarlar > Model Saglayicilari sekmesi.
+
+## GOAL / scope
+
+- CANONICAL_ENTRYPOINT: normal `nova10.exe` ve mevcut WebUI Ayarlar.
+- DELIVERABLE: birbirinden bagimsiz eklenebilen/test edilebilen/kaldirilabilen
+  saglayici baglantilari; model katalogu, yetkili indirme ve yerel model
+  calistirma, istege bagli bulut inference. Mevcut Ollama yolu varsayilan.
+- IN_SCOPE: mevcut owner session/CSRF, `services/local_model_catalog.py`,
+  `services/local_model_acquisition.py`, `webui/src/ModelDownloads.tsx`,
+  ilgili adapter/controller/view ve odakli testler; mevcut portable runtime.
+- NON_GOALS: alternatif executable/uygulama, AURA/Work authority, global
+  paket kurulumu, otomatik bulut fallback, otomatik ucretli cagrilar, main
+  merge/release, model agirliklarini kaynak depoya veya dagitim paketine koyma.
+- REPO_BRANCH: TurkuazSoft/Nova10, feat/nova9-revision, taslak PR #4.
+  Isleme baslamadan uzak HEAD tekrar dogrulanir; gelistirme sha/kanitla ilerler.
+- BLOCKERS: resmi agirliklar gated; yetkili kullanici token'i ve kosul
+  kabulunden once gercek Bilge dosya/engine testi NOT_RUN. Canli inference
+  uygunlugu saglayicinin model mapping'ine ve hesap yetkilerine bagli.
+
+## Tek menu, ayri yetenekler
+
+| Saglayici | Yerel indirme | Bulut inference | Siralama |
+| --- | --- | --- | --- |
+| Ollama | Mevcut registry yolu | Bu kapsamda mevcut yerel yol korunur | Regresyon |
+| Hugging Face Hub | Yetkili snapshot | Hayir, ayri saglayici | P0.71+ oncelik 1 |
+| Hugging Face Inference | Hayir | Kullanici secimli | Oncelik 2 |
+| ModelScope Hub | Repo/revizyon indirme | Bu fazda hayir | Oncelik 3 |
+| OpenRouter | Hayir | Kullanici secimli | Oncelik 4 |
+| NVIDIA API Catalog | Bu fazda hayir | Hosted model API | Oncelik 5 |
+
+Bunlar hedef adapterlar; uygulanmamis adapterlar aktif veya hazir
+gosterilmez. Ortak kart/presentation kontrati, kaynak-turu ve model
+yetenekleri metadata'dan gelir. Her saglayici bagimsiz durum, maskeli
+kimlik bilgisi, baglanti testi, kaldirma/yenileme, lisans ve maliyet
+gosterir. HF Hub ve Inference ayri kartlar, tek sekme. Mevcut model
+edinme ekranina ikinci paralel akis ekleme.
+
+## Guven sinirlari / veri
+
+- Owner baglantisi ve CSRF zorunlu, secret yalniz uygulama oturumu
+  belleginde; kullanici yerel formda girer. DB, backup, export, log,
+  hata metni, komut satiri, git veya model promptu icine girmez.
+  Kaldirma/oturum kapatma ilgili anahtari gecersiz kilmalidir.
+- Baglantiyi test etmek model cagrisi yapmak degildir. HF token scope
+  ve model erisimi ayri; 401/403/revoked ayrimi. Harici islem yalniz
+  dogrulanmis sabit HTTPS host/path, bounded response, timeout, TLS.
+  Redirectlerde Authorization header baska hosta tasinmaz; SSRF,
+  credential echo, key karismasi veya bilinmeyen endpoint yok.
+- Bulut istegi varsayilan kapali. Yalniz gorunur provider/model secimi,
+  hangi verinin gonderilecegi ve kota/ucret bilgisi. Ucretli gecis
+  kendiliginden olmaz; chat/project/memory/file context'i sessizce
+  aktarilmaz. Bulut modeli AURA veya native authority kazanmaz.
+- Yerel edinme: model/revizyon, dosya allowlist, boyut + SHA-256,
+  disk/arch on kontrolu, staged atomik yazma, iptal/tekrar ve
+  onceki dosyalari koruma. `runtime/` disina yazma yok; model kodu
+  otomatiken calistirilmaz. Yeni portable donusturucu ancak pinli, hash
+  ve lisans dogrulanmis girdilerden; sistem PATH/global kurulum yok.
+
+## Bilge
+
+Resmi 9B Base = metin tamamlama, Qwen3, ham Safetensors ~18.1 GB.
+Resmi Gemma3 27B Translate = TR/EN ceviri; genel sohbet olarak
+etiketlenmez. Kivilcim topluluk Instruct modeli ayni kalir.
+Kullanim kosullari resmi sayfada kullanici tarafindan kabul edilir;
+Nova10 ikinci bir sahte lisans onayi toplamaz. Indirme gercek
+calistirma demek degil. Pinned Ollama Safetensors import ve/veya
+onceden dogrulanmis yerel GGUF donusum/quantization yolu model bazinda
+test edilir. "Built with Bilge" resmi atif linki korunur.
+Resmi model adlari ve kaynak revizyonu farkli modelle degistirilmez.
+
+## Kabul kapilari
+
+1. Owner/CSRF, ayri tokenlar, iptal/oturum temizleme, gizli bilgi
+   tasinmamasi, eksik auth / gecersiz token / gated / kota.
+2. Katalog ve scoped download happy/negative path; boyut, disk,
+   digest, iptal, eski modellerin korunmasi; public kucuk analog
+   fixture ile gercek Windows/Linux import; resmi gated dosya
+   icin ayri yetkili kullanici kabul testi.
+3. Ayni modelin bulut ve yerel kimligi ayri; maliyet metadata'si
+   bilinmiyorsa ucretli cagriyi otomatik baslatma. Synthetic request
+   transport ve gercek izinli public provider denemesi ayri rapor.
+4. WebUI gercek paired Chromium: tek sekme, ayri kartlar, masked
+   form, durum/hata/iptal, klavye/mobil/tema, Ollama regresyonu.
+5. Exact SHA Foundation CI platform testleri ve Windows portable
+   paket; manifest/SHA, mevcut veri/model ve update/rollback korunur.
+   Owner PC ve resmi gated model kullanimi gercek sonuc gelene kadar
+   NOT_RUN. Her fazin kod/test/CI kaniti ayri; plan veya fixture
+   production kabul degil.
+
+## Resmi referanslar
+
+- [HF user access tokens](https://huggingface.co/docs/hub/security-tokens)
+- [HF gated models](https://huggingface.co/docs/hub/models-gated)
+- [HF file download](https://huggingface.co/docs/huggingface_hub/package_reference/file_download)
+- [HF inference pricing](https://huggingface.co/docs/inference-providers/pricing)
+- [Bilge license](https://bilge.gov.tr/license/)
+- [Ollama import](https://docs.ollama.com/import)
+- [ModelScope CLI](https://www.modelscope.ai/docs/sdk/cli)
+- [OpenRouter API](https://openrouter.ai/docs/api_reference/overview)
+- [NVIDIA NIM](https://docs.api.nvidia.com/nim/docs/overview)
