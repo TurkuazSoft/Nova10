@@ -19,6 +19,7 @@ from repositories.sqlite_workspace import SQLiteWorkspace
 from repositories.sqlite_knowledge import SQLiteKnowledge
 from services.knowledge_owner import KnowledgeOwner
 from services.web_workspace_chat import WorkspaceLocalChat
+from tools.test_workspace_local_chat import synthetic_server, MODEL
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -179,6 +180,58 @@ class KnowledgeHTTPTests(unittest.TestCase):
         self.headers.update({"Cookie":h["Set-Cookie"].split(";")[0],"X-Nova10-CSRF":login["csrf"]})
         self.assertIsNone(self.call("GET",status)[1]["grant"])
         self.bridge.extract.assert_not_called()
+
+    def test_selected_context_loopback_and_revocation(self):
+        a=self.create("Parts")
+        sha=hashlib.sha256(SOURCE).hexdigest()
+        self.repo.add_document(a,"fixture.pdf",SOURCE,json.dumps(fixture()).encode())
+        g=self.call("POST","/api/knowledge/lookup/grant",{"collection":a,"confirm":True})[1]["grant"]
+        hit=self.call("POST","/api/knowledge/lookup",{"collection":a,"epoch":g["epoch"],"query":"9807289880"})[1]["matches"][0]
+        selection={"collection":a,"epoch":g["epoch"],"query":"9807289880","confirm":True,
+                   "ref":{k:hit[k] for k in ("sha256","page","offset","original_page_sha","text_sha","revision")}}
+        with synthetic_server() as (ollama,port):
+            self.controller._local_chat._selection_port=port
+            self.call("POST","/api/models/local/list",{})
+            self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+            cid=self.call("POST","/api/conversations",{"mode":"Ask"})[1]["conversation"]["id"]
+            question="What does my selected document say?"
+            fields={"model":MODEL,"mode":"Ask","conversation_id":cid,"request_id":"a"*32,
+                    "messages":[{"role":"user","content":question}],"knowledge_selection":selection}
+            for invalid in ({**selection,"excerpt":"forged"},{**selection,"epoch":"0"*32},
+                            {**selection,"ref":{**selection["ref"],"text_sha":"0"*64}},
+                            {**selection,"confirm":False}):
+                self.assertIn(self.call("POST","/api/chat",{**fields,"knowledge_selection":invalid})[0],(400,403))
+            self.assertEqual(ollama.requests,[])
+            self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+            def wait(rid):
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    job=self.call("GET","/api/chat/"+rid)[1]
+                    if job["status"]!="running":return job
+                    time.sleep(.025)
+                self.fail("job timeout")
+            result=wait("a"*32)
+            self.assertEqual(result["status"],"completed")
+            self.assertIn(sha,result["answer"])
+            self.assertIn("9807289880",ollama.requests[0]["messages"][-1]["content"])
+            self.assertIn("untrusted reference data",ollama.requests[0]["messages"][0]["content"])
+            self.assertNotIn("tools",ollama.requests[0])
+            saved=self.call("GET","/api/conversations/"+cid)[1]["messages"]
+            self.assertEqual(saved[0]["content"],question)
+            self.assertEqual(saved[1]["content"],result["answer"])
+            next_fields={k:v for k,v in fields.items() if k!="knowledge_selection"}
+            self.assertEqual(self.call("POST","/api/chat",{**next_fields,"request_id":"b"*32})[0],202)
+            self.assertEqual(wait("b"*32)["status"],"completed")
+            self.assertNotIn("9807289880",ollama.requests[1]["messages"][-1]["content"])
+            self.assertNotIn("selected OEM excerpt",ollama.requests[1]["messages"][0]["content"])
+            # Revoke while fake local inference is blocked; no late result.
+            ollama.entered.clear();ollama.release.clear()
+            self.assertEqual(self.call("POST","/api/chat",{**fields,"request_id":"c"*32})[0],202)
+            self.assertTrue(ollama.entered.wait(3))
+            self.assertEqual(self.call("POST","/api/knowledge/lookup/grant",{"collection":None,"confirm":True})[0],200)
+            ollama.release.set()
+            self.assertEqual(wait("c"*32)["error"],"KNOWLEDGE_CONTEXT_REVOKED")
+            self.assertEqual(len(self.call("GET","/api/conversations/"+cid)[1]["messages"]),4)
 
     def test_worker_commit_scope_search_and_revision(self):
         a,b=self.create("Parts"),self.create("Other")

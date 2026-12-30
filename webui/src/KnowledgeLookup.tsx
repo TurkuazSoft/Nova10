@@ -3,7 +3,8 @@
 // Modul - View React TypeScript | BURAK DEV STANDARD
 import { useEffect, useState } from "react";
 type Grant={collection:string;label:string;epoch:string};
-type Hit={sha256:string;name:string;page:number;matched_text:string;excerpt:string;revision:number;original_page_sha:string;text_sha:string};
+export type KnowledgeSelection={collection:string;epoch:string;query:string;confirm:true;ref:{sha256:string;page:number;offset:number;original_page_sha:string;text_sha:string;revision:number}};
+type Hit={offset:number;sha256:string;name:string;page:number;matched_text:string;excerpt:string;revision:number;original_page_sha:string;text_sha:string};
 const id=/^[a-f0-9]{32}$/;
 const sha=/^[a-f0-9]{64}$/;
 function obj(x:unknown):x is Record<string,unknown>{return !!x&&typeof x==="object"&&!Array.isArray(x);}
@@ -18,7 +19,7 @@ function readHits(v:unknown):Hit[]{
   if(!Array.isArray(v)||v.length>20)throw Error("Kaynaklar doğrulanamadı.");
   return v.map(x=>{
     if(!obj(x)||!str(x.sha256,64)||!sha.test(x.sha256)||!str(x.original_page_sha,64)||!sha.test(x.original_page_sha)||
-      !str(x.text_sha,64)||!sha.test(x.text_sha)||!str(x.name,256)||!int(x.page,1,100)||!str(x.matched_text,64)||
+      !str(x.text_sha,64)||!sha.test(x.text_sha)||!str(x.name,256)||!int(x.page,1,100)||!int(x.offset,0,32768)||!str(x.matched_text,64)||
       !str(x.excerpt,224)||!int(x.revision,0,16))throw Error("Kaynak doğrulanamadı.");
     return x as Hit;
   });
@@ -56,7 +57,7 @@ export function KnowledgeLookupGrant({csrf,collection,label,disabled}:{csrf:stri
     {notice&&<p role="status">{notice}</p>}
   </section>;
 }
-function LookupPanel({csrf}:{csrf:string}){
+function LookupPanel({csrf,onSelect}:{csrf:string;onSelect?:(selection:KnowledgeSelection,label:string)=>void}){
   const [grant,setGrant]=useState<Grant|null>(null);
   const [query,setQuery]=useState("");
   const [hits,setHits]=useState<Hit[]>([]);
@@ -95,13 +96,19 @@ function LookupPanel({csrf}:{csrf:string}){
         <strong>{h.matched_text} · {h.name} · Sayfa {h.page}</strong>
         <p style={{overflowWrap:"anywhere",whiteSpace:"pre-wrap"}}>{h.excerpt}</p>
         <small>{h.revision===0?"Orijinal sayfa metni":"Kullanıcı düzeltmesi, revizyon "+h.revision+" (üretici doğrulaması değil)"}</small>
+        {onSelect&&<button type="button" className="model-refresh" onClick={()=>{
+          if(!grant)return;
+          onSelect({collection:grant.collection,epoch:grant.epoch,query:query.trim(),confirm:true,
+            ref:{sha256:h.sha256,page:h.page,offset:h.offset,original_page_sha:h.original_page_sha,text_sha:h.text_sha,revision:h.revision}},
+            h.name+" · Sayfa "+h.page+" · "+h.matched_text);
+        }}>Bu kaynağı sonraki yerel mesaja seç</button>}
         <details><summary>Kaynak kimliği</summary><small style={{overflowWrap:"anywhere"}}>PDF SHA-256: {h.sha256}<br/>Orijinal sayfa SHA-256: {h.original_page_sha}<br/>Güncel metin SHA-256: {h.text_sha}</small></details>
       </section>)}
     </>}
     {notice&&<p role="status">{notice}</p>}
   </div>;
 }
-export function KnowledgeLookup({csrf}:{csrf:string}){
+export function KnowledgeLookup({csrf,onSelect}:{csrf:string;onSelect?:(selection:KnowledgeSelection,label:string)=>void}){
   const [open,setOpen]=useState(false);
-  return <div className="nova-generation-options"><button type="button" className="model-refresh" aria-expanded={open} onClick={()=>setOpen(x=>!x)}>Bilgi tabanında OEM ara</button>{open&&<LookupPanel csrf={csrf}/>}</div>;
+  return <div className="nova-generation-options"><button type="button" className="model-refresh" aria-expanded={open} onClick={()=>setOpen(x=>!x)}>Bilgi tabanında OEM ara</button>{open&&<LookupPanel csrf={csrf} onSelect={onSelect}/>}</div>;
 }

@@ -16,6 +16,7 @@ from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 from services.web_workspace_data import identifier, _now, _text
 from services.chat_file_context import validate_selection
 from services.chat_generation_options import validate_generation_options
+from services.knowledge_chat_context import validate_selection as validate_knowledge_selection, append_citation
 from services.time_context import LOCAL_CONTEXT_MODEL, direct_clock_answer, is_local_clock_question
 
 FIXTURE_MODEL = "FIXTURE - AI modeli değil"
@@ -29,7 +30,7 @@ def _fixture_reply(history, question):
 
 def _validate_turn(fields, model, *, allow_reason=False):
     required={"model","mode","conversation_id","request_id","messages"}
-    if set(fields)!=required and not (allow_reason and required<=set(fields)<=required|{"file_refs","note_refs","generation_options"}):
+    if set(fields)!=required and not (allow_reason and required<=set(fields)<=required|{"file_refs","note_refs","generation_options","knowledge_selection"}):
         raise ValueError("CHAT_FIELDS_INVALID")
     if fields["model"] != model or fields["mode"] not in (("Auto","Ask","Reason","Work") if allow_reason else ("Auto","Ask")):
         raise ValueError("CHAT_MODEL_OR_MODE_DENIED")
@@ -55,6 +56,10 @@ def _validate_turn(fields, model, *, allow_reason=False):
     if selected: fingerprint_fields.append(selected)
     if notes: fingerprint_fields.append({"notes":notes})
     if generation is not None: fingerprint_fields.append({"generation_options":generation})
+    if "knowledge_selection" in fields:
+        if fields["mode"] not in ("Auto","Ask","Reason") or selected or notes:
+            raise ValueError("KNOWLEDGE_CONTEXT_INVALID")
+        fingerprint_fields.append({"knowledge_selection":validate_knowledge_selection(fields["knowledge_selection"])})
     fingerprint = hashlib.sha256(json.dumps(fingerprint_fields,
         ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
     return conversation_id, request_id, fingerprint, question
@@ -167,7 +172,12 @@ class WorkspaceLocalChat:
                 self._work_supported = self._provider.work_supported(self._reason_supported)
             return [{"name": self._provider.model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported, "work_supported":self._work_supported}]
 
-    def submit(self, fields, binding=None):
+    def submit(self, fields, binding=None, *, knowledge_source=None, knowledge_guard=None):
+        # Source is only supplied by the authenticated controller, never
+        # accepted as arbitrary browser data or the fixture/provider selector.
+        has_knowledge="knowledge_selection" in fields
+        if (has_knowledge and (knowledge_source is None or not callable(knowledge_guard))) or (not has_knowledge and (knowledge_source is not None or knowledge_guard is not None)):
+            raise PermissionError("KNOWLEDGE_CONTEXT_DENIED")
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
@@ -185,7 +195,7 @@ class WorkspaceLocalChat:
             requested_mode = fields["mode"]
             generation=validate_generation_options(fields["generation_options"]) if "generation_options" in fields else None
             local = (requested_mode in ("Auto","Ask") and not fields.get("file_refs") and not fields.get("note_refs")
-                     and generation is None and is_local_clock_question(question))
+                     and not has_knowledge and generation is None and is_local_clock_question(question))
             if sentinel and not local:
                 raise ValueError("CHAT_LOCAL_CONTEXT_DENIED")
             source = "local-time-context" if local else "ollama-local"
@@ -198,7 +208,7 @@ class WorkspaceLocalChat:
                     raise WorkspaceConflict("CHAT_BUSY") from None
             snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]),answer_source=source)
             if snapshot is not None:
-                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local),
+                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local, knowledge_source, knowledge_guard),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -207,11 +217,12 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False):
+    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False, knowledge_source=None, knowledge_guard=None):
         provider = self._provider
         try:
             context = self._time_context.context_for_turn(binding) if self._time_context is not None and requested_mode != "Work" else None
             if context is not None and not context.get("configured"):context=None
+            if knowledge_guard is not None:knowledge_guard(lambda:None)
             if local:
                 answer = direct_clock_answer(snapshot.history[-1]["content"], context)
                 if answer is None:
@@ -219,14 +230,21 @@ class WorkspaceLocalChat:
             else:
                 answer = provider.respond(snapshot.history, reason=requested_mode == "Reason", work=requested_mode == "Work",
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
-                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation,**({"time_context":context} if context is not None else {}))
+                                      conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation,**({"time_context":context} if context is not None else {}),
+                                      **({"knowledge_source":knowledge_source} if knowledge_source is not None else {}))
+                if knowledge_source is not None:answer=append_citation(answer,knowledge_source)
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
-            with self._lock:
-                if self._stopped:
-                    self._fail(request_id, "JOB_INTERRUPTED")
-                    return
-                self._repo.finish_chat_job(request_id, answer, _now())
+            def finish():
+                with self._lock:
+                    if self._stopped:
+                        self._fail(request_id, "JOB_INTERRUPTED")
+                        return
+                    self._repo.finish_chat_job(request_id, answer, _now())
+            if knowledge_guard is not None:knowledge_guard(finish)
+            else:finish()
+        except PermissionError:
+            self._fail(request_id,"KNOWLEDGE_CONTEXT_REVOKED" if knowledge_guard is not None else "PROVIDER_UNAVAILABLE")
         except LocalModelError as exc:
             if self.selectable and str(exc) == "MODEL_NOT_INSTALLED":
                 with self._lock:

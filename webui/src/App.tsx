@@ -10,6 +10,7 @@ import { ChatNotePicker,parseNoteRefs } from "./ProjectNotes";
 import type { NoteMeta, NoteRef } from "./ProjectNotes";
 import { ChatFilePicker, parseFileRefs } from "./ChatFilePicker";
 import { KnowledgeLookup } from "./KnowledgeLookup";
+import type { KnowledgeSelection } from "./KnowledgeLookup";
 import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
 import { PromptLibrary } from "./PromptLibrary";
@@ -148,7 +149,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   models: string[];
   modelState: LocalModelsState;
   busy: boolean;
-  onSend: (files: Resource[], notes: NoteMeta[], generation?: GenerationOptions) => void;
+  onSend: (files: Resource[], notes: NoteMeta[], generation?: GenerationOptions, knowledge?: KnowledgeSelection) => void;
   onSelectModel: (name: string) => void;
   onRetryModels: () => void;
   canOpenModelCenter: boolean;
@@ -163,17 +164,20 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   const [modelPanelOpen,setModelPanelOpen]=useState(false);
   const [selectedFiles,setSelectedFiles]=useState<Resource[]>([]);
   const [selectedNotes,setSelectedNotes]=useState<NoteMeta[]>([]);
+  const [knowledge,setKnowledge]=useState<{selection:KnowledgeSelection;label:string}|null>(null);
   const canAttach=!!projectId && filesEnabled && mode!=="Work" && model!=="FIXTURE - AI modeli değil";
   const fixture = model === "FIXTURE - AI modeli değil";
+  const canSelectKnowledge=permissions.includes("knowledge.lookup")&&modelState==="ready"&&!!model&&!fixture&&mode!=="Work"&&!busy;
   const [generationInput,setGenerationInput]=useState(EMPTY_GENERATION);
   const canCustomize=modelState==="ready" && !!model && !fixture && mode!=="Work";
   const generation=canCustomize?parseGenerationOptions(generationInput):{};
   const submit=()=>{
     if(generation===null) return;
-    onSend(canAttach?selectedFiles:[],canAttach?selectedNotes:[],Object.keys(generation).length?generation:undefined);
+    onSend(canAttach&&!knowledge?selectedFiles:[],canAttach&&!knowledge?selectedNotes:[],Object.keys(generation).length?generation:undefined,knowledge?.selection);
+    setKnowledge(null);
     setSelectedFiles([]);setSelectedNotes([]);setGenerationInput(EMPTY_GENERATION);
   };
-  const clockReady=!fixture && isLocalClock(draft,mode) && !selectedFiles.length && !selectedNotes.length && generation!==null && !Object.keys(generation).length;
+  const clockReady=!fixture && !knowledge && isLocalClock(draft,mode) && !selectedFiles.length && !selectedNotes.length && generation!==null && !Object.keys(generation).length;
   const canSend = generation!==null && !busy && (clockReady || (modelState === "ready" && model !== "")) && fitsChatMessage(draft) && canSendMode(mode, reasonSupported, workSupported);
   const tooLong = !!draft.trim() && !fitsChatMessage(draft);
   return (
@@ -262,9 +266,14 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
           onModelActivated={()=>{setModelPanelOpen(false);onModelActivated();}}
           onCatalog={onOpenModelCatalog} onOpenEngine={onOpenModelEngine}/>
       </div>}
-      {permissions.includes("knowledge.lookup")&&<KnowledgeLookup csrf={csrf}/>}
-      {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
-      {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
+      {permissions.includes("knowledge.lookup")&&<KnowledgeLookup csrf={csrf} onSelect={canSelectKnowledge?(selection,label)=>{
+        setSelectedFiles([]);setSelectedNotes([]);setKnowledge({selection,label});
+      }:undefined}/>}
+      {knowledge&&<div className="nova-generation-options"><strong>Seçilen kaynak: {knowledge.label}</strong>
+        <p>Yalnız bu mesajla seçilen metin yerel modele gönderilir. Yanıt ve kaynak kimliği sohbet geçmişine kaydolur. Bulut veya otomatik arama kullanılmaz.</p>
+        <button type="button" disabled={busy} onClick={()=>setKnowledge(null)}>Kaynağı kaldır</button></div>}
+      {canAttach&&!knowledge&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
+      {canAttach&&!knowledge&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
       {canCustomize&&<details className="nova-generation-options">
         <summary>Model ayarları (bu mesaj)</summary>
         <p>Boş alanlar modelin varsayılanını kullanır. Bu seçim sonraki mesajlara aktarılmaz.</p>
@@ -823,13 +832,14 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     return () => window.clearInterval(ticker);
   }, [sending]);
 
-  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = [], generation?: GenerationOptions) => {
+  const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = [], generation?: GenerationOptions, knowledge?: KnowledgeSelection) => {
     const question = (projectStart?.question ?? draft).trim();
     const sendMode = projectStart?.messageMode ?? mode;
-    const localClock=selectedModel!=="FIXTURE - AI modeli değil" && isLocalClock(question,sendMode) && !selectedFiles.length && !selectedNotes.length && !generation;
+    const localClock=selectedModel!=="FIXTURE - AI modeli değil" && isLocalClock(question,sendMode) && !knowledge && !selectedFiles.length && !selectedNotes.length && !generation;
     if (sending || (!localClock && (modelState !== "ready" || !selectedModel)) || !fitsChatMessage(question)) return;
     if (!canSendMode(sendMode, reasonSupported, workSupported)) return;
     if(generation&&(sendMode==="Work"||selectedModel==="FIXTURE - AI modeli değil")) return;
+    if(knowledge&&(sendMode==="Work"||selectedModel==="FIXTURE - AI modeli değil"||selectedFiles.length||selectedNotes.length))return;
     const projectId = projectStart?.projectId ?? activeProjectId;
     if((selectedFiles.length||selectedNotes.length)&&(sendMode==="Work"||[...selectedFiles,...selectedNotes].some(f=>f.project_id!==projectId)||selectedFiles.length+selectedNotes.length>2)) {setChatError("Dosya veya not seçimi bu projeye ait değil ya da seçim sınırı aşıldı.");return;}
     const initialMessages = projectStart ? [] : messages;
@@ -881,10 +891,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           headers: { "Content-Type": "application/json", "Accept": "application/json", "X-Nova10-CSRF": csrf },
           body: JSON.stringify({ model, mode: sendMode, conversation_id: conversationId,
             request_id: requestId,
-            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}), ...(selectedNotes.length ? {note_refs:selectedNotes.map(({id,sha256})=>({id,sha256}))} : {}), ...(generation?{generation_options:generation}:{}) }),
+            messages: [{ role: "user", content: question }], ...(selectedFiles.length ? {file_refs:selectedFiles.map(({id,sha256})=>({id,sha256}))} : {}), ...(selectedNotes.length ? {note_refs:selectedNotes.map(({id,sha256})=>({id,sha256}))} : {}), ...(generation?{generation_options:generation}:{}), ...(knowledge?{knowledge_selection:knowledge}:{}) }),
           signal: controller.signal,
         });
         if (!response.ok) {
+          if(knowledge&&(response.status===400||response.status===403||response.status===409))throw new Error("Kaynak veya koleksiyon izni artık geçerli değil. Kaynağı yeniden seç.");
           if (response.status === 409 && (selectedFiles.length||selectedNotes.length)) throw new Error("Dosya veya not seçimi artık geçerli değil. Proje kaynaklarını kontrol edip yeniden seç.");
           if (response.status === 429) throw new Error("Yerel model başka bir soruyu yanıtlıyor; mevcut işlem bitmeden yeni istek başlatılamaz.");
           if (response.status === 403 || response.status === 503) {
@@ -999,6 +1010,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           break;
         }
         if (state.status === "failed") {
+          if ("error" in state && state.error === "KNOWLEDGE_CONTEXT_REVOKED") throw new Error("Koleksiyon izni kaldırıldı veya oturum değişti; kaynaklı yanıt kaydedilmedi.");
           if ("error" in state && state.error === "WORK_CANCELLED") throw new Error("Plan taslağı iptal edildi; kaydedilmedi. Model işlemi tamamlanana kadar yeni istek bekleyebilir.");
           if ("error" in state && state.error === "WORK_DRAFT_INVALID") throw new Error("Model geçerli bir plan taslağı üretmedi; hiçbir öneri kaydedilmedi.");
           if ("error" in state && state.error === "MODEL_WORK_UNSUPPORTED") throw new Error("Bu model doğrulanmış Çalışma taslağı desteğine sahip değil. Qwen3 1.7B modelini etkinleştir.");
@@ -1102,7 +1114,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     onOpenModelEngine={()=>{if(canManage&&permissions.includes("models.portable")){setManagementTab("engine");setSection("Admin Paneli");}}}
     reasonSupported={reasonSupported} workSupported={workSupported}
     onRetryModels={() => setReloadModels((old) => old + 1)}
-    onSend={(files,notes,generation) => { void sendMessage(undefined,files,notes,generation); }}
+    onSend={(files,notes,generation,knowledge) => { void sendMessage(undefined,files,notes,generation,knowledge); }}
   />;
 
   return (

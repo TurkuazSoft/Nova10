@@ -687,6 +687,14 @@ class WebWorkspaceController:
                 if self._acquire is not None and self._acquire.busy():
                     raise WorkspaceConflict("CHAT_BUSY")
                 fields = self._body(headers,body)
+                if "knowledge_selection" in fields:
+                    if self._knowledge is None or self._local_chat is None:
+                        return denied()
+                    from services.knowledge_chat_context import validate_selection
+                    selection=validate_selection(fields["knowledge_selection"])
+                    source=self._knowledge.resolve_chat_context(binding,selection)
+                    return _json(202,self._local_chat.submit(fields,binding,knowledge_source=source,
+                        knowledge_guard=lambda operation:self._knowledge.run_chat_context_current(binding,selection,operation)))
                 return _json(202, self._local_chat.submit(fields,binding) if self._local_chat is not None else self._chat.submit(fields))
             if path == "/api/projects":
                 return _json(201,{"ok":True,"project":data.create_project(self._body(headers,body))})

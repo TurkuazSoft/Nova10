@@ -180,7 +180,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, hf_import_qa=False, hf_gguf_qa=None, hf_portable_converter_qa=False):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, expect_pdf_runtime=False, hf_import_qa=False, hf_gguf_qa=None, hf_portable_converter_qa=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -877,6 +877,54 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                         and file_saved["messages"][1]["content"]==attached["answer"],"QA_DESKTOP_ATTACHMENT_METADATA")
                 model_result["file_attachments"]={"actual_model_response":"PASS","scoped_denial":"PASS",
                     "source_label":"PASS","question_exact":"PASS"}
+                if expect_pdf_runtime:
+                    from tools.verify_pdf_text_qa import pdf_fixture
+                    require("knowledge.manage" in status["permissions"] and "knowledge.lookup" in status["permissions"],
+                            "QA_DESKTOP_PDF_COMPOSITION")
+                    catalog=pdf_fixture(["OEM 9807289880 codeword is LANTERN."])
+                    pdf_sha=hashlib.sha256(catalog).hexdigest()
+                    entry,_=request("POST","/api/knowledge/collections/create",201,{"label":"QA OEM","confirm":True},headers)
+                    collection=entry["collection"]["id"]
+                    request("POST","/api/knowledge/ingest",202,{"collection":collection,"name":"qa-catalog.pdf",
+                        "source_sha256":pdf_sha,"confirm":True,"data_base64":base64.b64encode(catalog).decode("ascii")},headers,timeout=20)
+                    deadline=time.monotonic()+100
+                    while time.monotonic()<deadline:
+                        pdf_job,_=request("GET","/api/knowledge/status",200,headers=headers)
+                        if pdf_job["job"]["phase"]=="completed":break
+                        if pdf_job["job"]["phase"]=="failed":raise RuntimeError("QA_DESKTOP_PDF_INGEST_FAILED")
+                        time.sleep(.3)
+                    else:raise RuntimeError("QA_DESKTOP_PDF_INGEST_TIMEOUT")
+                    granted,_=request("POST","/api/knowledge/lookup/grant",200,{"collection":collection,"confirm":True},headers)
+                    fields={"collection":collection,"epoch":granted["grant"]["epoch"],"query":"9807289880"}
+                    found,_=request("POST","/api/knowledge/lookup",200,fields,headers)
+                    require(len(found["matches"])==1,"QA_DESKTOP_KNOWLEDGE_MATCH")
+                    hit=found["matches"][0]
+                    selected={**fields,"confirm":True,"ref":{k:hit[k] for k in
+                        ("sha256","page","offset","original_page_sha","text_sha","revision")}}
+                    record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+                    cid=record["conversation"]["id"];rid=uuid.uuid4().hex
+                    question="What is the codeword in the selected OEM reference? Reply with just the codeword."
+                    job={"model":reasoning.id,"mode":"Ask","conversation_id":cid,"request_id":rid,
+                         "messages":[{"role":"user","content":question}],"knowledge_selection":selected}
+                    request("POST","/api/chat",400,{**job,"knowledge_selection":{**selected,"ref":{**selected["ref"],"text_sha":"0"*64}}},headers,timeout=20)
+                    request("POST","/api/chat",202,job,headers,timeout=20)
+                    deadline=time.monotonic()+100
+                    while time.monotonic()<deadline:
+                        result,_=request("GET","/api/chat/"+rid,200,headers=headers,timeout=10)
+                        if result["status"]=="completed":break
+                        if result["status"]=="failed":raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_FAILED")
+                        time.sleep(.5)
+                    else:raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_TIMEOUT")
+                    answer=result.get("answer","")
+                    require(result.get("provider")=="ollama-local" and bool(re.search(r"\blantern\b",answer,re.IGNORECASE))
+                         and pdf_sha in answer and "sayfa 1" in answer,"QA_DESKTOP_KNOWLEDGE_ACTUAL_MODEL")
+                    history,_=request("GET","/api/conversations/"+cid,200,headers=headers)
+                    require(len(history["messages"])==2 and history["messages"][0]["content"]==question
+                         and history["messages"][1]["content"]==answer,"QA_DESKTOP_KNOWLEDGE_HISTORY")
+                    request("POST","/api/knowledge/lookup/grant",200,{"collection":None,"confirm":True},headers)
+                    request("POST","/api/chat",403,{**job,"request_id":uuid.uuid4().hex},headers,timeout=20)
+                    model_result["knowledge_context"]={"actual_model_response":"PASS","native_pdf":"PASS",
+                         "exact_question":"PASS","server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"}
                 # Project notes are explicitly selected, never automatic
                 # memory. Verify independent note data in a real model reply.
                 note_record,_=request("POST","/api/projects/"+file_pid+"/notes",201,

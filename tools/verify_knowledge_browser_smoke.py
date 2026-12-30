@@ -20,6 +20,7 @@ from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
 from tools.verify_browser_smoke import pair
+from tools.test_workspace_local_chat import synthetic_server, MODEL
 from tools.verify_pdf_text_qa import pdf_fixture
 from tools.webui_assets import load_webui_assets
 
@@ -27,7 +28,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 def run(chromium):
-    with tempfile.TemporaryDirectory(prefix="nova10-knowledge-browser-") as temp,sync_playwright() as driver:
+    with tempfile.TemporaryDirectory(prefix="nova10-knowledge-browser-") as temp,sync_playwright() as driver,synthetic_server() as (ollama,model_port):
         root=Path(temp).resolve()
         source=pdf_fixture(["OEM 9807289880","OEM 1610428480",None])
         fixture=root/"catalog.pdf";fixture.write_bytes(source)
@@ -48,7 +49,7 @@ def run(chromium):
         bridge.extract.side_effect=extract
         owner=KnowledgeOwner(repo,bridge,session)
         controller=WebWorkspaceController(session,load_webui_assets(ROOT/"webui/dist"),WorkspaceData(workspace),
-                  local_chat=WorkspaceLocalChat(workspace,None),portable_runtime=Mock(),knowledge_owner=owner)
+                  local_chat=WorkspaceLocalChat(workspace,None,selection_port=model_port),portable_runtime=Mock(),knowledge_owner=owner)
         native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,3,16384,web_workspace=controller)
         server.start()
@@ -109,6 +110,12 @@ def run(chromium):
                     expect(panel.get_by_text("İzinli: Restore QA",exact=True)).to_be_visible()
                     before=workspace.list_conversations()
                     page.get_by_role("button",name="← Sohbete dön",exact=True).click()
+                    page.get_by_role("button",name="Model seç",exact=True).click()
+                    model_panel=page.get_by_label("Sohbet modeli paneli")
+                    model_panel.get_by_role("button",name="Kurulu modelleri listele").click()
+                    model_panel.get_by_label("Yerel model seç").select_option(MODEL)
+                    model_panel.get_by_role("button",name="Bu oturum için etkinleştir").click()
+                    expect(page.get_by_label("Yerel model",exact=True)).to_have_value(MODEL)
                     page.get_by_role("button",name="Bilgi tabanında OEM ara",exact=True).click()
                     search=page.get_by_label("Sohbet OEM araması",exact=True)
                     expect(search.get_by_text("Restore QA",exact=True)).to_be_visible()
@@ -119,7 +126,14 @@ def run(chromium):
                     expect(search.get_by_text("1234567 · catalog.pdf · Sayfa 1",exact=True)).to_be_visible()
                     expect(search.get_by_text("Kullanıcı düzeltmesi, revizyon 1 (üretici doğrulaması değil)",exact=True)).to_be_visible()
                     expect(draft).to_have_value("Korunacak taslak")
-                    assert workspace.list_conversations()==before
+                    assert workspace.list_conversations()==before and not ollama.requests
+                    search.get_by_role("button",name="Bu kaynağı sonraki yerel mesaja seç").click()
+                    expect(page.get_by_text("Seçilen kaynak: catalog.pdf · Sayfa 1 · 1234567",exact=True)).to_be_visible()
+                    assert not ollama.requests
+                    page.get_by_role("button",name="Mesajı gönder",exact=True).click()
+                    expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=False).first).to_be_visible(timeout=15000)
+                    assert len(ollama.requests)==1 and "1234567" in ollama.requests[0]["messages"][-1]["content"]
+                    assert "Korunacak taslak" in ollama.requests[0]["messages"][-1]["content"]
                     page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
                     page.get_by_role("navigation",name="Yönetim bölümleri").get_by_text("Bilgi Tabanı",exact=True).click()
                     panel=page.get_by_label("Yerel PDF bilgi tabanı",exact=True)
@@ -131,7 +145,7 @@ def run(chromium):
                     page.set_viewport_size({"width":390,"height":844})
                     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
                         raise RuntimeError("KNOWLEDGE_BROWSER_MOBILE_OVERFLOW")
-                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true backup_restore=true scoped_lookup=true")
+                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true backup_restore=true scoped_lookup=true selected_context=true")
                 finally:context.close()
             finally:browser.close()
         finally:server.stop()

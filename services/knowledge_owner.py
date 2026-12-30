@@ -17,6 +17,7 @@ from repositories.sqlite_knowledge import key,name_field
 from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
+from services.knowledge_chat_context import validate_selection,resolve_reference
 
 
 class KnowledgeOwner:
@@ -98,6 +99,24 @@ class KnowledgeOwner:
         # No model context, storage, network or user-data export.
         rows=self._repo.search(current["collection"],fields["query"],limit=20)
         return {"grant":current,"matches":rows}
+
+    def resolve_chat_context(self,binding,selection):
+        # Called under the existing authenticated WorkspaceSession lock.
+        selected=validate_selection(selection)
+        rows=self.lookup(binding,{k:selected[k] for k in ("collection","epoch","query")})["matches"]
+        source=resolve_reference(selected,rows)
+        return source
+
+    def run_chat_context_current(self,binding,selection,operation):
+        # Worker-side recheck at model admission and final commit; never
+        # keep this lock or the session lock through native inference.
+        def checked(current):
+            with self._lock:
+                if (self._lookup_binding is not current or self._lookup_collection!=selection["collection"]
+                        or self._lookup_epoch!=selection["epoch"]):
+                    raise PermissionError("KNOWLEDGE_CONTEXT_REVOKED")
+                return operation()
+        return self._session.run_current_binding_write(binding,checked)
 
     def correct_page(self,binding,fields):
         self._bound(binding)

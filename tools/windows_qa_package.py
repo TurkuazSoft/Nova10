@@ -845,11 +845,16 @@ except RuntimeError as exc:
             self.receipt["native_windows_model_pull"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(model_local)),
                 prepare_engine=True,reuse_engine=True,download_model=True,backup_export=backup_export,
-                expect_coding_runtime=self.coding_runtime is not None)
+                expect_coding_runtime=self.coding_runtime is not None,expect_pdf_runtime=self.pdf_runtime is not None)
             if self.coding_runtime is not None:
                 observed=self.receipt["native_windows_model_pull"]["local_model_acceptance"].get("coding_native",{})
                 need(observed.get("native_execution")=="PASS" and observed.get("runtime_sha256")==self.receipt["coding_runtime"]["manifest_sha256"],
                      "QA_CODING_ACTUAL_APP_COMPOSITION")
+            if self.pdf_runtime is not None:
+                observed=self.receipt["native_windows_model_pull"]["local_model_acceptance"].get("knowledge_context",{})
+                need(observed=={"actual_model_response":"PASS","native_pdf":"PASS","exact_question":"PASS",
+                     "server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"},
+                     "QA_KNOWLEDGE_CONTEXT_ACTUAL_MODEL_NOT_VERIFIED")
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

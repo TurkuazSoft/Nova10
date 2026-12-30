@@ -475,3 +475,55 @@ checks preserved. QA-only, not user hardware acceptance or release.
   contract/build and the full Chromium fixture twice. Mandatory package
   receipt now explicitly requires both native backup restore and scoped
   chat lookup fields in addition to previous native PDF proof.
+
+### P0.79j — explicit one-message local model source context
+
+P79i exact 1abd1286ca3f01c05180ef3608c7a44053ea9343 Foundation
+52782900711 4/4 PASS; verified Windows portable artifact 18256015920,
+outer SHA256 d3fe15065561a500ee1cd0af130d703f9647a4cb6e6ac0d8a3a340422a90b2aa,
+inner SHA256 229b3b23c931ea18b9690bcb8582ce49279e4b21181d085f447a42a312371599,
+2105 payload files, exact source/tree, CRC and PASS integrity. Actual native
+backup restore and scoped chat lookup proof PASS. Actual public Bilge analog
+completion/translation PASS. No product release, user PC, or official gated
+Bilge acceptance.
+
+- Existing chat composer lets the user explicitly select **one** exact
+  granted OEM match for the next local-model message, with visible source
+  name/page and privacy notice, remove action, no automatic retrieval.
+  The browser sends metadata only: current collection/epoch, literal query,
+  source/page/offset/original+current hash/revision and confirmation. It
+  never sends excerpt text. At the authenticated send admission the owner
+  re-runs the exact scoped query and validates unchanged matching reference.
+  No cloud/provider fallback, Work, fixture, clock sentinel, arbitrary URL,
+  or concurrent project file/note attachments for this turn.
+- Existing local Ollama path accepts small server-selected JSON quoted
+  excerpt (<=224 characters, <=896 UTF-8 bytes), labels untrusted data and
+  human corrections, no tools or authority. Only current turn gets the
+  source snapshot; no new DB table/migration or raw source attachment
+  stored. User question is preserved exactly. Answer and deterministic
+  server citation (PDF SHA, page, revision, original/current SHA) are
+  persisted through the existing transaction with explicit consent.
+  Answer may naturally contain information from the cited document and
+  is part of ordinary chat/history/backup; source snapshot itself is not
+  automatically reattached on later messages. Citation does not certify
+  compatibility or manufacturer correctness.
+- Session/collection/epoch checked before local inference and inside
+  the final serialized commit; logout or revoke during inference prevents
+  late answer persistence, no model replay. User-side explicit status
+  on revocation. Result remains bounded; reject if citation plus answer
+  exceeds existing maximum rather than silently truncate.
+- Local focused tests: 59 Python local chat/knowledge/clock, 10
+  contract/inventory, real loopback synthetic Ollama requests prove
+  exact selected bytes only, stale/forged metadata denial, no next-turn
+  excerpt injection, correct provenance and revoked in-flight result
+  not saved. WebUI build/contract and 53 unit checks PASS; actual
+  Chromium fixture exercised model selection, source selection without
+  request, explicit chat send, captured loopback request, returned answer,
+  previous restore/revoke/mobile flow PASS (synthetic model and PDF).
+- Actual Windows package adds mandatory existing native desktop/model
+  acceptance scenario: native PDF ingestion with fixed synthetic OEM
+  codeword, explicit grant and source selection, real Qwen3 local answer
+  containing codeword unseen in question, server citation, original
+  question/persistence, stale hash and revoked grant denial. This real
+  combined model/runtime test is pending; no unverified claim. No new
+  dependencies, DB migration, automatic RAG or release.
