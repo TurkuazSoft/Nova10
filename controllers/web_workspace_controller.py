@@ -147,6 +147,10 @@ class WebWorkspaceController:
         if bilge_tasks is not None and (local_chat is None or fixture_chat is not None or portable_runtime is None or model_providers is None):
             raise ValueError("BILGE_REQUIRES_OWNED_LOCAL_MODELS")
 
+    def revoke_research(self):
+        if self._research is not None:
+            self._research.revoke()
+
     def stop_chat(self):
         if self._knowledge is not None:self._knowledge.stop()
         if self._bilge is not None: self._bilge.revoke()
@@ -268,11 +272,11 @@ class WebWorkspaceController:
                 if self._memory is not None:self._memory.revoke_binding(binding)
                 if self._bilge is not None:self._bilge.revoke(binding)
                 if self._knowledge is not None:self._knowledge.revoke(binding)
+                if self._research is not None:self._research.revoke()
             if self.session.logout(token, headers.get(CSRF_HEADER), revoke=revoke_binding):
                 self._backup_preview=None
                 if self._coding_runner is not None: self._coding_runner.revoke()
                 if self._skills_access is not None: self._skills_access.revoke()
-                if self._research is not None: self._research.revoke()
                 if self._model_providers is not None: self._model_providers.revoke()
                 if self._time_context is not None: self._time_context.revoke()
                 return _json(200, {'ok': True, 'product': 'nova10'}, _cookie('', 0))
@@ -320,7 +324,16 @@ class WebWorkspaceController:
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
         try:
-            run = self.session.run_bound if method == "GET" or re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/preview",path) or path in ("/api/models/local/list","/api/workspace/backup/inspect","/api/research/search") else self.session.run_bound_write
+            if method == "POST" and path == "/api/research/search":
+                if self._research is None:
+                    return denied()
+                fields=self._body(headers,body)
+                proof=headers.get(CSRF_HEADER)
+                job=self.session.run_bound(token,proof,lambda binding:self._research.admit(binding,fields))
+                self._research.wait(job)
+                return self.session.run_bound(token,proof,lambda binding:
+                    _json(200,{"ok":True,**self._research.finish(binding,job)}))
+            run = self.session.run_bound if method == "GET" or re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/preview",path) or path in ("/api/models/local/list","/api/workspace/backup/inspect") else self.session.run_bound_write
             return run(token, headers.get(CSRF_HEADER),
                        lambda binding: self._route_data(method,path,headers,body,binding))
         except PermissionError:
@@ -508,8 +521,6 @@ class WebWorkspaceController:
                 if path=="/api/research/revoke" and fields=={"confirm":True} and fields["confirm"] is True:
                     self._research.revoke()
                     return _json(200,{"ok":True,**self._research.status(binding)})
-                if path=="/api/research/search":
-                    return _json(200,{"ok":True,**self._research.search(binding,fields)})
             return denied()
         if path=="/api/skills" and method=="GET" and not body:
             if self._skills_access is None:return denied()

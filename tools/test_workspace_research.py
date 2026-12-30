@@ -8,6 +8,8 @@ import json
 import ssl
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
@@ -91,6 +93,98 @@ class ResearchAccessTests(unittest.TestCase):
         self.assertFalse(self.call("GET","status")[1]["configured"])
         self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True})[0],403)
         self.assertEqual(self.transport.call_count,1)
+
+
+    def _blocked_search(self, action):
+        self.assertEqual(self.call("POST","configure",{"api_key":KEY,"confirm":True})[0],200)
+        entered,release=Event(),Event()
+        def transport(*_):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("synthetic provider was not released")
+            return VALID
+        self.transport.side_effect=transport
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future=executor.submit(self.call,"POST","search",{"query":QUERY,"confirm":True})
+            try:
+                self.assertTrue(entered.wait(2))
+                # Status and the competing operation finish BEFORE the provider.
+                status=executor.submit(self.call,"GET","status").result(timeout=2)
+                self.assertEqual(status[0],200)
+                self.assertTrue(status[1]["configured"])
+                self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True}),
+                                 (503,{"ok":False,"error":"RESEARCH_BUSY"}))
+                executor.submit(action).result(timeout=2)
+                code,payload=future.result(timeout=2)
+                self.assertEqual(code,403)
+                self.assertNotIn("results",payload)
+                self.assertNotIn(KEY,json.dumps(payload))
+                self.assertFalse(release.is_set())
+            finally:
+                release.set()
+        self.service._worker.join(2)
+        self.assertFalse(self.service._worker.is_alive())
+
+    def test_slow_provider_does_not_block_logout(self):
+        def logout():
+            code,_,_=self.request("POST","/api/auth/logout",b"",{
+                "Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":self.origin})
+            self.assertEqual(code,200)
+        self._blocked_search(logout)
+        self.assertEqual(self.call("GET","status")[0],403)
+
+    def test_slow_provider_does_not_block_revoke_or_retry(self):
+        self._blocked_search(lambda:self.assertEqual(
+            self.call("POST","revoke",{"confirm":True})[1]["configured"],False))
+        self.assertFalse(self.call("GET","status")[1]["configured"])
+        self.transport.side_effect=None
+        self.assertEqual(self.call("POST","configure",{"api_key":KEY,"confirm":True})[0],200)
+        self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True})[0],200)
+
+    def test_same_key_reconfiguration_still_invalidates_old_result(self):
+        self._blocked_search(lambda:self.assertEqual(
+            self.call("POST","configure",{"api_key":KEY,"confirm":True})[0],200))
+        self.assertTrue(self.call("GET","status")[1]["configured"])
+        self.transport.side_effect=None
+        self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True})[0],200)
+
+    def test_pair_reissue_invalidates_even_before_new_login(self):
+        def reissue():
+            self.origin,self.code=self.server.issue_workspace_pairing()
+            self.origin=self.origin.rstrip("/")
+        self._blocked_search(reissue)
+        self.cookie=self.login()
+        self.assertFalse(self.call("GET","status")[1]["configured"])
+
+    def test_deadline_includes_connect_and_quarantines_worker(self):
+        self.service._transport=None
+        self.service._timeout=1.0
+        self.assertEqual(self.call("POST","configure",{"api_key":KEY,"confirm":True})[0],200)
+        entered,release=Event(),Event()
+        with patch("services.web_workspace_research.http.client.HTTPSConnection") as connection:
+            client=connection.return_value
+            def connect():
+                entered.set()
+                if not release.wait(5):
+                    raise AssertionError("synthetic connect was not released")
+            client.connect.side_effect=connect
+            try:
+                code,result=self.call("POST","search",{"query":QUERY,"confirm":True})
+                self.assertTrue(entered.is_set())
+                self.assertEqual((code,result),(503,{"ok":False,"error":"RESEARCH_TIMEOUT"}))
+                self.assertFalse(release.is_set())
+                self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True}),
+                                 (503,{"ok":False,"error":"RESEARCH_BUSY"}))
+                self.assertEqual(connection.call_count,1)
+            finally:
+                release.set()
+                self.service._worker.join(2)
+            client.request.assert_not_called()
+            client.close.assert_called_once()
+        self.assertTrue(self.call("GET","status")[1]["configured"])
+        self.service._transport=self.transport
+        self.service._timeout=2
+        self.assertEqual(self.call("POST","search",{"query":QUERY,"confirm":True})[0],200)
 
 
 class ProviderContractTests(unittest.TestCase):

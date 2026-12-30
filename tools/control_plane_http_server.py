@@ -272,6 +272,7 @@ class ControlPlaneHttpServer:
                 raise PermissionError("SKILL_SCOPE_DENIED")
             self.revoke_workspace_memory()
             code=self._workspace_skills_access.issue_pairing(session,skill_grant,approve=approve_skills)
+            self._web_workspace.revoke_research()
             return self._web_origin+"/",code
         if approve_skills is not None:
             raise ValueError("SKILL_SCOPE_INVALID")
@@ -280,6 +281,7 @@ class ControlPlaneHttpServer:
                 raise PermissionError("TASK_SCOPE_DENIED")
             self.revoke_workspace_memory()
             code = self._workspace_task_access.issue_pairing(session, task_grant, approve=approve_tasks)
+            self._web_workspace.revoke_research()
             return self._web_origin + "/", code
         if approve_tasks is not None:
             raise ValueError("TASK_SCOPE_INVALID")
@@ -293,6 +295,7 @@ class ControlPlaneHttpServer:
             if access is not None:
                 access.revoke()
             code = session.issue()
+        self._web_workspace.revoke_research()
         return self._web_origin + "/", code
 
     def revoke_workspace_skills(self):
