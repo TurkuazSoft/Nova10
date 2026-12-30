@@ -203,3 +203,24 @@ with bounded QA HTTP budgets covering owned-process and inventory checks;
 never replay the POST or report a model completion without its real receipt.
 Provider failure is not established. Product timeouts and model integrity
 gates are unchanged. No new package or PDF product admission yet.
+
+### P0.79c — yerel bilgi tabanı veri kontratı (native kabulden bağımsız aday)
+
+- Native güvenilir sonucu gerçek kaynak bytes ile eşleyen bounded strict
+  JSON receipt: source SHA, 1..N sayfa sırası, parser pin, sayfa/metin
+  sayısı ve durumları, 32 KiB/sayfa, 512 KiB/toplam, Unicode/duplicate/
+  nonfinite/extra field kontrolleri, hiç OCR iddiası yok.
+- OEM numarası literal arama; harf büyüklüğü dışında farklı değeri
+  birleştirmez; daha uzun numaranın parçasını, satırlar arası hayalî
+  eşleşmeyi veya bulanık sonucu OEM kanıtı saymaz. Sonuçta kaynak SHA,
+  gerçek sayfa, tam eşleşme ve alıntı. 50 sonuç üst sınır.
+- Ayrı SQLite bilgi tabanı adayı: koleksiyon kapsamı ve SHA dedup,
+  orijinal PDF BLOB ve parser çıktısı değişmez, açık insan düzeltmesi
+  sayfa revision zincirine eklenir; eski hash ile yazma reddi, kaynak
+  ve sayfa SHA kontrolü. 32 koleksiyon, 128 belge, 64 MiB kaynak/index,
+  4096 sayfa, ayrı 16 MiB düzeltme sınırı. Var olan kişisel workspace
+  şeması/yedeği değiştirilmez; yönetim sistem yedeği ayrı tasarlanır.
+- 20 yerel unit PASS; gerçek sentetik PDF extraction receipt'inde OEM
+  9807289880 sayfa 1, 1610428480 sayfa 2, yanlış kısa parça yok.
+  Veri kontratı native kabul, güvenilir çağıran, gerçek yönetim/kişisel
+  kapsamı veya API/UI yerine geçmez. Kullanıcı verisi henüz alınmadı.
