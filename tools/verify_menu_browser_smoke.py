@@ -58,7 +58,7 @@ def main():
                     expect(page.get_by_text("Test modu: gerçek AI yanıtı değildir.",exact=False)).to_be_visible()
                     expect(page.get_by_role("button",name="Çalışma",exact=True)).to_be_disabled()
                     nav=page.get_by_role("navigation",name="Nova10 bölümleri")
-                    for label in ("Admin Paneli","Hafıza"):
+                    for label in ("Yönetim Merkezi","Hafıza"):
                         expect(nav.get_by_role("button",name=label,exact=True)).to_have_count(0)
                     nav.get_by_role("button",name="Beceriler",exact=True).click()
                     expect(page.get_by_role("heading",name="Skills · Beceriler")).to_be_visible()

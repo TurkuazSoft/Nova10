@@ -9,10 +9,10 @@ import { useEffect, useId, useRef, useState } from "react";
 type Props = {
   csrf: string; permissions: string[]; models: string[];
   reasonSupported: boolean; workSupported: boolean; modelBusy: boolean;
-  onModelActivated: () => void; onCatalog: () => void; compact?: boolean;
+  onModelActivated: () => void; onCatalog: () => void; onOpenEngine?: () => void; compact?: boolean; engineOnly?: boolean;
 };
 export function LocalModelSelection({csrf, permissions, models, reasonSupported, workSupported, modelBusy,
-  onModelActivated, onCatalog, compact = false}: Props) {
+  onModelActivated, onCatalog, onOpenEngine, compact = false, engineOnly = false}: Props) {
   const modelAbort = useRef<AbortController | null>(null);
   const selectId = useId();
   useEffect(() => () => modelAbort.current?.abort(), []);
@@ -69,7 +69,12 @@ export function LocalModelSelection({csrf, permissions, models, reasonSupported,
     const controller = new AbortController();
     modelAbort.current = controller;
     try {
-      if (!activate && permissions.includes("models.portable")) await preparePortable(controller.signal);
+      if (engineOnly) {
+        if (!permissions.includes("models.portable")) throw new Error("Motor yönetim izni bulunmuyor.");
+        await preparePortable(controller.signal);
+        setModelNotice("Portable Ollama hazır.");
+        return;
+      }
       const response = await fetch(activate ? "/api/models/local/activate" : "/api/models/local/list", {
         method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-Nova10-CSRF": csrf },
@@ -82,8 +87,8 @@ export function LocalModelSelection({csrf, permissions, models, reasonSupported,
         if (raw.error === "MODEL_NOT_INSTALLED") throw new Error("Model değişmiş veya kaldırılmış. Kurulu modelleri yeniden listele.");
         if (raw.error === "MODEL_INVENTORY_LIMIT") throw new Error("Model envanteri desteklenen sınırı aşıyor.");
         if (raw.error === "PROVIDER_RESPONSE_INVALID") throw new Error("Ollama yanıtı geçersiz veya çok büyük.");
-        if (raw.error === "PORTABLE_OLLAMA_NOT_READY") throw new Error("Portable Ollama hazır değil. Kurulu modelleri yeniden listele.");
-        throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Genel bölümünden portable motorun durumunu kontrol et.");
+        if (raw.error === "PORTABLE_OLLAMA_NOT_READY") throw new Error("Portable Ollama hazır değil. Yönetim Merkezi → Motor bölümünde hazırla.");
+        throw new Error("127.0.0.1:11434 üzerindeki Ollama servisine ulaşılamadı. Yönetim Merkezi → Motor bölümünden portable motorun durumunu kontrol et.");
       }
       if (raw.ok !== true || !Array.isArray(raw.models) || raw.models.length > 64 ||
           !raw.models.every((m: unknown) => typeof m === "object" && m !== null && "name" in m &&
@@ -103,6 +108,14 @@ export function LocalModelSelection({csrf, permissions, models, reasonSupported,
     } finally { if (modelAbort.current === controller) modelAbort.current = null; setLoadingModels(false); }
   };
 
+  if (engineOnly) return <section className="settings-card settings-model-card" aria-label="Portable Ollama motoru">
+    <h3>Portable Ollama motoru</h3>
+    <p>Motor eksikse doğrulanmış portable paket hazırlanır (yaklaşık 1,69 GB). Mevcut modeller korunur; Docker gerekmez.</p>
+    {permissions.includes("models.portable")&&<button type="button" className="model-refresh" disabled={loadingModels||modelBusy}
+      onClick={()=>void modelAction(false)}>Portable Ollama'yı hazırla</button>}
+    {permissions.includes("models.acquire")&&<button type="button" className="model-refresh" onClick={onCatalog}>Model kataloğunu aç</button>}
+    {modelNotice&&<p role="status" className="nova-settings-notice">{modelNotice}</p>}
+  </section>;
   return (
             <section className={compact ? "settings-card settings-model-card nova-quick-model-card" : "settings-card settings-model-card"} aria-label="Model ve Ollama">
               <div className="settings-card-header"><div><h3>Yerel model</h3>
@@ -111,12 +124,13 @@ export function LocalModelSelection({csrf, permissions, models, reasonSupported,
               <div className="settings-active-model"><span>Etkin model</span><strong>{models[0] || "Yok"}</strong></div>
               {models[0] && <p className="settings-inline-note">{workSupported ? "Çalışma planı desteği doğrulandı (yalnız taslak)." : "Çalışma planı için doğrulanmış Qwen3 1.7B gerekir."}</p>}
               {models[0] && <p className="settings-inline-note">{reasonSupported ? "Reason desteği doğrulandı." : "Reason desteği doğrulanmadı; normal sohbet kullanılabilir."}</p>}
-              {permissions.includes("models.portable") && <p className="settings-inline-note">Motor eksikse ilk listelemede portable Ollama hazırlanır (yaklaşık 1,69 GB). Docker gerekmez.</p>}
+              {permissions.includes("models.portable") && <p className="settings-inline-note">Motor hazırlığı Yönetim Merkezi’nde yapılır. Model listelemek motor kurmaz.</p>}
               {permissions.includes("models.select") ? <>
                 <div className="settings-card-actions">
                   <button type="button" className="model-refresh" disabled={loadingModels || modelBusy}
                     onClick={() => { void modelAction(false); }}>Kurulu modelleri listele</button>
                   {permissions.includes("models.acquire") && <button type="button" className="model-refresh" onClick={() => onCatalog()}>Model kataloğunu aç</button>}
+                  {permissions.includes("models.portable") && onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}
                 </div>
                 <div className="settings-model-selector"><label htmlFor={selectId}>Yerel model seç</label>
                 <div className="settings-model-select-row">

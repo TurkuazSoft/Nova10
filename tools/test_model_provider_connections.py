@@ -168,6 +168,20 @@ class ProviderHttpTests(unittest.TestCase):
         self.assertEqual(self.call("POST","cancel-converter",fields)[0],200)
         converter.cancel.assert_called()
 
+    def test_paired_model_management_does_not_grant_web_admin(self):
+        status,result=self.call("GET","status")
+        self.assertEqual(status,200)
+        _,_,raw=self.request("GET","/api/auth/me",None,{"Cookie":self.cookie,"X-Nova10-CSRF":self.proof})
+        permissions=json.loads(raw)["permissions"]
+        self.assertIn("models.providers",permissions)
+        self.assertNotIn("admin.panel.view",permissions)
+        for method,path,fields in (("GET","/api/admin/users",None),
+                ("POST","/api/admin/users",{"action":"create","username":"fixture","new_password":"unused-password","admin_password":"unused-password"}),
+                ("POST","/api/admin/smtp",{"confirm":True})):
+            code,_,_=self.request(method,path,fields,{"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":self.origin})
+            self.assertIn(code,(403,404))
+        self.assertFalse(self.transport.called)
+
     def test_logout_revokes_both(self):
         self.configure("hf-hub",HUB)
         self.configure("hf-inference",INFERENCE)

@@ -66,7 +66,7 @@ function decode(value:unknown):Snapshot {
   return v;
 }
 
-export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}) {
+export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog?:()=>void}) {
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [keys,setKeys]=useState<Record<ProviderId,string>>({"hf-hub":"","hf-inference":""});
   const [busy,setBusy]=useState(false);
@@ -124,7 +124,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
       <p>Yerel model depoları ve bağımsız bulut bağlantıları. Yerel Ollama varsayılan kalır.</p></div>
     <section className="settings-card settings-quick-card">
       <div><h3>Ollama · Yerel</h3><p>Mevcut kurulu motor ve model indirme akışı değişmedi.</p></div>
-      <button type="button" className="model-refresh" onClick={onCatalog}>Model kataloğunu aç</button>
+      {onCatalog&&<button type="button" className="model-refresh" onClick={onCatalog}>Model kataloğunu aç</button>}
     </section>
     <p className="nova-settings-muted">Anahtarlar yalnız bu uygulama oturumunda tutulur. Veritabanına, yedeklere ve sohbete aktarılmaz. <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Hugging Face anahtarı oluştur</a></p>
     {error&&<p role="alert" className="nova-settings-warning">{error}</p>}

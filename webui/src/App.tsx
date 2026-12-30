@@ -30,6 +30,8 @@ import { SkillsPanel } from "./SkillsPanel";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
+import { managementAllowed } from "./managementAccess";
+import type { ManagementTab } from "./managementAccess";
 import { RichMessage } from "./RichMessage";
 import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
 import type { SettingsTab, UserPreferences } from "./SettingsCenter";
@@ -131,7 +133,7 @@ function StatusRow({ text }: { text: string }) {
   return <div className="status-row"><span className="status-dot" aria-hidden="true" />{text}</div>;
 }
 
-function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, permissions, onModelActivated, onOpenModelCatalog, landing = false }: {
+function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDraft, mode, onMode, model, models, modelState, busy, onSend, onSelectModel, onRetryModels, canOpenModelCenter, reasonSupported, workSupported, permissions, onModelActivated, onOpenModelCatalog, onOpenModelEngine, landing = false }: {
   csrf: string;
   projectId: string;
   filesEnabled: boolean;
@@ -151,6 +153,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   permissions: string[];
   onModelActivated: () => void;
   onOpenModelCatalog: () => void;
+  onOpenModelEngine: () => void;
   reasonSupported: boolean;
   workSupported: boolean;
   landing?: boolean;
@@ -255,7 +258,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
         <LocalModelSelection csrf={csrf} permissions={permissions} models={models}
           reasonSupported={reasonSupported} workSupported={workSupported} modelBusy={busy} compact
           onModelActivated={()=>{setModelPanelOpen(false);onModelActivated();}}
-          onCatalog={onOpenModelCatalog}/>
+          onCatalog={onOpenModelCatalog} onOpenEngine={onOpenModelEngine}/>
       </div>}
       {canAttach&&<ChatFilePicker csrf={csrf} projectId={projectId} selected={selectedFiles} onChange={setSelectedFiles} busy={busy} maxCount={2-selectedNotes.length}/>}
       {canAttach&&<ChatNotePicker csrf={csrf} projectId={projectId} selected={selectedNotes} onChange={setSelectedNotes} busy={busy} maxCount={2-selectedFiles.length}/>}
@@ -298,9 +301,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [section, setSection] = useState<Section>("Sohbet");
   const memoryGranted = permissions.includes("memory.view");
   const settingsGranted = permissions.includes("settings.personal");
+  const canManage = managementAllowed(canAdmin,permissions);
+  const [managementTab,setManagementTab]=useState<ManagementTab>("overview");
   useEffect(() => {
-    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted)) setSection("Sohbet");
-  }, [section, memoryGranted, settingsGranted]);
+    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Admin Paneli" && !canManage)) setSection("Sohbet");
+  }, [section, memoryGranted, settingsGranted,canManage]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -1089,14 +1094,15 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     canOpenModelCenter={permissions.includes("models.select")}
     permissions={permissions}
     onModelActivated={()=>setReloadModels(old=>old+1)}
-    onOpenModelCatalog={()=>{setSettingsTab("Model Kataloğu");setSection("Ayarlar");}}
+    onOpenModelCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setSection("Admin Paneli");}}}
+    onOpenModelEngine={()=>{if(canManage&&permissions.includes("models.portable")){setManagementTab("engine");setSection("Admin Paneli");}}}
     reasonSupported={reasonSupported} workSupported={workSupported}
     onRetryModels={() => setReloadModels((old) => old + 1)}
     onSend={(files,notes,generation) => { void sendMessage(undefined,files,notes,generation); }}
   />;
 
   return (
-    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
+    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" || section === "Admin Paneli" ? " ow-settings-open" : ""}`}>
       <ChatSidebar section={section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
@@ -1125,7 +1131,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view","Hafıza":"memory.view",
             "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview",
             "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
-          if (permissions.includes(required[next]) && (next !== "Admin Paneli" || canAdmin)) setSection(next);
+          if (next === "Admin Paneli") { if (canManage) {setManagementTab("overview");setSection(next);} }
+          else if (permissions.includes(required[next])) setSection(next);
         }}
         onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
         onAppearance={(returnFocus) => { appearanceReturnFocus.current = returnFocus; setAppearanceOpen(true); }}
@@ -1295,19 +1302,22 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}
             appearance={appearance}
-            username={username} csrf={csrf} canAdmin={canAdmin} preferences={preferences}
+            username={username} csrf={csrf} onOpenEngine={()=>{if(canManage){setManagementTab("engine");setSection("Admin Paneli");}}}
+            onOpenCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setSection("Admin Paneli");}}} preferences={preferences}
             available={preferencesReady} models={models} reasonSupported={reasonSupported} workSupported={workSupported} permissions={permissions}
             modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
             onRefreshPermissions={onRefreshPermissions} onBackupRestored={()=>setWorkspaceEpoch(n=>n+1)} onPasswordChanged={onReauthRequired} />
         ) : section === "Admin Paneli" ? (
-          canAdmin
-            ? <AdminPanel csrf={csrf}
+          canManage
+            ? <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} tab={managementTab}
+                onTab={setManagementTab} onClose={()=>{setMobileSidebarOpen(false);setSection("Sohbet");}} modelBusy={sending}
+                onOpenSelection={()=>{if(settingsGranted){setSettingsTab("Genel");setSection("Ayarlar");}}}
                 onModelsInstalled={() => setReloadModels((old) => old + 1)} />
             : <div className="empty-page" role="alert">
                 <h2>Yönetici erişimi reddedildi</h2>
-                <p>Bu oturum için sunucu tarafından admin yetkisi verilmemiş.</p>
+                <p>Bu oturum için gerekli yönetim yetkisi verilmemiş.</p>
               </div>
         ) : null}
       </main>

@@ -14,6 +14,7 @@ import type { NovaTheme } from "./theme";
 import { ProjectMenuIcon } from "./ProjectMenuIcon";
 import type { Project } from "./projectApi";
 import type { ProjectAction } from "./ProjectActionDialog";
+import { managementAllowed } from "./managementAccess";
 
 export type ConversationSummary = {
   id: string;
@@ -87,8 +88,8 @@ const MENU = [
   { id: "Hafıza", name: "Hafıza" },
   { id: "Dosyalar", name: "Dosyalar" },
   { id: "Skills", name: "Beceriler" },
-  { id: "Ayarlar", name: "Ayarlar" },
-  { id: "Admin Paneli", name: "Admin Paneli" },
+  { id: "Ayarlar", name: "Kullanıcı Ayarları" },
+  { id: "Admin Paneli", name: "Yönetim Merkezi" },
   { id: "Görevler", name: "Görevler" },
   { id: "Projeler", name: "Projeler" },
 ] as const;
@@ -187,7 +188,7 @@ export function ChatSidebar({
   }, [projectContext]);
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if (section !== "Ayarlar" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (section !== "Ayarlar" && section !== "Admin Paneli" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (collapsed) onToggle();
         setShowSearch(true);
@@ -376,8 +377,7 @@ export function ChatSidebar({
         <div className="ow-sidebar-scroll">
           <nav className="ow-sidebar-nav" aria-label="Nova10 bölümleri">
             {MENU.filter((item) => (collapsed || item.id !== "Projeler") &&
-              permissions.includes(NAV_PERMISSION[item.id]) &&
-              (item.id !== "Admin Paneli" || canAdmin)).map((item) =>
+              (item.id === "Admin Paneli" ? managementAllowed(canAdmin,permissions) : permissions.includes(NAV_PERMISSION[item.id]))).map((item) =>
               <button type="button" key={item.id}
                 className={section === item.id ? "ow-nav-link active" : "ow-nav-link"}
                 onClick={() => { onNavigate(item.id); onCloseMobile(); }}

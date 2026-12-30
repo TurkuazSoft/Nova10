@@ -19,6 +19,20 @@ baglayicidir. Kullanici talebiyle v3.6.1 palet adayi #41
 #43 `536b6be5739f0244a4daf4eb74568dbd713a94d7` ayrica uygulanir;
 bunlar merkezi main/release olarak sunulmaz. Mevcut lisans degismez.
 
+## Kullanici ve yonetim ayrimi (30 Aralik 2026)
+
+Kullanici talebiyle BURAK-ADMIN-001 aday kuralini uygula:
+DevStandards taslak PR #47, exact commit
+`26e7ffb4a3cd1286cb49416ed83232fe3724a6f4`, `standards/ui-ux.md`.
+Bu kural merkezi main/release olarak sunulmaz. Kisisel tercihler ve
+sistem yonetimi ayri navigasyon ve mevcut gercek izinler ile ayrilir.
+Paired masaustu operatorunun model yetkisi, web-admin veya native
+OWNER yetkisi degildir. Mevcut AdminPanel, calisan servisler, veri ve
+yetkiler korunur; ikinci panel veya yetki genisletme yok. Dogrudan API
+ve rol/kapsam negatif testleri, gercek arayuz ve migration kabul
+kapilari zorunludur. PDF/Bilgi Tabani yalniz gercek portable islev
+dogrulandiginda gorunur/etkin olur.
+
 ## Test hatasi onleme ve kalici envanter (28 Aralik 2026)
 
 - BURAK-TEST-001: pahali/native/manuel test oncesi repo/branch/SHA,

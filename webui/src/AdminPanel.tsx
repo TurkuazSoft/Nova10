@@ -7,8 +7,12 @@
 
 import { useEffect, useState } from "react";
 import { ModelHub } from "./ModelHub";
-
-type AdminTab = "overview" | "users" | "models";
+import { ModelDownloads } from "./ModelDownloads";
+import { ModelProviders } from "./ModelProviders";
+import { LocalModelSelection } from "./LocalModelSelection";
+import { SmtpSettings } from "./SmtpSettings";
+import { managementTabs } from "./managementAccess";
+import type { ManagementTab } from "./managementAccess";
 type Account = {
   username: string;
   role: "admin" | "user" | "pending";
@@ -16,10 +20,14 @@ type Account = {
   permissions: string[];
 };
 
-export function AdminPanel({ csrf, onModelsInstalled }: {
-  csrf: string; onModelsInstalled: () => void;
+export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab, onTab,
+  onClose, onOpenSelection, modelBusy }: {
+  csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[];
+  tab: ManagementTab; onTab: (tab:ManagementTab)=>void;
+  onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean;
 }) {
-  const [tab, setTab] = useState<AdminTab>("overview");
+  const tabs=managementTabs(canAdmin,permissions);
+  const active=tabs.some(item=>item.id===tab)?tab:"overview";
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [refresh, setRefresh] = useState(0);
@@ -30,7 +38,7 @@ export function AdminPanel({ csrf, onModelsInstalled }: {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    if (tab !== "users") return;
+    if (active !== "users" || !canAdmin) {setAdminPassword("");setNewPassword("");setAccounts([]);return;}
     const controller = new AbortController();
     setStatus("loading");
     const load = async () => {
@@ -69,11 +77,11 @@ export function AdminPanel({ csrf, onModelsInstalled }: {
       }
     });
     return () => controller.abort();
-  }, [tab, refresh]);
+  }, [active, canAdmin, refresh]);
 
   const manageUser = async (action: "create" | "set-status",
     target: string, role?: "user" | "pending") => {
-    if (busy || !adminPassword) return;
+    if (!canAdmin || busy || !adminPassword) return;
     setBusy(true);
     setNotice("");
     try {
@@ -104,33 +112,35 @@ export function AdminPanel({ csrf, onModelsInstalled }: {
     }
   };
 
-  return <section className="nova-admin-page" aria-label="Nova10 Admin Paneli">
+  if (!tabs.length) return <div role="alert">Yönetim erişimi reddedildi.</div>;
+  return <section className="nova-settings-page nova-admin-page" aria-label="Nova10 Yönetim Merkezi">
     <header className="nova-settings-header">
-      <p className="model-overline">NOVA10 · WEB YÖNETİMİ</p>
-      <h2>Admin Paneli</h2>
-      <p>Yerel web yöneticisine açık kullanıcı envanteri ve model yönetimi. Nova10 OWNER yetkisi vermez.</p>
+      <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true"><img src="/assets/nova10.svg" alt="" /></span>
+        <div><h1>Yönetim Merkezi</h1><span>Nova10 · Sistem yönetimi</span></div></div>
+      <button type="button" className="settings-back" onClick={onClose}>← Sohbete dön</button>
     </header>
-    <nav className="nova-admin-tabs" aria-label="Admin bölümleri">
-      <button type="button" className={tab === "overview" ? "active" : ""}
-        aria-current={tab === "overview" ? "page" : undefined}
-        onClick={() => setTab("overview")}>Genel</button>
-      <button type="button" className={tab === "users" ? "active" : ""}
-        aria-current={tab === "users" ? "page" : undefined}
-        onClick={() => setTab("users")}>Kullanıcılar</button>
-      <button type="button" className={tab === "models" ? "active" : ""}
-        aria-current={tab === "models" ? "page" : undefined}
-        onClick={() => setTab("models")}>Modeller</button>
-    </nav>
-    <div className="nova-admin-content">
-      {tab === "overview" && <div className="nova-settings-panel">
-        <h3>Yönetim kapsamı</h3>
-        <p>Bu alan yalnızca local-auth tarafından admin rolü doğrulanan oturumlarda açılır.
-          Sunucu genelinde model indirme yetkisi ayrı API denetimine bağlıdır.</p>
-        <p>Yönetici parolanı tekrar girerek yerel kullanıcı oluşturabilir, hesabı
-          onaylayabilir veya beklemeye alabilirsin. Admin terfisi, grup ataması,
-          hesap silme veya OWNER/worker yetkisi buradan verilemez.</p>
+    <div className="nova-settings-layout">
+      <nav className="nova-settings-nav" aria-label="Yönetim bölümleri">
+        <span className="settings-nav-label">YÖNETİM</span>
+        {tabs.map(item=><button type="button" key={item.id} className={active===item.id?"active":""}
+          aria-current={active===item.id?"page":undefined} onClick={()=>{onTab(item.id);setNotice("");}}>
+          <span aria-hidden="true">{item.icon}</span><span><strong>{item.label}</strong></span>
+        </button>)}
+      </nav>
+      <div className="nova-settings-content" tabIndex={-1}><div className="settings-content-inner">
+      {active==="overview"&&<div className="nova-settings-panel"><h2>Yönetim kapsamı</h2>
+        <p>Bu ekranda yalnızca oturumuna verilmiş sistem yetkileri görünür. Kişisel model seçimi, tema, hesap ve sohbet tercihleri Kullanıcı Ayarları’ndadır.</p>
+        {canAdmin?<p>Web yöneticisi: yerel hesap yönetimi. Bu rol native OWNER veya sistem yöneticisi yetkisi vermez.</p>:<p>Yerel masaüstü oturumu: izinli model ve motor yönetimi. Web yönetici hesabı, kullanıcı veya SMTP yönetimi yetkisi vermez.</p>}
+        {tabs.filter(item=>item.id!=="overview").map(item=><section key={item.id} className="settings-card settings-quick-card"><h3>{item.label}</h3>
+          <button type="button" className="model-refresh" onClick={()=>onTab(item.id)}>{item.label} bölümünü aç</button></section>)}
       </div>}
-      {tab === "users" && <div className="nova-settings-panel">
+      {active==="engine"&&permissions.includes("models.portable")&&<LocalModelSelection csrf={csrf} permissions={permissions} models={[]}
+        reasonSupported={false} workSupported={false} modelBusy={modelBusy} engineOnly onModelActivated={onModelsInstalled} onCatalog={()=>onTab("catalog")}/>}
+      {active==="catalog"&&permissions.includes("models.acquire")&&!canAdmin&&<ModelDownloads csrf={csrf} onInstalled={onModelsInstalled}
+        onOpenEngine={permissions.includes("models.portable")?()=>onTab("engine"):undefined} onOpenSelection={onOpenSelection}/>}
+      {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
+      {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}
+      {active === "users" && canAdmin && <div className="nova-settings-panel">
         <h3>Kullanıcılar, gruplar ve etkin izinler</h3>
         <div className="nova-settings-field">
           <label htmlFor="nova-admin-confirm-password">Yönetici parolanı doğrula</label>
@@ -183,7 +193,8 @@ export function AdminPanel({ csrf, onModelsInstalled }: {
           Grup yönetimi ve kaynak izinleri sonraki aşamadır. OWNER ve özel sohbet erişimi
           devredilmez; işlem sonrası kullanıcı listesini yeniden yükleyebilirsin.</p>
       </div>}
-      {tab === "models" && <ModelHub csrf={csrf} onInstalled={onModelsInstalled} />}
+      {active === "models" && canAdmin && <ModelHub csrf={csrf} onInstalled={onModelsInstalled} />}
+      </div></div>
     </div>
   </section>;
 }

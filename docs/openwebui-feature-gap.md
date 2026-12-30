@@ -419,3 +419,12 @@ native worker admission/isolation and explicit execution authority.
 No automatic external access or permission escalation. Pause scoped
 development automation at this checkpoint rather than re-running the
 same accepted local plan; separate Bilge monitoring continues.
+
+## Kullanıcı / yönetim ayrımı (30 Aralık 2026)
+
+Kullanıcı kararı ve BURAK-ADMIN-001 aday kuralı (DevStandards PR #47):
+[ayrı Yönetim Merkezi ve Bilgi Tabanı yol haritası](admin-knowledge-roadmap.md).
+Mevcut yetki sınırları ve çalışan bileşenler korunur; bu, eski
+özellik planının üzerine ikinci bir admin paneli/kopya servis ekleme
+kararı değildir. PDF/OCR/indeksleme gerçek portable kabulüne dek
+tamamlanmış sayılmaz.

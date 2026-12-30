@@ -1,0 +1,17 @@
+// Dosya Yolu: REPO_ROOT/webui/src/managementAccess.ts
+// Amac: Kisisel ayarlar ve yetki bazli yonetim navigasyonu ayrimi
+// Modul - TypeScript | Version: 0.1.0
+// Aciklama: UI gorunumu; sunucu/native izinleri degistirmez
+export type ManagementTab = "overview" | "users" | "models" | "engine" | "catalog" | "providers" | "smtp";
+export function managementTabs(canAdmin:boolean, permissions:readonly string[]):{id:ManagementTab;label:string;icon:string}[] {
+  const result:{id:ManagementTab;label:string;icon:string}[]=[];
+  if (canAdmin) result.push({id:"users",label:"Kullanıcılar",icon:"◉"},{id:"models",label:"Model Merkezi",icon:"◈"},
+    {id:"smtp",label:"SMTP",icon:"✉"});
+  if (permissions.includes("models.portable")) result.push({id:"engine",label:"Motor",icon:"◈"});
+  if (permissions.includes("models.acquire")&&!canAdmin) result.push({id:"catalog",label:"Model Kataloğu",icon:"↓"});
+  if (permissions.includes("models.providers")) result.push({id:"providers",label:"Model Sağlayıcıları",icon:"◎"});
+  return result.length?[{id:"overview",label:"Genel",icon:"ⓘ"},...result]:[];
+}
+export function managementAllowed(canAdmin:boolean,permissions:readonly string[]):boolean {
+  return managementTabs(canAdmin,permissions).length>0;
+}

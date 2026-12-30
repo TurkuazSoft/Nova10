@@ -7,17 +7,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LocalModelSelection } from "./LocalModelSelection";
-import { ModelDownloads } from "./ModelDownloads";
-import { ModelProviders } from "./ModelProviders";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { MemoryManager } from "./MemoryManager";
 import { TimeContext } from "./TimeContext";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
 import { WorkspaceBackup } from "./WorkspaceBackup";
-import { SmtpSettings } from "./SmtpSettings";
 import type { AppearanceControls } from "./useAppearance";
 
-export type SettingsTab = "Model Sağlayıcıları" | "Model Kataloğu" | "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "SMTP" | "Hakkında";
+export type SettingsTab = "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "Hakkında";
 export type UserPreferences = {
   display_name: string;
   default_model: string;
@@ -45,7 +42,8 @@ type Props = {
   appearance: AppearanceControls;
   username: string;
   csrf: string;
-  canAdmin: boolean;
+  onOpenCatalog: () => void;
+  onOpenEngine: () => void;
   preferences: UserPreferences;
   available: boolean;
   models: string[];
@@ -62,26 +60,20 @@ type Props = {
 };
 
 const TABS: { tab: SettingsTab; symbol: string; desc: string }[] = [
-  { tab: "Genel", symbol: "◈", desc: "Model motoru ve etkin model" },
-  { tab: "Model Kataloğu", symbol: "↓", desc: "Yerel model seç ve indir" },
-  { tab: "Model Sağlayıcıları", symbol: "◎", desc: "Model kaynakları ve API bağlantıları" },
+  { tab: "Genel", symbol: "◈", desc: "Kişisel etkin model seçimi" },
   { tab: "Arayüz", symbol: "◫", desc: "Tema, yazı boyutu ve sohbet" },
   { tab: "Hesap", symbol: "◉", desc: "Profil ve güvenlik" },
   { tab: "Veriler", symbol: "▤", desc: "Yerel veriler" },
   { tab: "Kişiselleştirme", symbol: "✧", desc: "Sohbet talimatları ve hafıza" },
-  { tab: "SMTP", symbol: "✉", desc: "Yönetici · kurtarma e-postaları" },
   { tab: "Hakkında", symbol: "ⓘ", desc: "Nova10 bilgileri" },
 ];
 
 export function SettingsCenter({
-  tab, onTab, onClose, appearance, username, csrf, canAdmin, preferences, available, models, reasonSupported, workSupported,
+  tab, onTab, onClose, appearance, username, csrf, onOpenCatalog, onOpenEngine, preferences, available, models, reasonSupported, workSupported,
   conversations, onSave, onPasswordChanged, onBackupRestored, permissions, modelBusy, onModelActivated, onRefreshPermissions,
 }: Props) {
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (contentRef.current) contentRef.current.scrollTop = 0; }, [tab]);
-  useEffect(() => {
-    if ((tab === "SMTP" && !canAdmin) || (tab === "Model Kataloğu" && !permissions.includes("models.acquire")) || (tab === "Model Sağlayıcıları" && !permissions.includes("models.providers"))) onTab("Genel");
-  }, [tab, canAdmin, permissions, onTab]);
   const [displayName, setDisplayName] = useState(preferences.display_name);
   const [assistantPrompt, setAssistantPrompt] = useState(preferences.assistant_prompt);
   const promptBytes = new TextEncoder().encode(assistantPrompt.trim()).length;
@@ -125,13 +117,13 @@ export function SettingsCenter({
     <div className="nova-settings-page">
       <header className="nova-settings-header">
         <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true"><img src="/assets/nova10.svg" alt="" /></span>
-          <div><h1>Ayarlar</h1><span>Nova10 · Yerel çalışma alanı</span></div></div>
+          <div><h1>Kullanıcı Ayarları</h1><span>Nova10 · Kişisel tercihler</span></div></div>
         <button type="button" className="settings-back" onClick={onClose}><span aria-hidden="true">←</span> Sohbete dön</button>
       </header>
       <div className="nova-settings-layout">
         <nav className="nova-settings-nav" aria-label="Ayar bölümleri">
           <span className="settings-nav-label">TERCİHLER</span>
-          {TABS.filter((item) => (item.tab !== "SMTP" || canAdmin) && (item.tab !== "Model Kataloğu" || permissions.includes("models.acquire")) && (item.tab !== "Model Sağlayıcıları" || permissions.includes("models.providers"))).map((item) => <button type="button" key={item.tab}
+          {TABS.map((item) => <button type="button" key={item.tab}
             className={tab === item.tab ? "active" : ""}
             aria-current={tab === item.tab ? "page" : undefined}
             onClick={() => { onTab(item.tab); setNotice(""); }}>
@@ -146,17 +138,15 @@ export function SettingsCenter({
           </p>}
           {tab === "Genel" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Genel</h2>
-              <p>Yerel motoru, kurulu modelleri ve sohbet bağlantısını yönet.</p></div>
+              <p>Kurulu modeller arasından kendi sohbet modelini seç.</p></div>
             <LocalModelSelection csrf={csrf} permissions={permissions} models={models}
               reasonSupported={reasonSupported} workSupported={workSupported} modelBusy={modelBusy}
-              onModelActivated={onModelActivated} onCatalog={() => onTab("Model Kataloğu")} />
+              onModelActivated={onModelActivated} onCatalog={onOpenCatalog} onOpenEngine={onOpenEngine} />
             <section className="settings-card settings-quick-card">
               <div><h3>Görünüm ve sohbet</h3><p>Tema, arayüz ölçeği ve mesaj balonları.</p></div>
               <button type="button" className="model-refresh" onClick={() => onTab("Arayüz")}>Görünüm ayarları</button>
             </section>
           </div>}
-          {tab === "Model Sağlayıcıları" && permissions.includes("models.providers") && <ModelProviders key={csrf} csrf={csrf} onCatalog={() => onTab("Model Kataloğu")} />}
-          {tab === "Model Kataloğu" && permissions.includes("models.acquire") && <ModelDownloads csrf={csrf} onInstalled={onModelActivated} onOpenEngine={() => onTab("Genel")} />}
           {tab === "Arayüz" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Arayüz</h2><p>Tema, okuma ve mesaj görünümü.</p></div>
             <section className="settings-card settings-appearance-card"><AppearanceSettings appearance={appearance} /></section>
@@ -258,10 +248,9 @@ export function SettingsCenter({
                 <p>Hafıza yalnız seçtiğin proje ve kayıtlarla sınırlıdır; model, yönetici veya görev yürütme izni vermez. Normal açılışta yeniden izin verilmez.</p>
               </section>}
           </div>}
-          {tab === "SMTP" && canAdmin && <SmtpSettings csrf={csrf} />}
           {tab === "Hakkında" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Hakkında</h2><p>Nova10 · Yerel çalışma alanı</p></div>
-            <section className="settings-card"><h3>Nova10</h3><p>Bu sürümde yönetici ve görev yürütme izinleri kapalı.</p></section>
+            <section className="settings-card"><h3>Nova10</h3><p>Bu ekran kişisel ayarlar içindir. Sistem yönetimi ve görev yürütme bağımsız izinlere tabidir.</p></section>
             <div className="nova-settings-field"><strong>Veritabanı</strong><span>Yerel SQLite · proje ve sohbet kayıtları</span></div>
             <div className="nova-settings-field"><strong>Model motoru</strong><span>Ollama · yalnız açıkça etkinleştirilmiş yerel model</span></div>
             <div className="nova-settings-field"><strong>Yetkiler</strong><span>Yerel sohbet hesabı; OWNER ve gerçek görev yürütme bağlı değil</span></div>

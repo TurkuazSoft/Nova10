@@ -56,7 +56,7 @@ function isEntry(value: unknown): value is Entry {
 }
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
 
-export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalled: () => void; csrf: string; onOpenEngine?: () => void }) {
+export function ModelDownloads({ onInstalled, csrf, onOpenEngine, onOpenSelection }: { onInstalled: () => void; csrf: string; onOpenEngine?: () => void; onOpenSelection?: () => void }) {
   const [engineReady, setEngineReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sourcePath, setSourcePath] = useState("");
@@ -182,7 +182,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
         setProblem(response.status === 429
           ? "Bir sohbet veya model işlemi sürüyor; tamamlandığında yeniden dene."
           : result?.error === "MODEL_PULL_DISK_SPACE" ? "Bu model için yeterli boş disk alanı yok."
-          : result?.error === "PORTABLE_OLLAMA_NOT_READY" ? "Önce Genel bölümünden portable Ollama'yı hazırla."
+          : result?.error === "PORTABLE_OLLAMA_NOT_READY" ? "Önce Yönetim Merkezi → Motor bölümünde portable Ollama'yı hazırla."
           : "Model indirme başlatılamadı.");
         return;
       }
@@ -283,8 +283,8 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
       </div>
       <p className="downloads-disclaimer">Yalnızca onayladığın model indirilir. Dosyalar taşınabilir Ollama klasöründe kalır.
         Boyutlar disk alanını gösterir; GPU bellek ihtiyacı farklı olabilir.</p>
-      {!engineReady && !loading && <div className="model-feedback" role="status">Önce Ayarlar → Genel → Kurulu modelleri listele ile portable motoru başlat; sonra kataloğu yenile. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}</div>}
-      {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Genel bölümünden listeleyip etkinleştirebilirsin. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Modeli etkinleştirmeye git</button>}</p>}
+      {!engineReady && !loading && <div className="model-feedback" role="status">Önce Yönetim Merkezi → Motor bölümünde portable motoru hazırla; sonra kataloğu yenile. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}</div>}
+      {job?.status === "completed" && <p className="model-feedback" role="status">{job.model} doğrulandı. Kullanıcı Ayarları → Genel bölümünden listeleyip etkinleştirebilirsin. {onOpenSelection && <button type="button" className="model-refresh" onClick={onOpenSelection}>Modeli etkinleştirmeye git</button>}</p>}
       {problem && <p className="model-feedback model-feedback-warning" role="alert">{problem}</p>}
       {job?.status === "running" && <div className="download-progress" role="status">
         <strong>{job.operation === "import" ? "İçe aktarılıyor:" : "İndiriliyor:"} {job.model}</strong>
@@ -336,7 +336,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine }: { onInstalle
             <article className="download-entry" key={name}><div className="download-entry-main">
               <h3><code>{name}</code></h3><p>Yerel Ollama deposunda bulundu.</p>
             </div><span className="download-installed">Kurulu ✓</span></article>)}
-            <p className="model-feedback">Bir modeli etkinleştirmek için Genel bölümünde seç. {onOpenEngine && <button type="button" className="model-refresh" onClick={onOpenEngine}>Motor ayarlarını aç</button>}</p>
+            <p className="model-feedback">Bir modeli etkinleştirmek için Kullanıcı Ayarları → Genel bölümünde seç. {onOpenSelection && <button type="button" className="model-refresh" onClick={onOpenSelection}>Kullanıcı Ayarlarına git</button>}</p>
           </div>
         )
         : visible.length === 0 ? <p className="model-feedback">Bu filtreye uygun model bulunamadı.</p>
