@@ -24,7 +24,7 @@ from tools.runtime_instance_lock import hold_runtime_instance, RuntimeInstanceBu
 
 HOST = "huggingface.co"
 CDN_HOSTS = frozenset(("cas-bridge.xethub.hf.co", "cdn-lfs.huggingface.co",
-                       "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"))
+                       "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co", "us.aws.cdn.hf.co"))
 CHUNK = 1024 * 1024
 MARGIN = 256 * CHUNK
 
@@ -209,9 +209,12 @@ def local_snapshot_status(root,snapshot):
             _plain(folder)
             if not folder.exists():
                 return {"state":"absent","present_bytes":0}
-        present,_,_= _candidate(root,snapshot)
-        return {"state":"present_unverified" if present==snapshot.size_bytes else
+        present,_,directory= _candidate(root,snapshot)
+        result={"state":"present_unverified" if present==snapshot.size_bytes else
                        "partial_unverified" if present else "absent","present_bytes":present}
+        if directory is not None and _file_info(directory/"ollama-import-candidate.json") is not None:
+            result["import_record_present"]=True
+        return result
     except Exception:
         return {"state":"attention","present_bytes":0}
 
@@ -313,9 +316,11 @@ def _finish_stage(root,directory,key,snapshot,cancel,progress,transport,free_spa
 
 
 class SnapshotDownload:
-    def __init__(self, app_root, *, stage=stage_snapshot):
+    def __init__(self, app_root, *, stage=stage_snapshot, runtime=None, importer=None):
         self.root = Path(app_root).absolute()/"runtime"/"model-providers"/"huggingface"
         self._stage = stage
+        self._runtime = runtime
+        self._importer = importer
         self._lock = Lock()
         self._cancel = Event()
         self._worker = None
@@ -358,4 +363,33 @@ class SnapshotDownload:
                 with self._lock:
                     self._job.update(phase=phase,error=error)
             self._worker = Thread(target=run,name="nova10-hf-download",daemon=True)
+            self._worker.start()
+
+    def import_available(self):
+        return self._runtime is not None
+
+    def start_import(self,snapshot):
+        if self._runtime is None:
+            raise PermissionError("IMPORT_ENGINE_UNAVAILABLE")
+        self._runtime.require_ready()
+        with self._lock:
+            if self._worker and self._worker.is_alive():
+                raise PermissionError("SNAPSHOT_BUSY")
+            self._cancel=Event()
+            self._job={"model":snapshot.repo,"phase":"importing","done":0,
+                       "total":snapshot.size_bytes,"error":None}
+            def run():
+                def progress(done):
+                    with self._lock:self._job["done"]=done
+                try:
+                    from services.hf_ollama_import import import_snapshot
+                    receipt=(self._importer or import_snapshot)(self.root,snapshot,self._runtime,self._cancel,progress)
+                    phase,error="imported",None
+                    with self._lock:self._job["import_result"]=receipt
+                except SnapshotError as e:
+                    phase,error=("cancelled",None) if self._cancel.is_set() else ("failed",str(e))
+                except Exception:
+                    phase,error=("cancelled",None) if self._cancel.is_set() else ("failed","IMPORT_FAILED")
+                with self._lock:self._job.update(phase=phase,error=error)
+            self._worker=Thread(target=run,name="nova10-hf-import",daemon=True)
             self._worker.start()

@@ -20,9 +20,9 @@ type Auth = "not_checked" | "verified" | "denied" | "scope_denied" | "unavailabl
 type Access = "not_checked" | "authorized" | "denied" | "auth_denied" | "unavailable" | "rate_limited" | "identity_mismatch";
 type Snapshot = {
   connections:{id:ProviderId; configured:boolean; authentication:Auth}[];
-  hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access; local:{state:"absent"|"partial_unverified"|"present_unverified"|"attention";present_bytes:number}}[];
-  download_available:boolean; inference_available:false;
-  download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled";done:number;total:number;error:string|null;import_preview?:{state:"format_checked_engine_pending"|"format_rejected"|"unsupported";purpose:string;architecture:string|null}|null}|null;
+  hub_models:{id:string; revision:string; size_bytes:number; file_count:number; access:Access; local:{state:"absent"|"partial_unverified"|"present_unverified"|"attention";present_bytes:number;import_record_present?:boolean}}[];
+  download_available:boolean; import_available:boolean; inference_available:false;
+  download_job:{model:string;phase:"downloading"|"verified"|"failed"|"cancelled"|"importing"|"imported";done:number;total:number;error:string|null;import_result?:{alias:string;digest:string;purpose:string;state:string};import_preview?:{state:"format_checked_engine_pending"|"format_rejected"|"unsupported";purpose:string;architecture:string|null}|null}|null;
 };
 const authText:Record<Auth,string> = {
   not_checked:"Hesap doğrulanmadı", verified:"Hesap doğrulandı", denied:"Anahtar reddedildi veya erişim yok",
@@ -37,7 +37,7 @@ const accessText:Record<Access,string> = {
 };
 function decode(value:unknown):Snapshot {
   const v=value as Snapshot & {ok?:boolean};
-  if (!v || v.ok!==true || typeof v.download_available!=="boolean" || v.inference_available!==false ||
+  if (!v || v.ok!==true || typeof v.download_available!=="boolean" || typeof v.import_available!=="boolean" || v.inference_available!==false ||
       !Array.isArray(v.connections) || v.connections.length!==providers.length ||
       !providers.every(p=>v.connections.filter(x=>x?.id===p.id && typeof x.configured==="boolean" &&
         Object.hasOwn(authText,x.authentication)).length===1) ||
@@ -50,7 +50,7 @@ function decode(value:unknown):Snapshot {
   if (v.download_job!==null) {
     const j=v.download_job;
     if (!v.download_available || !j || !models.some(m=>m.id===j.model) ||
-      !["downloading","verified","failed","cancelled"].includes(j.phase) ||
+      !["downloading","verified","failed","cancelled","importing","imported"].includes(j.phase) ||
       !Number.isSafeInteger(j.done)|| !Number.isSafeInteger(j.total)||j.done<0||j.done>j.total||
       j.total!==v.hub_models.find(m=>m.id===j.model)?.size_bytes ||
       (j.error!==null && (typeof j.error!=="string"||!/^[A-Z_]+$/.test(j.error))))
@@ -65,6 +65,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [confirmModel,setConfirmModel]=useState("");
+  const [confirmImport,setConfirmImport]=useState("");
   useEffect(()=>{
     const controller=new AbortController();
     const timer=window.setTimeout(()=>controller.abort(),10000);
@@ -79,7 +80,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
     return ()=>{active=false;controller.abort();window.clearTimeout(timer);};
   },[csrf]);
   useEffect(()=>{
-    if(snapshot?.download_job?.phase!=="downloading" || busy) return;
+    if(!snapshot?.download_job || !["downloading","importing"].includes(snapshot.download_job.phase) || busy) return;
     const c=new AbortController();
     const timer=window.setTimeout(()=>{
       fetch("/api/model-providers/status",{credentials:"same-origin",cache:"no-store",signal:c.signal,
@@ -90,7 +91,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
     },1000);
     return ()=>{window.clearTimeout(timer);c.abort();};
   },[csrf,snapshot,busy]);
-  const action=async(op:"configure"|"check"|"remove"|"access"|"download"|"cancel",provider:ProviderId,model?:string)=>{
+  const action=async(op:"configure"|"check"|"remove"|"access"|"download"|"import"|"cancel",provider:ProviderId,model?:string)=>{
     if (busy || !snapshot) return;
     setBusy(true);setError("");
     const payload:Record<string,string|boolean>={provider,confirm:true};
@@ -149,25 +150,31 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
               <span role="status">{accessText[row.access]}</span>
               {row.local.state==="attention"?<span role="alert">Yerel dosya kontrolü gerekli; mevcut dosyalar değiştirilmedi.</span>:
                 row.local.state!=="absent"&&<span>Diskte {(row.local.present_bytes/1e9).toFixed(2)} GB bulundu; içeriği tekrar doğrulanacak.</span>}
-              {snapshot.download_available&&<button type="button" disabled={busy||row.access!=="authorized"||snapshot.download_job?.phase==="downloading"||row.local.state==="attention"}
+              {snapshot.download_available&&<button type="button" disabled={busy||row.access!=="authorized"||["downloading","importing"].includes(snapshot.download_job?.phase??"")||row.local.state==="attention"}
                 onClick={()=>setConfirmModel(m.id)}>{row.local.state==="present_unverified"?"Dosyaları doğrula":row.local.state==="partial_unverified"?"İndirmeye devam et":"Dosyaları indir"}</button>}
               {confirmModel===m.id&&<div><p>Mevcut dosyalar doğrulanacak; eksikler indirilecek (en fazla {(row.size_bytes/1e9).toFixed(2)} GB). Ollama aktarımı yapılmayacak.</p>
                 <button type="button" disabled={busy||row.access!=="authorized"} onClick={()=>{setConfirmModel("");void action("download","hf-hub",m.id);}}>İndirmeyi onayla</button>
                 <button type="button" onClick={()=>setConfirmModel("")}>Vazgeç</button></div>}
+              {row.local.import_record_present&&<span>Yerel aktarım kaydı var; motor yeniden doğrulanmadan hazır sayılmaz.</span>}
+              {snapshot.import_available&&row.local.state==="present_unverified"&&!row.local.import_record_present&&<button type="button" disabled={busy||["downloading","importing"].includes(snapshot.download_job?.phase??"")}
+                onClick={()=>setConfirmImport(m.id)}>Yerel motora aktar (deneysel)</button>}
+              {confirmImport===m.id&&<div><p>Dosyalar yeniden doğrulanacak. Ollama hazır olmalı; ek disk alanı üst sınırı {(3*row.size_bytes/1e9).toFixed(2)} GB. Model sohbet için otomatik etkinleşmeyecek.</p>
+                <button type="button" disabled={busy} onClick={()=>{setConfirmImport("");void action("import","hf-hub",m.id);}}>Aktarımı onayla</button>
+                <button type="button" onClick={()=>setConfirmImport("")}>Vazgeç</button></div>}
               {snapshot.download_job?.model===m.id&&<div role="status">
-                {snapshot.download_job.phase==="downloading"?<>
+                {["downloading","importing"].includes(snapshot.download_job.phase)?<>
                   <progress value={snapshot.download_job.done} max={snapshot.download_job.total}/>
-                  <span>{(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)}%</span>
-                  <button type="button" disabled={busy} onClick={()=>{void action("cancel","hf-hub");}}>İndirmeyi iptal et</button>
+                  <span>{snapshot.download_job.phase==="importing"?"Aktarım ön kontrolü / motor işleniyor: ":""}{(100*snapshot.download_job.done/snapshot.download_job.total).toFixed(1)}%</span>
+                  <button type="button" disabled={busy} onClick={()=>{void action("cancel","hf-hub");}}>İşlemi iptal et</button>
                 </>:snapshot.download_job.phase==="verified"?"Dosyalar doğrulandı; henüz yerel motora aktarılmadı.":
-                  snapshot.download_job.phase==="cancelled"?"İptal edildi; tamamlanan dosyalar korundu.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
+                  snapshot.download_job.phase==="imported"?"Yerel motora aktarıldı; model yanıtı henüz denenmedi.":snapshot.download_job.phase==="cancelled"?"İptal edildi; tamamlanan dosyalar korundu.":"İndirme başarısız: "+(snapshot.download_job.error??"")}
                 {snapshot.download_job.import_preview?.state==="format_checked_engine_pending"&&<span>Kaynak biçimi doğrulandı; motor aktarımı henüz test edilmedi.</span>}
                 {snapshot.download_job.import_preview?.state==="format_rejected"&&<span role="alert">Kaynak biçimi aktarım ön kontrolünden geçmedi.</span>}
               </div>}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;
           })}
-          <small>Doğrulanmış dosyalar portable runtime içine alınır. Yerel motor aktarımı ve model çalıştırma sonraki aşamadır.</small>
+          <small>Doğrulanmış dosyalar portable runtime içine alınır. Yerel motor aktarımı deneysel ve ayrıca onaylıdır; model çalıştırma ayrı bir aşamadır.</small>
         </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Bulut model çağrısı henüz etkin değil.</small>}
       </section>;
     })}

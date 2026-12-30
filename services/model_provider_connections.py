@@ -119,7 +119,11 @@ class ModelProviderConnections:
 
     def download_busy(self):
         job=self._downloads.status() if self._downloads is not None else None
-        return job is not None and job["phase"]=="downloading"
+        return job is not None and job["phase"] in ("downloading","importing")
+
+    def import_busy(self):
+        job=self._downloads.status() if self._downloads is not None else None
+        return job is not None and job["phase"]=="importing"
 
     def revoke(self):
         with self._lock:
@@ -151,6 +155,7 @@ class ModelProviderConnections:
                            "local":self._downloads.local_status(snapshot) if self._downloads is not None else {"state":"absent","present_bytes":0}}
                           for snapshot in SNAPSHOTS],
             "download_available":self._downloads is not None, "inference_available":False,
+            "import_available":self._downloads.import_available() if self._downloads is not None else False,
             "download_job":self._downloads.status() if self._downloads is not None else None,
         }
 
@@ -255,4 +260,18 @@ class ModelProviderConnections:
             if provider != "hf-hub" or self._downloads is None:
                 raise PermissionError("PROVIDER_DOWNLOAD_DENIED")
             self._downloads.cancel()
+            return self._view()
+
+    def import_model(self,binding,fields):
+        provider=self._provider(fields,{"provider","confirm","model"})
+        model=fields["model"]
+        if provider!="hf-hub" or type(model) is not str or model not in BY_REPO:
+            raise ValueError("PROVIDER_MODEL_INVALID")
+        with self._lock:
+            self._admit(binding)
+            if self._downloads is None or not self._downloads.import_available():
+                raise PermissionError("PROVIDER_IMPORT_DENIED")
+            if self._downloads.local_status(BY_REPO[model])["state"]!="present_unverified":
+                raise PermissionError("PROVIDER_IMPORT_SNAPSHOT_MISSING")
+            self._downloads.start_import(BY_REPO[model])
             return self._view()

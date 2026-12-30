@@ -135,6 +135,8 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(hub.request.call_args.kwargs["headers"]["Authorization"],"Bearer "+HUB)
         self.assertNotIn("Authorization",cdn.request.call_args.kwargs["headers"])
         write.assert_called_once_with(DATA)
+        self.assertEqual(_redirect("https://us.aws.cdn.hf.co/xet-bridge-us/fixture?Signature=fixture",MODEL,item),
+                         ("us.aws.cdn.hf.co","/xet-bridge-us/fixture?Signature=fixture"))
         meta["Location"]="https://cas-bridge.xethub.hf.co.evil.invalid/path"
         connect.side_effect=[hub]
         with self.assertRaisesRegex(SnapshotError,"REDIRECT_DENIED"):

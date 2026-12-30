@@ -17,7 +17,7 @@ from services.chat_generation_options import validate_generation_options
 from services.project_notes import encode_note_refs
 from services.work_draft import QUALIFIED_MODEL, SYSTEM_PROMPT, draft_schema, canonical_draft
 
-from services.local_model_identity import model_identity
+from services.local_model_identity import model_identity, specialized_model
 
 MAX_BODY = 262144
 MAX_CONTEXT = 32768
@@ -38,7 +38,7 @@ def _unique(pairs):
 class LocalOllamaProvider:
     """Trusted operator-selected installed local model; never auto-selects or downloads."""
     def __init__(self, model=None, *, port=11434, expected_digest=None, guard=None):
-        if model is not None and model_identity(model) is None:
+        if model is not None and (model_identity(model) is None or specialized_model(model)):
             raise ValueError("OLLAMA_MODEL_INVALID")
         self.model = model
         self._expected_digest = expected_digest
@@ -87,7 +87,7 @@ class LocalOllamaProvider:
                 timer.cancel()
             connection.close()
 
-    def inventory(self):
+    def inventory(self, *, include_specialized=False):
         """Bounded local tag inventory; never download, expose paths or proxy."""
         models = self._request("GET", "/api/tags", timeout=3).get("models")
         if type(models) is not list or len(models) > 512:
@@ -110,7 +110,7 @@ class LocalOllamaProvider:
                 continue
             valid[name] = (identity, digest.removeprefix("sha256:"))
         return {name: digest for name, (identity, digest) in sorted(valid.items())
-                if counts[identity] == 1}
+                if counts[identity] == 1 and (include_specialized or not specialized_model(name))}
 
     def _installed(self):
         digest = self.inventory().get(self.model)

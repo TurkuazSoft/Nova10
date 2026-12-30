@@ -29,7 +29,11 @@ def model_identity(value):
     return ((registry or "registry.ollama.ai").lower(), (namespace or "library").lower(),
             model.lower(), (tag or "latest").lower())
 
+def specialized_model(value):
+    identity=model_identity(value)
+    return identity is not None and identity[2] in ("nova10-bilge-9b-base","nova10-bilge-27b-translate")
+
 def validate_profile_model(value):
-    if type(value) is not str or (value and model_identity(value) is None):
+    if type(value) is not str or (value and (model_identity(value) is None or specialized_model(value))):
         raise ValueError("WORKSPACE_PROFILE_MODEL_INVALID")
     return value

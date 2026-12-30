@@ -29,7 +29,7 @@ jobs:
       - name: Persistent memory repository and host contracts
         shell: pwsh
         run: |
-          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Foundation platform verification
         shell: pwsh
@@ -183,6 +183,7 @@ jobs:
           $qa = Join-Path $env:RUNNER_TEMP "n10-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           "package_dir=$(Join-Path $qa 'out')" >> $env:GITHUB_OUTPUT
           $packageArgs = @()
+          if ((git log -1 --format=%s) -match '\[hf-import-qa\]') { $env:NOVA10_HF_IMPORT_QA = "1" }
           if ('${{ steps.coding_package.outputs.enabled }}' -eq 'true') {
             $packageArgs += @('--coding-guest-archive', "$env:RUNNER_TEMP/coding-portable-inputs/guest/guest.zip",
               '--coding-notices', "$env:RUNNER_TEMP/coding-portable-inputs/notices/THIRD-PARTY-NOTICES.zip")

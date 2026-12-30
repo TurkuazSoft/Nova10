@@ -680,7 +680,7 @@ class RuntimeCompositionRoot:
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
                 coding_workspace=coding_workspace,time_context=time_context,coding_runner=coding_runner,
-                model_providers=ModelProviderConnections(downloads=SnapshotDownload(Path(__file__).resolve().parents[2])) if portable_ollama and not fixture_enabled else None)
+                model_providers=ModelProviderConnections(downloads=SnapshotDownload(Path(__file__).resolve().parents[2],runtime=portable_runtime)) if portable_ollama and not fixture_enabled else None)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

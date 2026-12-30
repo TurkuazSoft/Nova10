@@ -819,7 +819,8 @@ except RuntimeError as exc:
                   "blob_count",sum(k.startswith("blobs/") for k in source_hashes),flush=True)
             self.receipt["native_windows_model_import"]=verify_native_desktop(
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(import_local)),
-                prepare_engine=True,reuse_engine=True,import_source=source,backup_restore=backup_export)
+                prepare_engine=True,reuse_engine=True,import_source=source,backup_restore=backup_export,
+                hf_import_qa=os.environ.get("NOVA10_HF_IMPORT_QA")=="1")
             need((source/"blobs").is_dir() and (source/"manifests").is_dir()
                  and sha_inventory(source)==source_hashes,"QA_MODEL_IMPORT_SOURCE_PRESERVED")
             need(self.receipt["native_windows_model_pull"]["local_model_acceptance"]["reason_model"]["actual_reason"]=="PASS",

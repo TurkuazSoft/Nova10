@@ -238,3 +238,53 @@ WebUI 49 unit ve TypeScript/Vite/static contract PASS.
   Windows import ve inference NOT_RUN. Synthetic format preview ve
   51 odakli Python testi, 49 WebUI unit, TypeScript/Vite ve
   static contract PASS. P0.72 Foundation CI 52691640503 PASS.
+
+## P0.74 — owner-onayli yerel Ollama aktarim adayi
+
+Ayarlar > Model Saglayicilari > HF Hub kartinda diskte tum source
+dosyalari gorundugunde deneysel yerel aktarim secenegi var.
+Yalniz explicit owner/CSRF, sabit repo/revizyon ve hazir owned
+Ollama v0.40.26 kabul edilir; HF anahtari bu yerel islemde
+kullanilmaz. Aktarim tum source'u tekrar hash'ler, exact config/
+header/index kontrolu gecmeden blob gondermez. Sabit loopback
+`/api/blobs/<sha256>` HEAD/POST ve `/api/create` (files map)
+kullanilir; var olan adresli blobun boyutu ve SHA-256'i da
+yerel store'dan kontrol edilir. Yalniz pinned dosyalar kullanilir.
+Explicit onay oncesi/sonrasi diske yazan genis cakisan isler
+engellenir; source, mevcut modeller ve global PATH degismez.
+Ham agirlik aktariminda ilave 3x ham boyut + 256 MiB disk payi
+konservatif rezerv edilir (upload, staging, model output).
+Quantization otomatik baslatilmaz.
+
+Model kimligi `nova10-bilge-9b-base:<rev>-<nonce>` veya
+`nova10-bilge-27b-translate:<rev>-<nonce>`; var olan ayrilmis
+model veya aktarim kaydi tekrar yazilmaz. Motor inventory exact
+digest gozlenirse source yaninda yeni salt-record JSON yazilir;
+kayit tek basina sonraki oturumda motor dogrulamasi degildir.
+Genel sohbet, profil ve decision secimi bu iki ayrilmis ismi
+kabul etmez. UI motor aktarilmis adayini *inference not tested*
+olarak gosterir. 9B completion ve 27B translation icin ayri
+kullanim/gercek yanit/quantization sonraki kapidir. Basarisiz
+aktarimda user snapshot'i veya var olan motor bloblari silinmez.
+
+Pinned Ollama source: [server/create.go](https://github.com/ollama/ollama/blob/v0.40.26/server/create.go)
+`fileType == "safetensors"` yolu `createSafetensorsModel` ile
+files map'ini staging'e alarak ortak native create pipeline'a
+gonderir; eski GGUF-only fallback'i kullanilmaz.
+P0.73 exact Foundation CI 52696416227 PASS.
+
+63 odakli Python testi ve ilave 4 import fixture testi (gercek HTTP loopback sentetik motor,
+rehash/tamper, cancel, tag overwrite deny, CSRF ve normal
+model seciminden ayirma), 49 WebUI ve TS/Vite/static PASS.
+Canli Windows QA icin [hf-import-qa] exact source marker'i,
+disposable package engine'in son import acceptance asamasinda
+pinli public tiny-random-Qwen3ForCausalLM
+`hf-tiny-v2/tiny-random-Qwen3ForCausalLM@83217dfd70960a582c6cbbe3ec35b2d270799a2a`
+dosyalarini (50316917 byte, exact byte/hash) indirip ayni
+import primitive ile aktarir, mevcut inventory korunumu,
+normal secim reddi ve bir gercek raw inference adimi kontrol eder.
+Bu test resmi Bilge dosyasini kullanmaz ve gercek onay
+sonucu gelene kadar NOT_RUN; Linux native test ayri kaldi.
+CI marker yoksa pahali public native test kosulmaz.
+
+Public Qwen3 fixture bulut proxy transportu ile gercekten indirildi: 50316917 byte, tum 6 dosya exact digest PASS ve kaynak format on kontrolu PASS. Ilk denemede HF yeni resmi `us.aws.cdn.hf.co` signed CDN redirect gozlemlendi; sabit allowlist bu exact host ile genisletildi (Authorization yok). Tekrar tam public download PASS. Native Windows engine create/inference halen CI bekliyor.

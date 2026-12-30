@@ -135,7 +135,7 @@ def verify_new_console_transport(cwd, env):
         terminate_exact_tree(proc)
 
 
-def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False):
+def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, hf_import_qa=False):
     from tools.verify_windows_portable_desktop import require, request, URL
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -983,6 +983,13 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
             with backup_export.open("xb") as f:
                 f.write(raw_backup)
             backup_result={"export":"PASS","exact_sha256":source_sha,"source_preserved":"PASS","proof_denied":"PASS","prompt_library":"PASS"}
+        if hf_import_qa:
+            require(prepare_engine and import_source is not None,"QA_DESKTOP_HF_TEST_SCOPE")
+            from tools.verify_hf_ollama_import import verify_public_qwen_import
+            def guard_hf_qa():
+                state,_=request("GET","/api/models/local/portable",200,headers=headers)
+                require(state["runtime"]["phase"]=="ready","QA_DESKTOP_HF_ENGINE_OWNERSHIP")
+            model_result["hf_public_import"]=verify_public_qwen_import(Path(exe).parent,guard_hf_qa)
         request("POST", "/api/auth/logout", 200, headers=headers)
         require(expected_state.is_dir(), "QA_DESKTOP_STATE_MISSING")
         require(helper(proc.pid, "stop").get("sent") is True, "QA_DESKTOP_CONTROL_C")

@@ -121,6 +121,7 @@ class ProviderHttpTests(unittest.TestCase):
     def test_snapshot_routes_require_exact_owner_and_access(self):
         downloads=Mock()
         downloads.status.return_value=None
+        downloads.import_available.return_value=False
         downloads.local_status.return_value={"state":"absent","present_bytes":0}
         self.service._downloads=downloads
         fields={"provider":"hf-hub","model":MODEL.repo,"confirm":True}
@@ -137,6 +138,20 @@ class ProviderHttpTests(unittest.TestCase):
         downloads.start.assert_called_once_with(HUB,MODEL)
         self.assertEqual(self.call("POST","cancel",{"provider":"hf-hub","confirm":True})[0],200)
         downloads.cancel.assert_called()
+
+    def test_import_requires_exact_owner_snapshot(self):
+        downloads=Mock()
+        downloads.status.return_value=None
+        downloads.import_available.return_value=True
+        downloads.local_status.return_value={"state":"absent","present_bytes":0}
+        self.service._downloads=downloads
+        fields={"provider":"hf-hub","model":MODEL.repo,"confirm":True}
+        self.assertEqual(self.call("POST","import",fields)[0],403)
+        downloads.local_status.return_value={"state":"present_unverified","present_bytes":MODEL.size_bytes}
+        self.assertEqual(self.call("POST","import",{**fields,"filename":"../x"})[0],400)
+        self.assertEqual(self.request("POST","/api/model-providers/import",fields,{"Cookie":self.cookie,"Origin":self.origin})[0],403)
+        self.assertEqual(self.call("POST","import",fields)[0],200)
+        downloads.start_import.assert_called_once_with(MODEL)
 
     def test_logout_revokes_both(self):
         self.configure("hf-hub",HUB)

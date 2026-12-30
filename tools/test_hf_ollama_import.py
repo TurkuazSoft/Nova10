@@ -1,0 +1,100 @@
+# Dosya Yolu: REPO_ROOT/tools/test_hf_ollama_import.py
+# Amac: Pinned HF import gate ve gercek loopback sentetik motor
+# Modul - Python Test | Version: 0.1.0
+# Bagimli Oldugu Katman: Model Provider
+import hashlib
+import json
+import tempfile
+import unittest
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+from threading import Event,Thread
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
+
+from services.hf_snapshot_download import SnapshotError,stage_snapshot,_validate_manifest
+from services.hf_model_manifest import Snapshot,SnapshotFile,SNAPSHOTS
+from services.hf_ollama_import import import_snapshot
+from services.web_workspace_ollama import LocalOllamaProvider
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)/"runtime"/"model-providers"/"huggingface"
+        model_store=Path(tmp.name)/"models";model_store.mkdir();(model_store/"blobs").mkdir()
+        self.runtime=SimpleNamespace(models_dir=model_store,require_ready=Mock())
+        self.cancel=Event()
+        h=json.dumps({"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).encode()
+        data={"config.json":b'{"architectures":["Qwen3ForCausalLM"],"model_type":"qwen3"}',
+              "model.safetensors":len(h).to_bytes(8,"little")+h+b"abcd"}
+        self.snapshot=Snapshot(SNAPSHOTS[0].repo,"a"*40,tuple(
+            SnapshotFile(n,len(b),"sha256",hashlib.sha256(b).hexdigest()) for n,b in data.items()))
+        self.directory=stage_snapshot(self.root,None,self.snapshot,self.cancel,Mock(),
+            transport=lambda key,s,item,w,c,d:w(data[item.name]))
+        self.tags=[{"name":"existing:latest","digest":"b"*64}]
+        self.requests=[]
+        outer=self
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def reply(self,status,body=b""):
+                self.send_response(status);self.send_header("Content-Length",str(len(body)));self.end_headers()
+                if self.command!="HEAD":self.wfile.write(body)
+            def do_GET(self):
+                outer.requests.append((self.command,self.path))
+                data={"version":"0.40.26"} if self.path=="/api/version" else {"models":outer.tags}
+                self.reply(200,json.dumps(data).encode())
+            def do_HEAD(self):
+                outer.requests.append((self.command,self.path))
+                blob=outer.runtime.models_dir/"blobs"/self.path.split("/")[-1].replace(":","-")
+                self.reply(200 if blob.is_file() else 404)
+            def do_POST(self):
+                outer.requests.append((self.command,self.path))
+                raw=self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path.startswith("/api/blobs/"):
+                    digest=self.path.split("/")[-1]
+                    if digest!="sha256:"+hashlib.sha256(raw).hexdigest():
+                        self.reply(400);return
+                    (outer.runtime.models_dir/"blobs"/digest.replace(":","-")).write_bytes(raw)
+                    self.reply(201);return
+                fields=json.loads(raw)
+                if self.path!="/api/create" or set(fields)!={"model","files","stream"}:
+                    self.reply(400);return
+                outer.tags.append({"name":fields["model"],"digest":"c"*64})
+                self.reply(200,b'{"status":"writing manifest"}\n{"status":"success"}\n')
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        t=Thread(target=self.server.serve_forever,daemon=True);t.start()
+        self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
+
+    def run_import(self):
+        return import_snapshot(self.root,self.snapshot,self.runtime,self.cancel,Mock(),port=self.server.server_port)
+
+    def test_public_native_fixture_manifest_is_well_formed(self):
+        from tools.verify_hf_ollama_import import PUBLIC_QWEN
+        _validate_manifest(PUBLIC_QWEN)
+        self.assertEqual(PUBLIC_QWEN.repo,"hf-tiny-v2/tiny-random-Qwen3ForCausalLM")
+
+    def test_owned_blob_upload_create_inventory_and_no_overwrite(self):
+        result=self.run_import()
+        self.assertEqual(result["state"],"imported_inference_not_tested")
+        self.assertTrue(result["alias"].startswith("nova10-bilge-9b-base:"))
+        self.assertEqual(result["purpose"],"completion")
+        self.assertEqual(self.tags[0]["name"],"existing:latest")
+        self.assertTrue((self.root/self.directory/"ollama-import-candidate.json").is_file())
+        self.assertEqual(len([x for x in self.requests if x[0]=="POST" and x[1].startswith("/api/blobs/")]),2)
+        provider=LocalOllamaProvider(port=self.server.server_port)
+        self.assertEqual(provider.inventory(),{"existing:latest":"b"*64})
+        with self.assertRaises(ValueError):LocalOllamaProvider(result["alias"])
+        before=list(self.tags)
+        with self.assertRaisesRegex(SnapshotError,"IMPORT_ALIAS_EXISTS"):self.run_import()
+        self.assertEqual(self.tags,before)
+
+    def test_tampered_source_fails_before_blob_upload(self):
+        file=self.root/self.directory/"model.safetensors"
+        raw=file.read_bytes();file.write_bytes(raw[:-1]+b"x")
+        with self.assertRaisesRegex(SnapshotError,"LOCAL_FILE_CHANGED"):self.run_import()
+        self.assertFalse(any(method=="POST" for method,_ in self.requests))
+
+    def test_cancel_and_missing_snapshot_no_engine_write(self):
+        self.cancel.set()
+        with self.assertRaisesRegex(SnapshotError,"CANCELLED"):self.run_import()
+        self.assertFalse(any(method=="POST" for method,_ in self.requests))
