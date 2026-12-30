@@ -202,6 +202,7 @@ class KnowledgeHTTPTests(unittest.TestCase):
                             {**selection,"confirm":False}):
                 self.assertIn(self.call("POST","/api/chat",{**fields,"knowledge_selection":invalid})[0],(400,403))
             self.assertEqual(ollama.requests,[])
+            ollama.behavior="max_utf8_answer"
             self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
             def wait(rid):
                 deadline=time.monotonic()+5
@@ -212,18 +213,33 @@ class KnowledgeHTTPTests(unittest.TestCase):
                 self.fail("job timeout")
             result=wait("a"*32)
             self.assertEqual(result["status"],"completed")
-            self.assertIn(sha,result["answer"])
+            self.assertEqual(result["answer"],"ş"*8192)
+            self.assertEqual(len(result["answer"].encode("utf-8")),16384)
+            citation=result["knowledge_citation"]
+            self.assertEqual(citation["ref"],selection["ref"])
+            self.assertEqual(citation["collection"],a)
+            self.assertEqual(citation["query"],selection["query"])
+            self.assertIn(sha,citation["text"])
+            self.assertNotIn("epoch",citation)
+            self.assertNotIn("excerpt",citation)
             self.assertIn("9807289880",ollama.requests[0]["messages"][-1]["content"])
             self.assertIn("untrusted reference data",ollama.requests[0]["messages"][0]["content"])
             self.assertNotIn("tools",ollama.requests[0])
             saved=self.call("GET","/api/conversations/"+cid)[1]["messages"]
             self.assertEqual(saved[0]["content"],question)
             self.assertEqual(saved[1]["content"],result["answer"])
+            self.assertEqual(saved[1]["knowledge_citation"],citation)
+            exported=self.call("GET","/api/conversations/"+cid+"/export")[1]["export"]["messages"]
+            self.assertEqual(exported,saved)
+            ollama.behavior="good"
             next_fields={k:v for k,v in fields.items() if k!="knowledge_selection"}
             self.assertEqual(self.call("POST","/api/chat",{**next_fields,"request_id":"b"*32})[0],202)
             self.assertEqual(wait("b"*32)["status"],"completed")
             self.assertNotIn("9807289880",ollama.requests[1]["messages"][-1]["content"])
             self.assertNotIn("selected OEM excerpt",ollama.requests[1]["messages"][0]["content"])
+            self.assertEqual(ollama.requests[1]["messages"][-2]["content"],"ş"*8192)
+            self.assertNotIn(sha,ollama.requests[1]["messages"][-2]["content"])
+
             # Revoke while fake local inference is blocked; no late result.
             ollama.entered.clear();ollama.release.clear()
             self.assertEqual(self.call("POST","/api/chat",{**fields,"request_id":"c"*32})[0],202)
@@ -299,8 +315,9 @@ class KnowledgeHTTPTests(unittest.TestCase):
             done=wait("e"*32)
             self.assertEqual(done["status"],"completed")
             self.assertIn("CORRECTED ALPHA",ollama.requests[-1]["messages"][-1]["content"])
-            self.assertIn("revizyon 1",done["answer"])
-            self.assertIn(fresh["ref"]["text_sha"],done["answer"])
+            self.assertIn("revizyon 1",done["knowledge_citation"]["text"])
+            self.assertEqual(done["knowledge_citation"]["ref"],fresh["ref"])
+            self.assertIn(fresh["ref"]["text_sha"],done["knowledge_citation"]["text"])
             messages=self.call("GET","/api/conversations/"+cid)[1]["messages"]
             self.assertEqual([m["content"] for m in messages],[question,done["answer"]])
 

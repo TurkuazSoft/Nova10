@@ -140,3 +140,15 @@ system backup, per-user export never raw DB dump. Real PostgreSQL
 roundtrip of two isolated owners, deny A/B cross-data, import
 duplicate/stale and rollback, user ownership unchanged. Migration to
 PostgreSQL and export/restore acceptance not yet implemented.
+
+## Schema 13 hazırlığı (31 Aralık)
+
+SQLite legacy schema12 üzerine additive messages.knowledge_citation_json
+aday geçişi: kaynaklı model metni ve tarihsel kaynak kimliği ayrı.
+PostgreSQL data şemasında mesajın owner kimliği ve typed citation
+aynı transaction'da korunmalı. İçe aktarılan kaynak kimliği herhangi
+bir koleksiyon grant'i veya canlı erişim hakkı değildir; kaynağı
+açmak için current owner/grant ve hash/revision ayrıca doğrulanır.
+Gözcü sistem gözlemleri yalnız system şeması; Veri Seti Merkezi
+owner scope ve açık export izni ile ayrı. Bkz.
+[gelecek özellikler](future-owner-features.md).

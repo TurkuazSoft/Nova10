@@ -116,7 +116,7 @@ class WorkspaceBackupTests(unittest.TestCase):
             if rehash:
                 data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
             variants.append(_json(data))
-        mutate(lambda d:d["manifest"].update(schema=13))
+        mutate(lambda d:d["manifest"].update(schema=14))
         mutate(lambda d:d["manifest"].update(version=True))
         mutate(lambda d:d["data"]["projects"][0].update(name="Changed"),rehash=False)
         mutate(lambda d:d["data"]["projects"][0].update(sql="DROP TABLE projects"))
@@ -141,6 +141,7 @@ class WorkspaceBackupTests(unittest.TestCase):
 
     def test_schema5_backup_defaults_prompt_without_rewriting_source(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
+        for row in bundle["data"]["messages"]:del row["knowledge_citation_json"]
         bundle["manifest"]["schema"]=5
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
         for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
@@ -167,6 +168,7 @@ class WorkspaceBackupTests(unittest.TestCase):
 
     def test_schema6_backup_defaults_library_and_keeps_user_prompt(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
+        for row in bundle["data"]["messages"]:del row["knowledge_citation_json"]
         bundle["manifest"]["schema"]=6
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
         for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
@@ -189,6 +191,7 @@ class WorkspaceBackupTests(unittest.TestCase):
 
     def test_schema7_backup_defaults_project_profile_and_preserves_library(self):
         bundle=json.loads(export_bundle(self.sample().backup_snapshot()))
+        for row in bundle["data"]["messages"]:del row["knowledge_citation_json"]
         bundle["manifest"]["schema"]=7
         for row in bundle["data"]["conversations"]: del row["summary_origin_json"]
         for row in bundle["data"]["chat_jobs"]: del row["answer_source"]
@@ -227,6 +230,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy8.db")).backup_snapshot()))
         for r in old["data"]["conversations"]:
             for col in ("tags_json","fork_source_id","fork_kind","fork_start","fork_count"):del r[col]
+        for row in old["data"]["messages"]:del row["knowledge_citation_json"]
         old["manifest"]["schema"]=8
         for row in old["data"]["conversations"]: del row["summary_origin_json"]
         for row in old["data"]["chat_jobs"]: del row["answer_source"]
@@ -257,6 +261,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         bundle["manifest"]["payload_sha256"]=hashlib.sha256(_json(bundle["data"])).hexdigest()
         with self.assertRaises(ValueError):parse_bundle(_json(bundle))
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy9.db")).backup_snapshot()))
+        for row in old["data"]["messages"]:del row["knowledge_citation_json"]
         old["manifest"]["schema"]=9
         for row in old["data"]["conversations"]: del row["summary_origin_json"]
         for row in old["data"]["chat_jobs"]: del row["answer_source"]
@@ -293,6 +298,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         bundle["manifest"]["payload_sha256"]=hashlib.sha256(_json(bundle["data"])).hexdigest()
         with self.assertRaises(ValueError):parse_bundle(_json(bundle))
         old=json.loads(export_bundle(source_fixture(self.path.with_name("legacy10.db")).backup_snapshot()))
+        for row in old["data"]["messages"]:del row["knowledge_citation_json"]
         old["manifest"]["schema"]=10
         for r in old["data"]["conversations"]:del r["summary_origin_json"]
         for r in old["data"]["chat_jobs"]:del r["answer_source"]
@@ -300,6 +306,65 @@ class WorkspaceBackupTests(unittest.TestCase):
         del old["data"]["project_notes"];del old["manifest"]["counts"]["project_notes"]
         old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()
         restored,_,_=parse_bundle(_json(old));self.assertEqual(restored["project_notes"],[])
+
+    def test_knowledge_citation_boundary_backup_fork_and_legacy12(self):
+        from services.knowledge_chat_context import encode_citation
+        src=self.sample()
+        cid,branch,rid="a"*32,"b"*32,"u"*32
+        src.create_conversation({"id":cid,"mode":"Ask","project_id":None,"title":"Citation","updated_at":"now"})
+        citation={"schema":"nova10.knowledge-citation.v1","collection":"c"*32,"query":"9807289880",
+                  "ref":{"sha256":"a"*64,"page":1,"offset":3,"original_page_sha":"b"*64,"text_sha":"c"*64,"revision":0}}
+        src.reserve_chat_job(cid,rid,"d"*64,"Exact PDF question")
+        answer="ş"*8192
+        src.finish_chat_job(rid,answer,"now",knowledge_citation=citation)
+        src.fork_conversation(cid,branch,"fork",1,2,"now")
+        original=src.read_conversation(cid)[1][1]
+        self.assertEqual(original["content"],answer)
+        self.assertEqual(src.read_conversation(branch)[1][1],original)
+        raw=export_bundle(src.backup_snapshot())
+        rows,_,_=parse_bundle(raw)
+        self.repo.restore_backup(rows)
+        self.assertEqual(self.repo.backup_snapshot(),src.backup_snapshot())
+        self.assertEqual(SQLiteWorkspace(self.path).read_conversation(branch)[1][1],original)
+        self.assertEqual(self.repo.read_chat_job(rid)["knowledge_citation"],original["knowledge_citation"])
+        self.assertNotIn("epoch",original["knowledge_citation"])
+        # A user backup is not an authorization grant. Reject malformed,
+        # user-role, fixture, altered copied-source citation data.
+        for mutation in ("user","bad","fork","fixture"):
+            bundle=json.loads(raw)
+            msgs=bundle["data"]["messages"]
+            if mutation=="user":
+                next(m for m in msgs if m["conversation_id"]==cid and m["role"]=="user")["knowledge_citation_json"]=encode_citation(citation)
+            elif mutation=="bad":
+                next(m for m in msgs if m["conversation_id"]==cid and m["role"]=="assistant")["knowledge_citation_json"]='{"epoch":"forged"}'
+            elif mutation=="fixture":
+                next(m for m in msgs if m["conversation_id"]=="c"*32 and m["role"]=="assistant")["knowledge_citation_json"]=encode_citation(citation)
+            else:
+                next(m for m in msgs if m["conversation_id"]==branch and m["role"]=="assistant")["knowledge_citation_json"]=encode_citation({**citation,"ref":{**citation["ref"],"revision":1}})
+            bundle["manifest"]["payload_sha256"]=hashlib.sha256(_json(bundle["data"])).hexdigest()
+            with self.subTest(mutation=mutation),self.assertRaises(ValueError):
+                parse_bundle(_json(bundle))
+        legacy=source_fixture(self.path.with_name("legacy12.db"))
+        legacy_id="a"*32;legacy_rid="u"*32
+        old_answer="Old answer with historical plain citation PDF SHA-256 "+"1"*64
+        legacy.create_conversation({"id":legacy_id,"mode":"Ask","project_id":None,"title":"Legacy","updated_at":"now"})
+        legacy.reserve_chat_job(legacy_id,legacy_rid,"d"*64,"Old question")
+        legacy.finish_chat_job(legacy_rid,old_answer,"now")
+        old=json.loads(export_bundle(legacy.backup_snapshot()))
+        for row in old["data"]["messages"]:del row["knowledge_citation_json"]
+        old["manifest"]["schema"]=12
+        old["manifest"]["payload_sha256"]=hashlib.sha256(_json(old["data"])).hexdigest()
+        legacy_restored=SQLiteWorkspace(self.path.with_name("legacy12-restored.db"));legacy_restored.initialize()
+        legacy_restored.restore_backup(parse_bundle(_json(old))[0])
+        self.assertEqual(legacy_restored.read_chat_job(legacy_rid)["answer"],old_answer)
+        self.assertNotIn("knowledge_citation",legacy_restored.read_chat_job(legacy_rid))
+        # Native schema12 -> 13 upgrade of an isolated test database.
+        with sqlite3.connect(self.path.with_name("legacy12.db")) as db:
+            db.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
+            db.execute("PRAGMA user_version=12")
+        legacy.initialize();legacy.initialize()
+        self.assertEqual(legacy.read_chat_job(legacy_rid)["answer"],old_answer)
+        self.assertNotIn("knowledge_citation",legacy.read_chat_job(legacy_rid))
 
     def test_export_busy_and_atomic_rollback(self):
         src=self.sample();raw=export_bundle(src.backup_snapshot());rows,_,_=parse_bundle(raw)

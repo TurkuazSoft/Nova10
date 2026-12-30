@@ -38,7 +38,9 @@ class CrossVersionTests(unittest.TestCase):
         repo=SQLiteWorkspace(db);repo.initialize()
         data=WorkspaceData(repo)
         project=data.create_project({"name":"Fixture"})
-        data.create_conversation({"mode":"Ask","project_id":project["id"]})
+        conversation=data.create_conversation({"mode":"Ask","project_id":project["id"]})
+        repo.reserve_chat_job(conversation["id"],"a"*32,"b"*64,"Old question")
+        repo.finish_chat_job("a"*32,"Old response","now")
         data.patch_settings({"display_name":"Fixture"})
         # Fixture only. Native gate seeds true schema4 with actual older EXE.
         with closing(sqlite3.connect(db)) as c:
@@ -57,6 +59,7 @@ class CrossVersionTests(unittest.TestCase):
             c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=4")
             c.commit()
         rows=snapshot(db,4)
@@ -65,11 +68,11 @@ class CrossVersionTests(unittest.TestCase):
         self.assertEqual(len(rows["conversations"]),1)
         target=self.root/"new";shutil.copytree(before,target)
         SQLiteWorkspace(target/db.name).initialize()
-        new=snapshot(target/db.name,12)
+        new=snapshot(target/db.name,13)
         self.assertEqual(new["project_files"],[])
         self.assertEqual(new["prompt_templates"],[])
         self.assertEqual(new["project_notes"],[])
-        expected={**rows,"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]],"conversations":[(*r,"[]",None,"",0,0,"") for r in rows["conversations"]],"chat_jobs":[(*r,"[]","[]","ollama-local") for r in rows["chat_jobs"]]}
+        expected={**rows,"messages":[(*r,"") for r in rows["messages"]],"workspace_settings":[(*r,"") for r in rows["workspace_settings"]],"projects":[(*r,"","") for r in rows["projects"]],"conversations":[(*r,"[]",None,"",0,0,"") for r in rows["conversations"]],"chat_jobs":[(*r,"[]","[]","ollama-local") for r in rows["chat_jobs"]]}
         self.assertEqual({k:v for k,v in new.items() if k not in ("project_files","prompt_templates","project_notes")},expected)
         verify_preserved_rows(rows,new)
         with self.assertRaisesRegex(RuntimeError,"QA_UPGRADE_DATA_LOSS"):

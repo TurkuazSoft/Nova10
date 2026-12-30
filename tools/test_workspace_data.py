@@ -202,6 +202,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             connection.execute("DROP TABLE project_notes")
+            connection.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             connection.execute("PRAGMA user_version=3")
         self.repo.initialize()
         self.repo.initialize()
@@ -291,6 +292,7 @@ class WorkspaceDataTests(unittest.TestCase):
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             connection.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             connection.execute("DROP TABLE project_notes")
+            connection.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             connection.execute("PRAGMA user_version=4")
             connection.execute("UPDATE workspace_settings SET display_name='Existing'")
             connection.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','old','old')",(c["id"],))
@@ -318,13 +320,14 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=5")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"")
         self.assertEqual(self.repo.read_settings()["display_name"],"Existing")
         self.assertEqual(self.repo.read_file(p["id"],"f"*32)[1],b"old bytes")
         with closing(sqlite3.connect(self.path)) as c:
-            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],12)
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],13)
 
     def test_prompt_library_crud_validation_isolation_and_v6_migration(self):
         self.repo.patch_settings({"assistant_prompt":"Persisted setting"})
@@ -342,6 +345,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=6")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.read_settings()["assistant_prompt"],"Persisted setting")
@@ -394,6 +398,7 @@ class WorkspaceDataTests(unittest.TestCase):
             c.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             c.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=7")
         self.repo.initialize();self.repo.initialize()
         path="/api/projects/"+p["id"]
@@ -415,6 +420,7 @@ class WorkspaceDataTests(unittest.TestCase):
             db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("DROP TABLE project_notes")
+            db.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             db.execute("PRAGMA user_version=8")
         self.repo.initialize();self.repo.initialize()
         record=self.repo.read_conversation(c["id"])[0]
@@ -437,6 +443,7 @@ class WorkspaceDataTests(unittest.TestCase):
             db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("DROP TABLE project_notes")
+            db.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             db.execute("PRAGMA user_version=9")
         self.repo.initialize();self.repo.initialize()
         self.assertEqual(self.repo.backup_snapshot()["chat_jobs"][0]["file_refs_json"],"[]")
@@ -449,6 +456,7 @@ class WorkspaceDataTests(unittest.TestCase):
             db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
             db.execute("ALTER TABLE chat_jobs DROP COLUMN note_refs_json")
             db.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
+            db.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             db.execute("PRAGMA user_version=10")
         self.repo.initialize();self.repo.initialize()
         path="/api/projects/"+p["id"]+"/notes"

@@ -11,6 +11,7 @@ from pathlib import Path
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
+from services.knowledge_chat_context import encode_citation, decode_citation, present_citation
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.conversation_variants import decode_tags, encode_tags
@@ -45,7 +46,7 @@ class SQLiteWorkspace:
         with self._connection(write=True) as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             app = c.execute("PRAGMA application_id").fetchone()[0]
-            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, SCHEMA_VERSION):
+            if app == APP_ID and version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, SCHEMA_VERSION):
                 # Confirm the expected schema can be read before exposing it.
                 c.execute("SELECT id,name,pinned,description,summary,updated_at FROM projects LIMIT 0")
                 c.execute("SELECT id,mode,title,pinned,archived,project_id,summary,updated_at FROM conversations LIMIT 0")
@@ -92,6 +93,10 @@ class SQLiteWorkspace:
                     self._create_answer_source_schema(c)
                 else:
                     c.execute("SELECT answer_source FROM chat_jobs LIMIT 0")
+                if version < 13:
+                    self._create_knowledge_citation_schema(c)
+                else:
+                    c.execute("SELECT knowledge_citation_json FROM messages LIMIT 0")
                 self._settings(c)
                 return
             if app or version or c.execute("SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
@@ -124,6 +129,7 @@ class SQLiteWorkspace:
         self._create_attachment_schema(c)
         self._create_notes_schema(c)
         self._create_answer_source_schema(c)
+        self._create_knowledge_citation_schema(c)
 
     def backup_snapshot(self):
         with self._connection() as c:
@@ -277,6 +283,11 @@ class SQLiteWorkspace:
     def _create_answer_source_schema(c):
         c.execute("ALTER TABLE chat_jobs ADD COLUMN answer_source TEXT NOT NULL DEFAULT 'ollama-local' CHECK(answer_source IN ('ollama-local','local-time-context'))")
         c.execute("PRAGMA user_version=12")
+
+    @staticmethod
+    def _create_knowledge_citation_schema(c):
+        c.execute("ALTER TABLE messages ADD COLUMN knowledge_citation_json TEXT NOT NULL DEFAULT '' CHECK(role='assistant' OR knowledge_citation_json='')")
+        c.execute("PRAGMA user_version=13")
 
     def list_notes(self,project):
         with self._connection() as c:
@@ -484,7 +495,7 @@ class SQLiteWorkspace:
                 raise WorkspaceConflict("CHAT_FIXTURE_HISTORY")
             if c.execute("SELECT count(*) FROM conversations").fetchone()[0]>=CONVERSATION_LIMIT:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
-            rows=c.execute("SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201",(source_id,)).fetchall()
+            rows=c.execute("SELECT id,role,content,created_at,knowledge_citation_json FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201",(source_id,)).fetchall()
             if (len(rows)!=expected_count or len(rows)>200 or not rows or len(rows)%2
                 or any(r["role"]!=("user" if i%2==0 else "assistant") for i,r in enumerate(rows))):
                 raise WorkspaceConflict("CHAT_HISTORY_CHANGED")
@@ -518,8 +529,8 @@ class SQLiteWorkspace:
             c.execute("""INSERT INTO conversations(id,mode,title,project_id,updated_at,tags_json,fork_source_id,fork_kind,fork_start,fork_count)
                 VALUES (?,?,?,?,?,?,?,?,?,?)""",(new_id,source["mode"],title,source["project_id"],updated_at,
                     encode_tags(source["tags"]),source_id,kind,start,len(selected)))
-            c.executemany("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,?,?,?)",
-                          ((new_id,r["role"],r["content"],r["created_at"]) for r in selected))
+            c.executemany("INSERT INTO messages(conversation_id,role,content,created_at,knowledge_citation_json) VALUES (?,?,?,?,?)",
+                          ((new_id,r["role"],r["content"],r["created_at"],r["knowledge_citation_json"]) for r in selected))
             return self._one(c,"conversations",new_id),draft
 
     def _patch(self, table, identifier, patch, allowed):
@@ -559,7 +570,7 @@ class SQLiteWorkspace:
     def read_conversation(self, identifier):
         with self._connection() as c:
             record = self._one(c, "conversations", identifier)
-            rows = c.execute("SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201", (identifier,)).fetchall()
+            rows = c.execute("SELECT id,role,content,created_at,knowledge_citation_json FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201", (identifier,)).fetchall()
             if len(rows) > 200 or sum(len(r["content"].encode("utf-8")) for r in rows) > 256*1024:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
             # Only metadata from the exact completed turn; no excerpt bytes.
@@ -574,6 +585,9 @@ class SQLiteWorkspace:
                     if selected:value["file_refs"]=selected
                     selected_notes=notes.get(rows[i+1]["id"],[])
                     if selected_notes:value["note_refs"]=selected_notes
+                citation=decode_citation(r["knowledge_citation_json"])
+                if citation is not None:
+                    value["knowledge_citation"]=present_citation(citation)
                 result.append(value)
             return record,result
 
@@ -702,7 +716,7 @@ class SQLiteWorkspace:
             c.execute("""UPDATE chat_jobs SET status='failed',question=NULL,error=?
                 WHERE request_id=? AND status='running'""", (error, request_id))
 
-    def finish_chat_job(self, request_id, answer, updated_at):
+    def finish_chat_job(self, request_id, answer, updated_at, *, knowledge_citation=None):
         with self._connection(write=True) as c:
             job = self._record(c.execute("SELECT * FROM chat_jobs WHERE request_id=?", (request_id,)).fetchone())
             if job["status"] != "running":
@@ -711,20 +725,29 @@ class SQLiteWorkspace:
             record = self._one(c, "conversations", identifier)
             if record["archived"]:
                 raise WorkspaceConflict("CHAT_MODE_DENIED")
+            if knowledge_citation is not None and (record["mode"]=="Work" or job["answer_source"]!="ollama-local"
+                    or decode_metadata(job["file_refs_json"]) or decode_note_refs(job["note_refs_json"])
+                    or type(answer) is not str or not answer.strip() or len(answer.encode("utf-8"))>16384):
+                raise WorkspaceConflict("KNOWLEDGE_CONTEXT_INVALID")
+            citation_json=encode_citation(knowledge_citation)
             c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user',?,?)",
                       (identifier, job["question"], updated_at))
-            cursor = c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'assistant',?,?)",
-                               (identifier, answer, updated_at))
+            cursor = c.execute("INSERT INTO messages(conversation_id,role,content,created_at,knowledge_citation_json) VALUES (?,'assistant',?,?,?)",
+                               (identifier, answer, updated_at, citation_json))
             c.execute("""UPDATE chat_jobs SET status='completed',question=NULL,answer_id=?
                 WHERE request_id=?""", (cursor.lastrowid, request_id))
             c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (updated_at, identifier))
 
     def read_chat_job(self, request_id):
         with self._connection() as c:
-            return self._record(c.execute("""SELECT j.status,j.error,m.content AS answer,c.mode AS conversation_mode,j.answer_source FROM chat_jobs j
+            row=self._record(c.execute("""SELECT j.status,j.error,m.content AS answer,c.mode AS conversation_mode,j.answer_source,m.knowledge_citation_json FROM chat_jobs j
                 JOIN conversations c ON c.id=j.conversation_id
                 LEFT JOIN messages m ON m.id=j.answer_id AND m.conversation_id=j.conversation_id
                 AND m.role='assistant' WHERE j.request_id=?""", (request_id,)).fetchone())
+            raw=row.pop("knowledge_citation_json")
+            citation=decode_citation(raw) if raw is not None else None
+            if citation is not None:row["knowledge_citation"]=present_citation(citation)
+            return row
 
     def list_work_jobs(self):
         # rowid is the durable insertion order, not a fabricated timestamp.

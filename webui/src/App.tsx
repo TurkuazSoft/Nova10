@@ -36,6 +36,7 @@ import { BilgeTasks } from "./BilgeTasks";
 import { managementAllowed } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
 import { RichMessage } from "./RichMessage";
+import { parseKnowledgeCitation, type KnowledgeCitation } from "./knowledgeCitation";
 import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
 import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { AppearanceDialog } from "./AppearanceSettings";
@@ -47,7 +48,7 @@ import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES, chatModeLabel } from "./c
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Bilge Görevleri" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
-type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[] };
+type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[]; knowledgeCitation?: KnowledgeCitation };
 type GenerationOptions = { temperature?: number; top_p?: number; num_predict?: number };
 const EMPTY_GENERATION = {temperature:"",top_p:"",num_predict:""};
 
@@ -515,7 +516,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       const actualMode = conversationMode === "Auto" && "inference_mode" in item &&
         (item.inference_mode === "Ask" || item.inference_mode === "Reason") ?
         item.inference_mode : conversationMode;
+      if(item.role==="user"&&"knowledge_citation" in item)throw new Error("INVALID_HISTORY");
+      const citation="knowledge_citation" in item?parseKnowledgeCitation(item.knowledge_citation):undefined;
       parsed.push({ role: item.role as "user" | "assistant", content: item.content,
+        ...(citation?{knowledgeCitation:citation}:{}),
         mode: actualMode, autoSelected: conversationMode === "Auto", ...(item.role==="user" && "file_refs" in item ? {fileRefs:parseFileRefs(item.file_refs)} : {}), ...(item.role==="user" && "note_refs" in item ? {noteRefs:parseNoteRefs(item.note_refs)} : {}) });
     }
     return parsed;
@@ -978,6 +982,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         if (state.status === "completed" && "ok" in state && state.ok === true &&
             "answer" in state && typeof state.answer === "string" && state.answer.trim()) {
           const answer = state.answer as string;
+          const citation="knowledge_citation" in state?parseKnowledgeCitation(state.knowledge_citation):undefined;
+          if(!!knowledge!==!!citation || (knowledge&&citation&&(
+            citation.collection!==knowledge.collection||citation.query!==knowledge.query||
+            Object.keys(knowledge.ref).some(k=>citation.ref[k as keyof typeof citation.ref]!==knowledge.ref[k as keyof typeof knowledge.ref]))))
+            throw new Error("Kaynaklı yanıtın kayıt kimliği doğrulanamadı. Sohbet geçmişini kontrol et.");
           if (sendMode === "Work" && (!("inference_mode" in state) || state.inference_mode !== "Work")) throw new Error("Plan taslağı doğrulanamadı.");
           if (sendMode === "Reason" && (!("inference_mode" in state) || state.inference_mode !== "Reason")) {
             throw new Error("Reason yanıt modu doğrulanamadı.");
@@ -995,7 +1004,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               entry.role === "user" && entry.mode === "Auto" ?
               { ...entry, mode: actualMode, autoSelected: true } : entry),
             { role: "assistant", content: answer, mode: actualMode,
-              autoSelected: sendMode === "Auto" },
+              autoSelected: sendMode === "Auto", ...(citation?{knowledgeCitation:citation}:{}) },
           ]);
           try {
             const saved = await readConversationList();
@@ -1242,11 +1251,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
                     {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} coding={message.role==="assistant" && activeConversationId && !sending && permissions.includes("coding.save") ? {csrf,conversation:activeConversationId,runQa:permissions.includes("coding.run.qa")} : undefined} />}
+                    {message.knowledgeCitation&&<details className="nova-knowledge-citation" open>
+                      <summary>Belge kaynağı · sayfa {message.knowledgeCitation.ref.page} · revizyon {message.knowledgeCitation.ref.revision}</summary>
+                      <p>{message.knowledgeCitation.text}</p>
+                      <small>Geçmiş kaynak kimliği; güncel belgeye erişim izni değildir.</small>
+                    </details>}
                     <button type="button" className="ow-copy" title="Mesajı kopyala"
                       aria-label={message.role === "user" ? "Soruyu kopyala" : "Yanıtı kopyala"}
                       onClick={() => {
                         if (!navigator.clipboard?.writeText) { setChatError("Pano kullanılamıyor. Mesajı seçip elle kopyala."); return; }
-                        void navigator.clipboard.writeText(message.content)
+                        void navigator.clipboard.writeText(message.content+(message.knowledgeCitation?"\n\n"+message.knowledgeCitation.text:""))
                           .then(() => setCopiedIndex(index))
                           .catch(() => setChatError("Mesaj kopyalanamadı. Tarayıcının pano iznini kontrol edin."));
                       }}>{copiedIndex === index ? "✓ Kopyalandı" : "⧉ Kopyala"}</button>

@@ -491,3 +491,12 @@ Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
 .nova-bilge-model,.nova-bilge-result{display:grid;gap:0.5rem;border:1px solid var(--nova-border);border-radius:10px;padding:1rem;overflow-wrap:anywhere}
 .nova-bilge-form small,.nova-bilge-model span{color:var(--nova-muted)}
 .nova-bilge-model button{justify-self:start}
+
+/* Source metadata has its own presentation budget, not part of model text. */
+.nova-knowledge-citation{
+  margin:12px 0 8px;padding:10px 12px;border:1px solid var(--nova-border);
+  border-radius:10px;background:var(--nova-surface);font-size:13px;color:var(--nova-text-2);
+  overflow-wrap:anywhere;max-width:100%;
+}
+.nova-knowledge-citation summary{cursor:pointer;color:var(--nova-accent-text);font-weight:650;}
+.nova-knowledge-citation p{margin:8px 0 0;line-height:1.5;}

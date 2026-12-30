@@ -64,3 +64,46 @@ canlı arama NOT_RUN.
   gerektiğini doğrulayacak şekilde güncellendi. Ardından tüm geniş
   portable browser smoke tekrar çalıştırıldı ve başarılı oldu; gerçek
   kullanıcı Windows kabulü ve canlı sağlayıcı ayrı.
+
+## A2 / A5: Kaynaklı cevap ve kalıcı kaynak kimliği
+
+Aday: workspace schema 13. Schema 1–12 yerel geçişi ve 5–12 mantıksal
+yedek formatları korunur. Eski mesaj metinleri (eski düz metin kaynak
+etiketleri dahil) değiştirilmez; yeni alan varsayılan boş olur.
+Yeni cevapta model metni en fazla mevcut 16384 UTF-8 bayt sınırında,
+kaynak kimliği ayrı `messages.knowledge_citation_json` alanında,
+aynı tamamlanma transaction'ında saklanır. Exact collection, OEM
+query, kaynak/sayfa/metin SHA-256, sayfa/offset/revizyon içerir.
+Seçilen kaynağın bağlamı ve oturum yetkisi model çağrısından önce
+ve kayıt anında tekrar doğrulanır. Alıntı metni, izin ve oturum epoch'u
+yedeğe girmez; eski kaynak seçimi otomatik olarak yeni sohbete açılmaz.
+
+API, sohbet geçmişi ve JSON export ham cevabı değiştirmeden
+`knowledge_citation` alanıyla deterministik kaynak görünümü sunar.
+WebUI kaynak kimliğini ayrı açılır detayda gösterir ve kopyalamada
+ekler. Modelin sonraki bağlamı kaynak etiketini tekrar beslemez;
+sınırlar genişletilmedi. Dallandırmada taşınan kaynak kimliği aynı
+kayıtla beraber kopyalanır. Yedek validation canonical JSON, assistant
+rolü, gerçek tamamlanmış Ollama işi veya korunmuş dal prefix'i,
+kaynak ve raw answer sınırı ve mevcut source/branch eşleşmesini
+denetler. İçe aktarılan metadata yalnızca tarihsel kayıt verisidir;
+kanıt imzası veya canlı koleksiyon erişim yetkisi değildir. Geçmişteki
+düz metin kaynak etiketleri yapay olarak güvenilir receipt'e çevrilmez.
+
+Kabul: sentetik gerçek loopback Ollama 8192 adet 'ş' = 16384 UTF-8
+bayt yanıtı eksiksiz, ayrı kaynak kimliğiyle kaydeder; sonraki mesaj
+yalnız raw içeriği model bağlamına alır. Kaynak düzeltme ve revoke
+yarışları, backup/restore, fork, schema12 upgrade, legacy5–12 import,
+malformed/forged role and lineage metadata, actual browser display.
+Native Windows model gate, yeni typed source receipt'in exact
+collection/query/hash/page/revision ve history eşitliğini denetler;
+geçiş/rollback için mevcut eski gerçek schema4 paket kapısı korunur,
+yeni hedef schema13. Kullanıcının gerçek dosyası ve Windows PC ayrı.
+
+Yerel aday doğrulaması: tüm keşfedilen 1000 Python testi çalıştırıldı
+(999 başarılı, 1 mevcut skip); 55 UI birim testi, TypeScript/Vite,
+statik kontrat ve gerçek izole Chromium PDF bilgi tabanı smoke
+başarılı. Gerçek loopback 16 KiB UTF-8 sınır testi başarılı.
+Önceki CI 52858717208'de A1 dahil 5/5 başarılı; eski aday OCR ve
+Windows QA artefact hash/CRC doğrulandı. Bu schema13 adayının yeni
+Windows gerçek model, migration ve portable CI kapıları ayrı.

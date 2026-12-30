@@ -253,11 +253,17 @@ def verify_selected_pdf_model_context(request, require, *, headers, status, know
         time.sleep(.5)
     else:raise RuntimeError("QA_DESKTOP_KNOWLEDGE_MODEL_TIMEOUT")
     answer=result.get("answer","")
+    citation=result.get("knowledge_citation",{})
     require(result.get("provider")=="ollama-local" and bool(re.search(r"\blantern\b",answer,re.IGNORECASE))
-         and pdf_sha in answer and "sayfa 1" in answer,"QA_DESKTOP_KNOWLEDGE_ACTUAL_MODEL")
+         and citation.get("schema")=="nova10.knowledge-citation.v1"
+         and citation.get("collection")==collection and citation.get("query")==selected["query"]
+         and citation.get("ref")==selected["ref"] and citation["ref"]["sha256"]==pdf_sha
+         and pdf_sha in citation.get("text","") and "sayfa 1" in citation.get("text","")
+         and "epoch" not in citation and "excerpt" not in citation,"QA_DESKTOP_KNOWLEDGE_ACTUAL_MODEL")
     history,_=knowledge_qa_request(request,"HISTORY","GET","/api/conversations/"+cid,200,headers=headers)
     require(len(history["messages"])==2 and history["messages"][0]["content"]==question
-         and history["messages"][1]["content"]==answer,"QA_DESKTOP_KNOWLEDGE_HISTORY")
+         and history["messages"][1]["content"]==answer
+         and history["messages"][1]["knowledge_citation"]==citation,"QA_DESKTOP_KNOWLEDGE_HISTORY")
     knowledge_qa_request(request,"REVOKE","POST","/api/knowledge/lookup/grant",200,{"collection":None,"confirm":True},headers)
     knowledge_qa_request(request,"REVOKED_DENY","POST","/api/chat",403,{**job,"request_id":uuid.uuid4().hex},headers)
     return {"actual_model_response":"PASS","native_pdf":"PASS",

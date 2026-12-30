@@ -87,12 +87,14 @@ class ModelFreeClockTests(unittest.TestCase):
         data=json.loads(export_bundle(self.repo.backup_snapshot()))
         for row in data["data"]["chat_jobs"]:del row["answer_source"]
         import hashlib
+        for row in data["data"]["messages"]:del row["knowledge_citation_json"]
         data["manifest"]["schema"]=11
         data["manifest"]["payload_sha256"]=hashlib.sha256(_json(data["data"])).hexdigest()
         rows,_,_=parse_bundle(_json(data))
         self.assertEqual(rows["chat_jobs"][0]["answer_source"],"ollama-local")
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("ALTER TABLE chat_jobs DROP COLUMN answer_source")
+            db.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             db.execute("PRAGMA user_version=11")
         reopened=SQLiteWorkspace(self.path);reopened.initialize();reopened.initialize()
         self.assertEqual(reopened.read_chat_job(key)["answer_source"],"ollama-local")

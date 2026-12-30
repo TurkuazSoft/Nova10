@@ -128,13 +128,17 @@ class WindowsQAPackageTests(unittest.TestCase):
         fixture=knowledge_model_fixture()
         hit={"sha256":KNOWLEDGE_MODEL_FIXTURE_SHA,"page":1,"offset":4,
              "original_page_sha":"1"*64,"text_sha":"2"*64,"revision":0}
-        answer="LANTERN; sayfa 1 "+KNOWLEDGE_MODEL_FIXTURE_SHA
+        from services.knowledge_chat_context import present_citation
+        collection="a"*32
+        answer="LANTERN"
+        citation=present_citation({"schema":"nova10.knowledge-citation.v1",
+                                   "collection":collection,"query":"9807289880","ref":hit})
         question="What is the codeword in the selected OEM reference? Reply with just the codeword."
         request=Mock(side_effect=[(row,None) for row in (
-            {"collection":{"id":"fixture"}},{},{"job":{"phase":"completed"}},
+            {"collection":{"id":collection}},{},{"job":{"phase":"completed"}},
             {"grant":{"epoch":"epoch"}},{"matches":[hit]},{"conversation":{"id":"conversation"}},
-            {},{},{"status":"completed","provider":"ollama-local","answer":answer},
-            {"messages":[{"content":question},{"content":answer}]},{},{})])
+            {},{},{"status":"completed","provider":"ollama-local","answer":answer,"knowledge_citation":citation},
+            {"messages":[{"content":question},{"content":answer,"knowledge_citation":citation}]},{},{})])
         def require(ok,code):
             if not ok:raise RuntimeError(code)
         result=verify_selected_pdf_model_context(request,require,headers={},

@@ -91,6 +91,8 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
+                if outer.behavior == "max_utf8_answer":
+                    result["message"]["content"] = "ş"*8192
                 if outer.behavior == "coding_artifact":
                     result["message"]["content"] = "Python QA\n```python\nprint(2 + 2)\n```"
                 if outer.behavior in ("coding_bundle","coding_bundle_revision"):
@@ -706,6 +708,7 @@ class LocalChatTests(unittest.TestCase):
             c.execute("DROP TABLE chat_jobs")
             c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=2")
         self.repo.initialize()
         self.assertEqual(fixture.poll("a"*32)["status"],"completed")

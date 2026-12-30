@@ -132,6 +132,11 @@ def run(chromium):
                     assert not ollama.requests
                     page.get_by_role("button",name="Mesajı gönder",exact=True).click()
                     expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=False).first).to_be_visible(timeout=15000)
+                    citation=page.locator(".nova-knowledge-citation")
+                    expect(citation.get_by_text("Belge kaynağı · sayfa 1 · revizyon 1",exact=True)).to_be_visible()
+                    expect(citation.get_by_text(sha,exact=False)).to_be_visible()
+                    assert "epoch" not in citation.inner_text()
+
                     assert len(ollama.requests)==1 and "1234567" in ollama.requests[0]["messages"][-1]["content"]
                     assert "Korunacak taslak" in ollama.requests[0]["messages"][-1]["content"]
                     page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()

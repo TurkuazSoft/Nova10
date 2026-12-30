@@ -16,7 +16,7 @@ from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 from services.web_workspace_data import identifier, _now, _text
 from services.chat_file_context import validate_selection
 from services.chat_generation_options import validate_generation_options
-from services.knowledge_chat_context import validate_selection as validate_knowledge_selection, append_citation, KnowledgeContextChanged
+from services.knowledge_chat_context import validate_selection as validate_knowledge_selection, make_citation, KnowledgeContextChanged
 from services.time_context import LOCAL_CONTEXT_MODEL, direct_clock_answer, is_local_clock_question
 
 FIXTURE_MODEL = "FIXTURE - AI modeli değil"
@@ -178,6 +178,7 @@ class WorkspaceLocalChat:
         has_knowledge="knowledge_selection" in fields
         if (has_knowledge and (knowledge_source is None or not callable(knowledge_guard))) or (not has_knowledge and (knowledge_source is not None or knowledge_guard is not None)):
             raise PermissionError("KNOWLEDGE_CONTEXT_DENIED")
+        citation=make_citation(fields["knowledge_selection"],knowledge_source) if has_knowledge else None
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
@@ -208,7 +209,7 @@ class WorkspaceLocalChat:
                     raise WorkspaceConflict("CHAT_BUSY") from None
             snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]),answer_source=source)
             if snapshot is not None:
-                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local, knowledge_source, knowledge_guard),
+                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local, knowledge_source, knowledge_guard, citation),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
@@ -217,7 +218,7 @@ class WorkspaceLocalChat:
                     self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False, knowledge_source=None, knowledge_guard=None):
+    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False, knowledge_source=None, knowledge_guard=None, citation=None):
         provider = self._provider
         try:
             context = self._time_context.context_for_turn(binding) if self._time_context is not None and requested_mode != "Work" else None
@@ -232,7 +233,6 @@ class WorkspaceLocalChat:
                                       custom_prompt=snapshot.custom_prompt, project_summary=snapshot.project_summary,
                                       conversation_summary=snapshot.conversation_summary, project_instructions=snapshot.project_instructions,file_references=snapshot.file_references,note_references=snapshot.note_references,generation_options=generation,**({"time_context":context} if context is not None else {}),
                                       **({"knowledge_source":knowledge_source} if knowledge_source is not None else {}))
-                if knowledge_source is not None:answer=append_citation(answer,knowledge_source)
             # Finalization is transactional. A stopped, deleted, or interrupted
             # reservation cannot be resurrected by a late provider response.
             def finish():
@@ -240,7 +240,7 @@ class WorkspaceLocalChat:
                     if self._stopped:
                         self._fail(request_id, "JOB_INTERRUPTED")
                         return
-                    self._repo.finish_chat_job(request_id, answer, _now())
+                    self._repo.finish_chat_job(request_id, answer, _now(), **({"knowledge_citation":citation} if citation is not None else {}))
             if knowledge_guard is not None:knowledge_guard(finish)
             else:finish()
         except KnowledgeContextChanged:
@@ -269,7 +269,7 @@ class WorkspaceLocalChat:
         result = self._repo.read_chat_job(identifier(request_id))
         if result["status"] == "completed" and result["answer"] is not None:
             return {"ok": True, "status": "completed", "answer": result["answer"],
-                    "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": result["answer_source"]}
+                    "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": result["answer_source"], **({"knowledge_citation":result["knowledge_citation"]} if "knowledge_citation" in result else {})}
         if result["status"] == "failed":
             return {"ok": False, "status": "failed", "error": result["error"]}
         return {"ok": True, "status": "running"}

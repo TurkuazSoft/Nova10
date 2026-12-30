@@ -11,6 +11,7 @@ import re
 
 from repositories.workspace_repository import WorkspaceLimit
 from services.assistant_prompt import validate_custom_prompt
+from services.knowledge_chat_context import decode_citation
 from services.local_model_identity import validate_profile_model
 from services.conversation_variants import decode_tags, KINDS
 from services.chat_file_context import decode_metadata, snapshot_reference
@@ -23,12 +24,12 @@ BACKUP_MAX = 128 * 1024 * 1024
 BACKUP_FORMAT = "nova10-workspace-backup"
 BACKUP_VERSION = 1
 
-WORKSPACE_SCHEMA = 12
+WORKSPACE_SCHEMA = 13
 TABLES = {
     "workspace_settings": ("id","display_name","default_model","ui_scale","chat_bubbles","assistant_prompt"),
     "projects": ("id","name","pinned","description","summary","updated_at","instructions","preferred_model"),
     "conversations": ("id","mode","title","pinned","archived","project_id","summary","updated_at","tags_json","fork_source_id","fork_kind","fork_start","fork_count","summary_origin_json"),
-    "messages": ("id","conversation_id","role","content","created_at"),
+    "messages": ("id","conversation_id","role","content","created_at","knowledge_citation_json"),
     "chat_results": ("request_id","conversation_id","fingerprint","answer_id"),
     "chat_jobs": ("request_id","conversation_id","fingerprint","status","question","answer_id","error","file_refs_json","note_refs_json","answer_source"),
     "prompt_templates": ("id","title","shortcut","body","updated_at"),
@@ -78,7 +79,7 @@ def _counts(data):
 def validate_data(data, *, schema=WORKSPACE_SCHEMA):
     # Validate and reconstruct only the fixed schema's typed data. Returns rows
     # with decoded BLOBs; never initializes a schema from imported content.
-    _check(schema in (5,6,7,8,9,10,11,WORKSPACE_SCHEMA) and type(data) is dict)
+    _check(schema in (5,6,7,8,9,10,11,12,WORKSPACE_SCHEMA) and type(data) is dict)
     expected=set(TABLES)-({"project_notes"} if schema<11 else set())-({"prompt_templates"} if schema<7 else set())
     _check(set(data)==expected)
     valid={}
@@ -90,6 +91,7 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
         if table=="conversations":
             if schema<11:columns=columns[:-1]
             if schema<9:columns=columns[:-5]
+        if table=="messages" and schema<13:columns=columns[:-1]
         if table=="chat_jobs":
             if schema<12:columns=columns[:-1]
             if schema<11:columns=columns[:-1]
@@ -155,6 +157,11 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
         cid=_id(row["conversation_id"]);_check(cid in conversations);ordered[cid].append(row)
         _check(row["role"] in ("user","assistant"))
         _string(row["content"],256*1024)
+        if schema<13:row["knowledge_citation_json"]=""
+        citation=decode_citation(row["knowledge_citation_json"])
+        if citation is not None:
+            _check(row["role"]=="assistant" and conversations[cid]["mode"]!="Work"
+                   and bool(row["content"].strip()) and len(row["content"].encode("utf-8"))<=16384)
         message_counts[cid]+=1;message_bytes[cid]+=len(row["content"].encode("utf-8"))
         _check(message_counts[cid]<=200 and message_bytes[cid]<=256*1024)
         _string(row["created_at"],64,required=True)
@@ -173,7 +180,7 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
             src=sorted(ordered[row["fork_source_id"]],key=lambda m:m["id"])
             start,count=row["fork_start"],row["fork_count"]
             _check(start+count<=len(src))
-            fields=lambda m:(m["role"],m["content"],m["created_at"])
+            fields=lambda m:(m["role"],m["content"],m["created_at"],m["knowledge_citation_json"])
             _check([fields(m) for m in branch_rows[:count]]==[fields(m) for m in src[start:start+count]])
     from services.time_context import is_local_clock_question
     previous_user={}
@@ -181,7 +188,7 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
         by_id=sorted(rows,key=lambda m:m["id"])
         previous_user.update({right["id"]:left["content"] for left,right in zip(by_id,by_id[1:])
                               if left["role"]=="user" and right["role"]=="assistant"})
-    requests=set();answers=set();job_counts=defaultdict(int);fixtures=set()
+    requests=set();answers=set();citation_answers=set();job_counts=defaultdict(int);fixtures=set()
     for table in ("chat_results","chat_jobs"):
         for row in valid[table]:
             key=_id(row["request_id"]);_check(key not in requests);requests.add(key)
@@ -210,7 +217,20 @@ def validate_data(data, *, schema=WORKSPACE_SCHEMA):
                    and messages[aid]["role"]=="assistant")
             if table=="chat_jobs" and row["answer_source"]=="local-time-context":
                 _check(aid in previous_user and is_local_clock_question(previous_user[aid]))
+            if messages[aid]["knowledge_citation_json"]:
+                _check(table=="chat_jobs" and row["answer_source"]=="ollama-local"
+                       and not refs and not note_refs)
+                citation_answers.add(aid)
             answers.add(aid)
+    # Imported historical citations confer no lookup grant or model authority.
+    # New answer citations must belong to a completed local job, or be an
+    # exact inherited prefix. The source DB itself is intentionally separate.
+    for cid,rows in ordered.items():
+        copied=conversations[cid]["fork_count"]
+        for index,row in enumerate(sorted(rows,key=lambda m:m["id"])):
+            if row["knowledge_citation_json"]:
+                _check(row["id"] in citation_answers or
+                       (index<copied and conversations[cid]["fork_source_id"] is not None))
     _check(all(row["fork_source_id"] not in fixtures for row in conversations.values()))
     stored_files={};file_ids=set();file_names=set();file_counts=defaultdict(int);file_bytes=defaultdict(int);total=0
     for row in valid["project_files"]:
@@ -274,7 +294,7 @@ def parse_bundle(raw):
         _check(type(manifest) is dict and set(manifest)=={"format","version","schema","counts","payload_sha256"})
         _check(manifest["format"]==BACKUP_FORMAT and type(manifest["version"]) is int
                and manifest["version"]==BACKUP_VERSION and type(manifest["schema"]) is int
-               and manifest["schema"] in (5,6,7,8,9,10,11,WORKSPACE_SCHEMA))
+               and manifest["schema"] in (5,6,7,8,9,10,11,12,WORKSPACE_SCHEMA))
         # Validate before indexing or canonicalizing the untrusted document.
         rows=validate_data(data,schema=manifest["schema"])
         counts=manifest["counts"]
