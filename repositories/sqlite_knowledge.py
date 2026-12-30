@@ -262,3 +262,49 @@ class SQLiteKnowledge:
                         if len(results)>=limit:
                             return tuple(results)
         return tuple(results)
+
+    def export_document(self, collection, source_sha):
+        """A single explicit collection/document snapshot, not a database dump."""
+        import base64
+        from services.knowledge_document_backup import encode_document
+        with self._connection() as c:
+            document = self._document(c, collection, source_sha)
+            pages=[]
+            for page in range(1, document["page_count"]+1):
+                original=self._page(c,collection,source_sha,page)
+                chain=[dict(r) for r in c.execute(
+                    """SELECT revision,previous_sha,text,text_sha FROM page_revisions
+                    WHERE collection_id=? AND source_sha=? AND page=? ORDER BY revision""",
+                    (collection,source_sha,page))]
+                pages.append({"page":page,"state":"text" if original["original_text"].strip() else "no_extractable_text",
+                              "original_text":original["original_text"],"original_sha":original["original_sha"],
+                              "revisions":chain})
+            return encode_document({"name":document["name"],"source_base64":base64.b64encode(document["source_bytes"]).decode("ascii"),
+                                    "source_sha256":source_sha,"parser":document["parser"],"state":document["status"],"pages":pages})
+
+    def restore_document(self, collection, backup, fresh_native_wire):
+        """Trusted service only. Fresh authorized native receipt is mandatory.
+        Restore atomically to an existing selected collection, never overwrite.
+        """
+        from services.knowledge_document_backup import verify_native_restore
+        payload,source,receipt,revision_bytes=verify_native_restore(backup,fresh_native_wire)
+        with self._connection(write=True) as c:
+            self._collection(c,collection)
+            need(not c.execute("SELECT 1 FROM documents WHERE collection_id=? AND sha256=?",
+                               (collection,receipt.sha256)).fetchone(),"KNOWLEDGE_BACKUP_ALREADY_EXISTS")
+            counts=c.execute("SELECT COUNT(*),COALESCE(SUM(length(source_bytes)),0),COALESCE(SUM(page_count),0) FROM documents").fetchone()
+            index_bytes=c.execute("SELECT COALESCE(SUM(length(CAST(original_text AS BLOB))),0) FROM pages").fetchone()[0]
+            used_revisions=c.execute("SELECT COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM page_revisions").fetchone()[0]
+            need(counts[0]<MAX_DOCUMENTS and counts[1]+len(source)<=MAX_BYTES
+                 and counts[2]+len(receipt.pages)<=MAX_PAGES_TOTAL
+                 and index_bytes+sum(len(p.text.encode()) for p in receipt.pages)<=MAX_INDEX_BYTES
+                 and used_revisions+revision_bytes<=MAX_REVISION_BYTES,"KNOWLEDGE_STORAGE_LIMIT")
+            c.execute("INSERT INTO documents VALUES(?,?,?,?,?,?,?)",
+                      (collection,receipt.sha256,payload["name"],source,receipt.parser_version,receipt.status,len(receipt.pages)))
+            for p in receipt.pages:
+                c.execute("INSERT INTO pages VALUES(?,?,?,?,?,?)",
+                          (collection,receipt.sha256,p.number,p.text,digest(p.text.encode()),p.state))
+                for rev in payload["pages"][p.number-1]["revisions"]:
+                    c.execute("INSERT INTO page_revisions VALUES(?,?,?,?,?,?,?)",
+                              (collection,receipt.sha256,p.number,rev["revision"],rev["previous_sha"],rev["text"],rev["text_sha"]))
+            return {"sha256":receipt.sha256,"name":payload["name"],"revisions":sum(len(p["revisions"]) for p in payload["pages"])}

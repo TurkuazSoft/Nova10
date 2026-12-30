@@ -360,3 +360,42 @@ after native permission integration. No user data or live collection changes.
 - Mid-parse cancellation of real native worker, production/physical Windows
   and Linux product reading and knowledge-specific backup/restore still
   pending. No main merge or release.
+
+### P0.79g — separate logical document recovery candidate
+
+- Keep knowledge storage separate from personal chat/project backups. One
+  explicitly selected document's original source bytes, exact parser pages,
+  immutable original digests and complete human correction chains are in a
+  bounded canonical SHA-256 JSON envelope. No database file, SQL, host path,
+  credential, permissions, chat records or model state.
+- Digest validation proves integrity, not authenticity. Never accept backup
+  page text as native extraction evidence: recovery requires a fresh
+  authorized native extraction of the same exact source bytes, matching all
+  original page texts/states. Imported revisions are human corrections,
+  not verified manufacturer data; explicit selection and confirmation are
+  required in the future management flow. Restore only to an existing chosen
+  collection, never overwrite duplicates. All data and revision quota gates
+  hold in one transaction; failure rolls back the entire document.
+- Six synthetic recovery regression cases plus existing parser and SQLite
+  suites pass locally (30 tests): full round trip/reopen and exact literal
+  provenance, corrupted/forged/resealed envelope, unauthorized collection,
+  duplicate refusal, revision capacity and midtransaction rollback.
+- Trusted repository/data contract only: not exposed to HTTP or model tools.
+  No backup upload/restore routes, whole-collection export or native
+  restoration acceptance yet. Next add explicit paired management admission,
+  bounded transfer and fresh isolated native extraction; verify actual
+  portable Windows end-to-end. Existing user files and data are unchanged.
+
+P79f exact f374742189171731d1242f244b26e47835cedb9d:
+Foundation run 52767896107 passed 4/4. Exact Windows portable artifact
+18247529339 outer SHA256
+45be44668f39aee05d0dff8bdd325a040884d0dbc543fe6d947c9bd40ec41ebc,
+inner SHA256
+2e32e25acab0905ab85ccf8e652e5a9b2073789f330951e311459bd1b04c079a,
+2104 payload files, exact source/tree, CRC and integrity PASS. Real
+packaged native bridge, paired HTTP ingest, source/page, correction,
+scope, CSRF/unconfirmed/logout denial and reopen PASS. Existing real
+public Bilge analogue completion/translation and both language 30/30
+token template tests passed. Real user PDF, physical user Windows,
+native midparse cancellation and official gated model remain NOT_RUN.
+QA-only; no release or distribution authority.
