@@ -91,6 +91,20 @@ class WindowsQAPackageTests(unittest.TestCase):
                     knowledge_qa_request(fake,phase,"POST","/fixture",202,{}, {})
                 fake.assert_called_once_with("POST","/fixture",202,{}, {},timeout=timeout)
 
+    def test_native_qa_marker_prerequisite_before_build(self):
+        from tools.windows_qa_package import validate_native_qa_prerequisites
+        # Exact failing candidate selected the PDF host without the marker
+        # that retrieves the approved WASI guest and notice archive.
+        with self.assertRaisesRegex(PackageError,"^QA_PDF_HOST_NOTICE_MARKER_REQUIRED$"):
+            validate_native_qa_prerequisites(b"fix(knowledge) [pdf-app-qa]",None,None)
+        with self.assertRaisesRegex(PackageError,"^QA_PDF_HOST_NOTICE_PREREQUISITE$"):
+            validate_native_qa_prerequisites(b"[pdf-app-qa] [coding-portable-package-qa]",object(),None)
+        with self.assertRaisesRegex(PackageError,"^QA_PORTABLE_CONVERTER_GGUF_MARKER_REQUIRED$"):
+            validate_native_qa_prerequisites(b"[hf-portable-converter-qa]",None,None)
+        validate_native_qa_prerequisites(b"plain development candidate",None,None)
+        validate_native_qa_prerequisites(
+            b"[hf-gguf-qa] [hf-portable-converter-qa] [coding-portable-package-qa] [pdf-app-qa]",object(),object())
+
     def test_bad_windows_paths(self):
         for path in ("../evil","a/../evil","/abs","C:/abs","a\\b","a//b","CON.txt",
                      "dir/NUL","trail. ","a:stream","a/./b"):

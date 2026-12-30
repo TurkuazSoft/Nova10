@@ -648,3 +648,30 @@ tasarlanır. Katalog araması ve sonraki embedding farklı işlemler.
   yalnız bu kapılar geçtikten sonra; gerçek Windows PNG ve mixed PDF
   kabulü, kaynak/revizyon/correction lineage, cancel/revoke ve scope.
   OCR düğmesi henüz etkin değil. Ana dal/release yok.
+
+### P0.80a.1 — exact native candidate prerequisite correction
+
+P0.80a exact 0d45df0a21371722970fed6ba20d9af825fd5cbf,
+tree 7dfe18f65d968e092d3d2d037f273a7cb0dd6b60, Foundation CI
+52845395355 3/4: Windows package build
+QA_PDF_HOST_NOTICE_PREREQUISITE before native PDF/model test.
+Failure-only artifact 18279697206 outer SHA256
+7ff4391d84403169a86d57f6663a3ecfb98d2128d191ba8a280d8844db8037f3
+verified exact source/tree/CRC/status FAIL; no package/integrity PASS.
+The candidate commit selected [pdf-app-qa] without the existing
+[coding-portable-package-qa] prerequisite which retrieves the approved
+guest/notice archive; the prior exact accepted package also included
+[hf-gguf-qa] and [hf-portable-converter-qa]. This is a candidate
+configuration failure, not evidence about the new product behavior.
+Preserve all four markers for the full candidate and validate marker
+dependencies/required supplied inputs at preflight before native launch;
+keep the original build and hash/license checks. Cheap regression tests
+the exact failure and valid full combination. No bypass or unchanged
+rerun. Real Windows combined model proof still NOT_RUN.
+
+## P0.81 — PostgreSQL geçişi (31 Aralık kullanıcı kararı)
+
+Burak PostgreSQL'i seçti; MySQL planı iptal. İlgili gerçek kaynak
+envanteri, şema/yetki ve güvenli geçiş kapıları:
+[PostgreSQL migration](postgresql-migration.md).
+Mevcut SQLite depoları migration/rollback için korunur.

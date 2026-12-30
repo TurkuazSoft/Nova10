@@ -59,6 +59,18 @@ def need(condition, code):
         raise PackageError(code)
 
 
+def validate_native_qa_prerequisites(subject, coding_guest, coding_notices):
+    """Check exact candidate marker dependencies before expensive native work."""
+    need(type(subject) is bytes, "QA_SUBJECT_INVALID")
+    if b"[pdf-app-qa]" in subject:
+        need(b"[coding-portable-package-qa]" in subject,
+             "QA_PDF_HOST_NOTICE_MARKER_REQUIRED")
+        need(coding_guest is not None and coding_notices is not None,
+             "QA_PDF_HOST_NOTICE_PREREQUISITE")
+    if b"[hf-portable-converter-qa]" in subject:
+        need(b"[hf-gguf-qa]" in subject,"QA_PORTABLE_CONVERTER_GGUF_MARKER_REQUIRED")
+
+
 def digest(path: Path):
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -370,7 +382,9 @@ class Build:
              and self.baseline.is_file() and plain(self.baseline) and digest(self.baseline)==OLD_OUTER_SHA,
              "QA_UPGRADE_BASELINE_PREFLIGHT")
         self.receipt["upgrade_baseline_preflight"]={"artifact":OLD_ARTIFACT,"sha256":OLD_OUTER_SHA,"status":"PASS"}
-        if b"[pdf-app-qa]" in self.git("log","-1","--format=%s"):
+        subject=self.git("log","-1","--format=%s")
+        validate_native_qa_prerequisites(subject,self.coding_guest,self.coding_notices)
+        if b"[pdf-app-qa]" in subject:
             from tools.verify_pdf_text_qa import knowledge_model_fixture, KNOWLEDGE_MODEL_FIXTURE_SHA
             try:source=knowledge_model_fixture()
             except RuntimeError:raise PackageError("QA_DESKTOP_KNOWLEDGE_FIXTURE_PREFLIGHT") from None
