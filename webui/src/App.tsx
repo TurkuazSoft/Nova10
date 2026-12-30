@@ -30,6 +30,7 @@ import { SkillsPanel } from "./SkillsPanel";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
+import { BilgeTasks } from "./BilgeTasks";
 import { managementAllowed } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
 import { RichMessage } from "./RichMessage";
@@ -41,7 +42,7 @@ import type { AppearanceControls } from "./useAppearance";
 import {isLocalClock,LOCAL_CONTEXT_MODEL} from "./localClock";
 import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES, chatModeLabel } from "./chatMode";
 
-type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli";
+type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Bilge Görevleri" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
 type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[] };
@@ -302,10 +303,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const memoryGranted = permissions.includes("memory.view");
   const settingsGranted = permissions.includes("settings.personal");
   const canManage = managementAllowed(canAdmin,permissions);
+  const bilgeGranted = permissions.includes("bilge.tasks");
   const [managementTab,setManagementTab]=useState<ManagementTab>("overview");
   useEffect(() => {
-    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Admin Paneli" && !canManage)) setSection("Sohbet");
-  }, [section, memoryGranted, settingsGranted,canManage]);
+    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Admin Paneli" && !canManage) || (section === "Bilge Görevleri" && !bilgeGranted)) setSection("Sohbet");
+  }, [section, memoryGranted, settingsGranted,canManage,bilgeGranted]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -1129,7 +1131,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         onProjectPin={(project) => { void toggleProjectPin(project); }}
         onNavigate={(next) => {
           const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view","Hafıza":"memory.view",
-            "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview",
+            "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview","Bilge Görevleri":"bilge.tasks",
             "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
           if (next === "Admin Paneli") { if (canManage) {setManagementTab("overview");setSection(next);} }
           else if (permissions.includes(required[next])) setSection(next);
@@ -1298,6 +1300,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               if(chat) void openConversation(chat);
               else setSidebarNotice("Görev sohbeti bulunamadı.");
             }).catch(()=>setSidebarNotice("Görev sohbeti okunamadı."));}} />
+        ) : section === "Bilge Görevleri" ? (
+          bilgeGranted ? <BilgeTasks key={csrf} csrf={csrf} onModels={canManage&&permissions.includes("models.providers")?()=>{setManagementTab("providers");setSection("Admin Paneli");}:undefined}/> : <div role="alert">Bilge görevi erişimi yok.</div>
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}

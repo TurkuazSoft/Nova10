@@ -9,6 +9,7 @@ import argparse
 import re
 from pathlib import Path
 import tempfile
+from threading import Event
 from unittest.mock import Mock
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ from controllers.web_workspace_controller import WebWorkspaceController
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.local_model_acquisition import LocalModelAcquisition
 from services.model_provider_connections import ModelProviderConnections
+from services.bilge_task_worker import BilgeTaskWorker
 from tools.test_model_provider_connections import HUB, INFERENCE
 from services.web_workspace_chat import WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -48,8 +50,21 @@ def main():
         repo=SQLiteWorkspace(root/"workspace.db");repo.initialize()
         chat=WorkspaceLocalChat(repo,None,selection_port=port,selection_guard=runtime.require_ready)
         hf_transport=Mock(side_effect=lambda key,**kwargs:"authorized" if kwargs else "verified")
-        controller=WebWorkspaceController(WorkspaceSession(),load_webui_assets(app_root/"webui/dist"),WorkspaceData(repo),
-            local_chat=chat,portable_runtime=runtime,model_acquisition=acq,desktop_handoff=args.desktop,model_providers=ModelProviderConnections(hf_transport))
+        session=WorkspaceSession()
+        release=Event();entered=Event();calls=[]
+        def local_status(root,snapshot):
+            if snapshot.repo.endswith("9B-base"):
+                return {"state":"absent","present_bytes":0}
+            return {"state":"present_unverified","present_bytes":10,"import_record_present":True}
+        def local_task(root,snapshot,runtime,installer,cancel,progress,**fields):
+            calls.append((snapshot.repo,fields));entered.set()
+            while not release.wait(0.05):
+                if cancel.is_set():break
+            return {"text":"Yerel test sonucu","input_tokens":12,"output_tokens":3}
+        bilge_worker=BilgeTaskWorker(root,runtime,None,lambda binding:session.current_binding() is binding,
+                              runner=local_task,snapshot_status=local_status)
+        controller=WebWorkspaceController(session,load_webui_assets(app_root/"webui/dist"),WorkspaceData(repo),
+            local_chat=chat,portable_runtime=runtime,model_acquisition=acq,desktop_handoff=args.desktop,model_providers=ModelProviderConnections(hf_transport),bilge_tasks=bilge_worker)
         native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
         server=ControlPlaneHttpServer(native,"127.0.0.1",8766,2,16384,web_workspace=controller)
         server.start()
@@ -82,6 +97,34 @@ def main():
                 else:
                     context,page=pair(browser,code)
                 try:
+                    # Actual React + paired controller + worker. Synthetic results
+                    # are not native/official model inference evidence.
+                    page.get_by_role("button",name="Bilge Görevleri",exact=True).click()
+                    panel=page.get_by_label("Bilge görevleri",exact=True)
+                    expect(panel).to_be_visible()
+                    start=panel.get_by_role("button",name="Yerel olarak çalıştır")
+                    expect(start).to_be_disabled()
+                    panel.get_by_label("Görev türü").select_option("completion")
+                    expect(panel.get_by_text("Model indirilmemiş",exact=True)).to_be_visible()
+                    panel.get_by_label("Tamamlanacak metin").fill("Hello")
+                    expect(start).to_be_disabled()
+                    panel.get_by_label("Görev türü").select_option("translation")
+                    panel.get_by_label("Hedef dil").select_option("English")
+                    panel.get_by_label("Çevrilecek metin").fill("Merhaba")
+                    require(not calls,"No implicit task admission")
+                    expect(start).to_be_enabled();start.click()
+                    require(entered.wait(3),"paired task did not start")
+                    expect(panel.get_by_role("button",name="İptal et")).to_be_enabled()
+                    panel.get_by_role("button",name="İptal et").click()
+                    expect(panel.get_by_text("İptal edildi",exact=True)).to_be_visible()
+                    expect(panel.get_by_label("Sonuç",exact=True)).to_have_count(0)
+                    release.set();start.click()
+                    expect(panel.get_by_label("Sonuç",exact=True)).to_have_value("Yerel test sonucu")
+                    require(len(calls)==2 and calls[1][1]["language"]=="English" and calls[1][1]["text"]=="Merhaba","exact local fields")
+                    page.set_viewport_size({"width":390,"height":844})
+                    require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"mobile Bilge task overflow")
+                    page.set_viewport_size({"width":1440,"height":900})
+                    page.get_by_role("button",name="Sohbetler",exact=True).click()
                     page.get_by_role("button",name="Model seç",exact=True).click()
                     expect(page.get_by_label("Sohbet modeli paneli")).to_be_visible()
                     page.get_by_role("button",name="Model kataloğunu aç",exact=True).click()
@@ -259,8 +302,8 @@ def main():
             finally:
                 browser.close()
         finally:
-            provider.release.set();server.stop()
-    print("PASS: actual React catalog, explicit pull, source inspection/confirmed local copy and explicit imported-model activation (synthetic HTTP)")
+            release.set();bilge_worker.revoke();provider.release.set();server.stop()
+    print("PASS: actual React paired Bilge task (synthetic runner), catalog, explicit pull, source inspection/confirmed local copy and explicit imported-model activation (synthetic HTTP)")
     return 0
 
 

@@ -84,7 +84,7 @@ class WebWorkspaceController:
                  *, memory: WorkspaceMemoryReader | None = None,
                  fixture_chat: WorkspaceFixtureChat | None = None,
                  local_chat: WorkspaceLocalChat | None = None,
-                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None, model_providers=None):
+                 portable_runtime=None, model_acquisition=None, desktop_handoff: bool = False, task_access=None, skills_access=None, research_access=None, coding_workspace=None,time_context=None,coding_runner=None, model_providers=None,bilge_tasks=None):
         self.session = session
         self._assets = dict(assets)
         self._data = data
@@ -118,8 +118,12 @@ class WebWorkspaceController:
             raise ValueError("MODEL_ACQUISITION_REQUIRES_OWNED_ENGINE")
         self._acquire = model_acquisition
         self._desktop_handoff = desktop_handoff is True
+        self._bilge=bilge_tasks
+        if bilge_tasks is not None and (local_chat is None or fixture_chat is not None or portable_runtime is None or model_providers is None):
+            raise ValueError("BILGE_REQUIRES_OWNED_LOCAL_MODELS")
 
     def stop_chat(self):
+        if self._bilge is not None: self._bilge.revoke()
         if self._coding_runner is not None: self._coding_runner.revoke()
         if self._research is not None: self._research.revoke()
         if self._model_providers is not None: self._model_providers.revoke()
@@ -165,6 +169,8 @@ class WebWorkspaceController:
                     permissions.append("research.configure")
                 if self._model_providers is not None:
                     permissions.append("models.providers")
+                if self._bilge is not None:
+                    permissions.append("bilge.tasks")
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
                 if self._coding_runner is not None:
@@ -211,8 +217,10 @@ class WebWorkspaceController:
             return _json(200, {'ok': True, 'product': 'nova10', 'csrf': proof},
                          _cookie(cookie, SESSION_SECONDS))
         if method == 'POST' and path == LOGOUT and not body:
-            if self.session.logout(token, headers.get(CSRF_HEADER),
-                                   revoke=self._memory.revoke_binding if self._memory else None):
+            def revoke_binding(binding):
+                if self._memory is not None:self._memory.revoke_binding(binding)
+                if self._bilge is not None:self._bilge.revoke(binding)
+            if self.session.logout(token, headers.get(CSRF_HEADER), revoke=revoke_binding):
                 self._backup_preview=None
                 if self._coding_runner is not None: self._coding_runner.revoke()
                 if self._skills_access is not None: self._skills_access.revoke()
@@ -264,7 +272,7 @@ class WebWorkspaceController:
         except WorkspaceMissing:
             return denied(404)
         except WorkspaceConflict as exc:
-            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS","CHAT_FILE_CHANGED","CHAT_FILE_SCOPE_DENIED","NOTE_EXISTS","NOTE_CHANGED","PROJECT_HAS_NOTES","SUMMARY_SOURCE_INVALID"}:
+            if str(exc) in {"FILE_EXISTS", "PROJECT_HAS_FILES","BACKUP_CHAT_BUSY","BACKUP_TARGET_NOT_EMPTY","PROMPT_SHORTCUT_EXISTS","CHAT_FILE_CHANGED","CHAT_FILE_SCOPE_DENIED","NOTE_EXISTS","NOTE_CHANGED","PROJECT_HAS_NOTES","SUMMARY_SOURCE_INVALID","BILGE_BUSY"}:
                 return _json(409, {"ok":False,"error":str(exc)})
             return denied(429 if str(exc) == "CHAT_BUSY" else 409)
         except WorkspaceLimit as exc:
@@ -301,6 +309,26 @@ class WebWorkspaceController:
 
     def _route_data(self, method, path, headers, body, binding=None):
         data = self._data
+        if path in ("/api/bilge/status","/api/bilge/start","/api/bilge/cancel"):
+            if self._bilge is None:return denied()
+            if path=="/api/bilge/status" and method=="GET" and not body:
+                return _json(200,{"ok":True,**self._bilge.status(binding)})
+            if method=="POST" and path=="/api/bilge/start":
+                if (self._bilge.busy() or self._local_chat.busy() or
+                        (self._acquire is not None and self._acquire.busy()) or self._model_providers.download_busy()):
+                    raise WorkspaceConflict("BILGE_BUSY")
+                return _json(202,{"ok":True,**self._bilge.start(binding,self._body(headers,body))})
+            if method=="POST" and path=="/api/bilge/cancel":
+                fields=self._body(headers,body)
+                if set(fields)!={"confirm"} or fields["confirm"] is not True:
+                    return denied(400)
+                return _json(200,{"ok":True,**self._bilge.cancel(binding)})
+            return denied()
+        # Every competing engine admission shares WorkspaceSession's lock.
+        if self._bilge is not None and method=="POST" and path in (
+            "/api/chat","/api/models/pulls","/api/models/import","/api/models/local/prepare","/api/models/local/activate",
+            "/api/model-providers/download","/api/model-providers/import","/api/model-providers/prepare-converter") and self._bilge.busy():
+            raise WorkspaceConflict("BILGE_BUSY")
         if path in ("/api/time-context/status","/api/time-context/configure","/api/time-context/sync","/api/time-context/revoke"):
             if self._time_context is None:return denied()
             if method=="GET" and path.endswith("/status") and not body:

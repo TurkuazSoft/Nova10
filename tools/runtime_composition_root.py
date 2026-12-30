@@ -675,12 +675,16 @@ class RuntimeCompositionRoot:
                     if bridge.app_available():
                         coding_runner=CodingRunOwner(coding_workspace,bridge)
             model_providers=None
+            bilge_tasks=None
             if portable_ollama and not fixture_enabled:
                 package_root=Path(__file__).resolve().parents[2]
                 converter=ConverterPreparation(package_root)
                 model_providers=ModelProviderConnections(
                     downloads=SnapshotDownload(package_root,runtime=portable_runtime,converter=converter.installer),
                     converter=converter)
+                from services.bilge_task_worker import BilgeTaskWorker
+                bilge_tasks=BilgeTaskWorker(package_root/"runtime/model-providers/huggingface",portable_runtime,
+                    converter.installer,lambda binding:workspace_session.current_binding() is binding)
             web_workspace = WebWorkspaceController(workspace_session, assets, workspace_data,
                 memory=workspace_memory_access.reader if workspace_memory_access is not None else None,
                 fixture_chat=WorkspaceFixtureChat(workspace_data.repo)
@@ -688,7 +692,7 @@ class RuntimeCompositionRoot:
                 desktop_handoff=desktop_handoff, task_access=workspace_task_access,skills_access=workspace_skills_access,
                 research_access=WorkspaceResearch() if portable_ollama and not fixture_enabled else None,
                 coding_workspace=coding_workspace,time_context=time_context,coding_runner=coding_runner,
-                model_providers=model_providers)
+                model_providers=model_providers,bilge_tasks=bilge_tasks)
         memory_windows_session = (
             WindowsMemorySession(principal_repository, windows_memory_operator.principal_id,
                                  observe=read_windows_account)

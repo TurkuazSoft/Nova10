@@ -598,3 +598,27 @@ and checks the actual engine prompt token count against that reference
 format and counts, not equality of all token IDs or translation quality.
 The product does not expose this service until native qualification
 and session-bound API/UI worker integration have passed.
+
+
+### P0.78d — paired user task surface (candidate)
+
+A separate user navigation item **Bilge Görevleri** uses only the
+existing paired local desktop capability `bilge.tasks`. It is neither
+an AdminPanel tab nor normal chat/decision-model selection. Model
+preparation remains in Yönetim Merkezi → Model Sağlayıcıları. The user
+chooses completion or Turkish/English translation, enters up to 2048
+UTF-8 bytes, and explicitly starts the bounded local task. Presence of
+an import receipt is only an unverified availability hint; every task
+performs full verification, uses the fixed registered model and returns
+plain text (not HTML) plus token counts. No cloud or stored conversation.
+
+The paired session lock serializes start with chat, pulls, imports,
+converter and engine preparation and model activation. Cancellation
+keeps the engine admission busy until the worker actually exits. Logout,
+reissue, expiry and application stop revoke the worker and clear the
+transient result; a different session cannot read it. A large model that
+cannot be verified within the active session or run on this machine
+fails closed. The local official models must still be obtained with
+their legitimate access and sufficient memory/storage. Native public
+fixture inference and real React/controller/worker tests are distinct
+from official model quality or physical owner acceptance.

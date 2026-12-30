@@ -62,7 +62,7 @@ type Props = {
   onNewProjectChat: (id: string) => void;
   onProjectAction: (project: Project, action: ProjectAction) => void;
   onProjectPin: (project: Project) => void;
-  onNavigate: (section: "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Ayarlar" | "Admin Paneli") => void;
+  onNavigate: (section: "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Bilge Görevleri" | "Ayarlar" | "Admin Paneli") => void;
   section: string;
   username: string;
   onProfile: () => void;
@@ -79,6 +79,7 @@ const NAV_PERMISSION: Record<string, string> = {
   "Görevler": "work.plan",
   "Dosyalar": "files.preview",
   "Skills": "skills.preview",
+  "Bilge Görevleri": "bilge.tasks",
   "Ayarlar": "settings.personal",
   "Admin Paneli": "admin.panel.view",
 };
@@ -88,6 +89,7 @@ const MENU = [
   { id: "Hafıza", name: "Hafıza" },
   { id: "Dosyalar", name: "Dosyalar" },
   { id: "Skills", name: "Beceriler" },
+  { id: "Bilge Görevleri", name: "Bilge Görevleri" },
   { id: "Ayarlar", name: "Kullanıcı Ayarları" },
   { id: "Admin Paneli", name: "Yönetim Merkezi" },
   { id: "Görevler", name: "Görevler" },

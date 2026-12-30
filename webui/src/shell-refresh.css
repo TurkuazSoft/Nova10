@@ -482,3 +482,12 @@ Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
   .ow-main .nova-home-inner {transform:none;flex:none;}
   .ow-main .nova-home .composer-card {border-radius:22px;}
 }
+
+/* Specialized local tasks are not a management tab. */
+.nova-bilge-form{display:grid;gap:0.65rem;max-width:760px;margin-top:1.3rem}
+.nova-bilge-form label{font-weight:600;font-size:0.9rem}
+.nova-bilge-form textarea,.nova-bilge-form select{border:1px solid var(--nova-border);border-radius:8px;padding:0.75rem;background:var(--nova-surface);color:var(--nova-text);font:inherit;max-width:100%;width:100%;box-sizing:border-box}
+.nova-bilge-form textarea{resize:vertical;min-height:6rem}
+.nova-bilge-model,.nova-bilge-result{display:grid;gap:0.5rem;border:1px solid var(--nova-border);border-radius:10px;padding:1rem;overflow-wrap:anywhere}
+.nova-bilge-form small,.nova-bilge-model span{color:var(--nova-muted)}
+.nova-bilge-model button{justify-self:start}
