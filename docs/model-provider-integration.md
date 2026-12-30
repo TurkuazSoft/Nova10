@@ -575,3 +575,26 @@ or UI are asserted by this stage. Next: session-bound worker with model
 usage serialization, bounded raw completion and official translation
 format, explicit personal task surface, negative authorization, cancellation
 and actual native inference QA. Normal chat/decision model exclusion remains.
+
+### P0.78c — specialized local task engine
+
+P0.78b run 52732474433 passed 4/4, including actual native verification of
+both public Qwen/Gemma fixtures. The new private task service holds the
+same snapshot lock across full verification and one bounded local
+`/api/generate` request. A model must be from the fixed registry, and
+its alias is derived from the verified import receipt, not supplied by
+a caller. No normal chat model selection, fallback, remote inference
+or stored chat history. Raw completion preserves the text; translation
+uses the official Gemma user/system instruction with Turkish or English
+target and pinned template turn structure. Input <=2048 UTF-8 bytes,
+control tokens refused, output 1–256 requested tokens, greedy generation,
+4096 context, no keep-alive, bounded response and deadline, cancellation
+and manifest/inventory rechecks. No content logged or persisted.
+
+Native QA uses public random model fixtures only. It compares both
+translation directions to the pinned HF tokenizer's rendered template
+and checks the actual engine prompt token count against that reference
+(including BOS), then checks one generated token. This tests template
+format and counts, not equality of all token IDs or translation quality.
+The product does not expose this service until native qualification
+and session-bound API/UI worker integration have passed.

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import time
+from contextlib import contextmanager
 
 from services.hf_model_manifest import BY_REPO, SnapshotFile
 from services.hf_snapshot_download import SnapshotError, _candidate, _file_info, _guard, _verify_file
@@ -57,7 +58,8 @@ def _inventory_digest(engine,identity):
     return values[0]
 
 
-def verify_specialized_model(root,snapshot,runtime,installer,cancel,progress,*,port=11434):
+@contextmanager
+def verified_specialized_model(root,snapshot,runtime,installer,cancel,progress,*,port=11434):
     """Full local verification, never activation. Call only in a bounded worker.
 
     The receipt is not authority: rehash pinned weights, the actual GGUF,
@@ -73,10 +75,15 @@ def verify_specialized_model(root,snapshot,runtime,installer,cancel,progress,*,p
             if not folder.is_dir():raise SnapshotError("BILGE_SOURCE_MISSING")
         _plain(root/"runtime.lock")
         with hold_runtime_instance(root):
-            return _verify_locked(root,snapshot,runtime,installer,cancel,progress,port)
+            yield _verify_locked(root,snapshot,runtime,installer,cancel,progress,port)
     except RuntimeInstanceBusyError:raise SnapshotError("BILGE_BUSY") from None
     except (OSError,ModelImportError,PortableOllamaError,LocalModelError,ValueError,RecursionError):
         raise SnapshotError("BILGE_VERIFICATION_FAILED") from None
+
+
+def verify_specialized_model(root,snapshot,runtime,installer,cancel,progress,*,port=11434):
+    with verified_specialized_model(root,snapshot,runtime,installer,cancel,progress,port=port) as verified:
+        return verified
 
 
 def _verify_locked(root,snapshot,runtime,installer,cancel,progress,port):

@@ -179,6 +179,7 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
     from services.hf_gguf_conversion import convert_snapshot
     from services.hf_ollama_import import convert_and_import_snapshot
     from services.bilge_local_verification import verify_specialized_model
+    from services.bilge_local_tasks import run_specialized,prompt_for
     preparer=PortableGgufConverter(app_root)
     cancel=Event()
     try:
@@ -217,6 +218,42 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
                 if verified["state"]!="verified_local_model" or verified["alias"]!=imported["alias"] or verified["digest"]!=imported["digest"]:
                     raise RuntimeError("QA_DESKTOP_BILGE_LOCAL_VERIFICATION")
                 print("QA_DESKTOP_BILGE_LOCAL_VERIFICATION_PASS",profile[1],flush=True)
+                # Compare the actual product raw translation prompt to the exact
+                # pinned HF Gemma chat template in the disposable fixture.
+                # The real engine prompt token count must include exactly one BOS.
+                parity=None
+                if profile[2]=="translation":
+                    import subprocess,tempfile
+                    from services.hf_snapshot_download import _candidate
+                    from tools.portable_gguf_converter import conversion_environment
+                    _,_,model=_candidate(input_root,fixture)
+                    with tempfile.TemporaryDirectory(prefix="template-",dir=qa_root) as tmp:
+                        scratch=Path(tmp);exe=installed/"python/python.exe"
+                        code=("import json,sys;from transformers import AutoTokenizer;"
+                              "t=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,trust_remote_code=False);"
+                              "m=[{'role':'system','content':'You are a helpful assistant.'},"
+                              "{'role':'user','content':'Translate the following segment into '+sys.argv[2]+', without additional explanation.\\n\\nHello.'}];"
+                              "p=t.apply_chat_template(m,tokenize=False,add_generation_prompt=True);"
+                              "ids=t.apply_chat_template(m,tokenize=True,add_generation_prompt=True);"
+                              "print(json.dumps({'prompt':p,'count':len(ids),'bos':t.bos_token}))")
+                        env=conversion_environment(exe,scratch,scratch)
+                        for language in ("Turkish","English"):
+                            proc=subprocess.run([str(exe),"-c",code,str(model),language],env=env,cwd=scratch,
+                                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90)
+                            if proc.returncode!=0:raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_REFERENCE")
+                            reference=json.loads(proc.stdout.decode("utf-8"))
+                            if reference["bos"]!="<bos>" or reference["prompt"]!=reference["bos"]+prompt_for("translation","Hello.",language):
+                                raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_TEXT")
+                            task=run_specialized(input_root,fixture,runtime,preparer,cancel,lambda n:None,
+                                                 text="Hello.",language=language,tokens=1)
+                            print("QA_DESKTOP_BILGE_TEMPLATE_TOKEN_COUNTS",language,reference["count"],task["input_tokens"],flush=True)
+                            if task["input_tokens"]!=reference["count"] or task["output_tokens"]!=1:
+                                raise RuntimeError("QA_DESKTOP_BILGE_TEMPLATE_TOKEN_PARITY")
+                        parity="PASS"
+                else:
+                    task=run_specialized(input_root,fixture,runtime,preparer,cancel,lambda n:None,text="Hello",tokens=1)
+                    if task["output_tokens"]!=1:raise RuntimeError("QA_DESKTOP_BILGE_COMPLETION")
+                print("QA_DESKTOP_BILGE_SPECIALIZED_TASK_PASS",profile[2],flush=True)
             inventory=provider.inventory(include_specialized=True)
             alias=imported["alias"]
             if alias not in inventory or alias in provider.inventory() or any(inventory.get(k)!=v for k,v in before.items()):
@@ -230,7 +267,8 @@ def verify_portable_converter_runtime(app_root,guard,qa_root):
                     "local_engine_import":"PASS","actual_inference":"PASS","existing_models_preserved":"PASS",
                     "normal_selection_excluded":"PASS","product_conversion_runner":"PASS",
                     "verified_candidate_reuse":"PASS","duplicate_import_denied":"PASS",
-                    "specialized_local_verification":"PASS","official_bilge":"NOT_RUN"}
+                    "specialized_local_verification":"PASS","specialized_local_task":"PASS",
+                    "public_fixture_template_token_count_parity":parity or "NOT_APPLICABLE","official_bilge":"NOT_RUN"}
         result=qualify(PUBLIC_QWEN_GGUF,("Qwen3ForCausalLM","qwen3","completion"),"nova10-bilge-9b-base")
         result["gemma3"]=qualify(PUBLIC_GEMMA_GGUF,("Gemma3ForConditionalGeneration","gemma3","translation"),"nova10-bilge-27b-translate")
         result["owned_converter_job_cancellation"]="PASS"
