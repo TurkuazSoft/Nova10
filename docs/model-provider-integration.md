@@ -288,3 +288,57 @@ sonucu gelene kadar NOT_RUN; Linux native test ayri kaldi.
 CI marker yoksa pahali public native test kosulmaz.
 
 Public Qwen3 fixture bulut proxy transportu ile gercekten indirildi: 50316917 byte, tum 6 dosya exact digest PASS ve kaynak format on kontrolu PASS. Ilk denemede HF yeni resmi `us.aws.cdn.hf.co` signed CDN redirect gozlemlendi; sabit allowlist bu exact host ile genisletildi (Authorization yok). Tekrar tam public download PASS. Native Windows engine create/inference halen CI bekliyor.
+
+## P0.75 — raw Safetensors engeli ve GGUF alternatif kaniti
+
+P0.74 exact CI 52697938461: Linux/Windows foundation ve dependency
+review PASS (3/4), Windows portable native public Qwen3 import
+`QA_DESKTOP_HF_IMPORT_ENGINE_REJECTED` nedeniyle FAIL. Source
+download, blob dogrulama ve yerel motorun create kapisina kadar
+gelindi; model inference baslamadi. Onceki genel hata metni exact
+engine nedenini ayirt etmedigi icin kesin sebep iddia edilmez.
+Pinned Ollama v0.40.26 [create/verify.go](https://github.com/ollama/ollama/blob/v0.40.26/create/verify.go)
+ve [mlxrunner/client.go](https://github.com/ollama/ollama/blob/v0.40.26/mlxrunner/client.go)
+source incelemesi, Safetensors create pipeline'in kayitli MLX
+mimarisi ve yuklu MLX runtime kontrolunu zorunlu tuttugunu
+dogruladi. Bu kontrolu Force/skip ile gecmedik. Raw aktarim
+dugmesi urunde kapali; HF download ve mevcut modeller korunuyor.
+Motor hatalari artik yalniz sabit, arindirilmis kategorilere
+ayrilir (MLX runtime/mimari, GGUF zorunlulugu, memory/unknown).
+
+GGUF alternatifinin secimi ve gercek kaniti:
+- llama.cpp b6000, commit `4762ad7316dcdec20016ab5985fb46a27902204d`;
+  [official converter](https://github.com/ggml-org/llama.cpp/blob/4762ad7316dcdec20016ab5985fb46a27902204d/convert_hf_to_gguf.py).
+  Exact source archive 25,256,607 bytes, SHA256
+  `06b6a3a1c2d12becc05d02c701274ab1f6d033399b4a20a166b919289e19233c`.
+  QA Python 3.12 CPU dependency lock'lari Windows/Linux ayri,
+  hash-locked ve binary-only; sistem Python/PATH kurulumu yok.
+  Converter yalniz disposable public fixture ile offline ortamda
+  calisti; gercek kullanici modeline otomatik uygulanmadi.
+- Ilk public fixture'in yeni tokenizer formatinda
+  `extra_special_tokens` listesi, pinli Transformers 4.57.1 ile
+  uyumsuzdu. Source dosyasini degistirmedik. Bunun yerine orijinal
+  `onnx-internal-testing/tiny-random-Qwen3ForCausalLM`
+  `8da63a21f5e9c57339f8d726b897d1d94eece596` 10 dosya,
+  35,383,435 byte exact digest dogrulamasi ve F16 GGUF conversion
+  PASS. Son sabit QA isimli Linux output 15,683,552 byte,
+  SHA256 `9a24827561b13395b1fca25780e99087ae0ba34dfeb73beca461221377306190`.
+  GGUF v3, architecture qwen3, file type F16 ve tensor metadata
+  dogrulandi. Pinned official llama.cpp b6000 Ubuntu x64 binary
+  ZIP SHA256 `66244356dd242ae3a2510929ec4a840db65a3f9e7ad712918dbf02a266badfa5`
+  ile CPU `llama-cli` bir gercek token uretimi PASS.
+  Bu Linux llama.cpp, **Ollama native acceptance degil**.
+- Windows CI exact `[hf-gguf-qa]` marker'i hash-locked py312
+  ortaminda ayni public fixture'i convert eder; disposable
+  gercek owned Ollama'da GGUF blob/create + inventory + bir gercek
+  inference adimini, mevcut modellerin korunmasini test eder.
+  Native Windows sonucu gelmeden product GGUF aktarimi acilmaz.
+- Bilge 27B Gemma3 ConditionalGeneration icin b6000 source'da
+  tokenizer.model zorunlu; P0.71 pinned resmi envanter yalniz
+  tokenizer.json iceriyor. B6000'i 27B icin zorlamiyoruz; yeni
+  exact converter pin ve tokenizer.json destege sahip upstream
+  yontemi, public Gemma3 analog ile ayri test edilmeli.
+  Eski source veya eksik tokenizer yeniden uydurulmaz.
+- 66 focused Python testi PASS. P0.74 Windows raw import FAIL
+  korunuyor; resmi gated Bilge, 27B converter, gercek Windows
+  owner testleri ve product portable converter henüz NOT_RUN.

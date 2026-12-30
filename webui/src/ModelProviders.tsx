@@ -174,7 +174,7 @@ export function ModelProviders({csrf,onCatalog}:{csrf:string;onCatalog:()=>void}
               <button className="model-refresh" type="button" disabled={busy||state.authentication!=="verified"} onClick={()=>{void action("access","hf-hub",m.id);}}>Model erişimini kontrol et</button>
             </div>;
           })}
-          <small>Doğrulanmış dosyalar portable runtime içine alınır. Yerel motor aktarımı deneysel ve ayrıca onaylıdır; model çalıştırma ayrı bir aşamadır.</small>
+          <small>Doğrulanmış dosyalar portable runtime içine alınır. Windows yerel aktarımı için GGUF dönüşüm desteği doğrulanıyor; bu aşamada aktarım kapalıdır.</small>
         </div>:<small>Hesap doğrulaması inference iznini veya modelin bulutta sunulduğunu kanıtlamaz. Bulut model çağrısı henüz etkin değil.</small>}
       </section>;
     })}

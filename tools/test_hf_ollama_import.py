@@ -14,7 +14,7 @@ from unittest.mock import Mock,patch
 
 from services.hf_snapshot_download import SnapshotError,stage_snapshot,_validate_manifest
 from services.hf_model_manifest import Snapshot,SnapshotFile,SNAPSHOTS
-from services.hf_ollama_import import import_snapshot
+from services.hf_ollama_import import import_snapshot,_engine_error
 from services.web_workspace_ollama import LocalOllamaProvider
 
 class ImportTests(unittest.TestCase):
@@ -72,6 +72,26 @@ class ImportTests(unittest.TestCase):
         from tools.verify_hf_ollama_import import PUBLIC_QWEN
         _validate_manifest(PUBLIC_QWEN)
         self.assertEqual(PUBLIC_QWEN.repo,"hf-tiny-v2/tiny-random-Qwen3ForCausalLM")
+
+    def test_raw_import_disabled_until_gguf_product_gate(self):
+        from services.hf_snapshot_download import SnapshotDownload
+        service=SnapshotDownload(self.root.parents[2],runtime=self.runtime)
+        self.assertFalse(service.import_available())
+        with self.assertRaisesRegex(PermissionError,"IMPORT_CONVERSION_REQUIRED"):
+            service.start_import(self.snapshot)
+        self.assertEqual(_engine_error("MLX runtime is not available: private path"),"IMPORT_MLX_RUNTIME_UNAVAILABLE")
+        self.assertEqual(_engine_error("unsupported MLX architecture: some detail"),"IMPORT_MLX_ARCHITECTURE_UNSUPPORTED")
+        self.assertEqual(_engine_error("private path or key"),"IMPORT_ENGINE_REJECTED")
+
+    def test_gguf_public_fixture_and_lock_sources(self):
+        from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,LLAMA_COMMIT
+        _validate_manifest(PUBLIC_QWEN_GGUF)
+        self.assertEqual(LLAMA_COMMIT,"4762ad7316dcdec20016ab5985fb46a27902204d")
+        self.assertEqual(PUBLIC_QWEN_GGUF.size_bytes,35383435)
+        for platform in ("linux","windows"):
+            lock=(Path(__file__).parent/"gguf-qa"/f"requirements-{platform}-py312.lock").read_text()
+            self.assertIn("torch-2.6.0%2Bcpu-cp312-cp312-",lock)
+            self.assertIn("--hash=sha256:",lock)
 
     def test_owned_blob_upload_create_inventory_and_no_overwrite(self):
         result=self.run_import()

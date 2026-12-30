@@ -113,12 +113,30 @@ def _upload(path,item,digest,guard,cancel,deadline,port):
             if response.status not in (200,201):raise SnapshotError("IMPORT_BLOB_UPLOAD_FAILED")
 
 
+def _engine_error(value):
+    # Fixed categories only; provider text can contain local paths or secrets.
+    value=value.lower() if isinstance(value,str) else ""
+    if "unsupported mlx architecture" in value:return "IMPORT_MLX_ARCHITECTURE_UNSUPPORTED"
+    if "mlx runtime is not available" in value:return "IMPORT_MLX_RUNTIME_UNAVAILABLE"
+    if "not in gguf format" in value:return "IMPORT_GGUF_REQUIRED"
+    if "unsupported architecture" in value:return "IMPORT_ARCHITECTURE_UNSUPPORTED"
+    if "out of memory" in value:return "IMPORT_ENGINE_MEMORY"
+    return "IMPORT_ENGINE_REJECTED"
+
+
 def _create(alias,files,guard,cancel,deadline,port):
     with _connection(guard,cancel,deadline,port,timeout=120) as conn:
         payload=json.dumps({"model":alias,"files":files,"stream":True}).encode()
         conn.request("POST","/api/create",body=payload,headers={"Content-Type":"application/json","Connection":"close"})
         response=conn.getresponse()
-        if response.status!=200:raise SnapshotError("IMPORT_ENGINE_REJECTED")
+        if response.status!=200:
+            try:
+                raw=response.read(65537)
+                result=json.loads(raw) if len(raw)<=65536 else {}
+                code=_engine_error(result.get("error")) if isinstance(result,dict) else "IMPORT_ENGINE_REJECTED"
+            except (ValueError,TypeError):
+                code="IMPORT_ENGINE_REJECTED"
+            raise SnapshotError(code)
         seen=0
         success=False
         while line:=response.readline(65537):
@@ -127,8 +145,10 @@ def _create(alias,files,guard,cancel,deadline,port):
             if len(line)>65536 or seen>MAX_STREAM:
                 raise SnapshotError("IMPORT_ENGINE_RESPONSE_INVALID")
             data=json.loads(line)
-            if not isinstance(data,dict) or "error" in data or success:
+            if not isinstance(data,dict) or success:
                 raise SnapshotError("IMPORT_ENGINE_REJECTED")
+            if "error" in data:
+                raise SnapshotError(_engine_error(data["error"]))
             success=data.get("status")=="success"
         if not success:raise SnapshotError("IMPORT_ENGINE_INCOMPLETE")
 

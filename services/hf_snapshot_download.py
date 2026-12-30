@@ -366,11 +366,13 @@ class SnapshotDownload:
             self._worker.start()
 
     def import_available(self):
-        return self._runtime is not None
+        # Native Safetensors create failed the Windows public Qwen3 gate.
+        # Do not expose it as usable while the GGUF route is qualified.
+        return False
 
     def start_import(self,snapshot):
-        if self._runtime is None:
-            raise PermissionError("IMPORT_ENGINE_UNAVAILABLE")
+        if not self.import_available():
+            raise PermissionError("IMPORT_CONVERSION_REQUIRED")
         self._runtime.require_ready()
         with self._lock:
             if self._worker and self._worker.is_alive():

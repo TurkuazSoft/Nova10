@@ -81,6 +81,27 @@ jobs:
           python -B -m tools.verify_fixed_wasi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Public GGUF conversion and CPU inference (explicit Linux QA only)
+        if: >-
+          runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: bash
+        working-directory: fixed-wasi-qa-source
+        run: |
+          set -euo pipefail
+          if ! git log -1 --format=%s | grep -qF '[hf-gguf-qa]'; then
+            echo HF_GGUF_LINUX_QA_NOT_RUN
+            exit 0
+          fi
+          root="$RUNNER_TEMP/n10-gguf-linux-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python3.12 -m venv "$root-venv"
+          "$root-venv/bin/python" -m pip install --require-hashes --only-binary=:all: --disable-pip-version-check -r tools/gguf-qa/requirements-linux-py312.lock
+          python3.12 -B -m tools.verify_hf_gguf_conversion "$root" "$root-venv/bin/python" --linux-native
+
   dependency-review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -175,6 +196,24 @@ jobs:
           path: ${{ runner.temp }}/coding-portable-inputs/notices
           merge-multiple: true
           digest-mismatch: error
+      - name: Convert pinned public Qwen3 to GGUF (explicit QA marker only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[hf-gguf-qa\]') {
+            Write-Output "HF_GGUF_NATIVE_QA_NOT_RUN"
+            exit 0
+          }
+          $base = Join-Path $env:RUNNER_TEMP "n10-gguf-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $venv = "$base-venv"
+          py -3.12 -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_VENV_FAILED" }
+          $py = Join-Path $venv "Scripts/python.exe"
+          & $py -m pip install --require-hashes --only-binary=:all: --disable-pip-version-check -r tools/gguf-qa/requirements-windows-py312.lock
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_DEPENDENCY_FAILED" }
+          py -3.12 -B -m tools.verify_hf_gguf_conversion $base $py
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_CONVERSION_FAILED" }
+          "NOVA10_HF_GGUF_QA=$base" >> $env:GITHUB_ENV
       - name: Build, package and test exact Windows x64 QA candidate
         id: package
         shell: pwsh

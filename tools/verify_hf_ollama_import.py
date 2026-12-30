@@ -53,3 +53,57 @@ def verify_public_qwen_import(app_root,guard):
         if code.isupper() and code.replace("_","").isalpha():
             raise RuntimeError("QA_DESKTOP_HF_"+code) from None
         raise RuntimeError("QA_DESKTOP_HF_IMPORT_RUNTIME") from None
+
+
+def verify_public_gguf_import(app_root,guard,qa_root):
+    """Only QA-generated public GGUF, never an arbitrary product import path."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    import json
+    import hashlib
+    import secrets
+    import time
+    from services.hf_ollama_import import _upload,_create
+    from services.hf_model_manifest import SnapshotFile
+    from tools.verify_hf_gguf_conversion import PUBLIC_QWEN_GGUF,LLAMA_COMMIT
+    root=Path(qa_root)
+    receipt=json.loads((root/"gguf-qa-receipt.json").read_text(encoding="utf-8"))
+    if (receipt.get("schema")!="nova10.public-gguf-qa.v1" or receipt.get("converter")!=LLAMA_COMMIT
+            or receipt.get("repo")!=PUBLIC_QWEN_GGUF.repo or receipt.get("revision")!=PUBLIC_QWEN_GGUF.revision
+            or receipt.get("architecture")!="qwen3" or receipt.get("format")!="f16"):
+        raise RuntimeError("QA_DESKTOP_GGUF_PROVENANCE")
+    source=root/"qwen3-tiny-f16.gguf"
+    h=hashlib.sha256()
+    with source.open("rb") as file:
+        if file.read(4)!=b"GGUF":raise RuntimeError("QA_DESKTOP_GGUF_MAGIC")
+        file.seek(0)
+        while data:=file.read(1024*1024):h.update(data)
+    size=source.stat().st_size
+    if h.hexdigest()!=receipt.get("GGUF_sha256") or size!=receipt.get("GGUF_bytes") or not 0<size<128*1024*1024:
+        raise RuntimeError("QA_DESKTOP_GGUF_DIGEST")
+    provider=LocalOllamaProvider(guard=guard)
+    original=provider.inventory(include_specialized=True)
+    if provider._request("GET","/api/version",timeout=3).get("version")!="0.40.26":
+        raise RuntimeError("QA_DESKTOP_GGUF_VERSION")
+    alias="nova10-bilge-9b-base:qa-"+secrets.token_hex(8)
+    if alias in original:raise RuntimeError("QA_DESKTOP_GGUF_COLLISION")
+    item=SnapshotFile(source.name,size,"sha256",h.hexdigest())
+    cancel=Event()
+    deadline=time.monotonic()+300
+    try:
+        _upload(source,item,"sha256:"+item.digest,guard,cancel,deadline,11434)
+        _create(alias,{item.name:"sha256:"+item.digest},guard,cancel,deadline,11434)
+    except SnapshotError as exc:
+        code=str(exc)
+        raise RuntimeError("QA_DESKTOP_GGUF_"+code if code.isupper() and code.replace("_","").isalpha() else "QA_DESKTOP_GGUF_IMPORT_FAILED") from None
+    current=provider.inventory(include_specialized=True)
+    if alias not in current or any(current.get(k)!=v for k,v in original.items()) or alias in provider.inventory():
+        raise RuntimeError("QA_DESKTOP_GGUF_INVENTORY")
+    generated=provider._request("POST","/api/generate",{"model":alias,"prompt":"Hello","raw":True,
+        "stream":False,"options":{"num_predict":1,"num_ctx":128},"keep_alive":0},timeout=100)
+    if generated.get("done") is not True or int(generated.get("eval_count",0))<1:
+        raise RuntimeError("QA_DESKTOP_GGUF_INFERENCE")
+    return {"public_qwen3_conversion":"PASS","converter":LLAMA_COMMIT,
+            "GGUF_sha256":h.hexdigest(),"GGUF_bytes":size,
+            "local_engine_import":"PASS","actual_inference":"PASS",
+            "existing_models_preserved":"PASS","normal_selection_excluded":"PASS","official_bilge":"NOT_RUN"}
