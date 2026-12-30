@@ -130,3 +130,29 @@ merkezi main ve release değişmedi.
   Kullanıcı dosyası yalnız bu kapılar geçtikten sonra kabul edilir.
 - OCR, bilgi tabanı, admin menüsü, gerçek kullanıcı PDF'si NOT_RUN.
   Ana ürün veya yetki akışları değiştirilmedi.
+
+### P0.79b — sabit PDF native custody adayı
+
+Yeni kullanıcı PDF veya admin endpoint'i açılmadan önce gerçek sabit
+sentetik PDF ile ayrı Windows/Linux native kapısı:
+
+- Windows: mevcut `win-custody` Rust adapter (değişmedi), pinli resmi
+  CPython 3.14.11 embeddable, pinli pypdf wheel, ayrı salt okunur
+  runtime; yaratım anında yetkisiz AppContainer ve tek süreç/256 MiB
+  Job, sabit stdin, en fazla 4 MiB sonuç ve 25 saniye deadline. Exact
+  runtime ve girdi öncesi/sonrası hash, sentetik dış dosya ve yazma
+  reddi, yerel listener negatif/pozitif karşılaştırma, ikinci süreç
+  reddi. Windows gerçek OS proof yalnız CI geçtiğinde PASS.
+- Linux: ayrı sabit CPython QA child, Landlock ABI >=4, read-only
+  stdlib/worker/wheel, seccomp default-deny, 256 MiB/5 s CPU/FD/core
+  limitleri. Önce güvenilir modüller, sonra OS cage, sonra yalnız
+  sabit sentetik PDF. Dış dosya, yazma, socket, fork/exec reddi;
+  sonuç kaynak hash/sayfa ve girdi/runtime değişmezliği. Cloud
+  kernel ABI yok (ENOSYS), sabit child exit 21 ve sıfır çıktı ile
+  reddetti; yerel native PASS değildir. GitHub Linux native QA ayrı.
+  Linux QA launcher güvenilir/hardcoded test kodudur; ürün Rust
+  yetki/owner sınırı yerine geçmez.
+- QA araçları `tools/pdf_qa/` ürün portable payload'ından hariç.
+  PDF henüz ürün paketinde kullanılabilir olarak gösterilmez.
+  Kapsamlı gerçek dosya/OS ve kaynak doğrulaması, kullanıcı onaylı
+  belge kabulü, kaynaklı arama/indeks ve rol ayrımı sıradadır.
