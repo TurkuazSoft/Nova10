@@ -13,6 +13,10 @@ _QUERY=re.compile(r"[A-Za-z0-9][A-Za-z0-9 ./-]{1,62}[A-Za-z0-9]")
 REF_FIELDS={"sha256","page","offset","original_page_sha","text_sha","revision"}
 
 
+class KnowledgeContextChanged(PermissionError):
+    """Selected source revision changed before inference or persistence."""
+
+
 def need(ok):
     if not ok:
         raise ValueError("KNOWLEDGE_CONTEXT_INVALID")

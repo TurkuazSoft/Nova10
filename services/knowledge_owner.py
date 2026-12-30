@@ -17,7 +17,7 @@ from repositories.sqlite_knowledge import key,name_field
 from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
-from services.knowledge_chat_context import validate_selection,resolve_reference
+from services.knowledge_chat_context import validate_selection,resolve_reference,KnowledgeContextChanged
 
 
 class KnowledgeOwner:
@@ -115,6 +115,14 @@ class KnowledgeOwner:
                 if (self._lookup_binding is not current or self._lookup_collection!=selection["collection"]
                         or self._lookup_epoch!=selection["epoch"]):
                     raise PermissionError("KNOWLEDGE_CONTEXT_REVOKED")
+                # The authenticated session lock also serializes correction
+                # routes. Verify only the selected source/page and revision
+                # chain, not the whole collection, before the short operation.
+                ref=selection["ref"]
+                page=self._repo.preview_page(selection["collection"],ref["sha256"],ref["page"])
+                if (page["original_sha"]!=ref["original_page_sha"]
+                        or page["text_sha"]!=ref["text_sha"] or page["revision"]!=ref["revision"]):
+                    raise KnowledgeContextChanged("KNOWLEDGE_CONTEXT_CHANGED")
                 return operation()
         return self._session.run_current_binding_write(binding,checked)
 

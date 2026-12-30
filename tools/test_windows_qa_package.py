@@ -70,7 +70,18 @@ class WindowsQAPackageTests(unittest.TestCase):
         self.assertIn(b"OEM 9807289880 CODEWORD IS LANTERN",fixture)
         self.assertEqual(hashlib.sha256(fixture).hexdigest(),KNOWLEDGE_MODEL_FIXTURE_SHA)
         self.assertEqual(len(fixture),615)
-        from tools.verify_windows_console_session import knowledge_qa_request,KNOWLEDGE_QA_BUDGETS
+        from tools.verify_windows_console_session import knowledge_qa_request,KNOWLEDGE_QA_BUDGETS,knowledge_ingest_payload
+        import base64
+        # Exact second failure: skills/model catalog dict clobbered PDF bytes.
+        model_catalog={"models":[]}
+        with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_KNOWLEDGE_FIXTURE_INVALID$"):
+            knowledge_ingest_payload(model_catalog,"fixture")
+        with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_KNOWLEDGE_FIXTURE_INVALID$"):
+            knowledge_ingest_payload(fixture+b"x","fixture")
+        payload=knowledge_ingest_payload(fixture,"fixture")
+        self.assertEqual(payload["source_sha256"],KNOWLEDGE_MODEL_FIXTURE_SHA)
+        self.assertEqual(base64.b64decode(payload["data_base64"],validate=True),fixture)
+        self.assertIs(payload["confirm"],True)
         from unittest.mock import Mock
         for phase,timeout in KNOWLEDGE_QA_BUDGETS.items():
             for exc,suffix in ((TimeoutError("private fixture detail"),"HTTP_TIMEOUT"),

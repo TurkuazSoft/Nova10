@@ -16,7 +16,7 @@ from services.web_workspace_ollama import LocalOllamaProvider, LocalModelError
 from services.web_workspace_data import identifier, _now, _text
 from services.chat_file_context import validate_selection
 from services.chat_generation_options import validate_generation_options
-from services.knowledge_chat_context import validate_selection as validate_knowledge_selection, append_citation
+from services.knowledge_chat_context import validate_selection as validate_knowledge_selection, append_citation, KnowledgeContextChanged
 from services.time_context import LOCAL_CONTEXT_MODEL, direct_clock_answer, is_local_clock_question
 
 FIXTURE_MODEL = "FIXTURE - AI modeli değil"
@@ -243,6 +243,8 @@ class WorkspaceLocalChat:
                     self._repo.finish_chat_job(request_id, answer, _now())
             if knowledge_guard is not None:knowledge_guard(finish)
             else:finish()
+        except KnowledgeContextChanged:
+            self._fail(request_id,"KNOWLEDGE_CONTEXT_CHANGED")
         except PermissionError:
             self._fail(request_id,"KNOWLEDGE_CONTEXT_REVOKED" if knowledge_guard is not None else "PROVIDER_UNAVAILABLE")
         except LocalModelError as exc:

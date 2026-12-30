@@ -1010,6 +1010,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           break;
         }
         if (state.status === "failed") {
+          if ("error" in state && state.error === "KNOWLEDGE_CONTEXT_CHANGED") throw new Error("Seçilen belge sayfası değişti; yanıt kaydedilmedi. Güncel kaynağı yeniden seç.");
           if ("error" in state && state.error === "KNOWLEDGE_CONTEXT_REVOKED") throw new Error("Koleksiyon izni kaldırıldı veya oturum değişti; kaynaklı yanıt kaydedilmedi.");
           if ("error" in state && state.error === "WORK_CANCELLED") throw new Error("Plan taslağı iptal edildi; kaydedilmedi. Model işlemi tamamlanana kadar yeni istek bekleyebilir.");
           if ("error" in state && state.error === "WORK_DRAFT_INVALID") throw new Error("Model geçerli bir plan taslağı üretmedi; hiçbir öneri kaydedilmedi.");

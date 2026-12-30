@@ -562,3 +562,89 @@ Bilge acceptance.
   harness/knowledge/PDF tests pass. Add package harness suite to the
   early OS matrix. Existing genuine native response and exact server
   citation, freshness and scope mandatory; no production or release.
+
+### P0.79j.2 — source correction and native QA continuity
+
+- P79j.1 exact 49e56091329bd9da4809de2b4d5d6b787037a3e9,
+  Foundation run 52792000646 3/4. Windows job 163407391381
+  passed fixed fixture preflight and composition, then failed before
+  CREATE/INGEST with unclassified TypeError. Failure-only artifact
+  18259030614 outer SHA256
+  3d285a73eed710a97b3f2de5a9fd057ef055e1a29d142a5bde2a8a9b37413164
+  verified exact source/tree/CRC/status FAIL/integrity PASS. Prior real
+  native PDF/restore/scoped lookup PASS. The same local variable
+  represented exact PDF bytes, then Skills/model catalog JSON. Separate
+  fixed PDF bytes and validate exact fixture hash before ingest payload;
+  regression rejects the dict and changed bytes, verifies actual base64.
+  Do not change the actual native model/codeword/citation requirements.
+- Real paired HTTP with held synthetic local inference reproduced a
+  stale answer committed after same-page human correction. Check only
+  the selected document/page revision, original and current hashes
+  under existing session/owner ordering before inference and serialized
+  commit; no collection rescan, no lock held throughout inference.
+  Changed source yields KNOWLEDGE_CONTEXT_CHANGED with reselect message,
+  no late question/answer saved, no silent context swap or retry. A new
+  confirmed selection uses revision 1 and correct citation; editing
+  another page does not invalidate it. Original source and completed
+  historical conversations preserved. Existing revoke behavior unchanged.
+  Actual Windows combined acceptance remains mandatory.
+
+## P0.80 — Yönetim Merkezi: belge okuma ve OCR
+
+31 Aralık 2026 kullanıcı isteği; Open WebUI'nin güncel
+[belge motorları](https://docs.openwebui.com/features/knowledge/document-extraction/)
+ve [yönetim belge ayarları](https://docs.openwebui.com/features/knowledge/document-settings/)
+referans. Tek kanonik yönetim ekranı, mevcut gerçek kapsam/yetki korunur.
+Open WebUI'nin tüm motorlarını birden kurma; mimariyi sağlayıcıdan bağımsız
+tut, yalnız doğrulanmış motorları seçilebilir göster.
+
+| Ayar / motor | Nova10 durum / karar |
+| --- | --- |
+| Yerel PDF metin katmanı (pypdf) | Mevcut gerçek ayrı portable motor; varsayılan; yeniden yazma yok |
+| Görüntü / taranmış PDF OCR | P0.80 aday: önce yerel Tesseract TR+EN, opsiyonel portable runtime/ocr; gerçek Windows izolasyon/paket testi bekliyor |
+| RapidOCR (ONNX) | Alternatif; Türkçe destekli model, bağımlılık ve Windows ABI/lisans ölçülmeden kurulmaz |
+| Docling | Karmaşık tablo, sayfa düzeni ve Office; ayrı opsiyonel motor, önce yerel QA ve lisans |
+| Tika | Çok çeşitli dosya türleri için alternatif; Java/servis ek yükü nedeniyle varsayılan değil |
+| Mistral OCR, Document Intelligence, harici servis | Varsayılan kapalı; kullanıcı açık veri aktarımını onaylamadan belge gönderilmez |
+| Embedding/RAG, parça boyutu, arama, yeniden indeksleme | OCR'dan ayrı sonraki aşama; SQLite kaynak kayıtları ve exact OEM korunur, Qdrant/MariaDB zorunlu değil |
+
+Kullanıcıya görünen ayar hedefi Yönetim Merkezi > Belgeler: okuma motoru
+(Otomatik / Metin katmanı / OCR yalnız gerektiğinde; OCR tam sayfa
+isteğe bağlı), OCR dili Türkçe/İngilizce, gerçek runtime sürüm/durum,
+sayfa ve boyut sınırları, işlem/iptal, önizleme, kaynak sayfa ve okuma
+yöntemi. Yalnız desteklenen seçenekler etkin. OCR sonucu kaynak bilgisi
+değildir: orijinal PDF ve metin katmanı değiştirilmez, OCR çıktısı ayrı
+yöntem/model/sürüm/dil/sayfa/digest etiketiyle doğrulanabilir aday olarak
+saklanır. İki farklı OCR çıktısı aynı insan düzeltmesi değildir. Belirsiz
+OCR ve özellikle 0/O, 1/I, 5/S OEM kodları insan doğrulaması olmadan
+kesin üretici uyumu olarak gösterilmez. Mevcut metin ve düzeltmeler
+otomatik ezilmez, yeni extraction revision ve açık yeniden okuma/geri dönüş
+tasarlanır. Katalog araması ve sonraki embedding farklı işlemler.
+
+### P0.80a — ilk gerçek yerel motor fizibilitesi
+
+- [Tesseract kaynak/lisans ve dil verisi](https://tesseract-ocr.github.io/tessdoc/Data-Files.html),
+  [RapidOCR model envanteri](https://rapidai.github.io/RapidOCRDocs/main/en/model_list/),
+  [Docling kurulumu](https://docling-project.github.io/docling/getting_started/installation/).
+  Tesseract 5.5.0 Linux developer ortamında, resmi tessdata_fast 4.1.0
+  commit 65727574dfcd264acbb0c3e07860e4e9e9b22185 kaynaklı English/Turkish
+  dil dosyalarının SHA-256 değerleri sırasıyla
+  7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 ve
+  7393381111e1152420fc4092cb44eef4237580d21b92bf30d7d221aad192c6b7.
+  Gerçek OCR, sabit sentetik PNG ve yalnız raster içeren PDF'den
+  aynı OEM 9807289880, Türkçe "Ön kapı sağ çıtası" ve İngilizce
+  "FRONT RIGHT DOOR TRIM" ifadelerini doğru okudu. PDF text layer
+  boş olduğu bağımsız kontrol edildi. tools/verify_ocr_candidate.py
+  yalnız sentetik developer testi, ağ erişimi yok; product/native
+  Windows/izolasyon veya dağıtım kanıtı değil; test registry ayrı.
+- Sonraki: Windows x64 pinned kaynak/derleme ve lisans envanteri
+  (yeni sürümler için resmi Windows installer olmadığından rastgele
+  executable yok); güvenli PDF sayfa rasterizer ve OCR motoru manifesti,
+  bağımsız native host mevcut oturum/byte proof ile tek iş, ağ/host
+  filesystem/child-process denial, piksel/sayfa/süre/bellek sınırları ve
+  iptal. QA yalnız sabit sentetik fixture. Mevcut PDF runtime'a genel
+  komut, PATH'de executable arama ya da model-controlled OCR eklenmez.
+  Ürün yönetim ekranı, depolama/backup/restore ve provenance migration
+  yalnız bu kapılar geçtikten sonra; gerçek Windows PNG ve mixed PDF
+  kabulü, kaynak/revizyon/correction lineage, cancel/revoke ve scope.
+  OCR düğmesi henüz etkin değil. Ana dal/release yok.

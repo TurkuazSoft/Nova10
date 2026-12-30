@@ -200,12 +200,23 @@ def knowledge_qa_request(request,phase,method,path,status,body=None,headers=None
     return result
 
 
+def knowledge_ingest_payload(pdf_bytes, collection):
+    """Fixed synthetic PDF: fail before sending if bytes were replaced."""
+    import base64
+    import hashlib
+    from tools.verify_pdf_text_qa import KNOWLEDGE_MODEL_FIXTURE_SHA
+    if type(pdf_bytes) is not bytes or hashlib.sha256(pdf_bytes).hexdigest()!=KNOWLEDGE_MODEL_FIXTURE_SHA:
+        raise RuntimeError("QA_DESKTOP_KNOWLEDGE_FIXTURE_INVALID")
+    return {"collection":collection,"name":"qa-catalog.pdf","source_sha256":KNOWLEDGE_MODEL_FIXTURE_SHA,
+            "confirm":True,"data_base64":base64.b64encode(pdf_bytes).decode("ascii")}
+
+
 def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=False, download_model=False, import_source=None, backup_export=None, backup_restore=None, expect_coding_runtime=False, expect_pdf_runtime=False, hf_import_qa=False, hf_gguf_qa=None, hf_portable_converter_qa=False):
     from tools.verify_windows_portable_desktop import require, request, URL
-    catalog=None
+    knowledge_pdf_bytes=None
     if expect_pdf_runtime:
         from tools.verify_pdf_text_qa import knowledge_model_fixture
-        catalog=knowledge_model_fixture()
+        knowledge_pdf_bytes=knowledge_model_fixture()
         print("QA_DESKTOP_KNOWLEDGE_FIXTURE_PREFLIGHT_PASS",flush=True)
     require(os.name == "nt", "QA_DESKTOP_WINDOWS_REQUIRED")
     expected_state = Path(env["LOCALAPPDATA"]) / "Nova10-QA/Nova10"
@@ -905,13 +916,13 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 if expect_pdf_runtime:
                     require("knowledge.manage" in status["permissions"] and "knowledge.lookup" in status["permissions"],
                             "QA_DESKTOP_PDF_COMPOSITION")
-                    require(catalog is not None,"QA_DESKTOP_KNOWLEDGE_FIXTURE_MISSING")
+                    require(knowledge_pdf_bytes is not None,"QA_DESKTOP_KNOWLEDGE_FIXTURE_MISSING")
                     print("QA_DESKTOP_KNOWLEDGE_COMPOSITION_PASS",flush=True)
-                    pdf_sha=hashlib.sha256(catalog).hexdigest()
                     entry,_=knowledge_qa_request(request,"CREATE","POST","/api/knowledge/collections/create",201,{"label":"QA OEM","confirm":True},headers)
                     collection=entry["collection"]["id"]
-                    knowledge_qa_request(request,"INGEST","POST","/api/knowledge/ingest",202,{"collection":collection,"name":"qa-catalog.pdf",
-                        "source_sha256":pdf_sha,"confirm":True,"data_base64":base64.b64encode(catalog).decode("ascii")},headers)
+                    payload=knowledge_ingest_payload(knowledge_pdf_bytes,collection)
+                    pdf_sha=payload["source_sha256"]
+                    knowledge_qa_request(request,"INGEST","POST","/api/knowledge/ingest",202,payload,headers)
                     deadline=time.monotonic()+100
                     while time.monotonic()<deadline:
                         pdf_job,_=knowledge_qa_request(request,"PDF_STATUS","GET","/api/knowledge/status",200,headers=headers)

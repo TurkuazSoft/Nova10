@@ -233,6 +233,77 @@ class KnowledgeHTTPTests(unittest.TestCase):
             self.assertEqual(wait("c"*32)["error"],"KNOWLEDGE_CONTEXT_REVOKED")
             self.assertEqual(len(self.call("GET","/api/conversations/"+cid)[1]["messages"]),4)
 
+    def test_selected_page_correction_during_local_inference(self):
+        a=self.create("Parts")
+        sha=hashlib.sha256(SOURCE).hexdigest()
+        self.repo.add_document(a,"fixture.pdf",SOURCE,json.dumps(fixture()).encode())
+        grant=self.call("POST","/api/knowledge/lookup/grant",{"collection":a,"confirm":True})[1]["grant"]
+        lookup={"collection":a,"epoch":grant["epoch"],"query":"9807289880"}
+
+        def selection():
+            matches=self.call("POST","/api/knowledge/lookup",lookup)[1]["matches"]
+            hit=next(row for row in matches if row["page"]==1)
+            return {**lookup,"confirm":True,"ref":{k:hit[k] for k in
+                ("sha256","page","offset","original_page_sha","text_sha","revision")}}
+
+        def correct(page,text):
+            original=self.repo.preview_page(a,sha,page)
+            self.assertEqual(self.call("POST","/api/knowledge/correct",{
+                "collection":a,"sha256":sha,"page":page,"text":text,
+                "expected_sha256":original["text_sha"],"confirm":True})[0],200)
+            return original
+
+        with synthetic_server() as (ollama,port):
+            self.controller._local_chat._selection_port=port
+            self.call("POST","/api/models/local/list",{})
+            self.assertEqual(self.call("POST","/api/models/local/activate",{"model":MODEL,"confirm":True})[0],200)
+            cid=self.call("POST","/api/conversations",{"mode":"Ask"})[1]["conversation"]["id"]
+            question="What does the selected OEM page say?"
+            fields={"model":MODEL,"mode":"Ask","conversation_id":cid,
+                    "messages":[{"role":"user","content":question}]}
+
+            def submit(rid,selected):
+                ollama.entered.clear();ollama.release.clear()
+                self.assertEqual(self.call("POST","/api/chat",{
+                    **fields,"request_id":rid,"knowledge_selection":selected})[0],202)
+                self.assertTrue(ollama.entered.wait(3))
+
+            def wait(rid):
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    job=self.call("GET","/api/chat/"+rid)[1]
+                    if job["status"]!="running":return job
+                    time.sleep(.025)
+                self.fail("job timeout")
+
+            first=selection()
+            submit("d"*32,first)
+            try:
+                old=correct(1,"OEM 9807289880 CORRECTED ALPHA")
+                self.assertEqual(self.call("GET","/api/knowledge/lookup/status")[1]["grant"],grant)
+            finally:
+                ollama.release.set()
+            failed=wait("d"*32)
+            self.assertEqual(failed["status"],"failed")
+            self.assertEqual(failed["error"],"KNOWLEDGE_CONTEXT_CHANGED")
+            self.assertEqual(self.call("GET","/api/conversations/"+cid)[1]["messages"],[])
+            fresh=selection()
+            self.assertEqual(fresh["ref"]["revision"],1)
+            self.assertEqual(fresh["ref"]["original_page_sha"],old["original_sha"])
+            self.assertEqual(self.repo.preview_page(a,sha,1)["original_text"],old["original_text"])
+            submit("e"*32,fresh)
+            try:
+                correct(2,"OTHER PAGE CHANGED")
+            finally:
+                ollama.release.set()
+            done=wait("e"*32)
+            self.assertEqual(done["status"],"completed")
+            self.assertIn("CORRECTED ALPHA",ollama.requests[-1]["messages"][-1]["content"])
+            self.assertIn("revizyon 1",done["answer"])
+            self.assertIn(fresh["ref"]["text_sha"],done["answer"])
+            messages=self.call("GET","/api/conversations/"+cid)[1]["messages"]
+            self.assertEqual([m["content"] for m in messages],[question,done["answer"]])
+
     def test_worker_commit_scope_search_and_revision(self):
         a,b=self.create("Parts"),self.create("Other")
         sha=hashlib.sha256(SOURCE).hexdigest()
