@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,17 @@ def run():
         if result.returncode!=0:
             print("PDF_NATIVE_LINUX_QA_FAILED",result.returncode)
             raise RuntimeError("PDF_NATIVE_QA_CUSTODY")
+        if result.stderr:
+            # This process only sees a fixed synthetic fixture. Report bounded
+            # diagnostic categories/lines, never host paths or PDF content.
+            diagnostic=result.stderr[:4096].decode("utf-8",errors="replace")
+            safe=[]
+            for line in diagnostic.splitlines()[:12]:
+                line=re.sub(r'(?:"[^"]*"|/[^\s,:]+)', "<redacted>", line)
+                if re.search(r"Warning|Error|Exception ignored|Traceback|Errno|syscall|denied|seccomp|fatal",line,re.I):
+                    safe.append(line[:200])
+            print("PDF_NATIVE_LINUX_QA_STDERR",json.dumps(
+                {"bytes":len(result.stderr),"stdout_bytes":len(result.stdout),"categories":safe},ensure_ascii=True))
         require(not result.stderr and 0<len(result.stdout)<=4*1024*1024,"PDF_NATIVE_QA_FRAME")
         expected={"schema":"nova10.pdf-native-linux-qa.v1","source_sha256":EXPECTED,
                   "pages":3,"text_pages":2,"ocr":False,"readonly":True,"outside_denied":True,

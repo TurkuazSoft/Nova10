@@ -202,7 +202,31 @@ fn fixed_pdf_native_custody() {
             break;
         }
     }
-    assert_eq!(process.exit_code().unwrap(), Some(0));
+    let exit_code = process.exit_code().unwrap();
+    if exit_code != Some(0) {
+        let diagnostic = read(&error_path, CAP);
+        let diagnostic = String::from_utf8_lossy(&diagnostic);
+        let categories = [
+            "ModuleNotFoundError",
+            "ImportError",
+            "PermissionError",
+            "FileNotFoundError",
+            "Fatal Python error",
+            "MemoryError",
+            "OSError",
+            "RuntimeError",
+            "Traceback",
+        ];
+        println!(
+            "PDF_QA_CHILD_EXIT {:?} stderr_categories={:?}",
+            exit_code,
+            categories
+                .iter()
+                .filter(|name| diagnostic.contains(**name))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(exit_code, Some(0));
     assert_eq!(job.limits().unwrap(), limits);
     assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
     drop(process);

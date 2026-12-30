@@ -156,3 +156,22 @@ sentetik PDF ile ayrı Windows/Linux native kapısı:
   PDF henüz ürün paketinde kullanılabilir olarak gösterilmez.
   Kapsamlı gerçek dosya/OS ve kaynak doğrulaması, kullanıcı onaylı
   belge kabulü, kaynaklı arama/indeks ve rol ayrımı sıradadır.
+
+P0.79b ilk native kabul denemesi (CI 52747959468, kaynak
+`95ce19cecbeeb5c3a4c0d1a281e108734280ce83`):
+- Windows synthetic 10/10 PASS; native gate ilk hata
+  `QA_DEST_INVALID`, doğrulanmış CPython ZIP çıkarımından önce.
+  Yeni owned temp dizinini kanonik resolve ederek mevcut tam yol
+  doğrulamasını koru; arşiv/dest güvenlik kapısını gevşetme.
+- Linux synthetic 10/10 PASS; native child exit 0 fakat çıktı kapısı
+  `PDF_NATIVE_QA_FRAME` FAIL (stderr boş değil, ilk çalışmada
+  arındırılmış kategori alınmadı). Aynı fixed sentetik dosyanın
+  ayrı seccomp-only yerel tanı testi CPython 3.12.16 altında ilk
+  `ModuleNotFoundError: subprocess` (pypdf.filters lazy import);
+  güvenilir filtre/encoding importlarını cage öncesine aldık,
+  fork kelimesini Python wrapper değil sabit kernel çağrısıyla
+  doğruladık. Son yerel seccomp-only test exit 0, 312 bayt stdout,
+  stderr 0; Landlock ENOSYS nedeniyle tam Linux native PASS değildir.
+  Yeni exact CI sonucu olmadan root-cause kapanmış veya ürün
+  kullanıma hazır sayılmaz. Stderr kapısı aynıdır; ayrı arındırılmış
+  hata kategorileri ve Windows child exit/test satırları eklenmiştir.

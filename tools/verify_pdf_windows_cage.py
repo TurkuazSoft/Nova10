@@ -27,7 +27,10 @@ def run():
     require(not subprocess.check_output(["git","status","--porcelain","-z"],cwd=ROOT),
             "PDF_NATIVE_QA_DIRTY")
     with tempfile.TemporaryDirectory(prefix="nova10-pdf-native-") as tmp:
-        parent = Path(tmp)
+        # Windows TEMP may be represented by an 8.3/redirected spelling;
+        # resolve the newly owned directory, never relax package path validation.
+        parent = Path(tmp).resolve(strict=True)
+        require(parent.is_dir() and not parent.is_symlink(), "PDF_NATIVE_QA_STAGE")
         manifest = pinned_inputs(ROOT / "scripts/windows-qa-inputs.json")
         cpython = manifest["cpython"]
         require(cpython["version"] == "3.14.11", "PDF_NATIVE_QA_CPYTHON")
@@ -64,7 +67,8 @@ def run():
             evidence=(result.stdout+result.stderr).decode("utf-8",errors="replace")
             print("PDF_NATIVE_WINDOWS_QA_FAILED",result.returncode,
                   "rust_codes",sorted(set(re.findall(r"error\[E[0-9]{4}\]",evidence))),
-                  "test_lines",sorted(set(re.findall(r"pdf_windows_custody\.rs:[0-9]+:[0-9]+",evidence))))
+                  "test_lines",sorted(set(re.findall(r"pdf_windows_custody\.rs:[0-9]+:[0-9]+",evidence))),
+                  "child",re.findall(r"PDF_QA_CHILD_EXIT [^\r\n]{1,250}",evidence))
             raise RuntimeError("PDF_NATIVE_QA_CUSTODY")
         require(b"NOVA10_FIXED_PDF_WINDOWS_CUSTODY_PASS" in result.stdout,"PDF_NATIVE_QA_MARKER")
         with (parent/"stdout").open("rb") as f:

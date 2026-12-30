@@ -19,7 +19,9 @@ sys.path.insert(0,str(ROOT/"pypdf.whl"))
 sys.path.insert(0, str(ROOT))
 from pdf_text_worker import extract_pdf
 # Preload trusted parser before any untrusted input. Do not load arbitrary code.
-from pypdf import PdfReader  # noqa: F401
+from pypdf import PdfReader, filters  # noqa: F401
+import encodings.cp1252  # noqa: F401
+import encodings.utf_16_be  # noqa: F401
 
 FIXTURE_SHA = "f2c5aadf2b53ee2a80758bc79982eaf4bc3b7b43340dfefded425103d205172b"
 libc = C.CDLL(None, use_errno=True)
@@ -123,15 +125,16 @@ def main():
     else:
         s.close()
         raise SystemExit(33)
-    try:
-        pid=os.fork()
-    except OSError as exc:
-        need(exc.errno==errno.EPERM,34)
-    else:
-        if pid==0:
-            os._exit(91)
+    # Check the kernel directly (fixed x86_64 fork number), avoiding a
+    # language-wrapper warning that could obscure native denial evidence.
+    C.set_errno(0)
+    pid=libc.syscall(57)
+    if pid==0:
+        os._exit(91)
+    if pid>0:
         os.waitpid(pid,0)
         raise SystemExit(34)
+    need(pid==-1 and C.get_errno()==errno.EPERM,34)
     try:
         os.execve("/bin/true",["true"],{})
     except OSError as exc:
