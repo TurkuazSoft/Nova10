@@ -13,8 +13,8 @@ from contextlib import contextmanager
 from threading import Lock
 from uuid import UUID
 
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
-from services.assistant_prompt import validate_custom_prompt
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
+from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.conversation_variants import decode_tags
 from services.project_notes import decode_summary_origin, decode_note_refs
 from services.chat_file_context import decode_metadata
@@ -30,8 +30,8 @@ CONVERSATION = ("id","mode","title","pinned","archived","project_id","summary","
 CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","updated_at","tags_json","summary_origin_json"}
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
-# Conversation metadata candidate; full message, job, note and file CRUD
-# remain unimplemented and must retain composite foreign keys.
+# Conversation and partial job candidate. Full message/job completion,
+# note and file CRUD remain unimplemented; retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
@@ -256,3 +256,73 @@ class PostgreSQLWorkspacePreferences:
                 if completion: value["completion_status"]=completion
                 result.append(value)
             return record,result
+
+
+    def reserve_chat_job(self, binding, conversation_id, request_id, fingerprint, question, *,
+                         requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
+        # Candidate only: no file/note selection or fixture-result import yet.
+        # No inference worker is invoked; completion/message writes stay denied.
+        from services.time_context import is_local_clock_question
+        if answer_source not in ("ollama-local","local-time-context") or (
+                answer_source=="local-time-context" and (requested_mode not in ("Ask","Auto")
+                or file_selection or note_selection or not is_local_clock_question(question))):
+            raise WorkspaceConflict("CHAT_LOCAL_CONTEXT_DENIED")
+        if file_selection or note_selection:
+            raise WorkspaceConflict("PG_CHAT_ATTACHMENT_NOT_IMPLEMENTED")
+        with self._transaction(binding,write=True) as (c,owner):
+            existing=c.execute(f"SELECT conversation_id,fingerprint FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",
+                               (owner,request_id)).fetchone()
+            if existing is not None:
+                if existing != (conversation_id,fingerprint):
+                    raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
+                return None
+            record=self._conversation_one(c,owner,conversation_id)
+            if (record["archived"] or requested_mode not in ("Auto","Ask","Reason","Work")
+                    or (record["mode"]=="Reason") != (requested_mode=="Reason")
+                    or (record["mode"]=="Work") != (requested_mode=="Work")
+                    or record["mode"] not in ("Ask","Auto","Reason","Work")):
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            if c.execute(f"SELECT 1 FROM {JOB_READ_TABLE} WHERE owner_id=%s AND status='running'",(owner,)).fetchone():
+                raise WorkspaceConflict("CHAT_BUSY")
+            scope=(owner,conversation_id)
+            if c.execute(f"SELECT count(*) FROM {JOB_READ_TABLE} WHERE owner_id=%s AND conversation_id=%s",scope).fetchone()[0]>=300:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            count,size=c.execute(f"SELECT count(*),COALESCE(sum(octet_length(content)),0) FROM "
+                f"(SELECT content FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201) AS bounded",scope).fetchone()
+            if count>198 or size+len(question.encode("utf-8"))+16384>256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            rows=c.execute(f"SELECT role,content FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201",scope).fetchall()
+            if len(rows)%2 or any(row[0]!=("user" if i%2==0 else "assistant") for i,row in enumerate(rows)):
+                raise WorkspaceConflict("CHAT_HISTORY_INVALID")
+            custom=project=summary=instructions=""
+            if requested_mode!="Work":
+                custom=self._settings(c,owner)["assistant_prompt"]
+                summary=validate_summary_context(record["summary"])
+                if record["project_id"] is not None:
+                    scoped=self._one(c,owner,record["project_id"])
+                    project=validate_summary_context(scoped["summary"])
+                    instructions=validate_custom_prompt(scoped["instructions"])
+            snapshot=ChatContextSnapshot(tuple({"role":role,"content":content} for role,content in rows[-14:])
+                +({"role":"user","content":question},),custom,project,summary,instructions)
+            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source) "
+                      "VALUES (%s,%s,%s,%s,'running',%s,%s)",(owner,request_id,conversation_id,fingerprint,question,answer_source))
+            return snapshot
+
+    def fail_chat_job(self,binding,request_id,error):
+        with self._transaction(binding,write=True) as (c,owner):
+            c.execute(f"UPDATE {JOB_READ_TABLE} SET status='failed',question=NULL,error=%s "
+                      "WHERE owner_id=%s AND request_id=%s AND status='running'",(error,owner,request_id))
+
+    def read_chat_job(self,binding,request_id):
+        with self._transaction(binding) as (c,owner):
+            row=c.execute(f"SELECT j.status,j.error,m.content,c.mode,j.answer_source,m.knowledge_citation_json,m.completion_status "
+                          f"FROM {JOB_READ_TABLE} j JOIN {CONVERSATION_TABLE} c ON (c.owner_id,c.id)=(j.owner_id,j.conversation_id) "
+                          f"LEFT JOIN {MESSAGE_TABLE} m ON (m.owner_id,m.conversation_id,m.id)=(j.owner_id,j.conversation_id,j.answer_id) "
+                          "AND m.role='assistant' WHERE j.owner_id=%s AND j.request_id=%s",(owner,request_id)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            value=dict(zip(("status","error","answer","conversation_mode","answer_source"),row[:5]))
+            citation=decode_citation(row[5]) if row[5] is not None else None
+            if citation is not None: value["knowledge_citation"]=present_citation(citation)
+            if row[6]: value["completion_status"]=row[6]
+            return value

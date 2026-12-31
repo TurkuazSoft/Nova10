@@ -540,3 +540,21 @@ sırası, kaynak alıntısı, kesilme durumu, dosya/not referans meta verileri.
 Sahip değişir veya gözlem iptal olursa sonuç verilmez. Sentetik içe aktarılan
 geçmiş gerçek model çalıştırma kanıtı değildir; iş oluşturma, mesaj yazma,
 silme, tam ilişkisel CRUD ve ürün aktivasyonu NOT_RUN.
+
+### Sınırlı sohbet işi rezervasyon ve başarısızlık aday paritesi
+
+Önceki salt okunur geçmiş davranışı korunur; gerçek Windows PostgreSQL
+17.12 adayında sekiz kontrol grubu ve geçmiş paritesi başarılı
+([52924172870](https://github.com/TurkuazSoft/Nova10/actions/runs/52924172870),
+commit `bd6d62d6f161437b2b011b889498d89f6bb3b361`).
+Aynı iş projeksiyonunda yeni, yalnız ek dosya/not seçimi olmayan
+reserve/read/fail kontratı: isteğin tekrarında ikinci iş başlatılmaz;
+farklı fingerprint reddedilir, her sahip için tek çalışan iş ve sohbet
+başına 300 sınırı; geçmiş 198 mesaj, 256 KiB bütçesi (16 KiB cevap payı),
+sıra ve son 14 kayıt, mevcut prompt ve proje/özet kuralları. İki ayrı
+sahibin aynı iş ID'si yalıtılır. Başarısız işin soru metni temizlenir;
+tekrar fail değişiklik yapmaz, gözlem iptali insert ve update'i geri alır.
+Veri rolü mesaj yazamaz veya answer_id atayamaz. Mevcut SQLite API
+ile sentetik karşılaştırma, gerçek model çalıştırılmaz. Fixture-result
+importu, dosya/not seçimi, tamamlanma, mesaj yazma ve ürün adapteri
+ertelendi; kullanıcı verisi veya DB geçişi yapılmadı.
