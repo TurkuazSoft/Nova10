@@ -6,6 +6,7 @@
 """Explicit isolated driver proof; not loaded by the application."""
 from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
 import uuid
 from threading import Lock
@@ -21,11 +22,33 @@ def require(condition, code):
 
 
 def verify_driver(library_dir):
+    if os.name == "nt":
+        import ctypes
+        lib = (Path(library_dir) / "libpq.dll").resolve(strict=True)
+        require(hashlib.sha256(lib.read_bytes()).hexdigest() ==
+                "a443a5e6fea650de4640de3afb0aa4d167304c9ea87de40cefc274aad4e9e39b",
+                "PG_DRIVER_LIBPQ_HASH")
+        # Keep DLL directory and explicit library handle alive through the fixture.
+        global _windows_dll_dir, _windows_libpq
+        _windows_dll_dir = os.add_dll_directory(str(lib.parent))
+        _windows_libpq = ctypes.WinDLL(str(lib), winmode=0x1100)
     import psycopg
 
     require(psycopg.__version__ == DRIVER_VERSION and
             psycopg.pq.__impl__ == "python" and
             psycopg.pq.version() == LIBPQ_VERSION, "PG_DRIVER_PIN")
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+        kernel.GetModuleFileNameW.restype = ctypes.c_uint32
+        from psycopg.pq import _pq_ctypes
+        # Verify the module handle actually used by Psycopg, not just our preload.
+        handle = _pq_ctypes.pq._handle
+        buf = ctypes.create_unicode_buffer(32768)
+        count = kernel.GetModuleFileNameW(handle, buf, len(buf))
+        require(0 < count < len(buf) and Path(buf.value).resolve(strict=True) == lib,
+                "PG_DRIVER_LIBPQ_ORIGIN")
+        return
     lib = (Path(library_dir) / "libpq.so.5.17").resolve(strict=True)
     require(hashlib.sha256(lib.read_bytes()).hexdigest() == LIBPQ_SHA256,
             "PG_DRIVER_LIBPQ_HASH")

@@ -91,8 +91,10 @@ def main():
     p.add_argument("--bin", type=Path, required=True)
     p.add_argument("--share", type=Path, required=True)
     p.add_argument("--library-dir", type=Path)
+    p.add_argument("--windows-portable-fixture", action="store_true",
+                   help="Only a pinned, disposable Windows CI fixture; no live runtime")
     p.add_argument("--python-driver", action="store_true",
-                   help="Explicit isolated Psycopg 3.3.11 and private libpq Linux QA")
+                   help="Explicit isolated Psycopg 3.3.11 and private libpq QA")
     p.add_argument("--workspace-stage", action="store_true",
                    help="Schema14 synthetic source backup roundtrip, requires --python-driver")
     p.add_argument("--owner-admission", action="store_true",
@@ -101,11 +103,22 @@ def main():
     require(not ns.owner_admission or ns.python_driver, "PG_OWNER_DRIVER_REQUIRED")
     require(not ns.workspace_stage or ns.python_driver, "PG_STAGE_DRIVER_REQUIRED")
     binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
-    require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
+    windows = ns.windows_portable_fixture
+    if windows:
+        require(os.name == "nt" and os.environ.get("NOVA10_PG_FIXED_QA") == "synthetic-only"
+                and os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("GITHUB_REPOSITORY") == "TurkuazSoft/Nova10"
+                and ns.library_dir is not None and ns.library_dir.resolve(strict=True) == binary,
+                "PG_QA_WINDOWS_FIXTURE_REQUIRED")
+    else:
+        require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
     env = {k: v for k, v in os.environ.items() if not k.startswith("PG") and k not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}
-    if ns.library_dir:
+    if ns.library_dir and not windows:
         env["LD_LIBRARY_PATH"] = str(ns.library_dir.resolve(strict=True))
-    env.update(PGHOST="127.0.0.1", PGDATABASE="postgres", LC_ALL="C.UTF-8")
+    env.update(PGHOST="127.0.0.1", PGDATABASE="postgres", PGCLIENTENCODING="UTF8",
+               LC_ALL="C" if windows else "C.UTF-8")
+    if windows:
+        env["PATH"] = str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32")
     if ns.python_driver:
         require(ns.library_dir is not None, "PG_DRIVER_PRIVATE_LIB_REQUIRED")
         from postgresql_driver_qa import verify_driver
@@ -115,7 +128,7 @@ def main():
     checks = {}
 
     def call(args, *, environment=env, sql=None):
-        return subprocess.run([str(binary / args[0]), *args[1:]], input=sql, encoding="utf-8",
+        return subprocess.run([str(binary / (args[0] + ".exe" if windows else args[0])), *args[1:]], input=sql, encoding="utf-8",
                               capture_output=True, env=environment, timeout=45, check=False)
 
     def run(args, *, sql=None):
@@ -161,15 +174,16 @@ def main():
         with os.fdopen(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as w:
             w.write(passwords["bootstrap"] + "\n")
         run(["initdb", "-D", str(root / "db"), "-L", str(share), "-U", roles["bootstrap"],
-             "-A", "scram-sha-256", "--pwfile", str(f), "--locale=C.UTF-8", "--encoding=UTF8"])
+             "-A", "scram-sha-256", "--pwfile", str(f), "--locale=C" if windows else "--locale=C.UTF-8", "--encoding=UTF8"])
         f.unlink()
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         env.update(PGPORT=str(port), PGUSER=roles["bootstrap"], PGPASSWORD=passwords["bootstrap"])
-        run(["pg_ctl", "-D", str(root / "db"), "-l", str(root / "postgres.log"), "-o",
-             f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c jit=off", "-w", "start"])
         try:
+            run(["pg_ctl", "-D", str(root / "db"), "-l", str(root / "postgres.log"), "-o",
+                 f"-p {port} -c listen_addresses=127.0.0.1 -c jit=off" + ("" if windows else " -c unix_socket_directories=''"),
+                 "-w", "start"])
             run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"], sql="CREATE DATABASE nova10_qa;")
             result = db(f"""
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
@@ -312,10 +326,14 @@ RESET ROLE;
                 checks["schema14_workspace_roundtrip"]["dump_restore"]="PASS"
             checks["consistent_system_data_dump_restore"] = "PASS"
         finally:
-            run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
+            # This is the newly-created fixture only. A failed start can leave
+            # a live postmaster, so clean up whenever its own pidfile exists.
+            if (root / "db" / "postmaster.pid").is_file():
+                run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
+            require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
     print(json.dumps({"schema": "nova10.postgresql-owner-boundary.qa.v1", "postgres": version,
                       "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
-                      "windows_portable": "NOT_RUN", "user_data": "NOT_RUN"}, ensure_ascii=False))
+                      "windows_portable": "PASS" if windows else "NOT_RUN", "user_data": "NOT_RUN"}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

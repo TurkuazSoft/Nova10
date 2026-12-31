@@ -1,0 +1,171 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_postgresql_windows_qa.py
+# Amac: Sabit Windows portable PostgreSQL sentetik QA; urun kurulumu degil.
+# Modul - Python QA | BURAK DEV STANDARD
+"""Extract verified official inputs into a disposable CI fixture only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import stat
+import subprocess
+import tempfile
+import urllib.request
+import zipfile
+
+from tools.windows_qa_package import clean_relative, plain, pinned_inputs, obtain_inputs, extract_verified_zip
+
+ROOT = Path(__file__).resolve().parents[1]
+PG_URL = "https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip"
+PG_SHA = "a8cc32b7b87f849fe02f53a07a08f5f3fea1941bd607d347f1454e0502806a08"
+DRIVER_URL = "https://files.pythonhosted.org/packages/fb/b2/6d06a808607fd17bd53f2ea5af1f743b59ec798b3619d4fec29e6804f826/psycopg-3.3.11-py3-none-any.whl"
+DRIVER_SHA = "df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e"
+PINS = {
+    "initdb.exe": "b38ead7c99f2a118f7b3cc8476fef6ffb8036701f23172194703659470d7f4de",
+    "libpq.dll": "a443a5e6fea650de4640de3afb0aa4d167304c9ea87de40cefc274aad4e9e39b",
+    "pg_ctl.exe": "8e0765a8c6261363febec1e8223b2459681b4f195c8980e6ce1417b7171d39c1",
+    "pg_dump.exe": "44af4a2db82ef381524990da57d9fd34e680c5f71e28a3836076aac8a5f8529a",
+    "pg_restore.exe": "b0fae58ca028bf4e291b7708e5ab8144f1fc2c75154e5eaf0b025c1dab8785e3",
+    "postgres.exe": "5add888b6226f47f8d9f33993eb85dc1131844fc8acd0ffb261d4a5482dc472c",
+    "psql.exe": "7c3c515e018de705626393b5cf26d9b0687226f4f7d0fc830e5a8661a4a3084d",
+}
+# Static PE closure of the seven pinned bin inputs (system/CRT DLLs are OS-owned).
+BIN_DLLS = {"icudt67.dll", "icuin67.dll", "icuuc67.dll", "libcrypto-3-x64.dll",
+            "libiconv-2.dll", "libintl-9.dll", "liblz4.dll", "libpq.dll",
+            "libssl-3-x64.dll", "libxml2.dll", "libzstd.dll", "zlib1.dll"}
+NOTICES = {"server_license.txt", "commandlinetools_3rd_party_licenses.txt"}
+
+
+def require(ok, code):
+    if not ok:
+        raise RuntimeError(code)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def fetch(url, sha, count, dest):
+    with urllib.request.urlopen(url, timeout=90) as src, dest.open("xb") as out:
+        size = 0
+        while chunk := src.read(1024 * 1024):
+            size += len(chunk)
+            require(size <= count, "PG_QA_DOWNLOAD_SIZE")
+            out.write(chunk)
+    require(size == count and digest(dest) == sha, "PG_QA_DOWNLOAD_PIN")
+
+
+def wanted(name):
+    parts = name.split("/")
+    if len(parts) < 2 or parts[0] != "pgsql":
+        return False
+    if len(parts) == 2:
+        return parts[1] in NOTICES
+    if parts[1] == "bin":
+        return len(parts) == 3 and (parts[2] in PINS or parts[2] in BIN_DLLS)
+    # Retain server extension and locale files; not pgAdmin/StackBuilder.
+    return parts[1] == "share" or (parts[1] == "lib" and parts[-1].lower().endswith(".dll"))
+
+
+def extract_pg(archive, dest):
+    require(digest(archive) == PG_SHA and archive.stat().st_size == 386261230, "PG_QA_ARCHIVE_PIN")
+    dest.mkdir()
+    seen = set()
+    spellings = {}
+    inventory = {}
+    with zipfile.ZipFile(archive) as z:
+        infos = z.infolist()
+        require(len(infos) == 22222 and sum(i.file_size for i in infos) == 1007679298
+                and z.testzip() is None, "PG_QA_ARCHIVE_INTEGRITY")
+        for info in infos:
+            if info.is_dir() or not wanted(info.filename):
+                continue
+            relative = clean_relative(info.filename)
+            name = relative.as_posix()
+            require(name.casefold() not in seen, "PG_QA_DUPLICATE")
+            seen.add(name.casefold())
+            require(stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+                    and not info.flag_bits & 1 and info.file_size <= 128 * 1024 * 1024,
+                    "PG_QA_SPECIAL_FILE")
+            for parent in (relative, *relative.parents):
+                part = parent.as_posix()
+                require(spellings.setdefault(part.casefold(), part) == part, "PG_QA_CASE_COLLISION")
+            target = dest.joinpath(*relative.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            require(target.parent.resolve() == target.parent and plain(target.parent), "PG_QA_REDIRECT")
+            with z.open(info) as src, target.open("xb") as out:
+                shutil.copyfileobj(src, out)
+            require(target.stat().st_size == info.file_size, "PG_QA_LENGTH")
+            inventory[name] = digest(target)
+    require(all(inventory.get("pgsql/bin/" + key) == value for key, value in PINS.items()),
+            "PG_QA_BINARY_PIN")
+    require(all("pgsql/bin/" + x in inventory for x in BIN_DLLS), "PG_QA_DLL_CLOSURE")
+    require(all("pgsql/" + x in inventory for x in NOTICES), "PG_QA_NOTICES")
+    return inventory
+
+
+def main():
+    require(platform.system() == "Windows" and platform.machine().upper() == "AMD64",
+            "PG_QA_WINDOWS_ONLY")
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=ROOT).strip()
+    tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True, cwd=ROOT).strip()
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("GITHUB_REPOSITORY") == "TurkuazSoft/Nova10" and
+            os.environ.get("EXPECTED_PG_SOURCE") == sha and
+            not subprocess.check_output(["git", "status", "--porcelain", "-z"], cwd=ROOT),
+            "PG_QA_EXACT_SOURCE")
+    with tempfile.TemporaryDirectory(prefix="nova10-pg-native-") as temp:
+        base = Path(temp).resolve(strict=True)
+        require(shutil.disk_usage(base).free >= 3 * 1024**3, "PG_QA_DISK")
+        archive = base / "pg.zip"
+        fetch(PG_URL, PG_SHA, 386261230, archive)
+        inventory = extract_pg(archive, base / "server")
+        pg = base / "server" / "pgsql"
+        binary = pg / "bin"
+        sources = pinned_inputs(ROOT / "scripts/windows-qa-inputs.json")
+        inputs = obtain_inputs({k: sources[k] for k in ("cpython", "tzdata", "PyYAML")}, base / "download")
+        runtime = base / "python"
+        extract_verified_zip(inputs["cpython"], runtime)
+        site = runtime / "site-packages"
+        wheel = base / "psycopg.whl"
+        fetch(DRIVER_URL, DRIVER_SHA, 229589, wheel)
+        extract_verified_zip(wheel, site, wheel=True)
+        for key in ("tzdata", "PyYAML"):
+            extract_verified_zip(inputs[key], site, wheel=True)
+        # No global site packages, profile environment or PATH modification.
+        (runtime / "python314._pth").write_text("python314.zip\n.\nsite-packages\n" +
+                                                str(ROOT) + "\n" + str(ROOT / "tools") + "\n",
+                                                encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PG", "PYTHON"))}
+        env.update(PATH=str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
+                   PSYCOPG_IMPL="python", NOVA10_PG_FIXED_QA="synthetic-only",
+                   PYTHONUTF8="1")
+        result = subprocess.run([str(runtime / "python.exe"), "-B", "-X", "utf8",
+            str(ROOT / "tools/verify_postgresql_owner_boundary.py"), "--bin", str(binary),
+            "--share", str(pg / "share"), "--library-dir", str(binary),
+            "--windows-portable-fixture", "--python-driver", "--workspace-stage", "--owner-admission"],
+            env=env, cwd=base, capture_output=True, encoding="utf-8", timeout=240)
+        # Only fixed code diagnostics; raw SQL, environment and paths are never uploaded.
+        if result.returncode:
+            import re
+            codes = sorted(set(re.findall(r"\bPG_[A-Z0-9_]+\b", result.stderr)))
+            raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes))
+        receipt = json.loads(result.stdout)
+        require(receipt["windows_portable"] == "PASS" and receipt["fixture_only"] is True
+                and len(receipt["checks"]) == 7 and all(
+                    v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
+                    for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
+        receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
+                       inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
+                       inventory_count=len(inventory), driver_sha256=DRIVER_SHA, qa_only=True,
+                       native_user_identity="NOT_RUN", release_authorized=False)
+        out = Path(os.environ["RUNNER_TEMP"]) / "nova10-postgresql-qa-receipt.json"
+        with out.open("x", encoding="utf-8") as f:
+            json.dump(receipt, f, ensure_ascii=False, indent=2)
+        print("POSTGRESQL_WINDOWS_FIXED_QA_PASS")
+
+
+if __name__ == "__main__":
+    main()

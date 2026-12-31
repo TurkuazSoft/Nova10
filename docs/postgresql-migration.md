@@ -324,3 +324,22 @@ Pure Python testler expiry, identity validation ve failed hold kapsar.
 `--owner-admission` ekler. WindowsAccountObservation bu QA'da **sentetik**;
 gerçek native enrollment UI/approval, Windows token ve driver portable,
 full product adapter ve cutover hâlâ NOT_RUN. Önceki SQLite korunur.
+
+### Windows portable isolated candidate (not product activation)
+
+An explicit `[postgresql-windows-qa]` Foundation candidate job exercises the
+same seven synthetic PostgreSQL groups on Windows 2025 x64 using official
+[PostgreSQL Windows binaries](https://www.postgresql.org/download/windows/)
+linked to the EDB 17.12-4 archive and its
+[SHA-256](https://get.enterprisedb.com/postgresql/postgresql-17.12-4-windows-x64-binaries.zip.sha256).
+Exact archive and executable hashes are pinned in
+`tools/verify_postgresql_windows_qa.py`; the fixture excludes pgAdmin and
+StackBuilder, retains the verified static bin PE closure, lib/share and license notices, and tests
+the verified embedded CPython / Psycopg pure driver. It checks the actual
+DLL handle used by Psycopg, not only a library file on disk. No global PATH,
+service, registry, installer or existing database is changed. This is a
+disposable loopback/SCRAM fixture; its synthetic enrollment does not authenticate
+an actual Windows user. The selected archive is not a product distribution
+or minimal dependency inventory. Native execution remains NOT_RUN until a
+successful exact receipt. Product repository parity, real owner enrollment,
+portable lifecycle and explicit existing-database migration remain separate.
