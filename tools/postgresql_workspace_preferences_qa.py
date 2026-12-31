@@ -56,18 +56,18 @@ def create_schema(admin, owner_a, owner_b, role):
             role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, created_at text NOT NULL,
             knowledge_citation_json text NOT NULL DEFAULT '' CHECK(role='assistant' OR knowledge_citation_json=''),
             completion_status text NOT NULL DEFAULT '' CHECK(completion_status IN ('','length') AND (role='assistant' OR completion_status='')),
-            PRIMARY KEY(owner_id,id), UNIQUE(owner_id,conversation_id,id),
+            PRIMARY KEY(owner_id,id), UNIQUE(owner_id,conversation_id,id,role),
             FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE)""")
-        # Extend existing historical job projection for reserve/read/fail only.
-        # Message creation, completion and source authority remain excluded.
+        # Extend historical job projection for atomic completion of an existing job.
+        # A generated role binds its answer to an assistant row, not any row.
         admin.execute(f"""CREATE TABLE {JOB_READ_TABLE} (
             owner_id uuid NOT NULL, request_id text NOT NULL, conversation_id text NOT NULL,
             fingerprint text NOT NULL, status text NOT NULL CHECK(status IN ('running','completed','failed')),
             question text, error text, answer_source text NOT NULL DEFAULT 'ollama-local' CHECK(answer_source IN ('ollama-local','local-time-context')),
-            answer_id bigint, file_refs_json text NOT NULL DEFAULT '[]', note_refs_json text NOT NULL DEFAULT '[]',
+            answer_id bigint, answer_role text GENERATED ALWAYS AS ('assistant'::text) STORED, file_refs_json text NOT NULL DEFAULT '[]', note_refs_json text NOT NULL DEFAULT '[]',
             PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id),
             FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE,
-            FOREIGN KEY(owner_id,conversation_id,answer_id) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id) ON DELETE CASCADE,
+            FOREIGN KEY(owner_id,conversation_id,answer_id,answer_role) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id,role) ON DELETE CASCADE,
             CHECK((status='running' AND question IS NOT NULL AND answer_id IS NULL AND error IS NULL)
                 OR (status='completed' AND question IS NULL AND answer_id IS NOT NULL AND error IS NULL)
                 OR (status='failed' AND question IS NULL AND answer_id IS NULL AND error IS NOT NULL)))""")
@@ -87,9 +87,18 @@ def create_schema(admin, owner_a, owner_b, role):
             rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
             if name == PROJECT_TABLE: rights += ",DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
-        # Job creation/failure only, no message writes or answer binding.
+        # Trusted candidate can append a turn, but not edit/delete messages.
+        # Terminal job rows cannot be modified by the app role (including
+        # direct SQL), and answer FK enforces same owner/chat/assistant role.
+        admin.execute(f"CREATE POLICY running_job_update ON {JOB_READ_TABLE} AS RESTRICTIVE FOR UPDATE TO nova10_qa_data "
+                      "USING (status='running') WITH CHECK (status IN ('failed','completed'))")
+        admin.execute(f"CREATE POLICY running_chat_insert ON {MESSAGE_TABLE} AS RESTRICTIVE FOR INSERT TO nova10_qa_data "
+                      f"WITH CHECK (EXISTS (SELECT 1 FROM {JOB_READ_TABLE} j WHERE j.owner_id={MESSAGE_TABLE}.owner_id "
+                      f"AND j.conversation_id={MESSAGE_TABLE}.conversation_id AND j.status='running'))")
+        admin.execute(f"GRANT INSERT(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) "
+                      f"ON {MESSAGE_TABLE} TO nova10_qa_data")
         admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source), "
-                      f"UPDATE(status,question,error) ON {JOB_READ_TABLE} TO nova10_qa_data")
+                      f"UPDATE(status,question,error,answer_id) ON {JOB_READ_TABLE} TO nova10_qa_data")
 
 def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
                          obs_a, obs_b, owner_a, owner_b, data_role, set_final_observation_loss):
@@ -307,17 +316,22 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         for owner,target in ((owner_b,cid),(owner_a,own["id"])):
             denied(lambda:admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,fingerprint) VALUES (%s,%s,%s,'completed',100,'fixture')",
                          (owner,"x"*32,target)),psycopg.errors.ForeignKeyViolation)
-        # The candidate role cannot create history or bind an answer,
+        # The candidate role cannot edit or delete history,
         # even inside a genuine admitted owner's write transaction.
         # Do not catch a failed SQL command inside a committing transaction.
         def forbidden_history_write(binding):
             with repo._transaction(binding,write=True) as (c,owner):
-                c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) VALUES (%s,999,%s,'user','x','now')",(owner,cid))
+                c.execute(f"UPDATE {MESSAGE_TABLE} SET content='changed' WHERE owner_id=%s AND conversation_id=%s",(owner,cid))
         denied(lambda:session.run_bound_write(ta,pa,forbidden_history_write),psycopg.errors.InsufficientPrivilege)
+        def forbidden_idle_append(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) "
+                          "VALUES (%s,999,%s,'user','fixture','now')",(owner,cid))
+        denied(lambda:session.run_bound_write(ta,pa,forbidden_idle_append),psycopg.errors.InsufficientPrivilege)
         require(data.execute(f"SELECT count(*) FROM {MESSAGE_TABLE}").fetchone()==(0,) and
                 data.execute(f"SELECT count(*) FROM {JOB_READ_TABLE}").fetchone()==(0,),"PG_HISTORY_UNSCOPED")
         # Reservation/failure only; real SQLite oracle, no actual model or
-        # synthetic answer creation. Keep message writes prohibited.
+        # synthetic answer creation in this reservation/failure test.
         limit_fixture([(100,cid,"user","tek soru","now")],accepted=True)
         for fn in (lambda:write(ta,pa,repo.reserve_chat_job,cid,"u"*32,"b"*64,"soru"),
                    lambda:src_a.reserve_chat_job(cid,"u"*32,"b"*64,"soru")):
@@ -382,9 +396,75 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             denied(fn,WorkspaceLimit)
         def forbidden_answer(binding):
             with repo._transaction(binding,write=True) as (c,owner):
-                c.execute(f"UPDATE {JOB_READ_TABLE} SET answer_id=11 WHERE owner_id=%s AND request_id=%s",(owner,request))
-        denied(lambda:session.run_bound_write(ta,pa,forbidden_answer),psycopg.errors.InsufficientPrivilege)
-        for i in range(198):
+                require(c.execute(f"UPDATE {JOB_READ_TABLE} SET answer_id=11 WHERE owner_id=%s AND request_id=%s",
+                                  (owner,request)).rowcount==0,"PG_JOB_TERMINAL")
+        session.run_bound_write(ta,pa,forbidden_answer)
+        for fn in (lambda:write(ta,pa,repo.finish_chat_job,request,"late","now"),
+                   lambda:src_a.finish_chat_job(request,"late","now")):
+            project_conflict(fn,"CHAT_JOB_NOT_RUNNING")
+        complete="w"*32
+        stamp="2026-12-31T03:00:00Z"
+        answer="  Türkçe yanıt \n "
+        def reserve_finish(t,p,db,identifier):
+            require(write(t,p,repo.reserve_chat_job,identifier,complete,fingerprint,question)==db.reserve_chat_job(identifier,complete,fingerprint,question),"PG_FINISH_PARITY")
+        # Same logical Ask conversation/request IDs across both owners.
+        fresh={"id":"h"*32,"mode":"Ask","title":"Finish","project_id":None,"updated_at":"now"}
+        require(write(ta,pa,repo.create_conversation,fresh)==src_a.create_conversation(fresh),"PG_FINISH_PARITY")
+        reserve_finish(ta,pa,src_a,fresh["id"])
+        def finish(t,p,**kw):
+            return session.run_bound_write(t,p,lambda binding:repo.finish_chat_job(binding,complete,answer,stamp,**kw))
+        before=read(ta,pa,repo.read_conversation,fresh["id"])
+        denied(lambda:write(ta,pa,repo.finish_chat_job,"missing",answer,stamp),WorkspaceMissing)
+        for fn in (lambda:finish(ta,pa,completion_status="invalid"),
+                   lambda:src_a.finish_chat_job(complete,answer,stamp,completion_status="invalid")):
+            project_conflict(fn,"CHAT_COMPLETION_INVALID")
+        denied(lambda:finish(ta,pa,knowledge_citation={"invalid":True}),ValueError)
+        denied(lambda:write(ta,pa,repo.finish_chat_job,complete,"ş"*8193,stamp),WorkspaceLimit)
+        require(read(ta,pa,repo.read_conversation,fresh["id"])==before,"PG_FINISH_ATOMIC")
+        # Role, owner, and conversation must match even in direct FK writes.
+        def wrong_role(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) "
+                          "VALUES (%s,999,%s,'user','fixture','now')",(owner,fresh["id"]))
+                c.execute(f"UPDATE {JOB_READ_TABLE} SET status='completed',question=NULL,answer_id=999 "
+                          "WHERE owner_id=%s AND request_id=%s",(owner,complete))
+        denied(lambda:session.run_bound_write(ta,pa,wrong_role),psycopg.errors.ForeignKeyViolation)
+        require(read(ta,pa,repo.read_conversation,fresh["id"])==before,"PG_FINISH_ATOMIC")
+        set_final_observation_loss(3)
+        denied(lambda:finish(ta,pa,completion_status="length"),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_conversation,fresh["id"])==before and
+                read(ta,pa,repo.read_chat_job,complete)==src_a.read_chat_job(complete),"PG_FINISH_REVOKE")
+        require(write(ta,pa,repo.patch_conversation,fresh["id"],{"archived":True})==src_a.patch_conversation(fresh["id"],{"archived":True}),"PG_FINISH_PARITY")
+        for fn in (lambda:finish(ta,pa),lambda:src_a.finish_chat_job(complete,answer,stamp)):
+            project_conflict(fn,"CHAT_MODE_DENIED")
+        require(write(ta,pa,repo.patch_conversation,fresh["id"],{"archived":False})==src_a.patch_conversation(fresh["id"],{"archived":False}),"PG_FINISH_PARITY")
+        import json
+        finish(ta,pa,knowledge_citation=json.loads(citation),completion_status="length")
+        src_a.finish_chat_job(complete,answer,stamp,knowledge_citation=json.loads(citation),completion_status="length")
+        completed=read(ta,pa,repo.read_conversation,fresh["id"])
+        require(completed==src_a.read_conversation(fresh["id"]) and completed[1][-1]["content"]==answer and
+                read(ta,pa,repo.read_chat_job,complete)==src_a.read_chat_job(complete),"PG_FINISH_PARITY")
+        actual_ids=admin.execute(f"SELECT id FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id",(owner_a,fresh["id"])).fetchall()
+        with src_a._connection() as c:
+            require(actual_ids==[tuple(r) for r in c.execute("SELECT id FROM messages WHERE conversation_id=? ORDER BY id",(fresh["id"],))],"PG_FINISH_IDS")
+        for fn in (lambda:finish(ta,pa),lambda:src_a.finish_chat_job(complete,answer,stamp)):
+            project_conflict(fn,"CHAT_JOB_NOT_RUNNING")
+        require(write(ta,pa,repo.reserve_chat_job,fresh["id"],complete,fingerprint,question) is None and
+                src_a.reserve_chat_job(fresh["id"],complete,fingerprint,question) is None,"PG_FINISH_REPLAY")
+        set_observation(obs_b)
+        tb,pb=pair()
+        denied(lambda:read(tb,pb,repo.read_chat_job,complete),WorkspaceMissing)
+        require(write(tb,pb,repo.create_conversation,fresh)==src_b.create_conversation(fresh),"PG_FINISH_PARITY")
+        reserve_finish(tb,pb,src_b,fresh["id"])
+        write(tb,pb,repo.finish_chat_job,complete,"B bağımsız yanıt",stamp)
+        src_b.finish_chat_job(complete,"B bağımsız yanıt",stamp)
+        require(read(tb,pb,repo.read_conversation,fresh["id"])==src_b.read_conversation(fresh["id"]) and
+                read(tb,pb,repo.read_chat_job,complete)==src_b.read_chat_job(complete),"PG_FINISH_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.read_conversation,fresh["id"])==completed,"PG_FINISH_OWNER")
+        for i in range(197):
             rec={"id":f"c{i:031d}","mode":"Ask","title":"limit","project_id":None,"updated_at":"now"}
             require(write(ta,pa,repo.create_conversation,rec)==src_a.create_conversation(rec),"PG_CONV_FILL")
         denied(lambda:write(ta,pa,repo.create_conversation,{**own,"id":"v"*32}),WorkspaceLimit)
@@ -400,4 +480,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

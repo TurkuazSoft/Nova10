@@ -18,7 +18,7 @@ from services.assistant_prompt import validate_custom_prompt, validate_summary_c
 from services.conversation_variants import decode_tags
 from services.project_notes import decode_summary_origin, decode_note_refs
 from services.chat_file_context import decode_metadata
-from services.knowledge_chat_context import decode_citation, present_citation
+from services.knowledge_chat_context import decode_citation, present_citation, encode_citation
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
 PROJECT = ("id", "name", "pinned", "description", "summary", "updated_at",
@@ -30,7 +30,7 @@ CONVERSATION = ("id","mode","title","pinned","archived","project_id","summary","
 CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","updated_at","tags_json","summary_origin_json"}
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
-# Conversation and partial job candidate. Full message/job completion,
+# Conversation and partial job candidate. Full message/job lifecycle,
 # note and file CRUD remain unimplemented; retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
@@ -261,7 +261,7 @@ class PostgreSQLWorkspacePreferences:
     def reserve_chat_job(self, binding, conversation_id, request_id, fingerprint, question, *,
                          requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
         # Candidate only: no file/note selection or fixture-result import yet.
-        # No inference worker is invoked; completion/message writes stay denied.
+        # No inference worker is invoked; trusted completion is separate.
         from services.time_context import is_local_clock_question
         if answer_source not in ("ollama-local","local-time-context") or (
                 answer_source=="local-time-context" and (requested_mode not in ("Ask","Auto")
@@ -326,3 +326,51 @@ class PostgreSQLWorkspacePreferences:
             if citation is not None: value["knowledge_citation"]=present_citation(citation)
             if row[6]: value["completion_status"]=row[6]
             return value
+
+
+    def finish_chat_job(self,binding,request_id,answer,updated_at,*,knowledge_citation=None,completion_status=""):
+        # Trusted repository caller only. This persists a supplied result,
+        # never proves that a model ran or authorizes a knowledge source.
+        with self._transaction(binding,write=True) as (c,owner):
+            row=c.execute(f"SELECT conversation_id,status,question,answer_source,file_refs_json,note_refs_json "
+                          f"FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",(owner,request_id)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            identifier,status,question,source,file_refs,note_refs=row
+            if status!="running":
+                raise WorkspaceConflict("CHAT_JOB_NOT_RUNNING")
+            record=self._conversation_one(c,owner,identifier)
+            if record["archived"]:
+                raise WorkspaceConflict("CHAT_MODE_DENIED")
+            if knowledge_citation is not None and (record["mode"]=="Work" or source!="ollama-local"
+                    or decode_metadata(file_refs) or decode_note_refs(note_refs)
+                    or type(answer) is not str or not answer.strip() or len(answer.encode("utf-8"))>16384):
+                raise WorkspaceConflict("KNOWLEDGE_CONTEXT_INVALID")
+            if (completion_status not in ("","length") or
+                    (completion_status and (record["mode"] not in ("Ask","Auto") or source!="ollama-local"
+                    or type(answer) is not str or not answer.strip() or len(answer.encode("utf-8"))>16384))):
+                raise WorkspaceConflict("CHAT_COMPLETION_INVALID")
+            citation_json=encode_citation(knowledge_citation)
+            # Preserve the reserve budget even if the trusted caller passes an
+            # invalid answer or history changed before completion. No half turn.
+            if type(answer) is not str or len(answer.encode("utf-8"))>16384:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            scope=(owner,identifier)
+            count,size=c.execute(f"SELECT count(*),COALESCE(sum(octet_length(content)),0) FROM "
+                f"(SELECT content FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201) AS bounded",scope).fetchone()
+            if count>198 or size+len(question.encode("utf-8"))+len(answer.encode("utf-8"))>256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            # SQLite INTEGER PRIMARY KEY without AUTOINCREMENT uses maximum
+            # current row ID + 1. Candidate has no app-role message deletion.
+            # Existing owner writer lock serializes allocation across chats.
+            mid=c.execute(f"SELECT COALESCE(max(id),0) FROM {MESSAGE_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]
+            if mid>2**63-3:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) "
+                      "VALUES (%s,%s,%s,'user',%s,%s)",(owner,mid+1,identifier,question,updated_at))
+            c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) "
+                      "VALUES (%s,%s,%s,'assistant',%s,%s,%s,%s)",(owner,mid+2,identifier,answer,updated_at,citation_json,completion_status))
+            if c.execute(f"UPDATE {JOB_READ_TABLE} SET status='completed',question=NULL,answer_id=%s "
+                         "WHERE owner_id=%s AND request_id=%s AND status='running'",(mid+2,owner,request_id)).rowcount!=1:
+                raise WorkspaceConflict("CHAT_JOB_NOT_RUNNING")
+            c.execute(f"UPDATE {CONVERSATION_TABLE} SET updated_at=%s WHERE owner_id=%s AND id=%s",(updated_at,owner,identifier))

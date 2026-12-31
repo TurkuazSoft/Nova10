@@ -558,3 +558,22 @@ Veri rolü mesaj yazamaz veya answer_id atayamaz. Mevcut SQLite API
 ile sentetik karşılaştırma, gerçek model çalıştırılmaz. Fixture-result
 importu, dosya/not seçimi, tamamlanma, mesaj yazma ve ürün adapteri
 ertelendi; kullanıcı verisi veya DB geçişi yapılmadı.
+
+### Sınırlı iş tamamlama ve atomik mesaj çifti
+
+Önceki rezervasyon/hata adayı gerçek Windows PostgreSQL kontrolünde
+başarılı: [52927774072](https://github.com/TurkuazSoft/Nova10/actions/runs/52927774072),
+commit `8c8e4347001e3539ff14886d4934a4a35037a78b`.
+Aynı aday tablolarındaki trusted finish işlemi tek sahip kilidi/işlem
+içinde kullanıcı mesajı + yanıt + tamamlanan iş + sohbet güncelleme
+zamanını kaydeder. SQLite INTEGER PRIMARY KEY mevcut maksimum ID + 1
+davranışıyla eşleşir; mevcut ID'ler değişmez. Kaynak, kesilme durumu,
+UTF-8 16 KiB yanıt bütçesi ve toplam geçmiş sınırı doğrulanır.
+Terminal iş güncellemeleri engellenir; FK aynı sahip/sohbet/assistant
+rolünü gerektirir. Aday rolü mesajları değiştiremez veya silemez,
+yalnız çalışan kendi sohbetinde insert yapabilir. İki sahipli sentetik
+SQLite/PG paritesi, yinelenen/başarısız iş, iptal sonrası rollback,
+geçersiz alıntı/kesilme ve yanlış rol FK rollback test edilir. Gerçek
+model kullanımı veya kaynak yetkisi kanıtı değildir. Fork, edit/delete,
+dosya/not seçimi, gerçek fixture-result ayrımı, ürün bağlantısı ve
+kullanıcı DB geçişi henüz yapılmadı.

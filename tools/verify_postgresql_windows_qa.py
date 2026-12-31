@@ -217,7 +217,7 @@ def main():
                 "delete_project":"PASS", "delete_attachment_guards":"PASS",
                 "delete_detach_rollback":"PASS", "conversation_metadata":"PASS", "conversation_limit":200,
                 "conversation_cross_owner":"PASS", "conversation_rollback":"PASS", "conversation_read":"PASS",
-                "history_bounds":"PASS", "history_owner_revoke":"PASS", "historical_job_refs":"PASS", "job_reserve_fail":"PASS", "job_replay_owner_rollback":"PASS", "message_crud":"NOT_RUN",
+                "history_bounds":"PASS", "history_owner_revoke":"PASS", "historical_job_refs":"PASS", "job_reserve_fail":"PASS", "job_replay_owner_rollback":"PASS", "job_finish_atomic":"PASS", "job_finish_owner_rollback":"PASS", "message_crud":"NOT_RUN",
                 "full_relational_crud":"NOT_RUN",
                 "product_adapter":"NOT_RUN"}, "PG_QA_PREFERENCES_RECEIPT")
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
