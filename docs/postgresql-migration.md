@@ -720,3 +720,23 @@ mevcut iş tabanlı mesaj INSERT kuralı değişmedi. PostgreSQL atomik
 fork yazımı, güvenli özel kopyalama yolu ve gerçek ürün bağlantısı
 henüz etkin değildir. Ön kontrol gelecekteki yazma izni sayılmaz;
 yazma aşaması kaynak koşullarını yeniden doğrulamalıdır.
+
+### Sohbet dallandırma: atomik aday kopyalama
+
+Önceki salt okunur ön kontrol Windows/Linux fixture kabulünde başarılı
+([52970249213](https://github.com/TurkuazSoft/Nova10/actions/runs/52970249213)).
+Aday repository sahip yazma kilidinde aynı planı yeniden hesaplar.
+Sabit SQL kopyalama fonksiyonu NOLOGIN/NOSUPERUSER/NOBYPASSRLS
+tablo sahibine aittir; tüm tablolar FORCE RLS altında kalır. Fonksiyon
+sahibi istemciden değil mevcut işlem bağlamından alır, yeniden kilitler
+ve kaynak koşulları, sıra, makbuzlar, kopya aralığı ve limitleri bağımsız
+doğrular. Sabit search_path, şema nitelemeli SQL, PUBLIC execute iptali,
+sadece mevcut aday veri rolüne özel execute izni kullanılır. Genel
+mesaj yazma ve lineage izinleri genişletilmez. Yeni sohbet ve tam
+kaynak mesajları aynı işlemde kopyalanır; yeni iş, makbuz veya
+model çalışması yaratılmaz. Repository sonucu planla karşılaştırır,
+sahip erişimi iptal edilirse tam işlem geri alınır. SQLite ile gerçek
+dal/düzenleme/yeni yanıt/devam, ham citation/tamamlama ve ID paritesi,
+tekrar kimlik reddi, doğrudan SQL olumsuz kontrolleri ve kaynak silinse
+de zincirlenmiş dalın korunması sentetik fixture'da test edilir.
+Bu aday ürün adapteri veya gerçek kullanıcı verisi geçişi değildir.

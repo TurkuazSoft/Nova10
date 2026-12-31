@@ -42,6 +42,7 @@ NOTE_TABLE = "data.preference_candidate_notes"
 FILE_TABLE = "data.preference_candidate_files"
 TEMPLATE_TABLE = "data.preference_candidate_templates"
 FIXTURE_RESULT_TABLE = "data.preference_candidate_fixture_results"
+FORK_FUNCTION = "data.preference_candidate_copy_fork"
 
 
 class PostgreSQLWorkspacePreferences:
@@ -438,6 +439,26 @@ class PostgreSQLWorkspacePreferences:
         # by this method. A future write must re-evaluate under its own lock.
         with self._transaction(binding) as (c,owner):
             return self._fork_plan(c,owner,source_id,kind,index,expected_count)
+
+    def fork_conversation(self,binding,source_id,new_id,kind,index,expected_count,updated_at):
+        # Re-evaluate under the admitted owner writer lock. The fixed SQL
+        # function independently checks the same source before copying it.
+        with self._transaction(binding,write=True) as (c,owner):
+            plan=self._fork_plan(c,owner,source_id,kind,index,expected_count)
+            result=c.execute(f"SELECT {FORK_FUNCTION}(%s,%s,%s,%s,%s,%s)",
+                             (source_id,new_id,kind,index,expected_count,updated_at)).fetchone()
+            if result!=(len(plan.rows),):
+                raise WorkspaceConflict("CHAT_FORK_COPY_CHANGED")
+            branch=self._conversation_one(c,owner,new_id)
+            if (branch["mode"],branch["title"],branch["project_id"],tuple(branch["tags"]),branch["fork_source_id"],
+                    branch["fork_kind"],branch["fork_start"],branch["fork_count"],branch["updated_at"]) != (
+                    plan.mode,plan.title,plan.project_id,plan.tags,source_id,kind,plan.start,len(plan.rows),updated_at):
+                raise WorkspaceConflict("CHAT_FORK_COPY_CHANGED")
+            copied=c.execute(f"SELECT role,content,created_at,knowledge_citation_json,completion_status FROM {MESSAGE_TABLE} "
+                             "WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201",(owner,new_id)).fetchall()
+            if copied!=[row[1:] for row in plan.rows]:
+                raise WorkspaceConflict("CHAT_FORK_COPY_CHANGED")
+            return branch,plan.draft
 
     def search_messages(self,binding,query,project_id):
         # SQLite lower()/instr() uses ASCII case folding and literal

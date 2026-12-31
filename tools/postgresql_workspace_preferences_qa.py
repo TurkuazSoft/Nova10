@@ -13,7 +13,7 @@ from services.workspace_files import validate_file, FILE_LIMIT, PROJECT_FILE_COU
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
-    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, FIXTURE_RESULT_TABLE)
+    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, FIXTURE_RESULT_TABLE, FORK_FUNCTION)
 
 def require(value, code):
     if not value:
@@ -135,6 +135,90 @@ def create_schema(admin, owner_a, owner_b, role):
                       f"ON {MESSAGE_TABLE} TO nova10_qa_data")
         admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json,job_order), "
                       f"UPDATE(status,question,error,answer_id) ON {JOB_READ_TABLE} TO nova10_qa_data")
+
+        # Exact copy only, under FORCE RLS and a fixed non-login owner.
+        # The application retains its restricted INSERT/UPDATE grants.
+        admin.execute(f"""CREATE FUNCTION {FORK_FUNCTION}(
+            p_source text,p_new text,p_kind text,p_index bigint,p_expected bigint,p_updated text)
+            RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path=pg_catalog,pg_temp AS $copy$
+            DECLARE
+                oid uuid := NULLIF(current_setting('nova10.owner_id',true),'')::uuid;
+                src {CONVERSATION_TABLE}%ROWTYPE;
+                n bigint; stop_at bigint; start_at bigint; copy_count bigint; byte_count bigint;
+                max_id bigint; copied_count bigint; label text;
+            BEGIN
+                IF oid IS NULL THEN RAISE EXCEPTION 'WORKSPACE_OWNER_DENIED'; END IF;
+                IF p_source IS NULL OR p_new IS NULL OR p_kind IS NULL OR p_index IS NULL
+                   OR p_expected IS NULL OR p_updated IS NULL OR p_new='' THEN
+                    RAISE EXCEPTION 'CHAT_FORK_INPUT_INVALID';
+                END IF;
+                PERFORM 1 FROM {SETTINGS_TABLE} WHERE owner_id=oid AND id=1 FOR UPDATE;
+                IF NOT FOUND THEN RAISE EXCEPTION 'WORKSPACE_OWNER_DENIED'; END IF;
+                SELECT * INTO src FROM {CONVERSATION_TABLE} WHERE owner_id=oid AND id=p_source;
+                IF NOT FOUND THEN RAISE EXCEPTION 'WORKSPACE_NOT_FOUND'; END IF;
+                IF src.mode NOT IN ('Auto','Ask','Reason') OR src.archived<>0 THEN
+                    RAISE EXCEPTION 'CHAT_MODE_DENIED';
+                END IF;
+                IF EXISTS(SELECT 1 FROM {JOB_READ_TABLE} WHERE owner_id=oid AND status='running') THEN
+                    RAISE EXCEPTION 'CHAT_BUSY';
+                END IF;
+                IF EXISTS(SELECT 1 FROM {FIXTURE_RESULT_TABLE} WHERE owner_id=oid AND conversation_id=p_source) THEN
+                    RAISE EXCEPTION 'CHAT_FIXTURE_HISTORY';
+                END IF;
+                IF (SELECT count(*) FROM {CONVERSATION_TABLE} WHERE owner_id=oid)>=200 THEN
+                    RAISE EXCEPTION 'WORKSPACE_LIMIT';
+                END IF;
+                SELECT count(*) INTO n FROM (SELECT id FROM {MESSAGE_TABLE}
+                    WHERE owner_id=oid AND conversation_id=p_source ORDER BY id LIMIT 201) bounded;
+                IF n<>p_expected OR n>200 OR n=0 OR n%2<>0 OR EXISTS(
+                    SELECT 1 FROM (SELECT role,row_number() OVER(ORDER BY id) AS pos
+                    FROM {MESSAGE_TABLE} WHERE owner_id=oid AND conversation_id=p_source) typed
+                    WHERE role<>CASE WHEN pos%2=1 THEN 'user' ELSE 'assistant' END
+                ) THEN RAISE EXCEPTION 'CHAT_HISTORY_CHANGED'; END IF;
+                IF src.fork_count>n OR EXISTS(
+                    SELECT 1 FROM (SELECT id,row_number() OVER(ORDER BY id) AS pos
+                        FROM {MESSAGE_TABLE} WHERE owner_id=oid AND conversation_id=p_source) m
+                    WHERE m.pos>src.fork_count AND m.pos%2=0 AND NOT EXISTS(
+                        SELECT 1 FROM {JOB_READ_TABLE} j WHERE j.owner_id=oid AND j.conversation_id=p_source
+                        AND j.status='completed' AND j.answer_id=m.id)
+                ) THEN RAISE EXCEPTION 'CHAT_HISTORY_UNQUALIFIED'; END IF;
+                IF p_kind IN ('edit','regenerate') THEN
+                    IF p_index<0 OR p_index>=n OR p_index%2<>0 THEN RAISE EXCEPTION 'CHAT_FORK_INDEX_INVALID'; END IF;
+                    stop_at:=p_index;
+                    label:=CASE p_kind WHEN 'edit' THEN 'Düzenleme' ELSE 'Yeni yanıt' END;
+                ELSIF p_kind='fork' THEN
+                    IF p_index<1 OR p_index>=n OR p_index%2<>1 THEN RAISE EXCEPTION 'CHAT_FORK_INDEX_INVALID'; END IF;
+                    stop_at:=p_index+1; label:='Dal';
+                ELSIF p_kind='continue' THEN
+                    IF p_index<>n-1 THEN RAISE EXCEPTION 'CHAT_FORK_INDEX_INVALID'; END IF;
+                    stop_at:=n; label:='Devam';
+                ELSE RAISE EXCEPTION 'CHAT_FORK_KIND_INVALID';
+                END IF;
+                start_at:=CASE WHEN p_kind='continue' THEN greatest(0,stop_at-14) ELSE 0 END;
+                copy_count:=stop_at-start_at;
+                SELECT coalesce(sum(octet_length(content)),0) INTO byte_count FROM (
+                    SELECT content FROM {MESSAGE_TABLE} WHERE owner_id=oid AND conversation_id=p_source
+                    ORDER BY id OFFSET start_at LIMIT copy_count) bounded;
+                IF copy_count>198 OR byte_count>241664 THEN RAISE EXCEPTION 'WORKSPACE_LIMIT'; END IF;
+                SELECT coalesce(max(id),0) INTO max_id FROM {MESSAGE_TABLE} WHERE owner_id=oid;
+                IF max_id>9223372036854775807-copy_count THEN RAISE EXCEPTION 'WORKSPACE_LIMIT'; END IF;
+                INSERT INTO {CONVERSATION_TABLE}(owner_id,id,mode,title,project_id,updated_at,tags_json,
+                    fork_source_id,fork_kind,fork_start,fork_count)
+                    VALUES(oid,p_new,src.mode,left(label||': '||src.title,120),src.project_id,p_updated,src.tags_json,
+                           p_source,p_kind,start_at,copy_count);
+                INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status)
+                    SELECT oid,max_id+row_number() OVER(ORDER BY id),p_new,role,content,created_at,knowledge_citation_json,completion_status
+                    FROM (SELECT id,role,content,created_at,knowledge_citation_json,completion_status
+                        FROM {MESSAGE_TABLE} WHERE owner_id=oid AND conversation_id=p_source
+                        ORDER BY id OFFSET start_at LIMIT copy_count) selected ORDER BY id;
+                GET DIAGNOSTICS copied_count=ROW_COUNT;
+                IF copied_count<>copy_count THEN RAISE EXCEPTION 'CHAT_FORK_COPY_CHANGED'; END IF;
+                RETURN copied_count;
+            END
+            $copy$""")
+        admin.execute(f"REVOKE ALL ON FUNCTION {FORK_FUNCTION}(text,text,text,bigint,bigint,text) FROM PUBLIC")
+        admin.execute(f"GRANT EXECUTE ON FUNCTION {FORK_FUNCTION}(text,text,text,bigint,bigint,text) TO nova10_qa_data")
 
 def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
                          obs_a, obs_b, owner_a, owner_b, data_role, set_final_observation_loss):
@@ -1048,13 +1132,14 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         tb,pb=pair()
         require(len(search(src_b,tb,pb,"common",project))==12 and search(src_b,tb,pb,"A-only")==[],"PG_SEARCH_OWNER")
         # Read-only fork preflight from existing true paired synthetic job
-        # results. Compare to the actual SQLite fork operation and delete only
-        # its test copy; no PostgreSQL fork/message write is enabled.
+        # results. Compare the immutable plan and actual atomic fork
+        # to SQLite, then remove only synthetic test copies.
         extra_key="fork-preflight-extra"
         require(write(tb,pb,repo.reserve_chat_job,search_id,extra_key,fp,"آخر سؤال")==
                 src_b.reserve_chat_job(search_id,extra_key,fp,"آخر سؤال"),"PG_FORK_PLAN")
-        write(tb,pb,repo.finish_chat_job,extra_key,"final answer","now")
-        src_b.finish_chat_job(extra_key,"final answer","now")
+        session.run_bound_write(tb,pb,lambda binding:repo.finish_chat_job(binding,extra_key,"final answer","now",
+                                      knowledge_citation=json.loads(citation),completion_status="length"))
+        src_b.finish_chat_job(extra_key,"final answer","now",knowledge_citation=json.loads(citation),completion_status="length")
         baseline=read(tb,pb,repo.list_conversations)
         original=read(tb,pb,repo.read_conversation,search_id)
         def preflight(t,p,source,kind,index,count):
@@ -1067,7 +1152,19 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             with db._connection() as c:
                 copied=[tuple(r) for r in c.execute("SELECT role,content,created_at,knowledge_citation_json,completion_status FROM messages WHERE conversation_id='fork-oracle' ORDER BY id")]
             require(copied==[r[1:] for r in plan.rows],"PG_FORK_PLAN")
-            db.delete_conversation("fork-oracle")
+            actual=write(t,p,repo.fork_conversation,source,"fork-oracle",kind,index,count,"new")
+            require(actual==(result,draft) and read(t,p,repo.read_conversation,"fork-oracle")==db.read_conversation("fork-oracle"),
+                    "PG_FORK_WRITE")
+            def raw(binding):
+                with repo._transaction(binding) as (c,o):
+                    return (c.execute(f"SELECT id,role,content,created_at,knowledge_citation_json,completion_status FROM {MESSAGE_TABLE} "
+                                      "WHERE owner_id=%s AND conversation_id='fork-oracle' ORDER BY id",(o,)).fetchall(),
+                            c.execute(f"SELECT count(*) FROM {JOB_READ_TABLE} WHERE owner_id=%s AND conversation_id='fork-oracle'",(o,)).fetchone())
+            actual_rows,jobs=session.run_bound(t,p,raw)
+            with db._connection() as c:
+                expected_rows=[tuple(r) for r in c.execute("SELECT id,role,content,created_at,knowledge_citation_json,completion_status FROM messages WHERE conversation_id='fork-oracle' ORDER BY id")]
+            require(actual_rows==expected_rows and jobs==(0,),"PG_FORK_WRITE")
+            write(t,p,repo.delete_conversation,"fork-oracle");db.delete_conversation("fork-oracle")
             return plan
         for kind,index in (("fork",3),("edit",0),("edit",4),("regenerate",6),("continue",15)):
             plan=compare(src_b,tb,pb,search_id,kind,index,16)
@@ -1089,6 +1186,41 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
                 except ValueError as exc:
                     require(str(exc)==("CHAT_FORK_KIND_INVALID" if kind=="other" else "CHAT_FORK_INDEX_INVALID"),"PG_FORK_PLAN")
                 else: raise RuntimeError("PG_FORK_PLAN")
+        def direct_copy(binding,source,kind,index,count,new_id="direct-copy"):
+            with repo._transaction(binding,write=True) as (c,o):
+                return c.execute(f"SELECT {FORK_FUNCTION}(%s,%s,%s,%s,%s,%s)",
+                                 (source,new_id,kind,index,count,"now")).fetchone()
+        def sql_denied(t,p,source,kind,index,count,reason):
+            try: session.run_bound_write(t,p,lambda b:direct_copy(b,source,kind,index,count))
+            except psycopg.errors.RaiseException as exc:
+                require(exc.diag.message_primary==reason,"PG_FORK_SQL_BOUNDARY")
+            else: raise RuntimeError("PG_FORK_SQL_BOUNDARY")
+        denied(lambda:data.execute(f"SELECT {FORK_FUNCTION}('source','new','fork',1,2,'now')"),psycopg.errors.RaiseException)
+        require(admin.execute("SELECT rolcanlogin,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='nova10_qa_owner'").fetchone()==(False,False,False),"PG_FORK_SQL_BOUNDARY")
+        require(admin.execute("SELECT has_function_privilege('nova10_qa_system',%s,'EXECUTE')",
+                              (FORK_FUNCTION+"(text,text,text,bigint,bigint,text)",)).fetchone()==(False,),"PG_FORK_SQL_BOUNDARY")
+        for source,kind,index,count,reason in ((search_id,"fork",1,14,"CHAT_HISTORY_CHANGED"),
+                (fixture["id"],"fork",1,2,"CHAT_FIXTURE_HISTORY"),(work["id"],"fork",1,2,"CHAT_MODE_DENIED"),
+                (search_id,"fork",0,16,"CHAT_FORK_INDEX_INVALID"),(search_id,"other",1,16,"CHAT_FORK_KIND_INVALID")):
+            sql_denied(tb,pb,source,kind,index,count,reason)
+        set_final_observation_loss(3)
+        denied(lambda:write(tb,pb,repo.fork_conversation,search_id,"revoked-copy","fork",1,16,"now"),PermissionError)
+        set_final_observation_loss(None)
+        denied(lambda:read(tb,pb,repo.read_conversation,"revoked-copy"),WorkspaceMissing)
+        # Actual branch, later turn and chained branch. Source remains intact.
+        first="fork-chain-1"; second="fork-chain-2"
+        require(write(tb,pb,repo.fork_conversation,search_id,first,"continue",15,16,"now")==
+                src_b.fork_conversation(search_id,first,"continue",15,16,"now"),"PG_FORK_WRITE")
+        denied(lambda:write(tb,pb,repo.fork_conversation,search_id,first,"fork",1,16,"now"),psycopg.errors.UniqueViolation)
+        require(write(tb,pb,repo.reserve_chat_job,first,"fork-next",fp,"next")==src_b.reserve_chat_job(first,"fork-next",fp,"next"),"PG_FORK_CHAIN")
+        write(tb,pb,repo.finish_chat_job,"fork-next","new answer","now");src_b.finish_chat_job("fork-next","new answer","now")
+        require(write(tb,pb,repo.fork_conversation,first,second,"fork",15,16,"now")==
+                src_b.fork_conversation(first,second,"fork",15,16,"now"),"PG_FORK_CHAIN")
+        saved=read(tb,pb,repo.read_conversation,second)
+        write(tb,pb,repo.delete_conversation,first);src_b.delete_conversation(first)
+        require(read(tb,pb,repo.read_conversation,second)==saved==src_b.read_conversation(second)
+                and read(tb,pb,repo.read_conversation,search_id)==original,"PG_FORK_CHAIN")
+        write(tb,pb,repo.delete_conversation,second);src_b.delete_conversation(second)
         # Existing app role cannot forge lineage or append without a job.
         def forged_lineage(binding):
             with repo._transaction(binding,write=True) as (c,o):
@@ -1105,11 +1237,14 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         require(write(tb,pb,repo.reserve_chat_job,search_id,"fork-busy",fp,"busy")==
                 src_b.reserve_chat_job(search_id,"fork-busy",fp,"busy"),"PG_FORK_PLAN")
         negative(tb,pb,src_b,search_id,"fork",1,16,"CHAT_BUSY")
+        sql_denied(tb,pb,search_id,"fork",1,16,"CHAT_BUSY")
         write(tb,pb,repo.fail_chat_job,"fork-busy","QA");src_b.fail_chat_job("fork-busy","QA")
         require(read(tb,pb,repo.list_conversations)==baseline,"PG_FORK_READONLY")
         set_observation(obs_a)
         ta,pa=pair()
         denied(lambda:preflight(ta,pa,search_id,"fork",1,16),WorkspaceMissing)
+        sql_denied(ta,pa,search_id,"fork",1,16,"WORKSPACE_NOT_FOUND")
+        sql_denied(ta,pa,cid,"fork",1,16,"CHAT_HISTORY_UNQUALIFIED")
         negative(ta,pa,src_a,cid,"fork",1,16,"CHAT_HISTORY_UNQUALIFIED")
         # Previously copied (QA-provisioned) lineage after original deletion
         # still has the exact permitted prefix. This is not model provenance.
@@ -1120,6 +1255,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         for fn in (lambda:preflight(ta,pa,branch,"fork",1,2),
                    lambda:src_a.fork_conversation(branch,"fork-oracle","fork",1,2,"now")):
             denied(fn,WorkspaceLimit)
+        sql_denied(ta,pa,branch,"fork",1,2,"WORKSPACE_LIMIT")
         write(ta,pa,repo.delete_conversation,fill["id"]);src_a.delete_conversation(fill["id"])
         # Exact shared copy budget: 198 rows, 236 KiB UTF-8; 200
         # rows or one additional byte fail, even with qualifying receipts.
@@ -1141,4 +1277,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"NOT_RUN","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
