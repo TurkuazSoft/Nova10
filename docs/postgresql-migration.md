@@ -958,3 +958,35 @@ Windows CI is required. The [consolidated queue](next-development-queue.md)
 tracks earlier gaps. Next: asynchronous chat HTTP/worker integration
 (with fencing and bounded inference outside the session lock); native PG
 runtime and real system/data adapters; OCR/Web Search independent progress.
+
+### Async chat through existing HTTP controller (QA-only)
+
+The exact previous backup candidate 2e068a62d6a661331517ab6f4a259b985d279bd0
+passed six CI jobs ([53027614684](https://github.com/TurkuazSoft/Nova10/actions/runs/53027614684)).
+Native Windows PostgreSQL receipt, packaged app and OCR artifacts were
+independently checked. Next candidate adds only three existing chat paths
+(POST submit, GET receipt, POST Work cancel) to the isolated test host.
+No startup config or workspace capability is advertised.
+
+Use the established controller validation and WorkspaceLocalChat lifecycle,
+the fixed synthetic loopback Ollama provider, and the PostgreSQL reservation
+port with DB-issued generation plus native owner/session identity. The
+HTTP admission path and worker finalization both take session then chat lock;
+already-bound DB methods do not reenter the non-reentrant session lock.
+Provider inference runs outside both locks and DB transactions. Cancel and
+stop can only fail a matching current reservation; late results do not
+revive terminal jobs. A re-pair invalidates the original binding, even for
+the same owner; trusted exclusive fixture recovery is owner-scoped, not a
+public HTTP action or a constructor-wide restart of jobs.
+
+Actual two-owner restored schema14 PostgreSQL and independent SQLite HTTP
+references prove exact Ask and Work responses, replay without duplicate
+provider calls, running/busy/conflicting requests, bad proof/origin, provider
+model mismatch, Work cancellation, revoked-owner late results and explicit
+stop/restart. Original backup bytes are checked again after deleting only
+test conversations. The new explicit QA candidate requires a fixed provider;
+local time, knowledge-selection and production model activation are not
+qualified by this test. No live user DB changes. Linux actual PostgreSQL
+17.12: all eight real fixture groups and all seven chat receipt keys
+PASS (three method-route pairs, parity/scope/replay/cancel/revoke/stop-restart).
+Native Windows CI for the new candidate remains required.

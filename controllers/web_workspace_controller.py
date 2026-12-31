@@ -625,7 +625,7 @@ class WebWorkspaceController:
                     return _json(200, {"ok": True, "models": models}) if models else denied(404)
                 job = re.fullmatch(r"/api/chat/([A-Za-z0-9_-]{32})", path)
                 if job:
-                    return _json(200, self._chat.poll(job[1]))
+                    return _json(200, self._local_chat.poll(job[1],binding) if self._local_chat is not None else self._chat.poll(job[1]))
             if path == "/api/tasks/native":
                 if self._task_access is None:
                     return denied()
@@ -698,7 +698,7 @@ class WebWorkspaceController:
             if cancel_work and self._local_chat is not None:
                 if self._body(headers,body) != {}:
                     raise ValueError("WORK_CANCEL_FIELDS")
-                return _json(200,self._local_chat.cancel_work(cancel_work[1]))
+                return _json(200,self._local_chat.cancel_work(cancel_work[1],binding))
             if path == "/api/chat" and self._chat is not None:
                 if self._model_providers is not None and self._model_providers.import_busy():
                     raise WorkspaceConflict("MODEL_IMPORT_BUSY")

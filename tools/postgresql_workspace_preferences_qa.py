@@ -1758,12 +1758,20 @@ def exercise_preferences(*, admin, data, restore, admission, session, pair, set_
         require(back.export(tb,pb)==b_before,"PG_HTTP_BACKUP_SCOPE")
         set_observation(obs_a);ta,pa=pair()
 
+        from tools.postgresql_workspace_chat_http_qa import verify_chat_http
+        chat_http_checks=verify_chat_http(repo,admission,session,empty_refs,set_observation,obs_a,obs_b,psycopg.Error)
+        ta,pa=pair()
+        require(back.export(ta,pa)==raw,"PG_HTTP_CHAT_BACKUP")
+        set_observation(obs_b);tb,pb=pair()
+        require(back.export(tb,pb)==b_before,"PG_HTTP_CHAT_BACKUP")
+        set_observation(obs_a);ta,pa=pair()
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
-    return {**http_checks,**history_checks,**backup_http_checks,"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
+    return {**http_checks,**history_checks,**backup_http_checks,**chat_http_checks,"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",

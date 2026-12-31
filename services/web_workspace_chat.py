@@ -85,8 +85,13 @@ class WorkspaceFixtureChat:
 
 class WorkspaceLocalChat:
     """One durable in-flight text job, independent of HTTP/session/DB locks."""
-    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None, time_context=None):
+    def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None, time_context=None, job_port=None):
+        if job_port is not None and (repository is not None or provider is None or
+                                     selection_guard is not None or time_context is not None):
+            raise ValueError("CHAT_PORT_CANDIDATE_SCOPE")
         self._repo = repository
+        self._job_port=job_port
+        self._active_reservation=None
         self._provider = provider
         self.selectable = provider is None
         self._selection_port = selection_port
@@ -100,7 +105,14 @@ class WorkspaceLocalChat:
         self._lock = Lock()
         self._worker = None
         self._stopped = False
-        self._repo.interrupt_chat_jobs()
+        if job_port is None:
+            self._repo.interrupt_chat_jobs()
+
+    def _read_job(self,request_id,binding=None):
+        if self._job_port is not None:
+            if binding is None: raise PermissionError("CHAT_PORT_CANDIDATE_SCOPE")
+            return self._job_port.read_bound(binding,request_id)
+        return self._repo.read_chat_job(request_id)
 
     def busy(self):
         with self._lock:
@@ -178,6 +190,8 @@ class WorkspaceLocalChat:
         has_knowledge="knowledge_selection" in fields
         if (has_knowledge and (knowledge_source is None or not callable(knowledge_guard))) or (not has_knowledge and (knowledge_source is not None or knowledge_guard is not None)):
             raise PermissionError("KNOWLEDGE_CONTEXT_DENIED")
+        if self._job_port is not None and (binding is None or has_knowledge or fields.get("model")==LOCAL_CONTEXT_MODEL):
+            raise PermissionError("CHAT_PORT_CANDIDATE_SCOPE")
         citation=make_citation(fields["knowledge_selection"],knowledge_source) if has_knowledge else None
         with self._lock:
             if self._stopped:
@@ -199,26 +213,39 @@ class WorkspaceLocalChat:
                      and not has_knowledge and generation is None and is_local_clock_question(question))
             if sentinel and not local:
                 raise ValueError("CHAT_LOCAL_CONTEXT_DENIED")
+            if self._job_port is not None and local:
+                raise PermissionError("CHAT_PORT_CANDIDATE_SCOPE")
             source = "local-time-context" if local else "ollama-local"
             if self._worker is not None and self._worker.is_alive():
                 # An identical request still returns its receipt; a different
                 # request must not reserve a job while this worker is alive.
                 try:
-                    self._repo.read_chat_job(request_id)
+                    self._read_job(request_id,binding)
                 except WorkspaceMissing:
                     raise WorkspaceConflict("CHAT_BUSY") from None
-            snapshot = self._repo.reserve_chat_job(conversation_id, request_id, fingerprint, question, requested_mode=requested_mode, file_selection=fields.get("file_refs",[]),note_selection=fields.get("note_refs",[]),answer_source=source)
+            options=dict(requested_mode=requested_mode,file_selection=fields.get("file_refs",[]),
+                         note_selection=fields.get("note_refs",[]),answer_source=source)
+            reservation=None
+            if self._job_port is None:
+                snapshot=self._repo.reserve_chat_job(conversation_id,request_id,fingerprint,question,**options)
+            else:
+                reservation=self._job_port.reserve_bound(binding,conversation_id,request_id,fingerprint,question,**options)
+                snapshot=reservation.snapshot if reservation is not None else None
             if snapshot is not None:
-                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local, knowledge_source, knowledge_guard, citation),
+                self._active_reservation=reservation
+                worker = Thread(target=self._run, args=(request_id, snapshot, requested_mode, generation, binding, local, knowledge_source, knowledge_guard, citation,reservation),
                                 name="nova10-local-chat", daemon=True)
                 self._worker = worker
                 try:
                     worker.start()
                 except RuntimeError:
-                    self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
+                    if self._job_port is not None:
+                        self._job_port.fail_bound(binding,reservation,"JOB_INTERRUPTED",request_id=request_id)
+                    else:
+                        self._repo.fail_chat_job(request_id, "JOB_INTERRUPTED")
         return {"ok": True, "job_id": request_id}
 
-    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False, knowledge_source=None, knowledge_guard=None, citation=None):
+    def _run(self, request_id, snapshot, requested_mode, generation, binding, local=False, knowledge_source=None, knowledge_guard=None, citation=None,reservation=None):
         provider = self._provider
         try:
             context = self._time_context.context_for_turn(binding) if self._time_context is not None and requested_mode != "Work" else None
@@ -243,32 +270,52 @@ class WorkspaceLocalChat:
                         return
                     self._repo.finish_chat_job(request_id, answer, _now(), **({"knowledge_citation":citation} if citation is not None else {}),
                         **({"completion_status":completion_status} if completion_status else {}))
-            if knowledge_guard is not None:knowledge_guard(finish)
+            if self._job_port is not None:
+                # HTTP takes session -> chat lock. Worker must use exactly
+                # that order; provider work above owns neither lock.
+                def finish_bound(current):
+                    with self._lock:
+                        if self._stopped:
+                            self._job_port.fail_bound(current,reservation,"JOB_INTERRUPTED",request_id=request_id)
+                        else:
+                            self._job_port.finish_bound(current,reservation,answer,_now(),completion_status=completion_status)
+                self._job_port.run_current(reservation,finish_bound)
+            elif knowledge_guard is not None:knowledge_guard(finish)
             else:finish()
         except KnowledgeContextChanged:
-            self._fail(request_id,"KNOWLEDGE_CONTEXT_CHANGED")
+            self._fail(request_id,"KNOWLEDGE_CONTEXT_CHANGED",reservation)
         except PermissionError:
-            self._fail(request_id,"KNOWLEDGE_CONTEXT_REVOKED" if knowledge_guard is not None else "PROVIDER_UNAVAILABLE")
+            self._fail(request_id,"KNOWLEDGE_CONTEXT_REVOKED" if knowledge_guard is not None else "PROVIDER_UNAVAILABLE",reservation)
         except LocalModelError as exc:
             if self.selectable and str(exc) == "MODEL_NOT_INSTALLED":
                 with self._lock:
                     if self._provider is provider:
                         self._clear_selected_locked()
-            self._fail(request_id, str(exc))
+            self._fail(request_id,str(exc),reservation)
         except (sqlite3.Error, WorkspaceConflict, WorkspaceMissing):
-            self._fail(request_id, "PERSISTENCE_UNAVAILABLE")
+            self._fail(request_id,"PERSISTENCE_UNAVAILABLE",reservation)
         except Exception:
-            self._fail(request_id, "PROVIDER_UNAVAILABLE")
+            self._fail(request_id,"PROVIDER_UNAVAILABLE",reservation)
 
-    def _fail(self, request_id, error):
+    def _fail(self,request_id,error,reservation=None):
+        if self._job_port is not None:
+            def fail_bound(current):
+                with self._lock:
+                    self._job_port.fail_bound(current,reservation,error,request_id=request_id)
+            try:
+                self._job_port.run_current(reservation,fail_bound)
+            except Exception:
+                # Revoked or broken storage: never mint a terminal receipt.
+                # A trusted owner-scoped recovery must interrupt it later.
+                pass
+            return
         try:
-            self._repo.fail_chat_job(request_id, error)
+            self._repo.fail_chat_job(request_id,error)
         except sqlite3.Error:
-            # No fake completion; the persisted running job is interrupted on restart.
             pass
 
-    def poll(self, request_id):
-        result = self._repo.read_chat_job(identifier(request_id))
+    def poll(self,request_id,binding=None):
+        result=self._read_job(identifier(request_id),binding)
         if result["status"] == "completed" and result["answer"] is not None:
             return {"ok": True, "status": "completed", "answer": result["answer"],
                     "inference_mode": result["conversation_mode"] if result["conversation_mode"] in ("Reason","Work") else "Ask", "provider": result["answer_source"], **({"knowledge_citation":result["knowledge_citation"]} if "knowledge_citation" in result else {}),
@@ -277,19 +324,36 @@ class WorkspaceLocalChat:
             return {"ok": False, "status": "failed", "error": result["error"]}
         return {"ok": True, "status": "running"}
 
-    def cancel_work(self, request_id):
+    def cancel_work(self,request_id,binding=None):
         request_id = identifier(request_id)
         with self._lock:
-            result = self._repo.read_chat_job(request_id)
+            result=self._read_job(request_id,binding)
             if result["conversation_mode"] != "Work":
                 raise PermissionError("WORK_CANCEL_DENIED")
             if result["status"] == "running":
                 # Reject a late result atomically. Provider thread drains within
                 # existing bounded deadline; no second inference until it exits.
-                self._repo.fail_chat_job(request_id, "WORK_CANCELLED")
-            return self.poll(request_id)
+                if self._job_port is not None:
+                    self._job_port.fail_bound(binding,self._active_reservation,"WORK_CANCELLED",request_id=request_id)
+                else:
+                    self._repo.fail_chat_job(request_id,"WORK_CANCELLED")
+            return self.poll(request_id,binding)
 
     def stop(self):
+        if self._job_port is not None:
+            with self._lock:
+                self._stopped=True
+                reservation=self._active_reservation
+            # Session acquisition follows release of the chat lock.
+            # Only the admitted current reservation may be interrupted.
+            if reservation is not None:
+                try:
+                    self._job_port.fail(reservation,"JOB_INTERRUPTED")
+                except Exception:
+                    # Already terminal, revoked or unavailable. No broad
+                    # owner interruption; recovery remains trusted/scoped.
+                    pass
+            return
         with self._lock:
             self._stopped = True
             try:
