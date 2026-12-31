@@ -468,3 +468,25 @@ stored model failure code was not recorded, so no speculative provider
 behavior or generation settings change. The QA now exposes only a fixed
 allowlisted status error code, preserving the original real-response,
 lineage, persistence and source-preservation gates.
+
+#### Native process lifetime correction accepted; text transport parity
+
+Exact candidate `5854a1f0e18629864ee1ca653f6d46cfc88bd81f`,
+workflow [52906316357](https://github.com/TurkuazSoft/Nova10/actions/runs/52906316357)
+job 163792870742: all 21 restricted access targets PASS. The real fixture
+reached a PostgreSQL data-role assertion and exited after about 4 seconds
+with `PG_QA_ASSERT_data PHASE_PG_CTL_STOP`; no overall timeout, orphan
+or locked-directory error. This is evidence that bounded process ownership
+and cleanup worked for that failed run, not a passing database receipt.
+
+The new file-backed capture decoded raw UTF-8 bytes but did not apply
+the previous `subprocess.run(encoding="utf-8")` universal-newline conversion.
+Windows CRT text stdout may emit CRLF; the existing data-role reset test
+compares four exact LF-separated rows. A deterministic synthetic
+subprocess regression reproduces this semantic mismatch and checks both
+stdout and stderr (including Turkish text). File capture now uses the
+same universal newline semantics as prior text-mode subprocess; escaped
+JSON CR/LF in serialized fields is not altered. No SQL, expected row,
+scope or security check changed. The two early data-role assertions now
+have separate fixed codes, and Windows SQL errors preserve sanitized
+failure class. Actual native seven-group receipt remains required.

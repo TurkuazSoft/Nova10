@@ -168,9 +168,13 @@ def main():
         e = {**env, "PGUSER": roles[role], "PGPASSWORD": passwords[role], "PGDATABASE": database}
         return call(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"], environment=e, sql=sql)
 
-    def expect(sql, value, role="bootstrap", database="nova10_qa"):
+    def expect(sql, value, role="bootstrap", database="nova10_qa", *, assertion=None):
         result = db(sql, role, database)
-        require(result.returncode == 0 and result.stdout.strip() == value, "PG_QA_ASSERT_" + role)
+        if result.returncode != 0 and windows:
+            from tools.postgresql_qa_diagnostics import failure_codes
+            raise RuntimeError(",".join(failure_codes("psql", result.returncode, result.stdout, result.stderr)))
+        require(result.returncode == 0 and result.stdout.strip() == value,
+                assertion or "PG_QA_ASSERT_" + role)
 
     def deny(sql, state, role="data"):
         result = db(sql, role)
@@ -266,10 +270,10 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON data.conversations,data.messages TO nova10_
 RESET ROLE;
 """)
             require(result.returncode == 0, "PG_QA_SCHEMA")
-            expect("SELECT COUNT(*) FROM data.messages;", "0", "data")
+            expect("SELECT COUNT(*) FROM data.messages;", "0", "data", assertion="PG_QA_SCOPE_EMPTY")
             expect(scoped(A, "SELECT body FROM data.messages") + "SELECT COUNT(*) FROM data.messages;" +
                    scoped(B, "SELECT body FROM data.messages", "ROLLBACK") + "SELECT COUNT(*) FROM data.messages;",
-                   "A: Türkçe OEM 9807289880\n0\nB: separate fixture\n0", "data")
+                   "A: Türkçe OEM 9807289880\n0\nB: separate fixture\n0", "data", assertion="PG_QA_SCOPE_RESET")
             expect("SELECT COUNT(*) FROM system.settings;", "1", "system")
             deny("SELECT * FROM data.messages;", "42501", "system")
             deny("SELECT * FROM system.settings;", "42501")

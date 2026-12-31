@@ -54,6 +54,13 @@ def fixture_argv(base, root):
             "--windows-portable-fixture", "--python-driver", "--workspace-stage", "--owner-admission"]
 
 
+def _decode_text_stream(raw, *, errors="strict"):
+    # Match subprocess.run(..., encoding="utf-8") text-mode universal
+    # newline semantics explicitly for file-backed Windows stdio. Escaped
+    # JSON CR/LF sequences remain literal backslash escapes.
+    return raw.decode("utf-8", errors=errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _file_backed_call(argv, sql, environment, folder, timeout):
     """Internal, fixed caller only. Waiting on process exit is not pipe EOF."""
     with tempfile.TemporaryFile(dir=folder) as inp, tempfile.TemporaryFile(dir=folder) as out, tempfile.TemporaryFile(dir=folder) as err:
@@ -64,8 +71,8 @@ def _file_backed_call(argv, sql, environment, folder, timeout):
         stdout=out.read(2*1024*1024+1);stderr=err.read(2*1024*1024+1)
         if len(stdout)>2*1024*1024 or len(stderr)>2*1024*1024:
             raise RuntimeError("PG_QA_COMMAND_OUTPUT_LIMIT")
-        return subprocess.CompletedProcess([],result.returncode,stdout.decode("utf-8"),
-                                           stderr.decode("utf-8",errors="replace"))
+        return subprocess.CompletedProcess([],result.returncode,_decode_text_stream(stdout),
+                                           _decode_text_stream(stderr,errors="replace"))
 
 
 def invoke_fixed_fixture(base, root, env):

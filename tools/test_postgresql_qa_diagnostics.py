@@ -122,6 +122,29 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
                 time.sleep(.05)
             self.assertTrue(marker.exists())
 
+    def test_file_capture_matches_subprocess_text_mode_newlines(self):
+        import os, subprocess, sys, tempfile
+        from tools.postgresql_windows_fixture_process import _file_backed_call
+        # Fixed synthetic psql-style rows. Windows CRT emits CRLF to text
+        # stdout; old subprocess.run(encoding=...) normalizes it.
+        raw="A: Türkçe OEM 9807289880\r\n0\r\nB: separate fixture\r\n0\r\n".encode("utf-8")
+        err=b"ERROR:  42501: fixture\r\n"
+        script=f"import sys;sys.stdout.buffer.write({raw!r});sys.stderr.buffer.write({err!r})"
+        argv=[sys.executable,"-c",script]
+        old=subprocess.run(argv,capture_output=True,encoding="utf-8",check=True)
+        with tempfile.TemporaryDirectory() as t:
+            observed=_file_backed_call(argv,None,os.environ,t,5)
+        self.assertEqual(observed.stdout,old.stdout)
+        self.assertEqual(observed.stderr,old.stderr)
+        self.assertEqual(observed.stdout.strip(),"A: Türkçe OEM 9807289880\n0\nB: separate fixture\n0")
+        self.assertEqual(safe_child_codes("RuntimeError: PG_QA_SCOPE_RESET"),("PG_QA_SCOPE_RESET",))
+        # Serialized data must not be altered by normalizing transport lines.
+        from tools.postgresql_windows_fixture_process import _decode_text_stream
+        import json
+        source={"body":"A\r\nB\rC"}
+        wire=(json.dumps(source)+"\r\n").encode()
+        self.assertEqual(json.loads(_decode_text_stream(wire)),source)
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")
