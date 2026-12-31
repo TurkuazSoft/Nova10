@@ -415,6 +415,23 @@ class PostgreSQLWorkspacePreferences:
         with self._transaction(binding) as (c,owner):
             return self._work_rows(c,owner,request_id)
 
+    def search_messages(self,binding,query,project_id):
+        # SQLite lower()/instr() uses ASCII case folding and literal
+        # substring matching, not locale folding or LIKE wildcards.
+        # This is a user's read-only history search, not model context.
+        with self._transaction(binding) as (c,owner):
+            if project_id is not None:
+                self._one(c,owner,project_id)
+            fields=("conversation_id","message_id","excerpt","title","mode","role","created_at")
+            rows=c.execute(f"SELECT m.conversation_id,m.id,substr(m.content,1,360),c.title,c.mode,m.role,m.created_at "
+                           f"FROM {MESSAGE_TABLE} m JOIN {CONVERSATION_TABLE} c ON (c.owner_id,c.id)=(m.owner_id,m.conversation_id) "
+                           "WHERE m.owner_id=%s AND "
+                           "strpos(translate(m.content,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE \"C\","
+                           "translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE \"C\")>0 "
+                           "AND (%s::text IS NULL OR c.project_id=%s) ORDER BY m.id DESC LIMIT 12",
+                           (owner,query,project_id,project_id)).fetchall()
+            return [dict(zip(fields,row)) for row in rows]
+
     def finish_chat_job(self,binding,request_id,answer,updated_at,*,knowledge_citation=None,completion_status=""):
         # Trusted repository caller only. This persists a supplied result,
         # never proves that a model ran or authorizes a knowledge source.

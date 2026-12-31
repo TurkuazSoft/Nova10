@@ -685,3 +685,19 @@ güncelleme ve tamamlanma zamanı, durum/hata ve cevap alanları korunur.
 103 iş, geriye alınan sohbet zamanı, erişim iptali ve silme cascade
 testleri vardır. Sentetik işlemler gerçek planlayıcı/model çalışması
 değildir. Ürün adapteri, kullanıcı verisi ve geçiş henüz etkin değildir.
+
+### Sohbet geçmişi arama aday paritesi
+
+Önceki Work görevleri Windows/Linux fixture kabulünde başarılı
+([52961452808](https://github.com/TurkuazSoft/Nova10/actions/runs/52961452808)).
+SQLite `instr(lower(...),lower(...))` davranışı korunur: yalnız ASCII
+büyük/küçük harf eşlemesi, joker karakter olmayan düz alt dize araması,
+360 Unicode karakterlik başlangıç alıntısı, mesaj ID'sine göre azalan
+sıra ve en fazla 12 sonuç. Seçili proje gerçekten o sahibe ait olmalı;
+sahip kilidi altındaki salt okunur snapshot'ta rol, tarih, başlık ve
+mod alanları döner. Türkçe İ/i, Almanca ß/ss, yüzde/alt çizgi ve
+tırnaklı literal sorgular, çok baytlı alıntı, aynı kayıt kimliğine sahip
+iki ayrı sahip, proje ayrımı, arşiv, silme ve erişim iptali karşılaştırılır.
+Mevcut fixture geçmişi SQLite gibi kullanıcı aramasında okunabilir,
+ama gerçek model işine veya otomatik model bağlamına dönüşmez.
+Aday arama gerçek kullanıcı verisi veya ürün adapteri etkinleştirmez.

@@ -984,10 +984,68 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         set_observation(obs_b)
         tb,pb=pair()
         require(work_read(src_b,tb,pb,work_req)["answer"]=="B work","PG_WORK_OWNER")
+        # Message history search is literal, scoped and read-only. The
+        # actual SQLite API is the oracle, not precomputed expected rows.
+        search_id="search-qa"
+        def search_seed(db,t,p,project_id,label):
+            record={"id":search_id,"mode":"Ask","title":label,"project_id":project_id,"updated_at":"now"}
+            require(write(t,p,repo.create_conversation,record)==db.create_conversation(record),"PG_SEARCH_PARITY")
+            for i in range(7):
+                key=f"search-{i}"
+                question=f"Find COMMON {label} {i} %_ O'Reilly İSTANBUL Straße"
+                answer=("ş"*359+"😀"+" far needle "+label if i==0 else f"common {label} {i} istanbul STRASSE")
+                require(write(t,p,repo.reserve_chat_job,search_id,key,fp,question)==
+                        db.reserve_chat_job(search_id,key,fp,question),"PG_SEARCH_PARITY")
+                write(t,p,repo.finish_chat_job,key,answer,"same-time")
+                db.finish_chat_job(key,answer,"same-time")
+        def search(db,t,p,query,project_id=None):
+            got=read(t,p,repo.search_messages,query,project_id)
+            require(got==db.search_messages(query,project_id),"PG_SEARCH_PARITY")
+            return got
+        search_seed(src_b,tb,pb,project,"B-only")
+        require(search(src_b,tb,pb,"A-only")==[],"PG_SEARCH_OWNER")
+        require(len(search(src_b,tb,pb,"common",project))==12,"PG_SEARCH_LIMIT")
+        require(search(src_b,tb,pb,"B synthetic")[0]["conversation_id"]==fixture["id"],"PG_SEARCH_FIXTURE")
+        for fn in (lambda:read(tb,pb,repo.search_messages,"common",records[1]["id"]),
+                   lambda:src_b.search_messages("common",records[1]["id"])):
+            denied(fn,WorkspaceMissing)
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(search(src_a,ta,pa,"B-only")==[],"PG_SEARCH_OWNER")
+        search_seed(src_a,ta,pa,records[1]["id"],"A-only")
+        a_project=records[1]["id"]
+        got=search(src_a,ta,pa,"CoMmOn",a_project)
+        require(len(got)==12 and all(r["conversation_id"]==search_id and r["title"]=="A-only" for r in got)
+                and [r["message_id"] for r in got]==sorted((r["message_id"] for r in got),reverse=True)
+                and got[0]["role"]=="assistant" and got[0]["created_at"]=="same-time","PG_SEARCH_LIMIT")
+        require(search(src_a,ta,pa,"common")==got,"PG_SEARCH_SCOPE")
+        require(search(src_a,ta,pa,"common",f"p{0:031d}")==[],"PG_SEARCH_SCOPE")
+        for q,n in (("%_",7),("O'REILLY",7),("İstanbul",7),("istanbul",6),("straße",7),("strasse",6),
+                    ("B-only",0),("missing",0),("' OR 1=1 --",0)):
+            require(len(search(src_a,ta,pa,q,a_project))==n,"PG_SEARCH_LITERAL")
+        long=search(src_a,ta,pa,"far needle",a_project)
+        require(len(long)==1 and long[0]["excerpt"]=="ş"*359+"😀" and len(long[0]["excerpt"])==360,"PG_SEARCH_EXCERPT")
+        for fn in (lambda:read(ta,pa,repo.search_messages,"common",project),
+                   lambda:src_a.search_messages("common",project)):
+            denied(fn,WorkspaceMissing)
+        set_final_observation_loss(3)
+        denied(lambda:read(ta,pa,repo.search_messages,"common",a_project),PermissionError)
+        set_final_observation_loss(None)
+        require(search(src_a,ta,pa,"common",a_project)==got,"PG_SEARCH_REVOKE")
+        # Metadata is current, including archived chats; no mutation or
+        # hidden retrieval into a later model reservation occurs.
+        require(write(ta,pa,repo.patch_conversation,search_id,{"title":"New title","archived":True})==
+                src_a.patch_conversation(search_id,{"title":"New title","archived":True}),"PG_SEARCH_SCOPE")
+        require(all(r["title"]=="New title" for r in search(src_a,ta,pa,"common",a_project)),"PG_SEARCH_SCOPE")
+        write(ta,pa,repo.delete_conversation,search_id);src_a.delete_conversation(search_id)
+        require(search(src_a,ta,pa,"common",a_project)==[],"PG_SEARCH_SCOPE")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(len(search(src_b,tb,pb,"common",project))==12 and search(src_b,tb,pb,"A-only")==[],"PG_SEARCH_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
