@@ -930,3 +930,31 @@ resource/history markers; Windows CI required. Product default and actual
 user data remain unchanged. Next: actual asynchronous chat/backup lifecycle,
 native portable provisioning/enrollment/canonical schema, admin/knowledge
 and memory, without delaying independent OCR/WebSearch implementation.
+
+### Workspace backup HTTP contract — three additional paths (QA)
+
+The 30 synchronous HTTP routes passed native Windows/Linux [CI 53015810908](https://github.com/TurkuazSoft/Nova10/actions/runs/53015810908) on 695c135.
+The next isolated QA-only host qualifies the existing GET backup/export,
+POST backup/inspect and POST backup/restore using the separate native
+read and dedicated restore ports; no additional product configuration,
+role grant, public API or workspace capability is advertised. Existing
+early body/Host/Origin/CSRF admission is reused without weakening the
+default SQLite behavior. Inspect produces the same ready/nonempty result
+and single-use exact byte/binding receipt; restore still checks target
+under the writer lock. An explicit POST with the inspected receipt is
+the existing UI's confirmation, not a background restore.
+
+Two independently restored synthetic owners, actual HTTP against the
+same SQLite controller/reference, exact byte export before and after,
+content hash, changed bytes, bad proof/origin, replay, empty-target
+and other owner checks, final native observation loss rollback, logout.
+First local failure was a response-contract discrepancy: candidate
+WorkspaceConflict BACKUP_INSPECTION_REQUIRED flowed to generic 409,
+where SQLite returned the specific error; preserve the exact specific
+response only for that code. Focused regression verifies the mapping.
+Corrected actual Linux PG17.12 all eight groups and all three new backup
+HTTP marker keys PASS. No product exposure or real user migration;
+Windows CI is required. The [consolidated queue](next-development-queue.md)
+tracks earlier gaps. Next: asynchronous chat HTTP/worker integration
+(with fencing and bounded inference outside the session lock); native PG
+runtime and real system/data adapters; OCR/Web Search independent progress.

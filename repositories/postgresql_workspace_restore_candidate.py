@@ -71,17 +71,30 @@ class PostgreSQLWorkspaceRestoreCandidate:
         self._repository=PostgreSQLWorkspacePreferences(connection,admission)
         self._preview=None
 
-    def prepare(self, token, proof, raw):
-        def bound(binding):
-            self._preview=None
-            rows,counts,digest=_parse_postgresql_backup(raw)
-            with self._repository._transaction(binding) as (c,owner):
-                _check_role(c)
-                if not _inspect_target(c,owner,rows):
-                    raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
-            receipt=secrets.token_urlsafe(32)
+    def _prepare_bound(self, binding, raw):
+        self._preview=None
+        rows,counts,digest=_parse_postgresql_backup(raw)
+        with self._repository._transaction(binding) as (c,owner):
+            _check_role(c)
+            ready=_inspect_target(c,owner,rows)
+        receipt=secrets.token_urlsafe(32) if ready else None
+        if ready:
             self._preview=(binding,receipt,digest,time.monotonic()+300)
-            return {"receipt":receipt,"sha256":digest,"counts":counts}
+        return {"receipt":receipt,"sha256":digest,"counts":counts,"restore_ready":ready,
+                "reason":None if ready else "BACKUP_TARGET_NOT_EMPTY"}
+
+    def inspect_for_restore(self, token, proof, raw):
+        # The existing HTTP preview contract needs an explicit nonempty
+        # result, not a conflict or a usable receipt. One native read scope.
+        return self._session.run_bound(token,proof,lambda binding:self._prepare_bound(binding,raw))
+
+    def prepare(self, token, proof, raw):
+        # Preserve the existing trusted QA helper contract.
+        def bound(binding):
+            result=self._prepare_bound(binding,raw)
+            if not result["restore_ready"]:
+                raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
+            return {key:result[key] for key in ("receipt","sha256","counts")}
         return self._session.run_bound(token,proof,bound)
 
     def apply(self, token, proof, raw, receipt, *, confirm):

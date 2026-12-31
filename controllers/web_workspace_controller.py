@@ -165,10 +165,13 @@ class WebWorkspaceController:
         if self._portable is not None:
             self._portable.stop()
 
+    def _backup_upload_available(self):
+        return self._data is not None
+
     def backup_upload_admitted(self,headers,origin):
         # Reject unauthorized large bodies before reading them, with the same
         # session/origin proof rechecked in the normal dispatch after reading.
-        return (self._data is not None and origin is not None
+        return (self._backup_upload_available() and origin is not None
                 and headers.get("Host")==origin.removeprefix("http://")
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")

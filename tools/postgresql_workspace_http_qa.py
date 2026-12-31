@@ -10,8 +10,10 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from controllers.web_workspace_controller import WebWorkspaceController, CSRF_HEADER, denied
+from controllers.web_workspace_controller import (WebWorkspaceController, WorkspaceResponse,
+    CSRF_HEADER, BACKUP_RECEIPT_HEADER, BACKUP_UPLOAD_PATHS, denied, _json)
 from repositories.postgresql_workspace_data_port import run_data_request
+from repositories.workspace_repository import WorkspaceConflict
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
@@ -70,6 +72,48 @@ class PreferencesHttpCandidate(WebWorkspaceController):
             return denied(503)
 
 
+class BackupHttpCandidate(PreferencesHttpCandidate):
+    """Only the existing backup paths; synthetic separate restore role."""
+    def __init__(self, session, repository, driver_error, backup, restore):
+        super().__init__(session,repository,driver_error)
+        self._backup,self._restore=backup,restore
+
+    def _backup_upload_available(self):
+        return True
+
+    def _dispatch_workspace_data(self, method, path, headers, body, token):
+        proof=headers.get(CSRF_HEADER)
+        try:
+            if method=="GET" and path=="/api/workspace/backup/export" and not body:
+                return WorkspaceResponse(200,"application/json; charset=utf-8",
+                                         self._backup.export(token,proof))
+            if method=="POST" and path in BACKUP_UPLOAD_PATHS:
+                if headers.get("Content-Type")!="application/json":
+                    return denied(400)
+                if path.endswith("/inspect"):
+                    try:
+                        result=self._restore.inspect_for_restore(token,proof,body)
+                    except ValueError:
+                        return _json(400,{"ok":False,"error":"BACKUP_INVALID"})
+                    return _json(200,{"ok":True,**result})
+                # The existing UI invokes restore explicitly with the exact
+                # inspected bytes/receipt. No session or binding is passed
+                # in request JSON; the port rechecks both internally.
+                try:
+                    result=self._restore.apply(token,proof,body,
+                        headers.get(BACKUP_RECEIPT_HEADER),confirm=True)
+                except WorkspaceConflict as exc:
+                    # The original controller returns this specific error
+                    # rather than the generic conflict response.
+                    if str(exc)=="BACKUP_INSPECTION_REQUIRED":
+                        return _json(409,{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
+                    raise
+                return _json(200,{"ok":True,"restored":result})
+            return super()._dispatch_workspace_data(method,path,headers,body,token)
+        except self._driver_error:
+            return denied(503)
+
+
 @contextmanager
 def _server(controller):
     native=Mock()
@@ -82,8 +126,9 @@ def _server(controller):
         try:
             hdr={"Origin":origin,**(headers or {})}
             if body is not None:
-                hdr["Content-Type"]="application/json"
-                body=json.dumps(body)
+                hdr.setdefault("Content-Type","application/json")
+                if not isinstance(body,bytes):
+                    body=json.dumps(body)
             conn.request(method,path,body=body,headers=hdr)
             response=conn.getresponse()
             return response.status,dict(response.getheaders()),response.read()
@@ -319,3 +364,76 @@ def verify_history_http(repository, admission, session, seeds, set_observation,
     set_observation(obs_a)
     return {"http_history_parity":"PASS","http_history_scope":"PASS",
             "http_history_rollback":"PASS","http_total_routes":30}
+
+def verify_backup_http(repository,admission,session,backup,restore,empty_refs,blobs,
+                       clear_owner,set_observation,obs_a,obs_b,set_final_observation_loss,driver_error):
+    """Exercise actual backup API and transport only in the isolated fixture."""
+    def require(condition,code):
+        if not condition:
+            raise RuntimeError(code)
+    export="/api/workspace/backup/export"
+    inspect="/api/workspace/backup/inspect"
+    apply="/api/workspace/backup/restore"
+    sa,sb=WorkspaceSession(),WorkspaceSession()
+    c=BackupHttpCandidate(session,repository,driver_error,backup,restore)
+    with _server(c) as pg, \
+            _server(WebWorkspaceController(sa,{},WorkspaceData(empty_refs[0]))) as sql_a, \
+            _server(WebWorkspaceController(sb,{},WorkspaceData(empty_refs[1]))) as sql_b:
+        sqls=(sql_a,sql_b)
+        sh=(_login(sql_a,sa),_login(sql_b,sb))
+        def get(req,h,path=export):
+            status,_,raw=req("GET",path,None,h)
+            return status,raw
+        def post(req,h,path,raw,receipt=None,override=None):
+            hdr=dict(h)
+            if receipt is not None:
+                hdr[BACKUP_RECEIPT_HEADER]=receipt
+            hdr.update(override or {})
+            status,_,body=req("POST",path,raw,hdr)
+            return status,json.loads(body)
+        previous=None
+        for i,(obs,raw) in enumerate(zip((obs_a,obs_b),blobs)):
+            set_observation(obs)
+            ph=_login(pg,session,admission.bind)
+            require(get(pg,ph)==(200,raw),"PG_HTTP_BACKUP_PARITY")
+            # Clear a single synthetic owner only through the admin fixture,
+            # never through HTTP or an ordinary product restore connection.
+            clear_owner(i)
+            require(get(pg,ph)==get(sqls[i],sh[i]),"PG_HTTP_BACKUP_PARITY")
+            baseline=get(pg,ph)
+            require(post(pg,ph,inspect,raw,override={CSRF_HEADER:"bad"})[0]==403,"PG_HTTP_BACKUP_SCOPE")
+            require(post(pg,ph,inspect,raw,override={"Origin":"http://127.0.0.1:1"})[0]==403,"PG_HTTP_BACKUP_SCOPE")
+            require(post(pg,ph,inspect,b"{}")==post(sqls[i],sh[i],inspect,b"{}"),"PG_HTTP_BACKUP_PARITY")
+            def preview():
+                status,p=post(pg,ph,inspect,raw)
+                status2,q=post(sqls[i],sh[i],inspect,raw)
+                require(status==status2==200 and p["restore_ready"] and q["restore_ready"],"PG_HTTP_BACKUP_PARITY")
+                r,ref=p.pop("receipt"),q.pop("receipt")
+                require(p==q and isinstance(r,str) and isinstance(ref,str),"PG_HTTP_BACKUP_PARITY")
+                return r,ref
+            receipt,ref=preview()
+            require(post(pg,ph,apply,raw+b" ",receipt)==post(sqls[i],sh[i],apply,raw+b" ",ref),"PG_HTTP_BACKUP_SCOPE")
+            require(post(pg,ph,apply,raw,receipt)==post(sqls[i],sh[i],apply,raw,ref),"PG_HTTP_BACKUP_SCOPE")
+            if previous is not None:
+                require(post(pg,ph,apply,raw,previous)[0]==409,"PG_HTTP_BACKUP_SCOPE")
+            receipt,ref=preview()
+            set_final_observation_loss(3)
+            require(post(pg,ph,apply,raw,receipt)[0]==403,"PG_HTTP_BACKUP_ROLLBACK")
+            set_final_observation_loss(None)
+            require(get(pg,ph)==baseline,"PG_HTTP_BACKUP_ROLLBACK")
+            receipt,ref=preview()
+            require(post(pg,ph,apply,raw,receipt)==post(sqls[i],sh[i],apply,raw,ref),"PG_HTTP_BACKUP_PARITY")
+            require(get(pg,ph)==get(sqls[i],sh[i])==(200,raw),"PG_HTTP_BACKUP_PARITY")
+            require(post(pg,ph,apply,raw,receipt)==post(sqls[i],sh[i],apply,raw,ref),"PG_HTTP_BACKUP_SCOPE")
+            require(post(pg,ph,inspect,raw)==post(sqls[i],sh[i],inspect,raw),"PG_HTTP_BACKUP_PARITY")
+            previous=receipt
+        for obs,raw in zip((obs_a,obs_b),blobs):
+            set_observation(obs)
+            ph=_login(pg,session,admission.bind)
+            require(get(pg,ph)==(200,raw),"PG_HTTP_BACKUP_SCOPE")
+            require(pg("POST","/api/auth/logout",None,ph)[0]==200,"PG_HTTP_BACKUP_SCOPE")
+            require(get(pg,ph)[0]==403,"PG_HTTP_BACKUP_SCOPE")
+    session.start()
+    set_observation(obs_a)
+    return {"http_backup_parity":"PASS","http_backup_scope":"PASS",
+            "http_backup_rollback":"PASS","http_backup_routes":3}

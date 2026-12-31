@@ -1,0 +1,49 @@
+<!--
+Dosya Yolu: REPO_ROOT/docs/next-development-queue.md
+Amac: Onaylanmis tum eksik urun paketlerini tek kuyrukta izlemek
+Modul - Markdown | BURAK DEV STANDARD
+-->
+# Nova10 — Birleşik geliştirme kuyruğu
+
+31 Aralık 2026 eski hedefler ve gerçek kaynak kontrolü. 12 çalışma grubu,
+mevcut `feat/nova9-revision` taslak PR #4. Bu liste dağıtım veya release
+onayı değildir. İlgili kabul kapsamı gerçekten tamamlanmadan "bitti" denmez;
+mevcut işlevler ve veriler korunur.
+
+| Öncelik | İş grubu | Gerçek durum / bitirme kapısı |
+|---|---|---|
+| 1 | PostgreSQL ve veri sahipliği | Native PostgreSQL 17.12, 27 repo metodu, 30 mevcut HTTP method/route ve izole yedek roundtrip doğrulandı (CI 53015810908). Ürün başlangıcı, async chat, portable DB lifecycle, son şema/rol, system/identity/knowledge/memory adaptörleri, gerçek hesap izolasyonu, güvenli migration ve rollback henüz açık. SQLite bağımsız test ve geri dönüş adaptörü kalır. Kişisel veri dışa/içe aktarımı yalnız o kullanıcının sohbet, proje, dosya, not, prompt, hafıza ve belge/revizyonlarını kapsamalı; sistem ayarları ve credentials ayrı. |
+| 2 | Belge okuma ve bilgi tabanı | Gerçek PDF text ve exact OEM/source/page doğrulandı; OCR TR/EN fixed Windows candidate PASS, native izolasyon ve ürün UI açık. Mevcut Yönetim Merkezi Belgeler, read/scan seçimi, OCR kaynak/revizyonu ve hata/limit/cancel; DOCX/XLSX/table extraction ayrı qualification; opt-in indeks/RAG ve kaynaklı cevap. |
+| 3 | Web Search | Mevcut Ollama web search explicit ephemeral key ve kaynak metadatası; live provider NOT_RUN. Provider seçenekleri, owned local SearXNG veya açık yetkili API, bounded safe page reader ve gerekirse headless Chromium. SSRF/private network, redirects, source provenance, revoke/timeout; Xvfb yalnız uygun Linux ihtiyacı. |
+| 4 | Hafıza ve bağlam | Kalıcı yerel CRUD/search/edit/forget ve proje izolasyonu mevcut. Gerçek Nemotron karar akışında açık seçilen hatırlanan kayıt + kaynak, diğer proje/revoke/forget reddi, dürüst cutoff/timeout; storage rewrite yok. Sabit kimlik ve kullanıcı/proje prompt ayrımı, ayrı kullanıcı/makine UTC bağlamı korunur. |
+| 5 | Multimodal | Yerel görsel girdi, STT/TTS, yetenekli model ve portable bağımlılık kabulü açık. Kamera/mikrofon yetkisi explicit; desteklenmeyen model yanlış gösterilmez. |
+| 6 | AURA ve çalışma alanı | Mevcut Work draft, read-only skill ve sabit Python WASI testleri var. Gerçek native worker admission, dar read-only pilot, cancellation/reconciliation; izinli workspace kod/test akışı, no ambient shell/OS grant. |
+| 7 | Yönetim/UI | Mevcut user/admin ayrımı korunarak Studio varsayılan, collapsible kaynak paneli, Odak alternatifi, mevcut Yönetim Merkezi geniş modal/fullscreen mobil. Açık macOS, koyu Windows 11 ve Turkuaz palet, gerçek permission, klavye/kontrast/screen tests. |
+| 8 | Veri Seti Merkezi | Yerel doğrulanmış JSONL/Parquet, kaynak/lisans/versiyon, düzeltme, train/test ayrımı; isteğe bağlı private HF sync ayrı onay. Kişisel iş verisi otomatik upload/training yapılmaz. |
+| 9 | Scheduler ve telemetri | Mevcut scheduler ile kişisel görevler ve admin-only health checks ayrı owner/kind; UTC/timezone/restart/dedup/cancel. Yerel bounded sanitised CPU/RAM/disk/error/latency ölçümleri; isteğe bağlı açık onaylı merkezi endpoint. |
+| 10 | Gözcü | Admin-only read-only sağlık ve model önerisi; sonra izole yeni sürüm build/test/benchmark; eski sürüm korunur, veri snapshot/geri dönüş, yalnız sahip onaylı cutover. |
+| 11 | WhatsApp Business ve model sağlayıcıları | Önce seçili yerel belgeler, OCR, düzenlenebilir araç/parça listesi ve owner-approved müşteri yanıt taslakları; official API eligibility ayrı. Bilge gated weights ve diğer provider'lar gerçek local/remote capability doğrulaması; anahtar/maliyet/ileti ayrı onay. |
+| 12 | Son Windows portable kabul | Tek EXE/tray/logo, yerel runtime ve bağımsız workspace, gerçek local model/DB/OCR ve tüm görünür menüler, veri migration/restart/rollback, exact SHA ve paket. Kullanıcı fiziksel PC kabulü ve release/main ayrı. |
+
+## Uygulama sırası ve tamamlanma kuralı
+
+- Her yarım saatlik tur ilk açık ve bağımlılığı karşılanan anlamlı iş
+  paketinden devam eder. Bir branch/tek yazıcı; CI sürerken bağımsız
+  araştırma veya test hazırlığı, aynı branch üzerinde çakışan paralel
+  yazma yok. Gün sonunda kaldığı yerden devam; açık iş dururken tüm
+  proje tamamlandı sayılmaz.
+- Önce mevcut kullanıcıya ulaşan PostgreSQL, OCR/Web Search ve temel
+  runtime işlevlerini tamamla. PostgreSQL'in tamamını beklerken bağımsız
+  OCR/Web Search ilerlemesi bloke edilmez; bağımlılıkları gerçek kaynakla
+  kontrol et. Ardından diğer eski hedefler ve bütün ürün kabulü.
+- Her paket için mevcut controller/repo/servis, kanonik giriş, native
+  Win/Linux ve sözleşme testleri; exact commit+CI+artifact kanıtı.
+  İşlevsel kabul ve fiziksel kullanıcı testi farklıdır. Mevcut test
+  kayıtları, user/admin ayrımı, runtime/workspace, data preservation,
+  default deny ve açık izinler korunur. Nova9 salt okunur, no live data
+  migration/main merge/release without approval.
+
+Ayrıntılar: [PostgreSQL](postgresql-migration.md),
+[Admin/OCR](admin-knowledge-roadmap.md), [Open WebUI farkları](openwebui-feature-gap.md),
+[Önceki işlevler](remaining-features-roadmap.md),
+[Sonraki sahip özellikleri](future-owner-features.md).

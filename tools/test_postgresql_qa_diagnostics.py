@@ -174,6 +174,23 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
                             ("GET","/api/settings?owner=foreign"),("DELETE","/api/projects")):
             self.assertIsNone(route_mode(method,path))
 
+    def test_http_backup_exact_inspection_error(self):
+        import json
+        from unittest.mock import Mock
+        from tools.postgresql_workspace_http_qa import BackupHttpCandidate
+        from repositories.workspace_repository import WorkspaceConflict
+        from services.web_workspace_session import WorkspaceSession
+        class DriverError(Exception):
+            pass
+        restore=Mock()
+        restore.apply.side_effect=WorkspaceConflict("BACKUP_INSPECTION_REQUIRED")
+        c=BackupHttpCandidate(WorkspaceSession(),Mock(),DriverError,Mock(),restore)
+        response=c._dispatch_workspace_data("POST","/api/workspace/backup/restore",
+            {"Content-Type":"application/json"},b"{}",None)
+        self.assertEqual(response.status,409)
+        self.assertEqual(json.loads(response.body),{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
+        restore.apply.assert_called_once_with(None,None,b"{}",None,confirm=True)
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")
