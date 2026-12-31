@@ -755,3 +755,29 @@ kaydı kaynak bilgisini temizler. Mevcut trusted repository patch
 kontratı ve rol izinleri genişletilmez; API yalnız onaylı özet yolunu
 kullanmalıdır. Bu sentetik aday gerçek model çalışması, kullanıcı veri
 taşıması veya ürün adaptörü etkinleştirmesi değildir.
+
+### Ortak eşzamanlı veri portu ve tek istek bağlamı
+
+Onaylı özet kaydı Windows/Linux fixture kabulünde başarılı
+([52978599355](https://github.com/TurkuazSoft/Nova10/actions/runs/52978599355)).
+Mevcut geniş WorkspaceRepository sözleşmesinden 27 eşzamanlı veri
+metodu ayrı WorkspaceDataRepository protokolüne ayrılır. Mevcut SQLite
+aynı uygulama ve test adapteridir; WorkspaceData artık yalnız bu dar
+portu ister. PostgreSQL adayının açık metotlu isteğe özel adapteri
+mevcut WorkspaceSession token/CSRF kilidinde çağrılır. Opaque binding
+istemciden gelmez, her SQL işleminde native owner admission aynı kalır.
+Okuma/yazma modu ayrıdır; kapsam yalnız aynı thread ve tek repository
+işlemi, callback dönüşünde kapanır. Kullanıcıya açık metot seçici,
+genel forwarding, kalıcı binding veya yeni yetki yoktur. Testler mevcut
+SQLite imzaları ve 27 gerçek veri işlemini PostgreSQL adapteri üzerinden
+karşılaştırır; WorkspaceData servisinde aynı ayar doğrulaması, yanlış
+CSRF/mod/başka sahip, tekrar/kaçan kapsam ve yetki iptalinde geri alma
+kontrol edilir.
+
+Bu port yalnız eşzamanlı veri içindir. Tam ürün protokolünde henüz
+startup/initialize, backup snapshot/inspect/restore ve fixture yazımı
+yoktur. Model reserve/read/fail/finish ile interrupted-job recovery
+aday SQL metotları ayrı native/async owner bağlamı gerektirir; bu port
+bunları sunmaz. Fixture result read de ayrı chat portunda kalmalıdır.
+Gerçek kullanıcı kimliği, şema/migration, portable lifecycle, adapter
+seçimi ve ürün aktivasyonu yapılmadı; global SQLite varsayılanı değişmedi.

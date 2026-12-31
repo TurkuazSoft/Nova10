@@ -12,7 +12,9 @@ from services.prompt_library import PROMPT_LIMIT
 from services.chat_file_context import encode_metadata
 from services.workspace_files import validate_file, FILE_LIMIT, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, WorkspaceDataRepository, WorkspaceRepository
+from repositories.postgresql_workspace_data_port import run_data_request
+from services.web_workspace_data import WorkspaceData
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
     CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, FIXTURE_RESULT_TABLE, FORK_FUNCTION)
 
@@ -235,10 +237,53 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         src_b=SQLiteWorkspace(Path(root)/"b.db");src_b.initialize()
         set_observation(obs_a)
         ta,pa=pair()
-        def read(t,p,method,*args):
-            return session.run_bound(t,p,lambda binding:method(binding,*args))
-        def write(t,p,method,*args):
-            return session.run_bound_write(t,p,lambda binding:method(binding,*args))
+        # All synchronous data operations now pass the explicit one-request
+        # adapter, compared to the existing SQLite reference contract.
+        import inspect
+        data_methods={k for k,v in vars(WorkspaceDataRepository).items() if not k.startswith("_") and callable(v)}
+        covered=set()
+        def read(t,p,method,*args,**kwargs):
+            if method.__name__ in data_methods:
+                covered.add(method.__name__)
+                return run_data_request(session,repo,t,p,lambda port:getattr(port,method.__name__)(*args,**kwargs))
+            return session.run_bound(t,p,lambda binding:method(binding,*args,**kwargs))
+        def write(t,p,method,*args,**kwargs):
+            if method.__name__ in data_methods:
+                covered.add(method.__name__)
+                return run_data_request(session,repo,t,p,lambda port:getattr(port,method.__name__)(*args,**kwargs),write=True)
+            return session.run_bound_write(t,p,lambda binding:method(binding,*args,**kwargs))
+        def check_contract(port):
+            surface={k for k in dir(port) if not k.startswith("_") and callable(getattr(port,k))}
+            require(surface==data_methods and len(surface)==27,"PG_DATA_PORT_CONTRACT")
+            for name in data_methods:
+                expected=list(inspect.signature(getattr(WorkspaceDataRepository,name)).parameters.values())[1:]
+                for method in (getattr(port,name),getattr(src_a,name)):
+                    actual=list(inspect.signature(method).parameters.values())
+                    require([(p.name,p.kind,p.default) for p in actual]==
+                            [(p.name,p.kind,p.default) for p in expected],"PG_DATA_PORT_CONTRACT")
+            # Lifecycle, fixture/backup writes and async worker operations
+            # are deliberately outside this data port, not feature stubs.
+            for name in vars(WorkspaceRepository):
+                if not name.startswith("_") and callable(getattr(WorkspaceRepository,name)):
+                    require(not hasattr(port,name),"PG_DATA_PORT_CONTRACT")
+            return WorkspaceData(port).read_settings()
+        require(run_data_request(session,repo,ta,pa,check_contract)==WorkspaceData(src_a).read_settings(),"PG_DATA_PORT_SERVICE")
+        held=run_data_request(session,repo,ta,pa,lambda port:port)
+        denied(held.read_settings,PermissionError)
+        denied(lambda:run_data_request(session,repo,ta,"invalid",lambda port:port.read_settings()),PermissionError)
+        denied(lambda:run_data_request(session,repo,ta,pa,lambda port:port.patch_settings({"display_name":"denied"})),PermissionError)
+        denied(lambda:run_data_request(session,repo,ta,pa,lambda port:port.read_settings(),write=True),PermissionError)
+        def one_read(port):
+            result=port.read_settings()
+            denied(port.read_settings,PermissionError)
+            return result
+        require(run_data_request(session,repo,ta,pa,one_read)==src_a.read_settings(),"PG_DATA_PORT_SCOPE")
+        # Same actual service validation and result shape; no client owner
+        # field accepted. No second policy implementation in adapter.
+        denied(lambda:run_data_request(session,repo,ta,pa,
+            lambda port:WorkspaceData(port).patch_settings({"owner_id":owner_b}),write=True),ValueError)
+        require(run_data_request(session,repo,ta,pa,lambda port:WorkspaceData(port).patch_settings({"display_name":"Port QA"}),write=True)
+                ==WorkspaceData(src_a).patch_settings({"display_name":"Port QA"}),"PG_DATA_PORT_SERVICE")
         require(read(ta,pa,repo.read_settings)==src_a.read_settings(),"PG_PREF_DEFAULT")
         for patch in ({"display_name":"Türkçe 'QA'"},{"default_model":"qwen3:1.7b"},
                       {"ui_scale":125},{"chat_bubbles":True},{"assistant_prompt":"  Kısa cevap.  "}):
@@ -327,7 +372,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             project_conflict(fn,"PROJECT_HAS_NOTES")
         require(read(ta,pa,repo.read_note,project,nid)==src_a.read_note(project,nid),"PG_NOTE_PARITY")
         def save(t,p,key,title,body,updated,*,create,expected_sha=None,project_id=project):
-            return session.run_bound_write(t,p,lambda binding:repo.save_note(binding,project_id,key,title,body,updated,create=create,expected_sha=expected_sha))
+            return write(t,p,repo.save_note,project_id,key,title,body,updated,create=create,expected_sha=expected_sha)
         # Same title-key normalization, exact UTF-8 content, digest and list order.
         key="m"*32
         require(save(ta,pa,key,"  Straße  ","  Türkçe not\nikinci  ","later",create=True)==
@@ -895,7 +940,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         # prompt. ASCII NOCASE ordering must match even with Turkish titles.
         require(read(tb,pb,repo.list_templates)==src_b.list_templates()==[],"PG_TEMPLATE_PARITY")
         def template(t,p,key,title,shortcut,body,stamp,*,create):
-            return session.run_bound_write(t,p,lambda binding:repo.save_template(binding,key,title,shortcut,body,stamp,create=create))
+            return write(t,p,repo.save_template,key,title,shortcut,body,stamp,create=create)
         key="t"*32
         b=template(tb,pb,key,"B template","Quick","B","now",create=True)
         require(b==src_b.save_template(key,"B template","Quick","B","now",create=True),"PG_TEMPLATE_OWNER")
@@ -1215,7 +1260,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:write(tb,pb,repo.fork_conversation,search_id,first,"fork",1,16,"now"),psycopg.errors.UniqueViolation)
         # Shared repository source approval, not an inferred answer or copied prefix.
         def summary(t,p,target,source,value,digest,updated="summary-now"):
-            return session.run_bound_write(t,p,lambda b:repo.save_summary(b,target,value,source,updated,expected_sha=digest))
+            return write(t,p,repo.save_summary,target,value,source,updated,expected_sha=digest)
         def summary_bad(db,t,p,target,source,value,digest):
             for fn in (lambda:summary(t,p,target,source,value,digest),
                        lambda:db.save_summary(target,value,source,"summary-now",expected_sha=digest)):
@@ -1316,10 +1361,13 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         rows[1]["content"]+="x"
         denied(lambda:make_fork_copy_plan(source,rows,actual,"fork",197,200),WorkspaceLimit)
 
+        require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
+        # A stale port cannot be revived by a new pairing, even for same owner.
+        denied(held.read_settings,PermissionError)
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

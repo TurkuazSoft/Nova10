@@ -15,7 +15,7 @@ from uuid import uuid4
 from services.assistant_prompt import validate_custom_prompt
 from services.local_model_identity import validate_profile_model
 from services.conversation_variants import encode_tags, KINDS
-from repositories.workspace_repository import WorkspaceRepository
+from repositories.workspace_repository import WorkspaceDataRepository
 
 ID = re.compile(r"[A-Za-z0-9_-]{32}")
 MODES = ("Auto", "Ask", "Reason", "Work")
@@ -43,7 +43,7 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 class WorkspaceData:
-    def __init__(self, repository: WorkspaceRepository):
+    def __init__(self, repository: WorkspaceDataRepository):
         self.repo = repository
 
     def save_template(self, data, key=None):
