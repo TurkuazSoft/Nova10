@@ -177,7 +177,14 @@ def _live_search(key, query, job=None):
 
 class WorkspaceResearch:
     """Short authenticated admission and disclosure; no network under session lock."""
-    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS):
+    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS, admitted_local_port=None):
+        # Only trusted host construction may supply a pre-admitted local
+        # provider. HTTP fields cannot select a port or enable this option.
+        if admitted_local_port is not None:
+            from services.searxng_loopback_candidate import validate_port
+            admitted_local_port = validate_port(admitted_local_port)
+        self._local_port = admitted_local_port
+        self._provider = None
         self._transport=transport  # two-argument synthetic transport contract
         self._timeout=timeout
         self._lock=Lock()
@@ -196,33 +203,60 @@ class WorkspaceResearch:
             self._invalidate()
             self._binding=None
             self._key=None
+            self._provider=None
+
+    def withdraw_local_provider(self):
+        """Trusted host only; no web route, no enabling or port mutation."""
+        with self._lock:
+            self._local_port=None
+            if self._provider=="searxng-local":
+                self._invalidate()
+                self._binding=self._key=self._provider=None
+
+    def _status(self,binding):
+        configured=(binding is not None and self._binding is binding and self._provider is not None)
+        state={"provider":self._provider if configured else "ollama-web-search","configured":configured}
+        if self._local_port is not None:
+            state["available_providers"]=["ollama-web-search","searxng-local"]
+        return state
 
     def status(self,binding):
         with self._lock:
-            return {"provider":"ollama-web-search","configured":self._binding is binding and self._key is not None}
+            return self._status(binding)
 
     def configure(self,binding,fields):
-        if binding is None or set(fields)!={"api_key","confirm"} or fields["confirm"] is not True:
+        if binding is None or type(fields) is not dict or fields.get("confirm") is not True:
             raise ValueError("RESEARCH_CONFIGURATION_INVALID")
-        key=fields["api_key"]
-        if type(key) is not str or not re.fullmatch(r"[!-~]{16,512}",key):
+        if set(fields)=={"api_key","confirm"}:
+            provider="ollama-web-search"
+            key=fields["api_key"]
+            if type(key) is not str or not re.fullmatch(r"[!-~]{16,512}",key):
+                raise ValueError("RESEARCH_CONFIGURATION_INVALID")
+        elif fields=={"provider":"searxng-local","confirm":True}:
+            provider="searxng-local"
+            key=None
+        else:
             raise ValueError("RESEARCH_CONFIGURATION_INVALID")
         with self._lock:
-            self._invalidate()  # same key reconfiguration still revokes an old request
+            if provider=="searxng-local" and self._local_port is None:
+                raise PermissionError("RESEARCH_NOT_CONFIGURED")
+            self._invalidate()  # provider switching and same-provider selection revoke old jobs
             self._binding=binding
+            self._provider=provider
             self._key=key
-            return {"provider":"ollama-web-search","configured":True}
+            return self._status(binding)
 
     def admit(self,binding,fields):
         with self._lock:
-            if binding is None or self._binding is not binding or self._key is None:
+            if binding is None or self._binding is not binding or self._provider is None:
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
             if set(fields)!={"query","confirm"} or fields["confirm"] is not True:
                 raise ValueError("RESEARCH_QUERY_INVALID")
             query,key=fields["query"],self._key
+            provider,port=self._provider,self._local_port
             if (type(query) is not str or not query.strip() or query!=query.strip()
                 or len(query.encode("utf-8"))>512 or re.search(r"[\x00-\x1f\x7f]",query)
-                or key in query):
+                or (key is not None and key in query)):
                 raise ValueError("RESEARCH_QUERY_INVALID")
             # A timed-out DNS call is quarantined, not replaced by more workers.
             if self._worker is not None and self._worker.is_alive():
@@ -231,7 +265,7 @@ class WorkspaceResearch:
                 raise ResearchError("RESEARCH_BUSY")
             job=_Search(binding,self._epoch,self._timeout)
             self._job=job
-            self._worker=Thread(target=self._run,args=(job,key,query),
+            self._worker=Thread(target=self._run,args=(job,provider,key,port,query),
                                 daemon=True,name="nova10-research")
             try:
                 self._worker.start()
@@ -240,16 +274,23 @@ class WorkspaceResearch:
                 raise ResearchError("RESEARCH_PROVIDER_UNAVAILABLE") from None
             return job
 
-    def _run(self,job,key,query):
+    def _run(self,job,provider,key,port,query):
         try:
             job.check()
-            raw=(_live_search(key,query,job) if self._transport is None
-                 else self._transport(key,query))
+            if provider=="searxng-local":
+                # Local adapter is only reachable through the admitted host
+                # policy, never from request fields or provider metadata.
+                from services.searxng_loopback_candidate import search_local
+                rows=search_local(port,query,job)
+            else:
+                raw=(_live_search(key,query,job) if self._transport is None
+                     else self._transport(key,query))
+                job.check()
+                rows=parse_results(raw)
+                if any(key in field for row in rows for field in row.values()):
+                    raise ResearchError("RESEARCH_RESPONSE_INVALID")
             job.check()
-            rows=parse_results(raw)
-            if any(key in field for row in rows for field in row.values()):
-                raise ResearchError("RESEARCH_RESPONSE_INVALID")
-            job.publish(result={"provider":"ollama-web-search","results":rows})
+            job.publish(result={"provider":provider,"results":rows})
         except PermissionError:
             job.publish(error="RESEARCH_REVOKED")
         except ResearchError as exc:
@@ -273,7 +314,7 @@ class WorkspaceResearch:
     def finish(self,binding,job):
         with self._lock:
             if (self._job is not job or job.binding is not binding or self._binding is not binding
-                    or self._epoch is not job.epoch or self._key is None or job.cancelled.is_set()):
+                    or self._epoch is not job.epoch or self._provider is None or job.cancelled.is_set()):
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
             if not job.done.is_set():
                 raise ResearchError("RESEARCH_BUSY")

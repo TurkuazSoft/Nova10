@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fitsChatMessage } from "./chatMode";
 
+type SearchProvider = "ollama-web-search" | "searxng-local";
 type Source = {title:string;url:string;snippet:string};
 const encoder=new TextEncoder();
 function sources(value:unknown): Source[] {
@@ -20,6 +21,15 @@ function sources(value:unknown): Source[] {
 export function WebResearch({csrf,draft,onDraft,busy}:{csrf:string;draft:string;onDraft:(text:string)=>void;busy:boolean}){
   const [open,setOpen]=useState(false);
   const [configured,setConfigured]=useState(false);
+  const [provider,setProvider]=useState<SearchProvider>("ollama-web-search");
+  const [localAvailable,setLocalAvailable]=useState(false);
+  function applyStatus(body:{available_providers?:unknown;provider?:unknown;configured?:unknown}){
+    const admitted=Array.isArray(body.available_providers)&&body.available_providers.includes("searxng-local");
+    const next=body.provider==="searxng-local"&&admitted?"searxng-local":"ollama-web-search";
+    setLocalAvailable(admitted);
+    setProvider(next);
+    setConfigured(body.configured===true&&body.provider===next);
+  }
   const [key,setKey]=useState("");
   const [query,setQuery]=useState("");
   const [pending,setPending]=useState(false);
@@ -37,27 +47,27 @@ export function WebResearch({csrf,draft,onDraft,busy}:{csrf:string;draft:string;
     return body;
   }
   useEffect(()=>{
-    generation.current++;setSearching(false);setPending(false);setKey("");setResults(null);setSearched("");
+    generation.current++;setSearching(false);setPending(false);setKey("");setResults(null);setSearched("");setConfigured(false);setLocalAvailable(false);setProvider("ollama-web-search");
   },[csrf]);
   useEffect(()=>{
     if(!open)return;
     let active=true;
     setPending(true);setError("");
-    void request("status").then(body=>{if(active)setConfigured(body.configured===true);})
-      .catch(()=>{if(active){setConfigured(false);setError("Araştırma durumu okunamadı.");}})
+    void request("status").then(body=>{if(active)applyStatus(body);})
+      .catch(()=>{if(active){setConfigured(false);setLocalAvailable(false);setError("Araştırma durumu okunamadı.");}})
       .finally(()=>{if(active)setPending(false);});
     return()=>{active=false;};
   },[open,csrf]);
-  async function configure(){
+  async function configure(selected:SearchProvider="ollama-web-search"){
     setPending(true);setError("");setResults(null);
-    try { const value=key;setKey("");const result=await request("configure",{api_key:value,confirm:true});setConfigured(result.configured===true); }
+    try { const value=key;setKey("");const result=await request("configure",selected==="searxng-local"?{provider:"searxng-local",confirm:true}:{api_key:value,confirm:true});applyStatus(result); }
     catch(e){setError(e instanceof Error?e.message:"Yapılandırma başarısız.");}
     finally{setPending(false);}
   }
   async function revoke(){
     generation.current++;setSearching(false);
     setPending(true);setError("");setKey("");setResults(null);setSearched("");setQuery("");
-    try {await request("revoke",{confirm:true});setConfigured(false);}
+    try {applyStatus(await request("revoke",{confirm:true}));}
     catch(e){setError(e instanceof Error?e.message:"Oturum kapatılamadı.");}
     finally{setPending(false);}
   }
@@ -73,15 +83,17 @@ export function WebResearch({csrf,draft,onDraft,busy}:{csrf:string;draft:string;
   return <div className="prompt-library nova-web-research">
     <button type="button" aria-expanded={open} disabled={busy||pending} onClick={()=>{setOpen(!open);setKey("");}}>Web araştırması</button>
     {open&&<section className="prompt-library-panel" aria-label="Web araştırması">
-      <p>Ollama web araması · Yalnız yazdığın arama sorgusu dış sağlayıcıya gönderilir. Sohbet geçmişi, dosyalar ve notlar gönderilmez. Sağlayıcı kullanım ücreti veya kota uygulayabilir.</p>
-      {!configured?<><p>Kapalı. Bu oturum için ayrı Ollama API anahtarı gerekli. Anahtar kaydedilmez; yapılandırma ağ isteği başlatmaz.</p>
+      <p>{provider==="searxng-local"?"SearXNG · Yerel arama servisi sorguyu yapılandırılmış dış arama motorlarına iletebilir.":"Ollama web araması · Yalnız yazdığın arama sorgusu dış sağlayıcıya gönderilir."} Sohbet geçmişi, dosyalar ve notlar gönderilmez. Sağlayıcı kullanım ücreti veya kota uygulayabilir.</p>
+      {!configured?<><p>Kapalı. Ollama için ayrı API anahtarı gerekli. Anahtar kaydedilmez; yapılandırma ağ isteği başlatmaz.</p>
+        {localAvailable&&<div><p>Sunucuda izin verilmiş yerel SearXNG mevcut. Arama sorgusu dış motorlara iletilebilir.</p>
+          <button type="button" disabled={pending||busy} onClick={()=>void configure("searxng-local")}>Bu oturum için SearXNG seç</button></div>}
         <label>Ollama arama API anahtarı<input type="password" autoComplete="off" maxLength={512} value={key} disabled={pending||busy} onChange={e=>setKey(e.target.value)}/></label>
         <button type="button" disabled={pending||busy||!(key.length>=16&&key.length<=512&&/^[!-~]+$/.test(key))} onClick={()=>void configure()}>Bu oturum için yapılandır</button>
         <p><a href="https://docs.ollama.com/capabilities/web-search" target="_blank" rel="noopener noreferrer">Ollama arama kurulumu</a></p>
       </>:<>
         <p>Bu oturum yapılandırıldı. Bağlantı yalnız sorgu gönderildiğinde denenir.</p>
         <label>Arama sorgusu<input value={query} maxLength={512} disabled={pending||busy} onChange={e=>setQuery(e.target.value)}/></label>
-        <button type="button" disabled={pending||busy||!validQuery} onClick={()=>void search()}>Sorguyu Ollama'ya gönder</button>
+        <button type="button" disabled={pending||busy||!validQuery} onClick={()=>void search()}>{provider==="searxng-local"?"Sorguyu SearXNG’ye gönder":"Sorguyu Ollama'ya gönder"}</button>
         <button type="button" disabled={pending&&!searching||busy&&!searching} onClick={()=>void revoke()}>Web araştırmasını kapat</button>
         {results!==null&&<><p role="status">Aranan: {searched} · {results.length} kaynak. Sonuçlar sağlayıcı özetidir; sayfalar ayrıca okunmadı.</p>
           <ul>{results.map((source,i)=>{
