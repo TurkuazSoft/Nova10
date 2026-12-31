@@ -16,7 +16,8 @@ from uuid import UUID
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.conversation_variants import decode_tags
-from services.project_notes import decode_summary_origin, decode_note_refs
+from services.project_notes import (decode_summary_origin, decode_note_refs, validate_note,
+                                    note_snapshot, NOTE_LIMIT, PROJECT_NOTE_LIMIT)
 from services.chat_file_context import decode_metadata
 from services.knowledge_chat_context import decode_citation, present_citation, encode_citation
 
@@ -31,7 +32,7 @@ CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","update
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
 # Conversation and partial job candidate. Full message/job lifecycle,
-# note and file CRUD remain unimplemented; retain composite foreign keys.
+# file CRUD remains unimplemented; retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
@@ -392,3 +393,52 @@ class PostgreSQLWorkspacePreferences:
             if c.execute(f"DELETE FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
                          (owner,identifier)).rowcount!=1:
                 raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+
+
+    def list_notes(self,binding,project):
+        with self._transaction(binding) as (c,owner):
+            self._one(c,owner,project)
+            rows=c.execute(f"SELECT id,project_id,title,sha256,updated_at,octet_length(body) "
+                           f"FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s "
+                           'ORDER BY updated_at COLLATE "C" DESC,id COLLATE "C" LIMIT %s',
+                           (owner,project,PROJECT_NOTE_LIMIT+1)).fetchall()
+            if len(rows)>PROJECT_NOTE_LIMIT:
+                raise WorkspaceLimit("NOTE_LIMIT")
+            return [dict(zip(("id","project_id","title","sha256","updated_at","size"),r)) for r in rows]
+
+    def read_note(self,binding,project,key):
+        with self._transaction(binding) as (c,owner):
+            row=c.execute(f"SELECT id,project_id,title,title_key,body,sha256,updated_at FROM {NOTE_TABLE} "
+                          "WHERE owner_id=%s AND project_id=%s AND id=%s",(owner,project,key)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            record=dict(zip(("id","project_id","title","title_key","body","sha256","updated_at"),row))
+            meta,_=note_snapshot(record,record["sha256"])
+            return {"id":key,"project_id":project,"title":record["title"],"sha256":record["sha256"],
+                    "updated_at":record["updated_at"],"size":meta["size"],"body":record["body"]}
+
+    def save_note(self,binding,project,key,title,body,updated,*,create,expected_sha=None):
+        title,title_key,body,sha=validate_note(title,body)
+        with self._transaction(binding,write=True) as (c,owner):
+            self._one(c,owner,project)
+            if c.execute(f"SELECT 1 FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s AND title_key=%s AND id<>%s",
+                         (owner,project,title_key,key)).fetchone():
+                raise WorkspaceConflict("NOTE_EXISTS")
+            if create:
+                if (c.execute(f"SELECT count(*) FROM {NOTE_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=NOTE_LIMIT
+                    or c.execute(f"SELECT count(*) FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s",(owner,project)).fetchone()[0]>=PROJECT_NOTE_LIMIT):
+                    raise WorkspaceLimit("NOTE_LIMIT")
+                c.execute(f"INSERT INTO {NOTE_TABLE}(owner_id,id,project_id,title,title_key,body,sha256,updated_at) "
+                          "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(owner,key,project,title,title_key,body,sha,updated))
+            else:
+                if c.execute(f"UPDATE {NOTE_TABLE} SET title=%s,title_key=%s,body=%s,sha256=%s,updated_at=%s "
+                             "WHERE owner_id=%s AND project_id=%s AND id=%s AND sha256=%s",
+                             (title,title_key,body,sha,updated,owner,project,key,expected_sha)).rowcount!=1:
+                    raise WorkspaceConflict("NOTE_CHANGED")
+            return {"id":key,"project_id":project,"title":title,"sha256":sha,"updated_at":updated,"body":body,"size":len(body.encode())}
+
+    def delete_note(self,binding,project,key,expected_sha):
+        with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"DELETE FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s AND id=%s AND sha256=%s",
+                         (owner,project,key,expected_sha)).rowcount!=1:
+                raise WorkspaceConflict("NOTE_CHANGED")

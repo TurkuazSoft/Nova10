@@ -596,3 +596,17 @@ cascade, iptal/rollback, tekrar kesme, tamamlanmış kayıt ve lineage
 korunumu karşılaştırılır. SQLite adaptörü kalıcı test/referans backend
 olarak korunur. Kullanıcı DB, ürün adapteri, fork oluşturma ve tam
 ilişkisel CRUD henüz etkin değildir.
+
+### Proje notları aday paritesi
+
+Önceki sohbet silme/kesilen iş kurtarma aşaması gerçek Windows
+PostgreSQL kontrolünde başarılı ([52936242156](https://github.com/TurkuazSoft/Nova10/actions/runs/52936242156)).
+Mevcut aday not tablosu SQLite alanlarıyla genişletildi; ayrı ikinci
+not tablosu yok. Gerçek SQLite/PostgreSQL karşılaştırması: listeleme,
+okuma, oluşturma, güncelleme ve silme; ortak Unicode casefold başlık
+anahtarı, 8192 UTF-8 bayt, SHA-256 ve eski hash ile değişiklik koruması,
+32/proje, 200/sahip sınırı, aynı ID'nin farklı sahiplerde ayrılması,
+yanlış proje/bozuk hash reddi ve son sahip gözlemi kaybında rollback.
+Not silme, tarihsel sohbet içindeki kaynak meta verisini yeniden yazmaz.
+Dosya CRUD, canlı not seçimi/model erişimi ve ürün adapteri henüz
+etkin değildir; SQLite referans/test backend olarak korunur.

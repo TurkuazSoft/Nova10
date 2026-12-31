@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.conversation_variants import encode_tags
-from services.project_notes import canonical, encode_note_refs
+from services.project_notes import canonical, encode_note_refs, validate_note
 from services.chat_file_context import encode_metadata
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
@@ -72,11 +72,16 @@ def create_schema(admin, owner_a, owner_b, role):
                 OR (status='completed' AND question IS NULL AND answer_id IS NOT NULL AND error IS NULL)
                 OR (status='failed' AND question IS NULL AND answer_id IS NULL AND error IS NOT NULL)))""")
         admin.execute(f"CREATE UNIQUE INDEX preference_candidate_single_running ON {JOB_READ_TABLE}(owner_id) WHERE status='running'")
-        for name, nullable, action in ((NOTE_TABLE,"NOT NULL","RESTRICT"), (FILE_TABLE,"NOT NULL","RESTRICT")):
-            admin.execute(f"""CREATE TABLE {name} (
-                owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
-                project_id text {nullable}, payload text NOT NULL, PRIMARY KEY(owner_id,id),
-                FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE {action})""")
+        admin.execute(f"""CREATE TABLE {NOTE_TABLE} (
+            owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL, project_id text NOT NULL,
+            title text NOT NULL CHECK(length(title) BETWEEN 1 AND 120), title_key text COLLATE "C" NOT NULL,
+            body text NOT NULL CHECK(octet_length(body) BETWEEN 1 AND 8192), sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{{64}}$'),
+            updated_at text NOT NULL, PRIMARY KEY(owner_id,id), UNIQUE(owner_id,project_id,title_key),
+            FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE RESTRICT)""")
+        admin.execute(f"""CREATE TABLE {FILE_TABLE} (
+            owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL, project_id text NOT NULL,
+            payload text NOT NULL, PRIMARY KEY(owner_id,id),
+            FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE RESTRICT)""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
         for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE):
             admin.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
@@ -86,7 +91,9 @@ def create_schema(admin, owner_a, owner_b, role):
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
             rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
             if name in (PROJECT_TABLE, CONVERSATION_TABLE): rights += ",DELETE"
+            if name == NOTE_TABLE: rights = "SELECT,INSERT,DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
+        admin.execute(f"GRANT UPDATE(title,title_key,body,sha256,updated_at) ON {NOTE_TABLE} TO nova10_qa_data")
         # Trusted candidate can append a turn, but not edit/delete messages.
         # Terminal job rows cannot be modified by the app role (including
         # direct SQL), and answer FK enforces same owner/chat/assistant role.
@@ -187,9 +194,11 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             file=db.create_file(fid,project,"belge.txt",b"fixture", "now")
             admin.execute(f"INSERT INTO {CONVERSATION_TABLE}(owner_id,id,mode,title,project_id,updated_at) VALUES (%s,%s,%s,%s,%s,%s)",
                           (owner,cid,record["mode"],record["title"],project,record["updated_at"]))
-            for table,key,payload in ((NOTE_TABLE,nid,"Korunan not"),(FILE_TABLE,fid,"fixture")):
-                admin.execute(f"INSERT INTO {table}(owner_id,id,project_id,payload) VALUES (%s,%s,%s,%s)",
-                              (owner,key,project,payload))
+            title,title_key,body,sha=validate_note(note["title"],note["body"])
+            admin.execute(f"INSERT INTO {NOTE_TABLE}(owner_id,id,project_id,title,title_key,body,sha256,updated_at) "
+                          "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(owner,nid,project,title,title_key,body,sha,note["updated_at"]))
+            admin.execute(f"INSERT INTO {FILE_TABLE}(owner_id,id,project_id,payload) VALUES (%s,%s,%s,%s)",
+                          (owner,fid,project,"fixture"))
             return note,file
         note,_=attachment_fixture(src_a,owner_a)
         attachment_fixture(src_b,owner_b)
@@ -200,8 +209,48 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         # Notes have priority, and both protect the actual source data.
         for fn in (lambda:src_a.delete_project(project),lambda:write(ta,pa,repo.delete_project,project)):
             project_conflict(fn,"PROJECT_HAS_NOTES")
-        src_a.delete_note(project,nid,note["sha256"])
-        admin.execute(f"DELETE FROM {NOTE_TABLE} WHERE owner_id=%s AND id=%s",(owner_a,nid))
+        require(read(ta,pa,repo.read_note,project,nid)==src_a.read_note(project,nid),"PG_NOTE_PARITY")
+        def save(t,p,key,title,body,updated,*,create,expected_sha=None,project_id=project):
+            return session.run_bound_write(t,p,lambda binding:repo.save_note(binding,project_id,key,title,body,updated,create=create,expected_sha=expected_sha))
+        # Same title-key normalization, exact UTF-8 content, digest and list order.
+        key="m"*32
+        require(save(ta,pa,key,"  Straße  ","  Türkçe not\nikinci  ","later",create=True)==
+                src_a.save_note(project,key,"  Straße  ","  Türkçe not\nikinci  ","later",create=True),"PG_NOTE_PARITY")
+        for fn in (lambda:save(ta,pa,"x"*32,"STRASSE","dupe","now",create=True),
+                   lambda:src_a.save_note(project,"x"*32,"STRASSE","dupe","now",create=True)):
+            project_conflict(fn,"NOTE_EXISTS")
+        old=src_a.read_note(project,key)
+        for fn in (lambda:save(ta,pa,key,"Updated","changed","later",create=False,expected_sha="0"*64),
+                   lambda:src_a.save_note(project,key,"Updated","changed","later",create=False,expected_sha="0"*64)):
+            project_conflict(fn,"NOTE_CHANGED")
+        denied(lambda:save(ta,pa,key,"bad","ş"*4097,"now",create=False,expected_sha=old["sha256"]),ValueError)
+        set_final_observation_loss(3)
+        denied(lambda:save(ta,pa,key,"Updated","changed","later",create=False,expected_sha=old["sha256"]),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_note,project,key)==old,"PG_NOTE_REVOKE")
+        new=save(ta,pa,key,"Updated","ş"*4096,"later",create=False,expected_sha=old["sha256"])
+        require(new==src_a.save_note(project,key,"Updated","ş"*4096,"later",create=False,expected_sha=old["sha256"]),"PG_NOTE_PARITY")
+        require(read(ta,pa,repo.list_notes,project)==src_a.list_notes(project),"PG_NOTE_PARITY")
+        denied(lambda:read(ta,pa,repo.read_note,records[1]["id"],key),WorkspaceMissing)
+        # A corrupted stored digest must not be returned as validated content.
+        admin.execute(f"UPDATE {NOTE_TABLE} SET sha256=%s WHERE owner_id=%s AND id=%s",("0"*64,owner_a,key))
+        denied(lambda:read(ta,pa,repo.read_note,project,key),ValueError)
+        admin.execute(f"UPDATE {NOTE_TABLE} SET sha256=%s WHERE owner_id=%s AND id=%s",(new["sha256"],owner_a,key))
+        set_observation(obs_b)
+        tb,pb=pair()
+        denied(lambda:read(tb,pb,repo.read_note,project,key),WorkspaceMissing)
+        require(read(tb,pb,repo.read_note,project,nid)==src_b.read_note(project,nid),"PG_NOTE_OWNER")
+        project_conflict(lambda:write(tb,pb,repo.delete_note,project,key,new["sha256"]),"NOTE_CHANGED")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.read_note,project,key)==new,"PG_NOTE_OWNER")
+        project_conflict(lambda:write(ta,pa,repo.delete_note,project,key,old["sha256"]),"NOTE_CHANGED")
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.delete_note,project,key,new["sha256"]),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_note,project,key)==new,"PG_NOTE_REVOKE")
+        write(ta,pa,repo.delete_note,project,key,new["sha256"]);src_a.delete_note(project,key,new["sha256"])
+        write(ta,pa,repo.delete_note,project,nid,note["sha256"]);src_a.delete_note(project,nid,note["sha256"])
         for fn in (lambda:src_a.delete_project(project),lambda:write(ta,pa,repo.delete_project,project)):
             project_conflict(fn,"PROJECT_HAS_FILES")
         src_a.delete_file(project,fid)
@@ -533,10 +582,34 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:read(ta,pa,repo.read_chat_job,pending),WorkspaceMissing)
         denied(lambda:read(ta,pa,repo.read_chat_job,complete),WorkspaceMissing)
         require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CHAT_DELETE_PARITY")
+        # Exact per-project and per-owner note caps, independent of B.
+        for i in range(200):
+            target=f"p{i//32:031d}"
+            k=f"n{i:031d}"
+            title=f"Note {i}"
+            require(save(ta,pa,k,title,"test","now",create=True,project_id=target)==
+                    src_a.save_note(target,k,title,"test","now",create=True),"PG_NOTE_LIMIT")
+            if i==31:
+                denied(lambda:save(ta,pa,"y"*32,"overflow","test","now",create=True,project_id=target),WorkspaceLimit)
+                denied(lambda:src_a.save_note(target,"y"*32,"overflow","test","now",create=True),WorkspaceLimit)
+        target="p"+f"{6:031d}"
+        denied(lambda:save(ta,pa,"y"*32,"overflow","test","now",create=True,project_id=target),WorkspaceLimit)
+        denied(lambda:src_a.save_note(target,"y"*32,"overflow","test","now",create=True),WorkspaceLimit)
+        require(read(ta,pa,repo.list_notes,target)==src_a.list_notes(target),"PG_NOTE_LIMIT")
+        require(data.execute(f"SELECT count(*) FROM {NOTE_TABLE}").fetchone()==(0,),"PG_NOTE_OWNER")
+        set_observation(obs_b)
+        tb,pb=pair()
+        b_key="n"+f"{0:031d}"
+        require(save(tb,pb,b_key,"B only","independent","now",create=True)==
+                src_b.save_note(project,b_key,"B only","independent","now",create=True),"PG_NOTE_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.read_note,"p"+f"{0:031d}",b_key)==
+                src_a.read_note("p"+f"{0:031d}",b_key),"PG_NOTE_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
