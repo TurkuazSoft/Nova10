@@ -624,3 +624,18 @@ ve son sahip gözlemi kaybında işlem rollback'i test edilir. Mevcut
 proje silme koruması ve tarihsel kaynak referansları korunur.
 Canlı dosya/not seçimi, model erişimi, ürün adapteri ve veri geçişi
 henüz etkin değildir. SQLite kalıcı test/referans backend'dir.
+
+### Seçili dosya ve not aday rezervasyonu
+
+Önceki dosya CRUD ve gerçek kapasite sınırları Windows/Linux kabulünde
+başarılı ([52944981721](https://github.com/TurkuazSoft/Nova10/actions/runs/52944981721)).
+Aday rezervasyonunda yalnız sohbetin bağlı projesinden açık seçilmiş
+en fazla iki dosya/not, sahip kilidi altında ID ve SHA-256 ile doğrulanır.
+Ortak UTF-8 snapshot doğrulayıcıları en fazla 4096 bayt alıntı üretir;
+iş kaydına yalnız kanonik kaynak meta verisi yazılır. Work, yerel saat,
+yanlış proje/sahip, eski hash, tekrar eden ve fazla seçim reddedilir.
+Son sahip gözlemi kaybında iş rezervasyonu geri alınır; replay ikinci
+iş başlatmaz. Kaynak silinse bile tamamlanan işin tarihsel meta verisi
+kalır, sonraki sohbet otomatik kaynak seçmez. Yalnız sentetik QA
+repository paritesi; gerçek model çalıştırma, kaynak yetkisi, kullanıcı
+verisi, ürün adapteri ve fixture-result geçişi henüz doğrulanmadı.

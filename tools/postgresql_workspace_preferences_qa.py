@@ -108,7 +108,7 @@ def create_schema(admin, owner_a, owner_b, role):
                       f"AND j.conversation_id={MESSAGE_TABLE}.conversation_id AND j.status='running'))")
         admin.execute(f"GRANT INSERT(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) "
                       f"ON {MESSAGE_TABLE} TO nova10_qa_data")
-        admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source), "
+        admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json), "
                       f"UPDATE(status,question,error,answer_id) ON {JOB_READ_TABLE} TO nova10_qa_data")
 
 def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
@@ -629,6 +629,102 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:read(ta,pa,repo.read_chat_job,pending),WorkspaceMissing)
         denied(lambda:read(ta,pa,repo.read_chat_job,complete),WorkspaceMissing)
         require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CHAT_DELETE_PARITY")
+        # Explicit selected source reservation, synthetic fixture only.
+        target=f"p{0:031d}"
+        attachment_chat={**fresh,"project_id":target}
+        require(write(ta,pa,repo.create_conversation,attachment_chat)==src_a.create_conversation(attachment_chat),"PG_ATTACH_PARITY")
+        key_file="l"*32;key_note="m"*32;req="j"*32
+        blob=("a"+"ş"*4095).encode();body="a"+"ğ"*4095
+        fm=write(ta,pa,repo.create_file,key_file,target,"Kaynak.txt",blob,"now")
+        require(fm==src_a.create_file(key_file,target,"Kaynak.txt",blob,"now"),"PG_ATTACH_PARITY")
+        nm=save(ta,pa,key_note,"Kaynak",body,"now",create=True,project_id=target)
+        require(nm==src_a.save_note(target,key_note,"Kaynak",body,"now",create=True),"PG_ATTACH_PARITY")
+        fsel=[{"id":key_file,"sha256":fm["sha256"]}]
+        nsel=[{"id":key_note,"sha256":nm["sha256"]}]
+        def attach(t,p,**opts):
+            return session.run_bound_write(t,p,lambda binding:repo.reserve_chat_job(binding,fresh["id"],req,fingerprint,question,**opts))
+        def sqlite_attach(db,**opts):
+            return db.reserve_chat_job(fresh["id"],req,fingerprint,question,**opts)
+        for opts,reason in (({"file_selection":[{**fsel[0],"sha256":"0"*64}]},"CHAT_FILE_CHANGED"),
+                            ({"note_selection":[{**nsel[0],"sha256":"0"*64}]},"NOTE_CHANGED"),
+                            ({"file_selection":fsel+fsel,"note_selection":nsel},None),
+                            ({"file_selection":fsel,"note_selection":nsel+nsel},"CHAT_FILE_SCOPE_DENIED"),
+                            ({"file_selection":fsel,"answer_source":"local-time-context"},"CHAT_LOCAL_CONTEXT_DENIED")):
+            for fn in (lambda:attach(ta,pa,**opts),lambda:sqlite_attach(src_a,**opts)):
+                if reason: project_conflict(fn,reason)
+                else: denied(fn,ValueError)
+        # Corrupt even a selected current row: the shared snapshot validators
+        # must reject it before any job is recorded.
+        admin.execute(f"UPDATE {FILE_TABLE} SET content=%s WHERE owner_id=%s AND id=%s",(b"x"*len(blob),owner_a,key_file))
+        project_conflict(lambda:attach(ta,pa,file_selection=fsel),"CHAT_FILE_CHANGED")
+        admin.execute(f"UPDATE {FILE_TABLE} SET content=%s WHERE owner_id=%s AND id=%s",(blob,owner_a,key_file))
+        admin.execute(f"UPDATE {NOTE_TABLE} SET sha256=%s WHERE owner_id=%s AND id=%s",("0"*64,owner_a,key_note))
+        project_conflict(lambda:attach(ta,pa,note_selection=nsel),"NOTE_CHANGED")
+        admin.execute(f"UPDATE {NOTE_TABLE} SET sha256=%s WHERE owner_id=%s AND id=%s",(nm["sha256"],owner_a,key_note))
+        denied(lambda:read(ta,pa,repo.read_chat_job,req),WorkspaceMissing)
+        # Wrong project and no project must never expose selections.
+        for new_project,reason in ((records[1]["id"],"CHAT_FILE_CHANGED"),(None,"CHAT_FILE_SCOPE_DENIED")):
+            require(write(ta,pa,repo.patch_conversation,fresh["id"],{"project_id":new_project})==
+                    src_a.patch_conversation(fresh["id"],{"project_id":new_project}),"PG_ATTACH_SCOPE")
+            for fn in (lambda:attach(ta,pa,file_selection=fsel),lambda:sqlite_attach(src_a,file_selection=fsel)):
+                project_conflict(fn,reason)
+        require(write(ta,pa,repo.patch_conversation,fresh["id"],{"project_id":target})==
+                src_a.patch_conversation(fresh["id"],{"project_id":target}),"PG_ATTACH_SCOPE")
+        # B owns a different file/note with the same logical keys.
+        set_observation(obs_b)
+        tb,pb=pair()
+        rec={"id":target,"name":"B independent","updated_at":"now"}
+        require(write(tb,pb,repo.create_project,rec)==src_b.create_project(rec),"PG_ATTACH_SCOPE")
+        require(write(tb,pb,repo.create_conversation,attachment_chat)==src_b.create_conversation(attachment_chat),"PG_ATTACH_SCOPE")
+        bf=write(tb,pb,repo.create_file,key_file,target,"B.txt",b"B","now")
+        require(bf==src_b.create_file(key_file,target,"B.txt",b"B","now"),"PG_ATTACH_SCOPE")
+        bn=save(tb,pb,key_note,"B","B","now",create=True,project_id=target)
+        require(bn==src_b.save_note(target,key_note,"B","B","now",create=True),"PG_ATTACH_SCOPE")
+        for opts,reason in (({"file_selection":fsel},"CHAT_FILE_CHANGED"),({"note_selection":nsel},"NOTE_CHANGED")):
+            for fn in (lambda:attach(tb,pb,**opts),lambda:sqlite_attach(src_b,**opts)):
+                project_conflict(fn,reason)
+        b_opts={"file_selection":[{"id":key_file,"sha256":bf["sha256"]}],
+                "note_selection":[{"id":key_note,"sha256":bn["sha256"]}]}
+        require(attach(tb,pb,**b_opts)==sqlite_attach(src_b,**b_opts),"PG_ATTACH_SCOPE")
+        write(tb,pb,repo.fail_chat_job,req,"QA_FAILED");src_b.fail_chat_job(req,"QA_FAILED")
+        # Work mode rejects any selection even if the project owns the source.
+        work={**attachment_chat,"id":"w"*32,"mode":"Work"}
+        require(write(tb,pb,repo.create_conversation,work)==src_b.create_conversation(work),"PG_ATTACH_SCOPE")
+        for fn in (lambda:session.run_bound_write(tb,pb,lambda binding:repo.reserve_chat_job(binding,work["id"],"i"*32,fingerprint,question,requested_mode="Work",**b_opts)),
+                   lambda:src_b.reserve_chat_job(work["id"],"i"*32,fingerprint,question,requested_mode="Work",**b_opts)):
+            project_conflict(fn,"CHAT_FILE_SCOPE_DENIED")
+        set_observation(obs_a)
+        ta,pa=pair()
+        opts={"file_selection":fsel,"note_selection":nsel}
+        set_final_observation_loss(3)
+        denied(lambda:attach(ta,pa,**opts),PermissionError)
+        set_final_observation_loss(None)
+        denied(lambda:read(ta,pa,repo.read_chat_job,req),WorkspaceMissing)
+        selected=attach(ta,pa,**opts)
+        require(selected==sqlite_attach(src_a,**opts),"PG_ATTACH_PARITY")
+        require(len(selected.file_references)==len(selected.note_references)==1 and
+                all(m["truncated"] and m["excerpt_bytes"]==4095 and len(excerpt.encode())==4095
+                    for m,excerpt in selected.file_references+selected.note_references),"PG_ATTACH_EXCERPT")
+        require(attach(ta,pa,**opts) is None and sqlite_attach(src_a,**opts) is None,"PG_ATTACH_REPLAY")
+        # Metadata survives source changes, but no excerpt is stored in receipts.
+        fraw,nraw=admin.execute(f"SELECT file_refs_json,note_refs_json FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",(owner_a,req)).fetchone()
+        require(fraw==encode_metadata([m for m,_ in selected.file_references]) and
+                nraw==encode_note_refs([m for m,_ in selected.note_references]),"PG_ATTACH_METADATA")
+        write(ta,pa,repo.delete_file,target,key_file);src_a.delete_file(target,key_file)
+        write(ta,pa,repo.delete_note,target,key_note,nm["sha256"]);src_a.delete_note(target,key_note,nm["sha256"])
+        for fn in (lambda:session.run_bound_write(ta,pa,lambda binding:repo.finish_chat_job(binding,req,"fixed test","now",knowledge_citation=json.loads(citation))),
+                   lambda:src_a.finish_chat_job(req,"fixed test","now",knowledge_citation=json.loads(citation))):
+            project_conflict(fn,"KNOWLEDGE_CONTEXT_INVALID")
+        write(ta,pa,repo.finish_chat_job,req,"fixed synthetic answer","now");src_a.finish_chat_job(req,"fixed synthetic answer","now")
+        actual=read(ta,pa,repo.read_conversation,fresh["id"])
+        require(actual==src_a.read_conversation(fresh["id"]) and actual[1][0]["file_refs"]==[m for m,_ in selected.file_references]
+                and actual[1][0]["note_refs"]==[m for m,_ in selected.note_references],"PG_ATTACH_METADATA")
+        # No implicit reselection, and no excerpt in subsequent raw history.
+        next_req="i"*32
+        next_snapshot=write(ta,pa,repo.reserve_chat_job,fresh["id"],next_req,fingerprint,question)
+        require(next_snapshot==src_a.reserve_chat_job(fresh["id"],next_req,fingerprint,question) and
+                not next_snapshot.file_references and not next_snapshot.note_references,"PG_ATTACH_SCOPE")
+        write(ta,pa,repo.delete_conversation,fresh["id"]);src_a.delete_conversation(fresh["id"])
         # Exact per-project and per-owner note caps, independent of B.
         for i in range(200):
             target=f"p{i//32:031d}"
@@ -690,4 +786,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

@@ -16,9 +16,9 @@ from uuid import UUID
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.conversation_variants import decode_tags
-from services.project_notes import (decode_summary_origin, decode_note_refs, validate_note,
+from services.project_notes import (decode_summary_origin, decode_note_refs, encode_note_refs, validate_note,
                                     note_snapshot, NOTE_LIMIT, PROJECT_NOTE_LIMIT)
-from services.chat_file_context import decode_metadata
+from services.chat_file_context import decode_metadata, encode_metadata, validate_selection, snapshot_reference
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.knowledge_chat_context import decode_citation, present_citation, encode_citation
 
@@ -33,7 +33,7 @@ CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","update
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
 # Conversation and partial job candidate. Full message/job lifecycle,
-# selected attachment snapshots remain unimplemented; retain composite foreign keys.
+# product adapter and fixture-result separation remain unimplemented.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
@@ -262,15 +262,13 @@ class PostgreSQLWorkspacePreferences:
 
     def reserve_chat_job(self, binding, conversation_id, request_id, fingerprint, question, *,
                          requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
-        # Candidate only: no file/note selection or fixture-result import yet.
+        # Candidate only: selected attachment snapshots, no fixture-result import.
         # No inference worker is invoked; trusted completion is separate.
         from services.time_context import is_local_clock_question
         if answer_source not in ("ollama-local","local-time-context") or (
                 answer_source=="local-time-context" and (requested_mode not in ("Ask","Auto")
                 or file_selection or note_selection or not is_local_clock_question(question))):
             raise WorkspaceConflict("CHAT_LOCAL_CONTEXT_DENIED")
-        if file_selection or note_selection:
-            raise WorkspaceConflict("PG_CHAT_ATTACHMENT_NOT_IMPLEMENTED")
         with self._transaction(binding,write=True) as (c,owner):
             existing=c.execute(f"SELECT conversation_id,fingerprint FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",
                                (owner,request_id)).fetchone()
@@ -304,10 +302,45 @@ class PostgreSQLWorkspacePreferences:
                     scoped=self._one(c,owner,record["project_id"])
                     project=validate_summary_context(scoped["summary"])
                     instructions=validate_custom_prompt(scoped["instructions"])
+            # Select only from the conversation's actual project, under the
+            # admitted owner writer lock. Persist metadata, never the excerpt.
+            references=[]
+            if file_selection:
+                if requested_mode=="Work" or record["project_id"] is None:
+                    raise WorkspaceConflict("CHAT_FILE_SCOPE_DENIED")
+                columns=("id","project_id","name","name_key","size","sha256","content")
+                for selected in validate_selection(list(file_selection)):
+                    row=c.execute(f"SELECT {','.join(columns)} FROM {FILE_TABLE} "
+                                  "WHERE owner_id=%s AND project_id=%s AND id=%s",
+                                  (owner,record["project_id"],selected["id"])).fetchone()
+                    if row is None:
+                        raise WorkspaceConflict("CHAT_FILE_CHANGED")
+                    try:
+                        item=dict(zip(columns,row)); item["content"]=bytes(item["content"])
+                        references.append(snapshot_reference(item,selected["sha256"]))
+                    except (ValueError,UnicodeError):
+                        raise WorkspaceConflict("CHAT_FILE_CHANGED") from None
+            notes=[]
+            if note_selection:
+                if requested_mode=="Work" or record["project_id"] is None or len(references)+len(note_selection)>2:
+                    raise WorkspaceConflict("CHAT_FILE_SCOPE_DENIED")
+                columns=("id","project_id","title","title_key","body","sha256")
+                for selected in validate_selection(list(note_selection)):
+                    row=c.execute(f"SELECT {','.join(columns)} FROM {NOTE_TABLE} "
+                                  "WHERE owner_id=%s AND project_id=%s AND id=%s",
+                                  (owner,record["project_id"],selected["id"])).fetchone()
+                    if row is None:
+                        raise WorkspaceConflict("NOTE_CHANGED")
+                    try:
+                        notes.append(note_snapshot(dict(zip(columns,row)),selected["sha256"]))
+                    except (ValueError,UnicodeError):
+                        raise WorkspaceConflict("NOTE_CHANGED") from None
             snapshot=ChatContextSnapshot(tuple({"role":role,"content":content} for role,content in rows[-14:])
-                +({"role":"user","content":question},),custom,project,summary,instructions)
-            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source) "
-                      "VALUES (%s,%s,%s,%s,'running',%s,%s)",(owner,request_id,conversation_id,fingerprint,question,answer_source))
+                +({"role":"user","content":question},),custom,project,summary,instructions,tuple(references),tuple(notes))
+            file_meta=encode_metadata([m for m,_ in references]); note_meta=encode_note_refs([m for m,_ in notes])
+            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json) "
+                      "VALUES (%s,%s,%s,%s,'running',%s,%s,%s,%s)",
+                      (owner,request_id,conversation_id,fingerprint,question,answer_source,file_meta,note_meta))
             return snapshot
 
     def fail_chat_job(self,binding,request_id,error):
