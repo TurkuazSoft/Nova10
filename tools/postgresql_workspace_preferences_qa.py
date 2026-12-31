@@ -67,7 +67,8 @@ def create_schema(admin, owner_a, owner_b, role):
             fingerprint text NOT NULL, status text NOT NULL CHECK(status IN ('running','completed','failed')),
             question text, error text, answer_source text NOT NULL DEFAULT 'ollama-local' CHECK(answer_source IN ('ollama-local','local-time-context')),
             answer_id bigint, answer_role text GENERATED ALWAYS AS ('assistant'::text) STORED, file_refs_json text NOT NULL DEFAULT '[]', note_refs_json text NOT NULL DEFAULT '[]',
-            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id),
+            job_order bigint NOT NULL CHECK(job_order>0),
+            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id), UNIQUE(owner_id,job_order),
             FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE,
             FOREIGN KEY(owner_id,conversation_id,answer_id,answer_role) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id,role) ON DELETE CASCADE,
             CHECK((status='running' AND question IS NOT NULL AND answer_id IS NULL AND error IS NULL)
@@ -127,7 +128,7 @@ def create_schema(admin, owner_a, owner_b, role):
                       f"AND j.conversation_id={MESSAGE_TABLE}.conversation_id AND j.status='running'))")
         admin.execute(f"GRANT INSERT(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) "
                       f"ON {MESSAGE_TABLE} TO nova10_qa_data")
-        admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json), "
+        admin.execute(f"GRANT INSERT(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json,job_order), "
                       f"UPDATE(status,question,error,answer_id) ON {JOB_READ_TABLE} TO nova10_qa_data")
 
 def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
@@ -391,7 +392,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
                           ("r"*32,identifier,"a"*64,11,file_refs if with_refs else "[]",note_refs if with_refs else "[]"))
             for row in rows:
                 admin.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(owner,*row))
-            admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,file_refs_json,note_refs_json,fingerprint) VALUES (%s,%s,%s,'completed',%s,%s,%s,%s)",
+            admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,file_refs_json,note_refs_json,fingerprint,job_order) VALUES (%s,%s,%s,'completed',%s,%s,%s,%s,1)",
                           (owner,"r"*32,identifier,11,file_refs if with_refs else "[]",note_refs if with_refs else "[]","a"*64))
         seed(src_a,owner_a,own["id"],"A cevap")
         seed(src_b,owner_b,own["id"],"B cevap",False)
@@ -429,7 +430,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         limit_fixture([(100+i,cid,"user","x","now") for i in range(200)],accepted=True)
         limit_fixture([(100+i,cid,"user","x","now") for i in range(201)])
         for owner,target in ((owner_b,cid),(owner_a,own["id"])):
-            denied(lambda:admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,fingerprint) VALUES (%s,%s,%s,'completed',100,'fixture')",
+            denied(lambda:admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,fingerprint,job_order) VALUES (%s,%s,%s,'completed',100,'fixture',999999)",
                          (owner,"x"*32,target)),psycopg.errors.ForeignKeyViolation)
         # The candidate role cannot edit or delete history,
         # even inside a genuine admitted owner's write transaction.
@@ -503,9 +504,10 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         with src_a._connection(write=True) as c:
             c.executemany("INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,error) VALUES (?,?,?,'failed','QA')",
                           [(f"k{i:031d}",cid,fingerprint) for i in range(299)])
+        job_order=admin.execute(f"SELECT max(job_order) FROM {JOB_READ_TABLE} WHERE owner_id=%s",(owner_a,)).fetchone()[0]
         with admin.cursor() as cursor:
-            cursor.executemany(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,error) VALUES (%s,%s,%s,%s,'failed','QA')",
-                               [(owner_a,f"k{i:031d}",cid,fingerprint) for i in range(299)])
+            cursor.executemany(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,error,job_order) VALUES (%s,%s,%s,%s,'failed','QA',%s)",
+                               [(owner_a,f"k{i:031d}",cid,fingerprint,job_order+i+1) for i in range(299)])
         for fn in (lambda:write(ta,pa,repo.reserve_chat_job,cid,"u"*32,fingerprint,question),
                    lambda:src_a.reserve_chat_job(cid,"u"*32,fingerprint,question)):
             denied(fn,WorkspaceLimit)
@@ -896,7 +898,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
                 project_conflict(lambda:db.reserve_chat_job(fixture["id"],request,fp,"new"),error)
             def direct(binding):
                 with repo._transaction(binding,write=True) as (c,o):
-                    c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question) VALUES (%s,'direct-fixture',%s,%s,'running','new')",(o,fixture["id"],fp))
+                    c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,job_order) VALUES (%s,'direct-fixture',%s,%s,'running','new',999999)",(o,fixture["id"],fp))
             denied(lambda:session.run_bound_write(t,p,direct),psycopg.errors.InsufficientPrivilege)
             def corrupt(binding):
                 with repo._transaction(binding,write=True) as (c,o):
@@ -920,10 +922,72 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         set_observation(obs_b)
         tb,pb=pair()
         require(read(tb,pb,repo.read_chat_result,req)==src_b.read_chat_result(req),"PG_FIXTURE_OWNER")
+        # Actual Work job persistence and read/list parity. No planner or
+        # model authorization follows from these synthetic completions.
+        work={"id":"work-order-qa","mode":"Work","title":"Work test","project_id":None,"updated_at":"now"}
+        work_req="work-shared"
+        def work_create(db,t,p):
+            require(write(t,p,repo.create_conversation,work)==db.create_conversation(work),"PG_WORK_PARITY")
+        def work_reserve(db,t,p,key):
+            actual=session.run_bound_write(t,p,lambda binding:repo.reserve_chat_job(binding,work["id"],key,fp,"synthetic",requested_mode="Work"))
+            require(actual==db.reserve_chat_job(work["id"],key,fp,"synthetic",requested_mode="Work"),"PG_WORK_PARITY")
+        def work_list(db,t,p):
+            actual=read(t,p,repo.list_work_jobs)
+            require(actual==db.list_work_jobs(),"PG_WORK_LIST")
+            return actual
+        def work_read(db,t,p,key):
+            actual=read(t,p,repo.read_work_job,key)
+            require(actual==db.read_work_job(key) and type(actual["archived"]) is bool,"PG_WORK_READ")
+            return actual
+        work_create(src_b,tb,pb)
+        work_reserve(src_b,tb,pb,work_req)
+        require(work_read(src_b,tb,pb,work_req)["status"]=="running","PG_WORK_READ")
+        write(tb,pb,repo.finish_chat_job,work_req,"B work","earlier")
+        src_b.finish_chat_job(work_req,"B work","earlier")
+        require(work_list(src_b,tb,pb)[0]["answer"]=="B work","PG_WORK_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        denied(lambda:read(ta,pa,repo.read_work_job,work_req),WorkspaceMissing)
+        require(work_list(src_a,ta,pa)==[],"PG_WORK_OWNER")
+        work_create(src_a,ta,pa)
+        work_reserve(src_a,ta,pa,work_req)
+        require(work_read(src_a,ta,pa,work_req)["status"]=="running","PG_WORK_READ")
+        write(ta,pa,repo.finish_chat_job,work_req,"A work","later")
+        src_a.finish_chat_job(work_req,"A work","later")
+        require(work_read(src_a,ta,pa,work_req)["answer"]=="A work","PG_WORK_OWNER")
+        denied(lambda:read(ta,pa,repo.read_work_job,request),WorkspaceMissing)
+        denied(lambda:read(ta,pa,repo.read_work_job,None),WorkspaceMissing)
+        for i in range(102):
+            key=f"work-{i:03d}"
+            work_reserve(src_a,ta,pa,key)
+            write(ta,pa,repo.fail_chat_job,key,"QA_FAILED");src_a.fail_chat_job(key,"QA_FAILED")
+        rows=work_list(src_a,ta,pa)
+        require(len(rows)==101 and rows[0]["request_id"]=="work-101" and rows[-1]["request_id"]=="work-001"
+                and rows[0]["status"]=="failed" and rows[0]["completed_at"] is None
+                and rows[0]["answer"] is None,"PG_WORK_LIMIT")
+        require(work_read(src_a,ta,pa,work_req)["completed_at"]=="later","PG_WORK_READ")
+        # Archived state and changed timestamps are metadata, not ordering.
+        patch={"archived":True,"updated_at":"backward","title":"Renamed"}
+        require(write(ta,pa,repo.patch_conversation,work["id"],patch)==src_a.patch_conversation(work["id"],patch),"PG_WORK_PARITY")
+        require(work_list(src_a,ta,pa)[0]["request_id"]=="work-101" and work_read(src_a,ta,pa,work_req)["archived"],"PG_WORK_ORDER")
+        def mutate_order(binding):
+            with repo._transaction(binding,write=True) as (c,o):
+                c.execute(f"UPDATE {JOB_READ_TABLE} SET job_order=999999 WHERE owner_id=%s AND request_id=%s",(o,work_req))
+        denied(lambda:session.run_bound_write(ta,pa,mutate_order),psycopg.errors.InsufficientPrivilege)
+        for method,args in ((repo.list_work_jobs,()),(repo.read_work_job,(work_req,))):
+            set_final_observation_loss(3)
+            denied(lambda:read(ta,pa,method,*args),PermissionError)
+            set_final_observation_loss(None)
+        write(ta,pa,repo.delete_conversation,work["id"]);src_a.delete_conversation(work["id"])
+        require(work_list(src_a,ta,pa)==[],"PG_WORK_CASCADE")
+        denied(lambda:read(ta,pa,repo.read_work_job,work_req),WorkspaceMissing)
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(work_read(src_b,tb,pb,work_req)["answer"]=="B work","PG_WORK_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

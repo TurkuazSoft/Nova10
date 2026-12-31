@@ -355,9 +355,15 @@ class PostgreSQLWorkspacePreferences:
             snapshot=ChatContextSnapshot(tuple({"role":role,"content":content} for role,content in rows[-14:])
                 +({"role":"user","content":question},),custom,project,summary,instructions,tuple(references),tuple(notes))
             file_meta=encode_metadata([m for m,_ in references]); note_meta=encode_note_refs([m for m,_ in notes])
-            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json) "
-                      "VALUES (%s,%s,%s,%s,'running',%s,%s,%s,%s)",
-                      (owner,request_id,conversation_id,fingerprint,question,answer_source,file_meta,note_meta))
+            # Match SQLite insertion order, not wall time. The admitted
+            # owner writer lock serializes allocation; other owners never
+            # affect this ordinal. It is not included in the public result.
+            ordinal=c.execute(f"SELECT COALESCE(max(job_order),0) FROM {JOB_READ_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]
+            if ordinal>=2**63-1:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json,job_order) "
+                      "VALUES (%s,%s,%s,%s,'running',%s,%s,%s,%s,%s)",
+                      (owner,request_id,conversation_id,fingerprint,question,answer_source,file_meta,note_meta,ordinal+1))
             return snapshot
 
     def fail_chat_job(self,binding,request_id,error):
@@ -379,6 +385,35 @@ class PostgreSQLWorkspacePreferences:
             if row[6]: value["completion_status"]=row[6]
             return value
 
+
+    @staticmethod
+    def _work_rows(c,owner,request_id=None):
+        fields=("request_id","conversation_id","status","error","title","project_id","archived",
+                "conversation_updated_at","completed_at","answer")
+        sql=(f"SELECT j.request_id,j.conversation_id,j.status,j.error,c.title,c.project_id,c.archived,"
+             f"c.updated_at,m.created_at,m.content FROM {JOB_READ_TABLE} j "
+             f"JOIN {CONVERSATION_TABLE} c ON (c.owner_id,c.id)=(j.owner_id,j.conversation_id) "
+             f"LEFT JOIN {MESSAGE_TABLE} m ON (m.owner_id,m.conversation_id,m.id)=(j.owner_id,j.conversation_id,j.answer_id) "
+             "AND m.role='assistant' WHERE j.owner_id=%s AND c.mode='Work'")
+        if request_id is not None:
+            row=c.execute(sql+" AND j.request_id=%s",(owner,request_id)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            result=dict(zip(fields,row))
+            result["archived"]=bool(result["archived"])
+            return result
+        return [dict(zip(fields,row)) for row in c.execute(sql+" ORDER BY j.job_order DESC LIMIT 101",(owner,))]
+
+    def list_work_jobs(self,binding):
+        with self._transaction(binding) as (c,owner):
+            return self._work_rows(c,owner)
+
+    def read_work_job(self,binding,request_id):
+        # None is not a valid receipt identifier; never fall back to listing.
+        if request_id is None:
+            raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+        with self._transaction(binding) as (c,owner):
+            return self._work_rows(c,owner,request_id)
 
     def finish_chat_job(self,binding,request_id,answer,updated_at,*,knowledge_citation=None,completion_status=""):
         # Trusted repository caller only. This persists a supplied result,

@@ -669,3 +669,19 @@ sahip gözlemi kaybı, sohbet silme rollback/cascade test edilir.
 Fixture makbuzu gerçek iş sonucu değildir. Gerçek kullanıcı
 verisi, model çalıştırma, fixture yazımı/ithalatı ve ürün adapteri
 bu aşamada etkin değildir.
+
+### Work görevleri okuma ve listeleme
+
+Önceki fixture makbuzu ayrımı Windows/Linux fixture kabulünde
+başarılı ([52957614383](https://github.com/TurkuazSoft/Nova10/actions/runs/52957614383)).
+Work iş kaydı okuma ve listeleme gerçek SQLite repository ile
+karşılaştırılır. Aynı sahip satır kilidi altında iş ekleme sırası için
+pozitif, sahip içinde eşsiz sıra numarası ayrılır; tarih/saat sıralaması
+ve global sayaç kullanılmaz. Sıra istemciye verilmez ve güncelleme izni
+yoktur. Liste son 101 kaydı Work modunda gösterir; eski kayıt tekil
+kimliği ile okunabilir. Ask işleri görünmez; başlık, proje, arşiv,
+güncelleme ve tamamlanma zamanı, durum/hata ve cevap alanları korunur.
+İki sahip, aynı istek kimliği, running/failed/completed durumları,
+103 iş, geriye alınan sohbet zamanı, erişim iptali ve silme cascade
+testleri vardır. Sentetik işlemler gerçek planlayıcı/model çalışması
+değildir. Ürün adapteri, kullanıcı verisi ve geçiş henüz etkin değildir.
