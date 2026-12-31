@@ -195,3 +195,39 @@ cutoff; PostgreSQL data adapter exact raw answer, citation and
 completion status aynı transaction/owner scope içinde saklanmalı.
 Historical empty means unknown/no recorded cutoff, no false full
 answer confirmation. Migration/export/fork/restore lossless.
+
+## Gerçek Python sürücü adayı — 31 Aralık
+
+Linux rootless PostgreSQL 17.12 testine isteğe bağlı `--python-driver`
+kapısı eklendi; normal uygulama/SQLite başlangıcı değişmez. QA modülü
+`tools/postgresql_driver_qa.py`, sentetik mesaj şemasında yalnız sınırlı
+parametreli read/update/create işlemleri sunar. Server fixture bağlamı
+opaque binding ile owner UUID'ye eşler, client owner alanı yoktur.
+Connection aynı anda tek transaction; işlem başlangıcında bağlam boş
+olmalı, sonunda bağlam yeniden doğrulanır. Revocation rollback,
+cross-owner update/FK rejection, commit/rollback sonrası farklı sahip,
+parameter injection fixture ve persistent GUC poison durumunda connection
+kapatılması gerçek PostgreSQL üzerinde doğrulanır.
+
+Pin: [Psycopg 3.3.11](https://pypi.org/project/psycopg/3.3.11/),
+pure Python wheel `psycopg-3.3.11-py3-none-any.whl` (229589 bytes),
+SHA-256 `df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e`.
+[Official install contract](https://www.psycopg.org/psycopg3/docs/basic/install.html).
+Isolated private Debian PostgreSQL17 libpq.so.5.17, API 170012,
+SHA-256 `12d76c9f131d8857e4c465300a1a1bc08307a9d4b580d2c0c1cbc7cf21e66135`.
+Do not use host libpq implicitly; check mapped file. No global install.
+For explicit Linux QA after verifying exact wheel and isolated binaries:
+
+```sh
+python -m pip install --no-index --no-deps --target "$DRIVER_DIR" "$VERIFIED_WHEEL"
+PYTHONPATH="$DRIVER_DIR" PSYCOPG_IMPL=python LD_LIBRARY_PATH="$PRIVATE_LIBPQ_DIR" \
+  python tools/verify_postgresql_owner_boundary.py --bin "$PG_BIN" \
+    --share "$PG_SHARE" --library-dir "$PRIVATE_LIBPQ_DIR" --python-driver
+```
+
+Python 3.12 requires compatible typing-extensions dependency (already
+present in isolated QA; do not assume available in product). Portable
+Windows CPython3.14, signed pinned libpq DLL, licenses and actual
+migration are NOT_RUN. A real durable principal mapping and full schema14
+repository parity must precede any application wiring or user DB cutover;
+the fixture's revoke callback is not a product authorization protocol.

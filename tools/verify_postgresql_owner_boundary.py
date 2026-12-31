@@ -91,6 +91,8 @@ def main():
     p.add_argument("--bin", type=Path, required=True)
     p.add_argument("--share", type=Path, required=True)
     p.add_argument("--library-dir", type=Path)
+    p.add_argument("--python-driver", action="store_true",
+                   help="Explicit isolated Psycopg 3.3.11 and private libpq Linux QA")
     ns = p.parse_args()
     binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
     require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
@@ -98,6 +100,10 @@ def main():
     if ns.library_dir:
         env["LD_LIBRARY_PATH"] = str(ns.library_dir.resolve(strict=True))
     env.update(PGHOST="127.0.0.1", PGDATABASE="postgres", LC_ALL="C.UTF-8")
+    if ns.python_driver:
+        require(ns.library_dir is not None, "PG_DRIVER_PRIVATE_LIB_REQUIRED")
+        from postgresql_driver_qa import verify_driver
+        verify_driver(ns.library_dir.resolve(strict=True))
     roles = {r: "nova10_qa_" + r for r in ("bootstrap", "system", "data")}
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
@@ -200,6 +206,15 @@ RESET ROLE;
             deny("ALTER TABLE data.messages DISABLE ROW LEVEL SECURITY;", "42501")
             deny("SET ROLE nova10_qa_owner;", "42501")
             checks["separate_roles_and_context_reset"] = "PASS"
+            if ns.python_driver:
+                from postgresql_driver_qa import exercise_driver
+                exercise_driver(port=port, role=roles["data"], password=passwords["data"],
+                                owner_a=A, owner_b=B, message_a=M1, message_new=M3,
+                                conversation_b=C2)
+                checks["real_python_driver_parameter_scope_revoke_poison"] = "PASS"
+            else:
+                checks["real_python_driver_parameter_scope_revoke_poison"] = "NOT_RUN"
+
             # Other owner's primary key is not a valid FK target under A.
             deny(scoped(A, f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C2}','cross',NULL)"), "23503")
             deny(scoped(A, f"INSERT INTO data.messages VALUES ('{B}','{M3}','{C2}','cross',NULL)"), "42501")
