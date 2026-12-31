@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from tools.verify_ocr_windows_candidate import FIXTURES, native_png_custody
+from tools.verify_ocr_windows_candidate import FIXTURES, native_png_custody, accept_native_raster_receipt
 
 EXE = Path("fixed/tesseract.exe")
 MODELS = Path("fixed/tessdata")
@@ -46,6 +46,18 @@ class NativeOcrHarness(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 1, MARKER + PASS, b"fixed error")
         with self.assertRaisesRegex(RuntimeError, "QA_OCR_NATIVE_CUSTODY_FAILED"):
             native_png_custody(EXE, MODELS, SHA)
+
+    def test_native_raster_receipt_rejects_zero_and_inexact_markers(self):
+        marker = b"QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS"
+        accept_native_raster_receipt(subprocess.CompletedProcess([], 0, marker + b"\n" + PASS, b""))
+        for stdout in (marker, PASS, marker + b"\ntest result: ok. 0 passed; 0 failed;",
+                       marker + b"\ntest result: ok. 2 passed; 0 failed;"):
+            with self.subTest(stdout=stdout):
+                with self.assertRaisesRegex(RuntimeError, "QA_OCR_NATIVE_RASTER_RECEIPT"):
+                    accept_native_raster_receipt(subprocess.CompletedProcess([], 0, stdout, b""))
+        with self.assertRaisesRegex(RuntimeError, "QA_OCR_NATIVE_RASTER_CUSTODY_FAILED"):
+            accept_native_raster_receipt(subprocess.CompletedProcess([], 1, marker + b"\n" + PASS, b""))
+
 
 
 if __name__ == "__main__":

@@ -758,3 +758,28 @@ outside-file/network denial probes, extraction revision/provenance,
 backup/restore and UI admission remain open. The regular PDF parser and
 existing text-only backup contract are unchanged. No product authority
 or distribution/release granted.
+
+### P0.80d — fixed PDF raster to independent native OCR
+
+Reference [53041765299](https://github.com/TurkuazSoft/Nova10/actions/runs/53041765299)
+on `2fde640d6070fea5286fe5509ce6cd692f89244f` passed all six jobs.
+The actual OCR receipt reports `native_png_custody=PASS`,
+`native_isolation=FIXED_PNG_PASS`, `native_pdf_raster_custody=NOT_RUN`.
+The isolated PNG stage is now the verified baseline.
+
+The follow-up candidate retains that test and adds the fixed one-page
+PDFium byte renderer, exact portable CPython and Windows wheel pins,
+recursive runtime integrity, a separate renderer AppContainer/Job
+and a second independent OCR AppContainer/Job. Source hash, selected
+page, maximum preallocation dimensions/pixels, exact RGB PNG bounds,
+derived image hash and fixed Turkish/English/OEM output are recorded.
+No arbitrary source paths or product route. Existing PostgreSQL,
+text-only PDF, knowledge and portable application paths unchanged.
+
+Developer verification: actual PDFium 5.16.1 Linux fixture and Tesseract
+5.5.0 pinned language text, strict negative transport cases, pinned
+Windows CPython and PDFium archive extraction and DLL hash, and
+Windows-MSVC cross-target Rust typecheck. Windows native chain
+execution is still NOT_RUN until the exact CI receipt is downloaded
+and verified. Cancellation, revocation, source provenance, portable
+product integration and UI remain open.

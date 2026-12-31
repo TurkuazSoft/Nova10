@@ -55,6 +55,97 @@ def native_png_custody(exe, tessdata, engine_sha):
     print("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS")
 
 
+PDFIUM_WHEEL = {
+    "filename": "pypdfium2-5.16.1-py3-none-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/27/50/73023b28115d518e2e6a5b8f55e597bc6f64302bedc0fb80abb90fbe2e1c/pypdfium2-5.16.1-py3-none-win_amd64.whl",
+    "size": 4294249,
+    "sha256": "90e3484ee3eec10daddf2d1509e7d7bd06e845437b76941e870720633df13391",
+}
+PDFIUM_DLL_SHA = "8ce04d95762c702e1ca4ad22dc32cb3fbc196db80d77dfc9b5682059cb127eaa"
+
+
+def accept_native_raster_receipt(result):
+    if result.returncode != 0:
+        print(result.stdout.decode("utf-8", errors="replace")[-12000:])
+        print(result.stderr.decode("utf-8", errors="replace")[-12000:])
+        raise RuntimeError("QA_OCR_NATIVE_RASTER_CUSTODY_FAILED")
+    need(b"QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS" in result.stdout.splitlines()
+         and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;", result.stdout) is not None,
+         "QA_OCR_NATIVE_RASTER_RECEIPT")
+
+
+def native_raster_custody(exe, tessdata, engine_sha):
+    """Stage exact portable CPython and PDFium; launch two separate native guests."""
+    from PIL import Image
+    from tools.windows_qa_package import (pinned_inputs, obtain_inputs,
+                                           extract_verified_zip, plain)
+    root = FIXTURES.parent.parent
+    cpython = pinned_inputs(root / "scripts/windows-qa-inputs.json")["cpython"]
+    need(cpython["version"] == "3.14.11", "QA_RASTER_CPYTHON_PIN")
+    with tempfile.TemporaryDirectory(prefix="nova10-raster-native-") as td:
+        parent = Path(td).resolve(strict=True)
+        need(plain(parent), "QA_RASTER_STAGE")
+        downloads = obtain_inputs({"cpython": cpython, "pdfium": PDFIUM_WHEEL},
+                                  parent / "downloads")
+        runtime = parent / "runtime"
+        extract_verified_zip(downloads["cpython"], runtime)
+        extract_verified_zip(downloads["pdfium"], runtime, wheel=True)
+        need(sha(runtime / "pypdfium2_raw/pdfium.dll") == PDFIUM_DLL_SHA,
+             "QA_RASTER_DLL_PIN")
+        with (runtime / "fixed_raster_guest.py").open("xb") as f:
+            f.write((FIXTURES / "fixed_raster_guest.py").read_bytes())
+        # Isolated portable interpreter; no global site, PATH or installed
+        # Pillow dependency in the renderer guest.
+        (runtime / "python314._pth").write_bytes(b"python314.zip\n.\n")
+        with (parent / "fixture.pdf").open("xb") as f:
+            f.write((FIXTURES / "synthetic-tr-en.pdf").read_bytes())
+        lines = []
+        total = 0
+        for path in sorted(runtime.rglob("*")):
+            need(plain(path), "QA_RASTER_RUNTIME_REDIRECTED")
+            if path.is_dir():
+                continue
+            need(path.is_file(), "QA_RASTER_RUNTIME_FILE")
+            name = path.relative_to(runtime).as_posix()
+            need(re.fullmatch(r"[A-Za-z0-9/._+-]{1,240}", name) is not None,
+                 "QA_RASTER_RUNTIME_NAME")
+            total += path.stat().st_size
+            need(total <= 64 * 1024 * 1024 and len(lines) < 256,
+                 "QA_RASTER_RUNTIME_LIMIT")
+            lines.append(f"{sha(path)}\t{name}")
+        inventory = ("\n".join(lines) + "\n").encode("ascii")
+        need(len(inventory) <= 64 * 1024, "QA_RASTER_INVENTORY_LIMIT")
+        with (parent / "inventory.tsv").open("xb") as f:
+            f.write(inventory)
+        env = dict(os.environ, NOVA10_OCR_NATIVE_QA="fixed-raster-only",
+                   NOVA10_OCR_QA_RASTER_ROOT=str(parent),
+                   NOVA10_OCR_QA_RASTER_INVENTORY_SHA=hashlib.sha256(inventory).hexdigest(),
+                   NOVA10_OCR_QA_ENGINE=str(exe), NOVA10_OCR_QA_MODELS=str(tessdata),
+                   NOVA10_OCR_QA_ENGINE_SHA256=engine_sha)
+        result = subprocess.run(
+            ["cargo", "test", "--locked", "-p", "nova10-runtime", "--test",
+             "ocr_windows_custody", "fixed_pdf_raster_native_custody", "--",
+             "--ignored", "--exact", "--nocapture"],
+            cwd=root, env=env, timeout=900, check=False, capture_output=True)
+        accept_native_raster_receipt(result)
+        raster = parent / "raster.png"
+        need(plain(raster) and 0 < raster.stat().st_size <= 8 * 1024 * 1024,
+             "QA_RASTER_OUTPUT_LIMIT")
+        with Image.open(raster) as image:
+            need(image.format == "PNG" and image.size == (2000, 850) and image.mode == "RGB",
+                 "QA_RASTER_OUTPUT_FORMAT")
+            image.load()
+        receipt = {"source_sha256": SOURCE_HASHES["synthetic-tr-en.pdf"],
+                   "raster_sha256": sha(raster), "raster_bytes": raster.stat().st_size,
+                   "pixels": 1_700_000, "page": 1,
+                   "pdfium_sha256": PDFIUM_DLL_SHA, "pdfium_wheel_sha256": PDFIUM_WHEEL["sha256"],
+                   "cpython_archive_sha256": cpython["sha256"],
+                   "runtime_inventory_sha256": hashlib.sha256(inventory).hexdigest(),
+                   "runtime_files": len(lines), "separate_native_ocr": "PASS"}
+        print("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS")
+        return receipt
+
+
 def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
     import pypdfium2 as pdfium
     from PIL import Image
@@ -120,8 +211,10 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
             decoded=result.decode("utf-8")
             need(all(line in decoded for line in REQUIRED_TEXT),"QA_OCR_SYNTHETIC_MISMATCH")
     engine_sha=sha(exe)
+    raster_receipt = None
     if windows:
         native_png_custody(exe,tessdata,engine_sha)
+        raster_receipt = native_raster_custody(exe,tessdata,engine_sha)
         need(sha(exe)==engine_sha,"QA_OCR_ENGINE_CHANGED")
     receipt={"schema":"nova10.ocr-fixed-qa.v1","platform":"windows-x64" if windows else "linux-dev",
              "source_commit":head,"source_tree":tree,"vcpkg_commit":vcpkg_pin,
@@ -131,7 +224,8 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
              "fixed_png":"PASS","fixed_raster_pdf":"PASS","exact_tr_en_oem":"PASS",
              "qa_only":True,"native_isolation":"FIXED_PNG_PASS" if windows else "NOT_RUN",
              "native_png_custody":"PASS" if windows else "NOT_RUN",
-             "native_pdf_raster_custody":"NOT_RUN",
+             "native_pdf_raster_custody":"PASS" if raster_receipt is not None else "NOT_RUN",
+             "native_pdf_raster_receipt":raster_receipt,
              "native_cancel_revoke":"NOT_RUN",
              "product_authority":False,"release_authorized":False}
     with output.open("x",encoding="utf-8",newline="\n") as f:

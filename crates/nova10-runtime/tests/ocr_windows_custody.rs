@@ -97,21 +97,29 @@ fn output_ok(stdout: &Path, stderr: &Path) -> bool {
 #[ignore = "explicit pinned synthetic Windows OCR candidate only"]
 fn fixed_png_native_custody() {
     assert_eq!(required("NOVA10_OCR_NATIVE_QA"), "fixed-png-only");
+    let png = PathBuf::from(required("NOVA10_OCR_QA_PNG"));
+    assert!(png.is_absolute());
+    let data = bounded(&png, 4 * 1024 * 1024);
+    assert_eq!(digest(&data), PNG_SHA);
+    run_native_ocr(&data);
+    println!("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS");
+}
+
+fn run_native_ocr(data: &[u8]) {
     // The executable comes from the exact pinned static CI build after PE
     // import/version checks. The fixture and language data are immutable pins.
     let exe = PathBuf::from(required("NOVA10_OCR_QA_ENGINE"));
     let models = PathBuf::from(required("NOVA10_OCR_QA_MODELS"));
-    let png = PathBuf::from(required("NOVA10_OCR_QA_PNG"));
-    assert!(exe.is_absolute() && models.is_absolute() && png.is_absolute());
+    assert!(exe.is_absolute() && models.is_absolute());
     let engine = bounded(&exe, 64 * 1024 * 1024);
     let eng = bounded(&models.join("eng.traineddata"), 16 * 1024 * 1024);
     let tur = bounded(&models.join("tur.traineddata"), 16 * 1024 * 1024);
-    let data = bounded(&png, 4 * 1024 * 1024);
+    assert!(!data.is_empty() && data.len() <= 8 * 1024 * 1024);
+    let input_sha = digest(data);
     let expected_engine = required("NOVA10_OCR_QA_ENGINE_SHA256");
     assert_eq!(digest(&engine), expected_engine);
     assert_eq!(digest(&eng), ENG_SHA);
     assert_eq!(digest(&tur), TUR_SHA);
-    assert_eq!(digest(&data), PNG_SHA);
     let before = BTreeMap::from([
         ("tesseract.exe".to_owned(), expected_engine),
         ("eng.traineddata".to_owned(), ENG_SHA.to_owned()),
@@ -137,7 +145,7 @@ fn fixed_png_native_custody() {
     write_new(&root.join("eng.traineddata"), &eng);
     write_new(&root.join("tur.traineddata"), &tur);
     let input_path = stage.0.join("input");
-    write_new(&input_path, &data);
+    write_new(&input_path, data);
     assert_eq!(inventory(&root), before);
 
     let name = format!("Nova10.OcrQA.{nonce}");
@@ -236,7 +244,7 @@ fn fixed_png_native_custody() {
     drop(input);
     guard.0.take().unwrap().delete().unwrap();
     assert_eq!(inventory(&root), before);
-    assert_eq!(digest(&bounded(&input_path, 4 * 1024 * 1024)), PNG_SHA);
+    assert_eq!(digest(&bounded(&input_path, 8 * 1024 * 1024)), input_sha);
     let diagnostic = bounded(&stderr, STDERR_LIMIT);
     assert!(
         diagnostic.is_empty(),
@@ -256,5 +264,211 @@ fn fixed_png_native_custody() {
     }
     fs::remove_dir_all(&stage.0).expect("QA_OCR_NATIVE_STAGE_CLEANUP");
     assert!(!stage.0.exists());
-    println!("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS");
+}
+
+const PDF_SHA: &str = "d9664e2e48d5bcf47adc6b9468163f2d3dd3c85764ac92732f9e646e4ef57992";
+const PDFIUM_SHA: &str = "8ce04d95762c702e1ca4ad22dc32cb3fbc196db80d77dfc9b5682059cb127eaa";
+const RASTER_CAP: u64 = 8 * 1024 * 1024;
+
+fn raster_inventory(root: &Path) -> BTreeMap<String, String> {
+    fn visit(root: &Path, here: &Path, files: &mut BTreeMap<String, String>, total: &mut u64) {
+        let m = fs::symlink_metadata(here).unwrap();
+        assert!(m.is_dir() && m.file_attributes() & 0x400 == 0);
+        for entry in fs::read_dir(here).unwrap() {
+            let path = entry.unwrap().path();
+            let m = fs::symlink_metadata(&path).unwrap();
+            assert!(m.file_attributes() & 0x400 == 0);
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            assert!(
+                name.len() <= 240
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"/._+-".contains(&c))
+            );
+            if m.is_dir() {
+                visit(root, &path, files, total);
+            } else {
+                let bytes = bounded(&path, 32 * 1024 * 1024);
+                *total += bytes.len() as u64;
+                assert!(*total <= 64 * 1024 * 1024 && files.len() < 256);
+                assert!(files.insert(name, digest(&bytes)).is_none());
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    let mut total = 0;
+    visit(root, root, &mut files, &mut total);
+    files
+}
+
+fn raster_startup_stderr_ok(bytes: &[u8], executable: &Path) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    let Some(line) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.strip_suffix("\r\n").or_else(|| s.strip_suffix('\n')))
+    else {
+        return false;
+    };
+    let Some(path) = line.strip_prefix("Failed to find real location of ") else {
+        return false;
+    };
+    let Some(expected) = executable.to_str() else {
+        return false;
+    };
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let expected = expected.strip_prefix(r"\\?\").unwrap_or(expected);
+    !path.chars().any(char::is_control) && path.eq_ignore_ascii_case(expected)
+}
+
+#[test]
+#[ignore = "explicit pinned synthetic Windows PDF raster and separate OCR custody"]
+fn fixed_pdf_raster_native_custody() {
+    assert_eq!(required("NOVA10_OCR_NATIVE_QA"), "fixed-raster-only");
+    let parent = PathBuf::from(required("NOVA10_OCR_QA_RASTER_ROOT"));
+    assert!(parent.is_absolute());
+    let root = parent.join("runtime");
+    let input_path = parent.join("fixture.pdf");
+    assert_eq!(digest(&bounded(&input_path, 4 * 1024 * 1024)), PDF_SHA);
+    let manifest = bounded(&parent.join("inventory.tsv"), 64 * 1024);
+    assert_eq!(
+        digest(&manifest),
+        required("NOVA10_OCR_QA_RASTER_INVENTORY_SHA")
+    );
+    let expected: BTreeMap<_, _> = std::str::from_utf8(&manifest)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let (sha, name) = line.split_once('\t').unwrap();
+            (name.to_owned(), sha.to_owned())
+        })
+        .collect();
+    assert_eq!(raster_inventory(&root), expected);
+    assert_eq!(
+        expected.get("pypdfium2_raw/pdfium.dll").map(String::as_str),
+        Some(PDFIUM_SHA)
+    );
+
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).unwrap();
+    let name = format!("Nova10.RasterQA.{:032x}", u128::from_be_bytes(nonce));
+    let profile = AppContainerProfile::create_or_open(&name, &name, &name).unwrap();
+    assert!(profile.was_created());
+    let mut guard = Profile(Some(profile));
+    let profile = guard.0.as_ref().unwrap();
+    let sid = profile.sid_string().unwrap();
+    let owner = current_user_sid_string().unwrap();
+    assert!(sid.starts_with("S-1-15-2-") && owner.starts_with("S-1-"));
+    SecurityDescriptor::from_sddl(&format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})"))
+        .unwrap()
+        .apply_to_tree(&parent, true)
+        .unwrap();
+    SecurityDescriptor::from_sddl(&format!(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})(A;OICI;GRGX;;;{sid})"
+    ))
+    .unwrap()
+    .apply_to_tree(&root, true)
+    .unwrap();
+    assert_eq!(raster_inventory(&root), expected);
+
+    let input = File::open(&input_path).unwrap();
+    let stdout = parent.join("raster.png");
+    let stderr = parent.join("stderr");
+    let output = File::create_new(&stdout).unwrap();
+    let error = File::create_new(&stderr).unwrap();
+    let limits = JobLimits::new()
+        .kill_on_close(true)
+        .active_processes(1)
+        .process_memory(256 * 1024 * 1024);
+    let job = Job::create(&limits).unwrap();
+    assert_eq!(job.limits().unwrap(), limits);
+    let exe = root.join("python.exe");
+    let mut launch = Launch::new(&exe);
+    launch
+        .arg("-I")
+        .arg("-B")
+        .arg("fixed_raster_guest.py")
+        .app_container(profile)
+        .current_dir(&root)
+        .env_clear()
+        .env("SystemRoot", required("SystemRoot"))
+        .env("LOCALAPPDATA", required("LOCALAPPDATA"))
+        .stdin(&input)
+        .stdout(&output)
+        .stderr(&error);
+    let suspended = launch
+        .spawn_suspended_in_job(&job)
+        .expect("QA_RASTER_SUSPENDED_CREATION");
+    assert_eq!(
+        suspended.process().wait(Some(Duration::ZERO)).unwrap(),
+        WaitOutcome::TimedOut
+    );
+    assert!(suspended.process().is_app_container().unwrap());
+    for cap in [
+        "internetClient",
+        "internetClientServer",
+        "privateNetworkClientServer",
+    ] {
+        assert!(!suspended.process().has_capability(cap).unwrap());
+    }
+    assert_eq!(
+        fs::canonicalize(suspended.process().image_path().unwrap()).unwrap(),
+        fs::canonicalize(&exe).unwrap()
+    );
+    assert!(launch.spawn_suspended_in_job(&job).is_err());
+    let process = suspended.resume().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        if Instant::now() >= deadline
+            || fs::metadata(&stdout).unwrap().len() > RASTER_CAP
+            || fs::metadata(&stderr).unwrap().len() > STDERR_LIMIT
+        {
+            job.terminate(78).unwrap();
+            assert_eq!(
+                process.wait(Some(Duration::from_secs(5))).unwrap(),
+                WaitOutcome::Signaled
+            );
+            panic!("QA_RASTER_DEADLINE_OR_OUTPUT_LIMIT");
+        }
+        match process.wait(Some(Duration::from_millis(20))).unwrap() {
+            WaitOutcome::Signaled => break,
+            WaitOutcome::TimedOut => {}
+            WaitOutcome::Abandoned => panic!("QA_RASTER_WAIT_ABANDONED"),
+        }
+    }
+    let exit = process.exit_code().unwrap();
+    assert_eq!(job.limits().unwrap(), limits);
+    drop(process);
+    drop(launch);
+    drop(job);
+    drop(output);
+    drop(error);
+    drop(input);
+    guard.0.take().unwrap().delete().unwrap();
+    assert_eq!(raster_inventory(&root), expected);
+    assert_eq!(digest(&bounded(&input_path, 4 * 1024 * 1024)), PDF_SHA);
+    let diagnostic = bounded(&stderr, STDERR_LIMIT);
+    assert!(
+        raster_startup_stderr_ok(&diagnostic, &exe),
+        "QA_RASTER_STDERR bytes={} sha256={}",
+        diagnostic.len(),
+        digest(&diagnostic)
+    );
+    assert_eq!(exit, Some(0), "QA_RASTER_CHILD_EXIT");
+    let png = bounded(&stdout, RASTER_CAP);
+    // Only the fixed synthetic 2000x850 RGB PNG can enter the second QA stage.
+    assert!(png.len() > 33 && &png[..16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 2000);
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 850);
+    assert_eq!(&png[24..29], &[8, 2, 0, 0, 0]);
+    // Separate children, roots and AppContainer profiles, no child launch
+    // from the renderer; the host transfers only bounded PNG bytes.
+    run_native_ocr(&png);
+    println!("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS");
 }

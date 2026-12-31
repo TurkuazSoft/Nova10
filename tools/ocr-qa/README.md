@@ -32,3 +32,23 @@ Sources: [Tesseract vcpkg port](https://github.com/microsoft/vcpkg/blob/76722a1e
 [official build guide](https://tesseract-ocr.github.io/tessdoc/Compiling.html),
 [PDFium wheel](https://pypi.org/project/pypdfium2/5.16.1/),
 [Pillow](https://pypi.org/project/Pillow/13.0.0/).
+
+## Isolated raster chain candidate
+
+The existing fixed PNG native proof remains mandatory. The separate
+fixed raster chain stages the exact CPython 3.14.11 embeddable archive
+and PDFium 5.16.1 Windows wheel (pinned archive and DLL SHA-256), includes
+the wheel notices, and runs only the fixed one-page scanned fixture.
+The guest accepts only its exact SHA via stdin, preflights dimensions
+before allocating the bitmap, enforces a maximum of 2M pixels and
+emits bounded RGB PNG via stdout. It requires no host-installed Pillow
+or subprocess in the raster guest. The host validates the source and
+recursive stage inventory, fresh AppContainer with no network
+capabilities, one-process 256 MiB kill-on-close Job, exact process image,
+deadline, stdout/stderr and unchanged staged files. Only the resulting
+fixed 2000×850 PNG bytes enter the independent existing native OCR
+worker with a new stage and profile; the fixed TR/EN/OEM result is
+required. The candidate receipt records both source and derived image
+hash, native raster and separate OCR outcome. User files, cancellation
+and revocation, arbitrary scanning and product authorization remain
+separate unqualified gates.
