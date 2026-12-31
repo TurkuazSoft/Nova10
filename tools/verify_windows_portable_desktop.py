@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 
@@ -67,6 +68,17 @@ class STARTUPINFOEX(C.Structure):
 class PROCESS_INFORMATION(C.Structure):
     _fields_ = [("hProcess", W.HANDLE), ("hThread", W.HANDLE),
                 ("dwProcessId", W.DWORD), ("dwThreadId", W.DWORD)]
+
+
+def pseudoconsole_startup(attribute_list):
+    startup = STARTUPINFOEX()
+    startup.StartupInfo.cb = C.sizeof(startup)
+    startup.lpAttributeList = attribute_list
+    # Prevent Windows from duplicating redirected parent stdio even with
+    # bInheritHandles=False. Null std handles allow ConPTY to supply its own.
+    # Microsoft Terminal issue 11276 (redirected stdout/stdin).
+    startup.StartupInfo.dwFlags = 0x00000100  # STARTF_USESTDHANDLES
+    return startup
 
 
 def open_pty_process(exe, cwd, env, *, args=()):
@@ -131,9 +143,7 @@ def open_pty_process(exe, cwd, env, *, args=()):
         attr = candidate
         require(update(attr, 0, 0x00020016, hpc, C.sizeof(handle), None, None),
                 "QA_DESKTOP_ATTRIBUTE_UPDATE")
-        startup = STARTUPINFOEX()
-        startup.StartupInfo.cb = C.sizeof(startup)
-        startup.lpAttributeList = attr
+        startup = pseudoconsole_startup(attr)
         command_line = C.create_unicode_buffer(subprocess.list2cmdline([str(exe), *args]))
         # Explicit isolated environment block, not GUIs or inherited user data.
         env_block = C.create_unicode_buffer("\0".join(
@@ -218,6 +228,24 @@ def verify_console_transport(cwd: Path, env: dict):
         raise RuntimeError("QA_DESKTOP_CONPTY_PROBE_FAILED")
     finally:
         cleanup()
+
+
+def verify_redirected_console_transport(root: Path, cwd: Path, env: dict):
+    # Deliberately redirect all three parent std handles. A leaked marker in
+    # the supervising pipe cannot substitute for the exact ConPTY result.
+    try:
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import os,sys; from pathlib import Path; "
+             "from tools.verify_windows_portable_desktop import verify_console_transport; "
+             "print(verify_console_transport(Path(sys.argv[1]), dict(os.environ)))",
+             str(cwd)], cwd=root, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("QA_DESKTOP_REDIRECTED_TRANSPORT_TIMEOUT") from None
+    require(result.returncode == 0 and result.stdout.replace(b"\r\n", b"\n") == b"PASS\n"
+            and result.stderr == b"", "QA_DESKTOP_REDIRECTED_TRANSPORT_FAILED")
+    return "PASS"
 
 
 def verify_desktop(exe: Path, cwd: Path, env: dict):

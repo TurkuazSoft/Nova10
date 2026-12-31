@@ -684,3 +684,18 @@ kullanıcı kabulüne kadar ürün çalıştırma kapısı ayrı kalır.
 Nova10'un Windows/Linux coding-wasi-app-qa feature dalındaki birleşik
 14 harici Rust host crate'i de ayrı Cargo.lock ve target closure
 kaydına alınmıştır; bunların metinleri aynı bildirime eklenir.
+
+
+### Windows ConPTY yönlendirilmiş standart akışlar (31 Aralık 2026)
+
+CI 52912663743, 7e2c4ea: sabit sonda işareti CI stdout üzerinde göründü,
+ConPTY transkripti 79 bayt ve süreç çıkışı 0 olmasına rağmen işareti içermedi.
+Böylece önceki post-exit bekleme tek başına yeterli değildir. Microsoft
+Terminal [#11276](https://github.com/microsoft/terminal/issues/11276)
+aynı yönlendirilmiş stdio davranışını ve STARTF_USESTDHANDLES + null
+standart handle çözümünü belgeliyor. QA başlatıcısı şimdi bu bayrağı
+açıkça kullanır; handle inheritance hâlâ kapalıdır. Ayrı sabit Windows
+sondası üç ebeveyn akışını da yönlendirir; yalnız bağımsız ConPTY içinden
+okunan işaret sonucu tam PASS satırı kabul edilir. Dış logda görülen
+işaret veya başarılı process exit yeterli değildir. Native yeni koşu
+gereklidir; ürün koduna ve yetkilendirmeye dokunulmadı.

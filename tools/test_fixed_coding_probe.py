@@ -47,6 +47,34 @@ class FixedCodingProbeTests(unittest.TestCase):
                              clock=clock, pause=pause), has_marker)
             self.assertLess(ticks[0], 2)
 
+    def test_conpty_explicit_null_stdio_and_redirected_marker_custody(self):
+        import subprocess
+        from unittest.mock import patch
+        from tools.verify_windows_portable_desktop import (
+            pseudoconsole_startup, verify_redirected_console_transport)
+        startup = pseudoconsole_startup(123)
+        self.assertEqual(startup.StartupInfo.dwFlags, 0x100)
+        self.assertFalse(startup.StartupInfo.hStdInput)
+        self.assertFalse(startup.StartupInfo.hStdOutput)
+        self.assertFalse(startup.StartupInfo.hStdError)
+        self.assertEqual(startup.lpAttributeList, 123)
+        for code, stdout, stderr, accepted in (
+            (0, b"PASS\r\n", b"", True),
+            (0, b"QA_DESKTOP_CONPTY_PROBE_OK\r\nPASS\r\n", b"", False),
+            (1, b"PASS\n", b"", False),
+            (0, b"PASS\n", b"unexpected", False),
+        ):
+            with patch("tools.verify_windows_portable_desktop.subprocess.run",
+                       return_value=subprocess.CompletedProcess([], code, stdout, stderr)) as run:
+                if accepted:
+                    self.assertEqual(verify_redirected_console_transport(Path("."), Path("."), {}), "PASS")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "QA_DESKTOP_REDIRECTED_TRANSPORT_FAILED"):
+                        verify_redirected_console_transport(Path("."), Path("."), {})
+                self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+                self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+
     def test_tray_marker_does_not_replace_native_gate(self):
         root = Path(__file__).resolve().parents[1]
         launcher = (root / "nova9.py").read_text(encoding="utf-8")

@@ -397,9 +397,10 @@ class Build:
     def build(self):
         self.preflight()
         self.stage="native-windows-conpty-transport"
-        from tools.verify_windows_portable_desktop import verify_console_transport
+        from tools.verify_windows_portable_desktop import verify_console_transport, verify_redirected_console_transport
         try:
             self.receipt["native_windows_conpty_transport"]=verify_console_transport(self.work, self.env)
+            self.receipt["native_windows_conpty_redirected_transport"]=verify_redirected_console_transport(self.root, self.work, self.env)
         except RuntimeError as exc:
             code=str(exc)
             raise PackageError(code if re.fullmatch(r"QA_DESKTOP_[A-Z0-9_]+",code)
