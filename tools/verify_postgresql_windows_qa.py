@@ -14,6 +14,7 @@ import tempfile
 import urllib.request
 import zipfile
 
+from tools.postgresql_qa_diagnostics import safe_child_codes
 from tools.windows_qa_package import clean_relative, plain, pinned_inputs, obtain_inputs, extract_verified_zip
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,9 +150,8 @@ def main():
             env=env, cwd=base, capture_output=True, encoding="utf-8", timeout=240)
         # Only fixed code diagnostics; raw SQL, environment and paths are never uploaded.
         if result.returncode:
-            import re
-            codes = sorted(set(re.findall(r"\bPG_[A-Z0-9_]+\b", result.stderr)))
-            raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes))
+            codes = safe_child_codes(result.stderr)
+            raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes)) from None
         receipt = json.loads(result.stdout)
         require(receipt["windows_portable"] == "PASS" and receipt["fixture_only"] is True
                 and len(receipt["checks"]) == 7 and all(

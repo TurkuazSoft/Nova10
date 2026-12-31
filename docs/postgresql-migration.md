@@ -343,3 +343,23 @@ an actual Windows user. The selected archive is not a product distribution
 or minimal dependency inventory. Native execution remains NOT_RUN until a
 successful exact receipt. Product repository parity, real owner enrollment,
 portable lifecycle and explicit existing-database migration remain separate.
+
+#### Windows initdb first failure (31 December 2026)
+
+Exact candidate `d0b39611a7fa6f398aab4ee568d9b5b92e623527`, workflow
+[52891245273](https://github.com/TurkuazSoft/Nova10/actions/runs/52891245273),
+job 163743498348: official ZIP/embedded CPython/driver verified; actual
+`initdb` failed before test database creation (`PG_QA_INITDB_FAIL`).
+Other five Foundation jobs passed; there is no PostgreSQL acceptance receipt.
+The prior wrapper discarded the native exit status and phase, so the cause
+cannot yet be attributed to locale, Windows token, DLL, or permissions.
+PostgreSQL 17.12 upstream
+[`initdb.c`](https://github.com/postgres/postgres/blob/REL_17_12/src/bin/initdb/initdb.c)
+re-executes using a restricted token, resolves the exact backend and source
+paths, and implements `--show` before database creation. The new bounded
+read-only preflight exercises that path and checks no data directory appeared.
+The full initializer and all original seven fixture groups remain required.
+Only fixed subprocess exit/status, matched error categories and phases are
+reported; no raw SQL, passwords, path, user names or trace text.
+This diagnostic change is not a proven initdb fix. No user database,
+privilege, global install or authentication gate changed.

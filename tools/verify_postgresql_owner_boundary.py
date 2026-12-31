@@ -131,8 +131,12 @@ def main():
         return subprocess.run([str(binary / (args[0] + ".exe" if windows else args[0])), *args[1:]], input=sql, encoding="utf-8",
                               capture_output=True, env=environment, timeout=45, check=False)
 
-    def run(args, *, sql=None):
+    def run(args, *, sql=None, phase=None):
         result = call(args, sql=sql)
+        if result.returncode != 0 and windows:
+            from tools.postgresql_qa_diagnostics import failure_codes
+            raise RuntimeError(",".join(failure_codes(args[0], result.returncode,
+                                                       result.stdout, result.stderr, phase)))
         require(result.returncode == 0, "PG_QA_" + args[0].upper() + "_FAIL")
         return result.stdout.strip()
 
@@ -173,9 +177,19 @@ def main():
         f = root / "pw"
         with os.fdopen(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as w:
             w.write(passwords["bootstrap"] + "\n")
-        run(["initdb", "-D", str(root / "db"), "-L", str(share), "-U", roles["bootstrap"],
-             "-A", "scram-sha-256", "--pwfile", str(f), "--locale=C" if windows else "--locale=C.UTF-8", "--encoding=UTF8"])
-        f.unlink()
+        init_args = ["initdb", "-D", str(root / "db"), "-L", str(share), "-U", roles["bootstrap"],
+                     "-A", "scram-sha-256", "--pwfile", str(f),
+                     "--locale=C" if windows else "--locale=C.UTF-8", "--encoding=UTF8"]
+        try:
+            if windows:
+                # PG17 --show exercises the real restricted-token and binary
+                # discovery path, but exits before writes. Do not print its
+                # diagnostic settings, which can include local paths.
+                run([*init_args, "--show"], phase="show")
+                require(not (root / "db").exists(), "PG_QA_SHOW_WROTE_DATA")
+            run(init_args, phase="init")
+        finally:
+            f.unlink(missing_ok=True)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
