@@ -125,10 +125,13 @@ def restricted_read_probe(binary):
         if not a.ImpersonateLoggedOnUser(reduced):
             return {"status": "NOT_RUN", "stage": "restricted_impersonation", "winerror": c.get_last_error()}
         impersonated = True
-        targets = {"bin": binary, **{n: binary / n for n in sorted(BIN_DLLS | set(PINS))}}
+        targets = {"bin": binary, "share": binary.parent / "share",
+                   "cluster": binary.parents[2] / "cluster-fixture",
+                   **{n: binary / n for n in sorted(BIN_DLLS | set(PINS))}}
         for label, path in targets.items():
-            flags = 0x02000000 if label == "bin" else 0x80
-            handle = k.CreateFileW(str(path), FILE_READ_EXECUTE, 7, None, 3, flags, None)
+            flags = 0x02000000 if label in {"bin", "share", "cluster"} else 0x80
+            desired = FILE_READ_EXECUTE | (6 if label == "cluster" else 0)
+            handle = k.CreateFileW(str(path), desired, 7, None, 3, flags, None)
             if handle in (None, INVALID_HANDLE):
                 result[label] = safe_status(False, c.get_last_error())
             else:

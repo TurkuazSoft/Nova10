@@ -390,3 +390,22 @@ References:
 [LoadLibraryExW](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw),
 [CreateRestrictedToken](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken),
 [PG17 restricted token source](https://github.com/postgres/postgres/blob/REL_17_12/src/common/restricted_token.c).
+
+#### Windows restricted-token access root cause (31 December 2026)
+
+Exact candidate `3d9897115a06e2cf1f486a37a49080c13c335956`,
+[workflow 52897828794](https://github.com/TurkuazSoft/Nova10/actions/runs/52897828794),
+job 163765151971: `initdb --version` PASS, all twelve private DLLs load
+with correct origin, all twelve system-only CRT/Windows DLL checks PASS.
+The restricted token read/execute probe returned WinError 5 for **every**
+binary and the bin directory. The real restricted `initdb --show`
+continued to return NTSTATUS 0xC0000135. This isolates the observed
+access failure rather than a missing archive DLL. Correct the newly owned,
+empty, direct CI temp stage only by adding a direct inheritable current
+TokenUser SID ACE (no inherited ACL removal, group grants, recursive
+changes, administrator workaround or token bypass). Place the unique
+empty database fixture under that same stage, and recheck restricted
+read/execute for the binaries and share and create-file/subdirectory
+access on the fixture before declaring success. The original full native
+seven-group gate, private libpq custody, no existing data and no release
+remain. Native Windows execution of this correction is pending.

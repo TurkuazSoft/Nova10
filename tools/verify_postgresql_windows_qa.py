@@ -138,7 +138,7 @@ def validate_loader_receipt(row):
             "PG_QA_LOADER_ACCESS")
     else:
         require(set(access) == {"status", "targets"} and access["status"] in {"PASS", "FAIL"}
-                and type(access["targets"]) is dict and set(access["targets"]) == BIN_DLLS | set(PINS) | {"bin"},
+                and type(access["targets"]) is dict and set(access["targets"]) == BIN_DLLS | set(PINS) | {"bin", "share", "cluster"},
                 "PG_QA_LOADER_ACCESS")
         for item in access["targets"].values(): entry(item)
 
@@ -152,8 +152,16 @@ def main():
             os.environ.get("EXPECTED_PG_SOURCE") == sha and
             not subprocess.check_output(["git", "status", "--porcelain", "-z"], cwd=ROOT),
             "PG_QA_EXACT_SOURCE")
-    with tempfile.TemporaryDirectory(prefix="nova10-pg-native-") as temp:
+    from tools.postgresql_windows_stage_acl import grant_new_stage
+    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="nova10-pg-native-", dir=runner_temp) as temp:
         base = Path(temp).resolve(strict=True)
+        grant_new_stage(base, runner_temp)
+        # Create the exact empty cluster workspace under the inherited direct
+        # SID grant before starting the embedded interpreter; no global temp
+        # staging under a different ACL.
+        cluster = base / "cluster-fixture"
+        cluster.mkdir()
         require(shutil.disk_usage(base).free >= 3 * 1024**3, "PG_QA_DISK")
         archive = base / "pg.zip"
         fetch(PG_URL, PG_SHA, 386261230, archive)
@@ -177,7 +185,7 @@ def main():
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PG", "PYTHON"))}
         env.update(PATH=str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
                    PSYCOPG_IMPL="python", NOVA10_PG_FIXED_QA="synthetic-only",
-                   PYTHONUTF8="1")
+                   NOVA10_PG_FIXTURE_ROOT=str(cluster), PYTHONUTF8="1")
         diagnostic = subprocess.run([str(runtime / "python.exe"), "-B", "-X", "utf8",
             "-m", "tools.postgresql_windows_loader_probe", str(binary)], env=env, cwd=base,
             capture_output=True, encoding="utf-8", timeout=90)
@@ -200,6 +208,7 @@ def main():
             v["status"] == "PASS" and v.get("origin") == "PASS"
             for v in loader["private_dlls"].values()), "PG_QA_LOADER_CUSTODY")
         require(receipt["windows_portable"] == "PASS" and receipt["fixture_only"] is True
+                and loader["restricted_read"]["status"] == "PASS"
                 and len(receipt["checks"]) == 7 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")

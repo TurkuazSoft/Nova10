@@ -41,7 +41,7 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
                     "private_dlls": {n: {**entry, "origin": "PASS"} for n in BIN_DLLS},
                     "system_only_dlls": {n: dict(entry) for n in SYSTEM_DLLS},
                     "restricted_read": {"status": "PASS", "targets":
-                        {n: dict(entry) for n in BIN_DLLS | set(PINS) | {"bin"}}}}
+                        {n: dict(entry) for n in BIN_DLLS | set(PINS) | {"bin", "share", "cluster"}}}}
         validate_loader_receipt(receipt)
         for mutate in (
             lambda x: x["private_dlls"].update({"C:\\private.dll": entry}),
@@ -53,6 +53,26 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
             mutate(changed)
             with self.assertRaises(RuntimeError):
                 validate_loader_receipt(changed)
+
+    def test_acl_grant_only_owned_empty_root(self):
+        import tempfile
+        from pathlib import Path
+        from tools.postgresql_windows_stage_acl import stage_grant_args
+        with tempfile.TemporaryDirectory() as t:
+            parent = Path(t).resolve()
+            base = parent / "nova10-pg-native-private"
+            base.mkdir()
+            sid = "S-1-5-21-1-2-3-1001"
+            self.assertEqual(stage_grant_args(base, parent, sid, parent)[2:],
+                             ["/grant:r", "*" + sid + ":(OI)(CI)F"])
+            for bad in ("S-1-5-32-544", "Everyone", "S-1-1-0"):
+                with self.assertRaises(RuntimeError):
+                    stage_grant_args(base, parent, bad, parent)
+            with self.assertRaises(RuntimeError):
+                stage_grant_args(parent, parent, sid, parent)
+            (base / "existing").write_text("never modify existing data")
+            with self.assertRaises(RuntimeError):
+                stage_grant_args(base, parent, sid, parent)
 
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):

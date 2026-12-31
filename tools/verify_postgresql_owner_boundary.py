@@ -12,6 +12,7 @@ RLS with a custom GUC does NOT protect against a stolen data-role password
 or arbitrary SQL execution by that role.
 """
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -172,7 +173,19 @@ def main():
           SELECT current_setting('nova10.owner_id')::uuid,id,conversation_id,body,citation FROM jsonb_to_recordset(({value})->'messages') AS m(id uuid,conversation_id uuid,body text,citation jsonb)""")
 
     version = run(["postgres", "--version"])
-    with tempfile.TemporaryDirectory(prefix="nova10-pg-qa-") as tmp:
+    if windows:
+        # The wrapper owns and deletes this exact empty fresh fixture. It
+        # inherits the direct current-user ACL repaired on the disposable root.
+        cluster = Path(os.environ["NOVA10_PG_FIXTURE_ROOT"]).resolve(strict=True)
+        base = Path.cwd().resolve(strict=True)
+        from tools.windows_qa_package import plain
+        require(cluster == base / "cluster-fixture" and binary == base / "server" / "pgsql" / "bin"
+                and cluster.is_dir() and plain(cluster) and not any(cluster.iterdir()),
+                "PG_QA_CLUSTER_SCOPE")
+        directory = nullcontext(cluster)
+    else:
+        directory = tempfile.TemporaryDirectory(prefix="nova10-pg-qa-")
+    with directory as tmp:
         root = Path(tmp)
         f = root / "pw"
         with os.fdopen(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as w:
