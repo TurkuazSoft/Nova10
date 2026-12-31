@@ -277,6 +277,18 @@ class PostgreSQLWorkspacePreferences:
 
     def reserve_chat_job(self, binding, conversation_id, request_id, fingerprint, question, *,
                          requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
+        return self._reserve_chat_job(binding,conversation_id,request_id,fingerprint,question,
+                                     requested_mode=requested_mode,file_selection=file_selection,
+                                     note_selection=note_selection,answer_source=answer_source,fenced=False)
+
+    def reserve_chat_job_fenced(self, binding, conversation_id, request_id, fingerprint, question, *,
+                                requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
+        return self._reserve_chat_job(binding,conversation_id,request_id,fingerprint,question,
+                                     requested_mode=requested_mode,file_selection=file_selection,
+                                     note_selection=note_selection,answer_source=answer_source,fenced=True)
+
+    def _reserve_chat_job(self,binding,conversation_id,request_id,fingerprint,question,*,
+                          requested_mode,file_selection,note_selection,answer_source,fenced):
         # Candidate only: no fixture-result write/import or inference authority.
         # No inference worker is invoked; trusted completion is separate.
         from services.time_context import is_local_clock_question
@@ -363,15 +375,23 @@ class PostgreSQLWorkspacePreferences:
             ordinal=c.execute(f"SELECT COALESCE(max(job_order),0) FROM {JOB_READ_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]
             if ordinal>=2**63-1:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
-            c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json,job_order) "
-                      "VALUES (%s,%s,%s,%s,'running',%s,%s,%s,%s,%s)",
-                      (owner,request_id,conversation_id,fingerprint,question,answer_source,file_meta,note_meta,ordinal+1))
-            return snapshot
+            generation=c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,answer_source,file_refs_json,note_refs_json,job_order) "
+                      "VALUES (%s,%s,%s,%s,'running',%s,%s,%s,%s,%s) RETURNING reservation_generation::text",
+                      (owner,request_id,conversation_id,fingerprint,question,answer_source,file_meta,note_meta,ordinal+1)).fetchone()[0]
+            return (snapshot,generation) if fenced else snapshot
 
     def fail_chat_job(self,binding,request_id,error):
         with self._transaction(binding,write=True) as (c,owner):
             c.execute(f"UPDATE {JOB_READ_TABLE} SET status='failed',question=NULL,error=%s "
                       "WHERE owner_id=%s AND request_id=%s AND status='running'",(error,owner,request_id))
+
+    def fail_chat_job_fenced(self,binding,request_id,conversation_id,fingerprint,generation,error):
+        with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"UPDATE {JOB_READ_TABLE} SET status='failed',question=NULL,error=%s "
+                         "WHERE owner_id=%s AND request_id=%s AND conversation_id=%s AND fingerprint=%s "
+                         "AND reservation_generation=%s::uuid AND status='running'",
+                         (error,owner,request_id,conversation_id,fingerprint,generation)).rowcount!=1:
+                raise WorkspaceConflict("CHAT_RESERVATION_CHANGED")
 
     def read_chat_job(self,binding,request_id):
         with self._transaction(binding) as (c,owner):
@@ -509,14 +529,25 @@ class PostgreSQLWorkspacePreferences:
             return [dict(zip(fields,row)) for row in rows]
 
     def finish_chat_job(self,binding,request_id,answer,updated_at,*,knowledge_citation=None,completion_status=""):
+        return self._finish_chat_job(binding,request_id,answer,updated_at,knowledge_citation=knowledge_citation,
+                                     completion_status=completion_status,expected=None)
+
+    def finish_chat_job_fenced(self,binding,request_id,conversation_id,fingerprint,generation,answer,updated_at,*,
+                               knowledge_citation=None,completion_status=""):
+        return self._finish_chat_job(binding,request_id,answer,updated_at,knowledge_citation=knowledge_citation,
+                                     completion_status=completion_status,expected=(conversation_id,fingerprint,generation))
+
+    def _finish_chat_job(self,binding,request_id,answer,updated_at,*,knowledge_citation,completion_status,expected):
         # Trusted repository caller only. This persists a supplied result,
         # never proves that a model ran or authorizes a knowledge source.
         with self._transaction(binding,write=True) as (c,owner):
-            row=c.execute(f"SELECT conversation_id,status,question,answer_source,file_refs_json,note_refs_json "
+            row=c.execute(f"SELECT conversation_id,status,question,answer_source,file_refs_json,note_refs_json,fingerprint,reservation_generation::text "
                           f"FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",(owner,request_id)).fetchone()
             if row is None:
                 raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
-            identifier,status,question,source,file_refs,note_refs=row
+            identifier,status,question,source,file_refs,note_refs,fingerprint,generation=row
+            if expected is not None and expected!=(identifier,fingerprint,generation):
+                raise WorkspaceConflict("CHAT_RESERVATION_CHANGED")
             if status!="running":
                 raise WorkspaceConflict("CHAT_JOB_NOT_RUNNING")
             record=self._conversation_one(c,owner,identifier)

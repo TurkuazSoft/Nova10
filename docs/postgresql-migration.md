@@ -781,3 +781,27 @@ aday SQL metotları ayrı native/async owner bağlamı gerektirir; bu port
 bunları sunmaz. Fixture result read de ayrı chat portunda kalmalıdır.
 Gerçek kullanıcı kimliği, şema/migration, portable lifecycle, adapter
 seçimi ve ürün aktivasyonu yapılmadı; global SQLite varsayılanı değişmedi.
+
+### Sohbet işi: ayrı aday rezervasyon ve sonuç portu
+
+27 eşzamanlı veri metodu Windows/Linux fixture kabulünde başarılı
+([52982220919](https://github.com/TurkuazSoft/Nova10/actions/runs/52982220919)).
+Model işlerinin kısa veri işlemleri ayrı tutulur. Rezervasyon mevcut
+session token/CSRF ve native owner işlem kilidinde yapılır; aynı istek
+replay için yeni izin veya sonuç bileti üretmez. Yeni iş için PostgreSQL
+aday tablosunun ürettiği değiştirilemez UUID generation alınıp sadece
+process içi opak binding, istek, sohbet, fingerprint ve port kimliği
+ile eşlenir. Bilet HTTP yanıtı, model izni veya çalışma yetkisi değildir.
+Mevcut session run_current_binding_write, aynı owner yazma işlemi ve
+generation karşılaştırması geçerli olmadan sonuç/başarısızlık yazılmaz.
+Aynı oturumda sohbet silinip aynı ID ve fingerprint ile yeniden
+yaratılsa bile gecikmiş eski worker yeni sonuca dokunamaz. Rolün
+generation alanını yazma izni yoktur. Terminal sonuç yeniden yazılmaz.
+SQLite davranış karşılaştırması, iki owner aynı ID, hatalı CSRF,
+yeniden eşleme, exact replay, başka port/boş bilet, rollback, sil-yarat
+ve ayrı thread'den sentetik sonuç testleri; model çağrısı yoktur.
+
+Eski SQLite ve aday PG iç repository metotları korunur; bu port gerçek
+controller/worker entegrasyonu değildir. Fixture yazımı, lifecycle,
+backup, native kullanıcı kaydı ve ürün seçimi ayrı kapılardır; mevcut
+SQLite varsayılanı ve veri değiştirilmez.

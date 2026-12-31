@@ -70,8 +70,8 @@ def create_schema(admin, owner_a, owner_b, role):
             fingerprint text NOT NULL, status text NOT NULL CHECK(status IN ('running','completed','failed')),
             question text, error text, answer_source text NOT NULL DEFAULT 'ollama-local' CHECK(answer_source IN ('ollama-local','local-time-context')),
             answer_id bigint, answer_role text GENERATED ALWAYS AS ('assistant'::text) STORED, file_refs_json text NOT NULL DEFAULT '[]', note_refs_json text NOT NULL DEFAULT '[]',
-            job_order bigint NOT NULL CHECK(job_order>0),
-            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id), UNIQUE(owner_id,job_order),
+            job_order bigint NOT NULL CHECK(job_order>0), reservation_generation uuid NOT NULL DEFAULT pg_catalog.gen_random_uuid(),
+            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id), UNIQUE(owner_id,job_order), UNIQUE(reservation_generation),
             FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE,
             FOREIGN KEY(owner_id,conversation_id,answer_id,answer_role) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id,role) ON DELETE CASCADE,
             CHECK((status='running' AND question IS NOT NULL AND answer_id IS NULL AND error IS NULL)
@@ -1361,6 +1361,80 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         rows[1]["content"]+="x"
         denied(lambda:make_fork_copy_plan(source,rows,actual,"fork",197,200),WorkspaceLimit)
 
+        # Candidate async storage port. Both owners receive the same
+        # logical chat/request IDs but different immutable reservation fences.
+        from repositories.postgresql_workspace_chat_port import PostgreSQLChatJobPort
+        from concurrent.futures import ThreadPoolExecutor
+        jobs=PostgreSQLChatJobPort(session,repo)
+        port_record={"id":"job-fence-fixture","mode":"Ask","title":"Fence","project_id":None,"updated_at":"now"}
+        jid=port_record["id"]; req="job-fence-request"; question="Sınır testi"
+        def new_chat(db,t,p):
+            require(write(t,p,repo.create_conversation,port_record)==db.create_conversation(port_record),"PG_JOB_PORT_PARITY")
+        def reserve_port(db,t,p):
+            result=jobs.reserve(t,p,jid,req,fp,question)
+            require(result is not None and result.snapshot==db.reserve_chat_job(jid,req,fp,question),"PG_JOB_PORT_PARITY")
+            require(jobs.reserve(t,p,jid,req,fp,question) is None and db.reserve_chat_job(jid,req,fp,question) is None,"PG_JOB_PORT_REPLAY")
+            require(jobs.read_job(t,p,req)==db.read_chat_job(req),"PG_JOB_PORT_PARITY")
+            return result
+        set_observation(obs_b);tb,pb=pair()
+        new_chat(src_b,tb,pb); old_b=reserve_port(src_b,tb,pb)
+        require(jobs.read_fixture_receipt(tb,pb,"fixture-qa")==src_b.read_chat_result("fixture-qa"),"PG_JOB_PORT_PARITY")
+        denied(lambda:jobs.read_job(tb,"bad",req),PermissionError)
+        set_observation(obs_a);ta,pa=pair()
+        denied(lambda:jobs.read_job(ta,pa,req),WorkspaceMissing)
+        denied(lambda:jobs.reserve(ta,"bad",jid,req,fp,question),PermissionError)
+        new_chat(src_a,ta,pa); old_a=reserve_port(src_a,ta,pa)
+        denied(lambda:jobs.finish(old_b,"wrong owner","now"),PermissionError)
+        denied(lambda:jobs.fail(old_b,"wrong owner"),PermissionError)
+        denied(lambda:PostgreSQLChatJobPort(session,repo).finish(old_a,"wrong issuer","now"),PermissionError)
+        denied(lambda:jobs.finish(None,"no fence","now"),PermissionError)
+        # A revoked native observation before SQL commit rolls back.
+        set_final_observation_loss(3)
+        denied(lambda:jobs.finish(old_a,"unapproved","now"),PermissionError)
+        set_final_observation_loss(None)
+        require(jobs.read_job(ta,pa,req)==src_a.read_chat_job(req) and read(ta,pa,repo.read_conversation,jid)==src_a.read_conversation(jid),"PG_JOB_PORT_ROLLBACK")
+        # Same binding, identical request/fingerprint/chat ID after deletion
+        # and recreation. Generation must fence the old worker even if
+        # the SQLite-compatible numeric job order is reused.
+        write(ta,pa,repo.delete_conversation,jid);src_a.delete_conversation(jid)
+        new_chat(src_a,ta,pa); replacement=reserve_port(src_a,ta,pa)
+        require(old_a._fence.generation!=replacement._fence.generation,"PG_JOB_PORT_FENCE")
+        project_conflict(lambda:jobs.finish(old_a,"late","now"),"CHAT_RESERVATION_CHANGED")
+        project_conflict(lambda:jobs.fail(old_a,"late"),"CHAT_RESERVATION_CHANGED")
+        require(jobs.read_job(ta,pa,req)==src_a.read_chat_job(req),"PG_JOB_PORT_FENCE")
+        # Direct app-role write cannot change or supply generation.
+        def forge_generation(binding):
+            with repo._transaction(binding,write=True) as (c,o):
+                c.execute(f"UPDATE {JOB_READ_TABLE} SET reservation_generation=pg_catalog.gen_random_uuid() WHERE owner_id=%s AND request_id=%s",(o,req))
+        denied(lambda:session.run_bound_write(ta,pa,forge_generation),psycopg.errors.InsufficientPrivilege)
+        # Actual separate worker thread submits storage-only synthetic result
+        # via current binding. No model call, no session held during work.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(lambda:jobs.finish(replacement,"A onaylı sentetik","now",completion_status="length")).result(timeout=10)
+        src_a.finish_chat_job(req,"A onaylı sentetik","now",completion_status="length")
+        require(jobs.read_job(ta,pa,req)==src_a.read_chat_job(req)
+                and read(ta,pa,repo.read_conversation,jid)==src_a.read_conversation(jid),"PG_JOB_PORT_PARITY")
+        project_conflict(lambda:jobs.finish(replacement,"again","now"),"CHAT_JOB_NOT_RUNNING")
+        project_conflict(lambda:jobs.fail(replacement,"again"),"CHAT_RESERVATION_CHANGED")
+        write(ta,pa,repo.delete_conversation,jid);src_a.delete_conversation(jid)
+        new_chat(src_a,ta,pa); fail_ticket=reserve_port(src_a,ta,pa)
+        set_final_observation_loss(3)
+        denied(lambda:jobs.fail(fail_ticket,"QA"),PermissionError)
+        set_final_observation_loss(None)
+        require(jobs.read_job(ta,pa,req)==src_a.read_chat_job(req),"PG_JOB_PORT_ROLLBACK")
+        jobs.fail(fail_ticket,"QA");src_a.fail_chat_job(req,"QA")
+        require(jobs.read_job(ta,pa,req)==src_a.read_chat_job(req),"PG_JOB_PORT_PARITY")
+        write(ta,pa,repo.delete_conversation,jid);src_a.delete_conversation(jid)
+        set_observation(obs_b);tb,pb=pair()
+        denied(lambda:jobs.finish(old_b,"stale login","now"),PermissionError)
+        denied(lambda:jobs.fail(old_b,"stale login"),PermissionError)
+        require(jobs.reserve(tb,pb,jid,req,fp,question) is None and jobs.read_job(tb,pb,req)==src_b.read_chat_job(req),"PG_JOB_PORT_REPLAY")
+        # Existing exclusive recovery fixture path, not exposed by job port.
+        write(tb,pb,repo.interrupt_chat_jobs);src_b.interrupt_chat_jobs()
+        require(jobs.read_job(tb,pb,req)==src_b.read_chat_job(req),"PG_JOB_PORT_PARITY")
+        write(tb,pb,repo.delete_conversation,jid);src_b.delete_conversation(jid)
+        set_observation(obs_a);ta,pa=pair()
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
@@ -1370,4 +1444,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
