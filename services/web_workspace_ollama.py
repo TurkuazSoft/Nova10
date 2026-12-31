@@ -10,6 +10,7 @@ import json
 import re
 import socket
 from threading import Timer
+from typing import NamedTuple, Literal
 
 from services.assistant_prompt import chat_system_prompt
 from services.chat_file_context import augment_question
@@ -23,6 +24,11 @@ from services.local_model_identity import model_identity, specialized_model
 MAX_BODY = 262144
 MAX_CONTEXT = 32768
 MAX_RESPONSE = 16384
+
+
+class LocalChatAnswer(NamedTuple):
+    text: str
+    completion_status: Literal["length", ""]
 
 
 class LocalModelError(ValueError):
@@ -165,7 +171,12 @@ class LocalOllamaProvider:
         except LocalModelError:
             return False
 
-    def respond(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary="", project_instructions="", file_references=(),note_references=(), generation_options=None, time_context=None, knowledge_source=None):
+    def respond(self, messages, **options):
+        """Text-only compatibility for callers that do not persist a chat turn."""
+        return self.respond_with_completion(messages, **options).text
+
+    def respond_with_completion(self, messages, *, reason=False, work=False, custom_prompt="", project_summary="", conversation_summary="", project_instructions="", file_references=(),note_references=(), generation_options=None, time_context=None, knowledge_source=None):
+        """Only a validated explicit length cutoff becomes durable metadata."""
         if generation_options is not None:
             if work: raise LocalModelError("CHAT_GENERATION_OPTIONS_DENIED")
             generation_options=validate_generation_options(generation_options)
@@ -251,7 +262,7 @@ class LocalOllamaProvider:
             raise LocalModelError("MODEL_NOT_INSTALLED")
         if work:
             try:
-                return canonical_draft(answer)
+                return LocalChatAnswer(canonical_draft(answer), "")
             except ValueError:
                 raise LocalModelError("WORK_DRAFT_INVALID") from None
-        return answer
+        return LocalChatAnswer(answer, "length" if result.get("done_reason") == "length" else "")

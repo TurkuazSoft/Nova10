@@ -189,3 +189,9 @@ kullanmalıdır. Linux test dört grup PASS; PostgreSQL ürün adapteri,
 gerçek kullanıcı import/migration, Windows portable, CI gate ve
 gerçek kullanıcı kabulü **NOT_RUN**. Sonraki: gerçek repository
 adapter tasarımı + exact parity, migration ve portable Windows.
+
+Schema14 aday: `messages.completion_status` optional typed length
+cutoff; PostgreSQL data adapter exact raw answer, citation and
+completion status aynı transaction/owner scope içinde saklanmalı.
+Historical empty means unknown/no recorded cutoff, no false full
+answer confirmation. Migration/export/fork/restore lossless.

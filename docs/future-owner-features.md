@@ -86,3 +86,66 @@ mobilde tam ekran. Modal aç/kapat, Escape, focus trap/return, mevcut
 sohbet state'i ve gerçek server-side rol/kapsam korunur. Yönetim
 verisi kişisel ekrana sızmaz; ikinci admin paneli oluşturulmaz.
 Önce mevcut işlevler, sonra görünüm ve gerçek browser kabulü.
+
+## Zamanlanmış görevler ve telemetri (03:09–03:10, kullanıcı onayı)
+
+Mevcut scheduler ve native authority sınırını genişlet; ikinci scheduler
+yok. Kişisel görev/hatırlatma, yönetim/Gözcü görevlerinden ayrı owner
+scope ve job kind geliştir. UTC + yerel timezone, bir defalık/tekrar,
+duraklat/iptal, restart recovery, lease/dedup ve çakışmasız execution,
+kaynak bütçesi ve audit; model kendi yetkisini veremez. Gerçek Windows
+ve Linux'ta timezone/DST, aynı tetik, crash/restart, iki kullanıcı ve
+owner-only denemeleri. Gözcü read-only kontrolleri sınırında çalışır;
+yeni sürüm veya harici veri gönderimi kendi kendine başlamaz.
+
+Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
+gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
+log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded
+retention, dedup, durum ve owner-only export. İsteğe bağlı merkezi
+hedef ancak açık endpoint/alan önizleme/onay ile: HTTPS, yetkili sabit
+hedef, yerel secret, retry/backoff ve iptal; default kapalı, maliyet
+ve üçüncü taraf gönderimi onaysız değil. Dataset Center ayrı izin
+ve lisans/provenance, telemetry ile karışmaz.
+
+## Belge Gelen Kutusu / WhatsApp Business (03:13–03:31)
+
+Kullanıcı mevcut müşteri numarasında WhatsApp Business kullanıyor.
+Genel amaçlı sohbet botu değil: araç ruhsatı ve parça listesi
+fotoğrafı/PDF/Excel gibi belgeleri alıp yerelde OCR ile VIN/araç/
+istenen parçaları çıkarmak; düzenlenebilir kaynaklı ve güven düzeyi
+gösterilen önizleme, kullanıcı onayı sonrası yetkili OEM sorgusu.
+İlk adım seçili dosyayı yükleme veya izinli ayrı gelen kutusu; tüm
+Downloads/mesaj geçmişine erişim yok. Dosya hash/dedup, MIME/boyut/
+sayfa limitleri, OCR izolasyonu ve değişmez orijinal. Ruhsatta TC
+kimlik ve gereksiz kişisel bilgiler maskelenmeli; müşteri kaydı
+telemetri, dataset, training veya harici model aktarımı değildir.
+
+[Meta Business Solution Terms (6 Mart 2026)](https://www.whatsapp.com/legal/business-solution-terms/?_fsi=UlJLhmQh):
+genel AI birincil işlev olarak Türkiye numaraları için kısıtlı;
+yardımcı işletme belge işleme aday kullanım, yetki/uygunluk ayrıca
+doğrulanmalıdır. [Business Messaging Policy](https://business.whatsapp.com/policy):
+açıklama/izin/consent, hassas kimlik/ödeme bilgilerinin istenmemesi,
+müşteri verilerinin başka müşteriye aktarılmaması; genel eğitim için
+Business Solution Data kullanılmaz. [Resmi medya API](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/media):
+gelen webhook media ID/URL; 7 gün ID, 5 dakika URL; token ve business
+phone ID, MIME/SHA256, JPEG/PNG/WebP 5 MB, PDF/Office/TXT 100 MB üst
+sınırları; Nova10 daha dar limit. [Cloud API ve coexistence](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/):
+mevcut Business App + API aynı numara uygunluk şartlı; numara/
+hesap/geçmiş değiştirme veya otomatik bağlama yok. Ayrı onaylı
+HTTPS webhook gateway, imza, idempotency, scoped media retrieval,
+kısa retention, loopback control plane dışarı açılmaz.
+İlk aşama inbound-only; resmi API uygun değilse yerel save/upload
+işlevi yeter. Unofficial Web scraping/client veya policy bypass yok.
+
+Kullanıcı seçili mesajlara cevap hazırlama ihtimalini de sordu.
+Sonraki aday: açık seçilmiş mesaj/recipient için ayrı insan-onaylı
+taslak, gerçeğe dayanan OEM/stock bilgisi. Resmi API izinli işletme
+cevabı ve 24 saat/şablon kuralı, opt-in/recipient guard, fiyat/secret
+ve mesaj gönderimi explicit approval; otomatik müşteri cevaplama
+ve genel AI sohbeti kapsam dışı. Mevcut account/app eligibility
+henüz doğrulanmadı; gerçek müşteri belgelerine erişim veya gönderim
+yapılmadı. Telegram yalnız alternatif fikir, onaylı kapsam değil.
+
+03:08 kapsam dondurma: bu mevcut/sonradan açıkça istenen hedefler
+dışında yeni özellik eklenmez; önce hata düzeltme, entegrasyon,
+kararlılık ve gerçek testler.

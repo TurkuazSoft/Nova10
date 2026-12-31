@@ -2,7 +2,7 @@
 # Amac: Eski gercek portable paket ile yeni surum arasinda izole QA
 # Modul - Python Test
 # Version: 0.1.0
-# Aciklama: P0.22 schema4 -> schema13, salt okunur snapshot ve geri donus
+# Aciklama: P0.22 schema4 -> schema14, salt okunur snapshot ve geri donus
 # Bagimli Oldugu Katman: Tool | CLI | Repository
 """Native cross-version acceptance, using only generated hosted QA profiles."""
 import http.client
@@ -252,9 +252,9 @@ def preserved(headers, projects, settings, cid, conversation,*, upgraded=False):
 
 
 def verify_preserved_rows(old_rows,new_rows):
-    """Pure schema4->13 comparison, separate from engine byte inventory."""
+    """Pure schema4->14 comparison, separate from engine byte inventory."""
     for table,rows in old_rows.items():
-        expected_rows=[(*row,"") for row in rows] if table in ("workspace_settings","messages") else [(*row,"","") for row in rows] if table=="projects" else [(*row,"[]",None,"",0,0,"") for row in rows] if table=="conversations" else [(*row,"[]","[]","ollama-local") for row in rows] if table=="chat_jobs" else rows
+        expected_rows=[(*row,"","") for row in rows] if table=="messages" else [(*row,"") for row in rows] if table=="workspace_settings" else [(*row,"","") for row in rows] if table=="projects" else [(*row,"[]",None,"",0,0,"") for row in rows] if table=="conversations" else [(*row,"[]","[]","ollama-local") for row in rows] if table=="chat_jobs" else rows
         require(all(row in new_rows[table] for row in expected_rows),"QA_UPGRADE_DATA_LOSS")
 
 

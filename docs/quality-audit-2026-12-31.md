@@ -107,3 +107,19 @@ başarılı. Gerçek loopback 16 KiB UTF-8 sınır testi başarılı.
 Önceki CI 52858717208'de A1 dahil 5/5 başarılı; eski aday OCR ve
 Windows QA artefact hash/CRC doğrulandı. Bu schema13 adayının yeni
 Windows gerçek model, migration ve portable CI kapıları ayrı.
+
+### A3 — açık model kesilme bilgisi (03:30 aday)
+
+Ollama /api/chat `done_reason=length` yalnız Ask/Auto için ayrı,
+typed `completion_status="length"` olarak saklanır (schema14,
+schema13 ve önceki yedek/DB içerikleri kayıpsız, eski yanıta
+cutoff bilgisi uydurulmaz). Raw UTF-8 cevap ve typed PDF citation
+ayrı kalır. Aynı transaction/job receipt; API poll/history/export,
+fork/backup ve subsequent model raw history. Unknown/absent provider
+reason hiçbir ek durum uydurmaz. Reason/Work length halen başarısız;
+başka provider/fixture/user rolü metadata ekleyemez. UI açık uyarı,
+yarım kod gösterimine otomatik kaydetme aksiyonu yok; son yanıttan
+devam etme isteği yalnız composer taslağı, mevcut taslak korunur,
+kullanıcı göndermeden inference yapılmaz. Gerçek browser ve
+bound raw-text/source receipt testleri; native Windows actual
+smollm2 cutoff gate ve schema4->14 migration ayrı.

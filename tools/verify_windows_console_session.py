@@ -653,6 +653,29 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                           "installed_inventory_before_activation":"PASS","explicit_activation":"PASS","persisted_turn":"PASS",
                           "bilge_catalog_access_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
             if download_model and import_source is None:
+                cutoff_record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
+                cutoff_cid=cutoff_record["conversation"]["id"]
+                cutoff_id=uuid.uuid4().hex
+                cutoff_question="List all integers 1 through 1000 in ascending order separated by commas. Do not summarize or skip numbers. Start with: 1, 2, 3, 4, 5,"
+                request("POST","/api/chat",202,{"model":item.id,"mode":"Ask","conversation_id":cutoff_cid,
+                    "request_id":cutoff_id,"messages":[{"role":"user","content":cutoff_question}],
+                    "generation_options":{"temperature":0,"num_predict":128}},headers)
+                deadline=time.monotonic()+95
+                while time.monotonic()<deadline:
+                    partial,_=request("GET","/api/chat/"+cutoff_id,200,headers=headers)
+                    if partial["status"]=="completed":break
+                    if partial["status"]=="failed":raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_FAILED")
+                    time.sleep(.5)
+                else:raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_TIMEOUT")
+                require(partial.get("completion_status")=="length" and partial.get("provider")=="ollama-local"
+                        and bool(partial.get("answer","").strip()),"QA_DESKTOP_COMPLETION_LENGTH_NOT_OBSERVED")
+                cutoff_saved,_=request("GET","/api/conversations/"+cutoff_cid,200,headers=headers)
+                cutoff_export,_=request("GET","/api/conversations/"+cutoff_cid+"/export",200,headers=headers)
+                require(len(cutoff_saved["messages"])==2 and cutoff_saved["messages"][0]["content"]==cutoff_question
+                        and cutoff_saved["messages"][1]["content"]==partial["answer"]
+                        and cutoff_saved["messages"][1]["completion_status"]=="length"
+                        and cutoff_export["export"]["messages"]==cutoff_saved["messages"],"QA_DESKTOP_COMPLETION_PERSIST")
+                model_result["ask_length_completion"]={"actual_provider_cutoff":"PASS","exact_history_export":"PASS"}
                 require("coding.save" in status["permissions"],"QA_DESKTOP_CODING_PERMISSION")
                 coding=f"/api/conversations/{conversation}/coding/save"
                 source="raise RuntimeError('must not execute')\n# Windows QA"

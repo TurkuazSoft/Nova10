@@ -868,6 +868,9 @@ except RuntimeError as exc:
                 engine_exe,state/"Temp",dict(desktop_env,LOCALAPPDATA=str(model_local)),
                 prepare_engine=True,reuse_engine=True,download_model=True,backup_export=backup_export,
                 expect_coding_runtime=self.coding_runtime is not None,expect_pdf_runtime=self.pdf_runtime is not None)
+            need(self.receipt["native_windows_model_pull"]["local_model_acceptance"].get("ask_length_completion")==
+                 {"actual_provider_cutoff":"PASS","exact_history_export":"PASS"},
+                 "QA_ASK_LENGTH_ACTUAL_NOT_VERIFIED")
             if self.coding_runtime is not None:
                 observed=self.receipt["native_windows_model_pull"]["local_model_acceptance"].get("coding_native",{})
                 need(observed.get("native_execution")=="PASS" and observed.get("runtime_sha256")==self.receipt["coding_runtime"]["manifest_sha256"],

@@ -202,7 +202,7 @@ class KnowledgeHTTPTests(unittest.TestCase):
                             {**selection,"confirm":False}):
                 self.assertIn(self.call("POST","/api/chat",{**fields,"knowledge_selection":invalid})[0],(400,403))
             self.assertEqual(ollama.requests,[])
-            ollama.behavior="max_utf8_answer"
+            ollama.behavior="max_utf8_length"
             self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
             def wait(rid):
                 deadline=time.monotonic()+5
@@ -215,6 +215,7 @@ class KnowledgeHTTPTests(unittest.TestCase):
             self.assertEqual(result["status"],"completed")
             self.assertEqual(result["answer"],"ş"*8192)
             self.assertEqual(len(result["answer"].encode("utf-8")),16384)
+            self.assertEqual(result["completion_status"],"length")
             citation=result["knowledge_citation"]
             self.assertEqual(citation["ref"],selection["ref"])
             self.assertEqual(citation["collection"],a)
@@ -229,6 +230,7 @@ class KnowledgeHTTPTests(unittest.TestCase):
             self.assertEqual(saved[0]["content"],question)
             self.assertEqual(saved[1]["content"],result["answer"])
             self.assertEqual(saved[1]["knowledge_citation"],citation)
+            self.assertEqual(saved[1]["completion_status"],"length")
             exported=self.call("GET","/api/conversations/"+cid+"/export")[1]["export"]["messages"]
             self.assertEqual(exported,saved)
             ollama.behavior="good"

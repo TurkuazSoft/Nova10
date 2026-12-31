@@ -130,8 +130,19 @@ def run(chromium):
                     search.get_by_role("button",name="Bu kaynağı sonraki yerel mesaja seç").click()
                     expect(page.get_by_text("Seçilen kaynak: catalog.pdf · Sayfa 1 · 1234567",exact=True)).to_be_visible()
                     assert not ollama.requests
+                    ollama.behavior="length"
                     page.get_by_role("button",name="Mesajı gönder",exact=True).click()
                     expect(page.get_by_text("Sentetik Ollama HTTP: 2 mesaj.",exact=False).first).to_be_visible(timeout=15000)
+                    expect(page.get_by_text("Yanıt yarıda kaldı.",exact=True)).to_be_visible()
+                    expect(page.get_by_role("button",name="Devam etme isteği hazırla",exact=True)).to_be_visible()
+                    draft.fill("Mevcut taslak")
+                    page.get_by_role("button",name="Devam etme isteği hazırla",exact=True).click()
+                    expect(draft).to_have_value("Mevcut taslak")
+                    draft.fill("")
+                    page.get_by_role("button",name="Devam etme isteği hazırla",exact=True).click()
+                    expect(draft).to_have_value("Kaldığın yerden devam et. Önceki yanıtı tekrarlama.")
+                    assert len(ollama.requests)==1
+                    draft.fill("")
                     citation=page.locator(".nova-knowledge-citation")
                     expect(citation.get_by_text("Belge kaynağı · sayfa 1 · revizyon 1",exact=True)).to_be_visible()
                     expect(citation.get_by_text(sha,exact=False)).to_be_visible()
@@ -150,7 +161,7 @@ def run(chromium):
                     page.set_viewport_size({"width":390,"height":844})
                     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
                         raise RuntimeError("KNOWLEDGE_BROWSER_MOBILE_OVERFLOW")
-                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true backup_restore=true scoped_lookup=true selected_context=true")
+                    print("KNOWLEDGE_BROWSER_QA_PASS synthetic=true scope=true selected=true edit=true source=true backup_restore=true scoped_lookup=true selected_context=true cutoff_warning=true continuation_draft_only=true")
                 finally:context.close()
             finally:browser.close()
         finally:server.stop()

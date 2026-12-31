@@ -37,6 +37,7 @@ import { managementAllowed } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
 import { RichMessage } from "./RichMessage";
 import { parseKnowledgeCitation, type KnowledgeCitation } from "./knowledgeCitation";
+import { parseCompletionStatus, type CompletionStatus } from "./completionStatus";
 import { SettingsCenter, DEFAULT_PREFERENCES, isPreferences } from "./SettingsCenter";
 import type { SettingsTab, UserPreferences } from "./SettingsCenter";
 import { AppearanceDialog } from "./AppearanceSettings";
@@ -48,7 +49,7 @@ import { canSendMode, fitsChatMessage, CHAT_MAX_BYTES, chatModeLabel } from "./c
 type Section = "Sohbet" | "Projeler" | "Hafıza" | "Görevler" | "Dosyalar" | "Skills" | "Bilge Görevleri" | "Ayarlar" | "Admin Paneli";
 type WorkTab = "Durum" | "Plan" | "Aktivite";
 type ConversationMode = "Auto" | "Ask" | "Reason" | "Work";
-type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[]; knowledgeCitation?: KnowledgeCitation };
+type ChatMessage = { role: "user" | "assistant"; content: string; mode: ConversationMode; autoSelected?: boolean; fileRefs?: FileRef[]; noteRefs?: NoteRef[]; knowledgeCitation?: KnowledgeCitation; completionStatus?: CompletionStatus };
 type GenerationOptions = { temperature?: number; top_p?: number; num_predict?: number };
 const EMPTY_GENERATION = {temperature:"",top_p:"",num_predict:""};
 
@@ -518,8 +519,9 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         item.inference_mode : conversationMode;
       if(item.role==="user"&&"knowledge_citation" in item)throw new Error("INVALID_HISTORY");
       const citation="knowledge_citation" in item?parseKnowledgeCitation(item.knowledge_citation):undefined;
+      const completion="completion_status" in item?parseCompletionStatus(item.completion_status,item.role,actualMode):undefined;
       parsed.push({ role: item.role as "user" | "assistant", content: item.content,
-        ...(citation?{knowledgeCitation:citation}:{}),
+        ...(citation?{knowledgeCitation:citation}:{}), ...(completion?{completionStatus:completion}:{}),
         mode: actualMode, autoSelected: conversationMode === "Auto", ...(item.role==="user" && "file_refs" in item ? {fileRefs:parseFileRefs(item.file_refs)} : {}), ...(item.role==="user" && "note_refs" in item ? {noteRefs:parseNoteRefs(item.note_refs)} : {}) });
     }
     return parsed;
@@ -999,12 +1001,14 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           if (sendMode === "Work") setTab("Plan");
           const actualMode = sendMode === "Auto" && "inference_mode" in state ?
             state.inference_mode as "Ask" | "Reason" : sendMode;
+          const completion="completion_status" in state?parseCompletionStatus(state.completion_status,"assistant",actualMode):undefined;
+          if(completion&&(!("provider" in state)||state.provider!=="ollama-local"))throw new Error("CHAT_COMPLETION_INVALID");
           setMessages((old) => [
             ...old.map((entry, index) => index === old.length - 1 &&
               entry.role === "user" && entry.mode === "Auto" ?
               { ...entry, mode: actualMode, autoSelected: true } : entry),
             { role: "assistant", content: answer, mode: actualMode,
-              autoSelected: sendMode === "Auto", ...(citation?{knowledgeCitation:citation}:{}) },
+              autoSelected: sendMode === "Auto", ...(citation?{knowledgeCitation:citation}:{}), ...(completion?{completionStatus:completion}:{}) },
           ]);
           try {
             const saved = await readConversationList();
@@ -1250,7 +1254,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
                     {!!message.fileRefs?.length&&<div className="nova-chat-file-labels" aria-label="Bu mesajın dosya kaynakları">{message.fileRefs.map(f=><span key={f.id}>{f.name} · {f.excerpt_bytes} bayt{f.truncated?" (kısmi referans)":""}</span>)}</div>}
                     {message.role === "assistant" && message.mode === "Reason" &&
                       <p className="nova-reasoning-unavailable">Reason · yalnızca modelin son yanıtı kaydedilir.</p>}
-                    {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} coding={message.role==="assistant" && activeConversationId && !sending && permissions.includes("coding.save") ? {csrf,conversation:activeConversationId,runQa:permissions.includes("coding.run.qa")} : undefined} />}
+                    {message.role === "assistant" && message.mode === "Work" ? <DraftContent content={message.content}/> : <RichMessage content={message.content} coding={message.role==="assistant" && !message.completionStatus && activeConversationId && !sending && permissions.includes("coding.save") ? {csrf,conversation:activeConversationId,runQa:permissions.includes("coding.run.qa")} : undefined} />}
+                    {message.completionStatus==="length"&&<div className="chat-error" role="status">
+                      <strong>Yanıt yarıda kaldı.</strong> Model yanıt uzunluğu sınırına ulaştı. Oluşturulan bölüm kaydedildi.
+                      {index===messages.length-1&&activeConversationId&&!sending&&!conversations.find(c=>c.id===activeConversationId)?.archived&&
+                      <button type="button" onClick={()=>{
+                        if(draft.trim()){setChatError("Mevcut taslağını önce gönder veya temizle.");return;}
+                        setDraft("Kaldığın yerden devam et. Önceki yanıtı tekrarlama.");
+                        document.getElementById("nova10-draft")?.focus();
+                      }}>Devam etme isteği hazırla</button>}
+                    </div>}
                     {message.knowledgeCitation&&<details className="nova-knowledge-citation" open>
                       <summary>Belge kaynağı · sayfa {message.knowledgeCitation.ref.page} · revizyon {message.knowledgeCitation.ref.revision}</summary>
                       <p>{message.knowledgeCitation.text}</p>

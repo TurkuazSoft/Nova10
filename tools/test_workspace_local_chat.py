@@ -91,7 +91,7 @@ class SyntheticOllama:
                     return
                 result = {"model": outer.model, "done": True,
                     "message": {"role": "assistant", "content": f"Sentetik Ollama HTTP: {len(data['messages'])} mesaj."}}
-                if outer.behavior == "max_utf8_answer":
+                if outer.behavior in ("max_utf8_answer","max_utf8_length"):
                     result["message"]["content"] = "ş"*8192
                 if outer.behavior == "coding_artifact":
                     result["message"]["content"] = "Python QA\n```python\nprint(2 + 2)\n```"
@@ -107,8 +107,10 @@ class SyntheticOllama:
                         result["message"]["content"] = '{"objective":"x","steps":[],"prerequisites":[],"approved":true}'
                 if data.get("think") is True or type(data.get("think")) is str:
                     result["message"]["thinking"] = "Synthetic internal scratchpad never serialized"
-                if outer.behavior == "length":
+                if outer.behavior in ("length","max_utf8_length"):
                     result["done_reason"] = "length"
+                elif outer.behavior=="unknown_completion":
+                    result["done_reason"] = {"unexpected":True}
                 if outer.behavior == "thinking":
                     result["message"].update(content="", thinking="private synthetic reasoning")
                 if outer.behavior == "tool":
@@ -214,6 +216,37 @@ class LocalChatTests(unittest.TestCase):
         reopened.initialize()
         self.assertEqual(len(reopened.read_conversation(self.cid)[1]),4)
         self.assertEqual(reopened.read_chat_job("a"*32)["status"],"completed")
+
+    def test_ask_length_metadata_exact_raw_history_export_fork_and_next_turn(self):
+        self.ollama.behavior="max_utf8_length"
+        fields=self.fields()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        result=self.wait_result("a"*32)
+        self.assertEqual(result["status"],"completed")
+        self.assertEqual(result["completion_status"],"length")
+        self.assertEqual(result["answer"],"ş"*8192)
+        self.assertEqual(len(result["answer"].encode()),16384)
+        stored=self.call("GET","/api/conversations/"+self.cid)[1]["messages"]
+        self.assertNotIn("completion_status",stored[0])
+        self.assertEqual(stored[1]["completion_status"],"length")
+        self.assertEqual(stored[1]["content"],result["answer"])
+        self.assertEqual(self.call("GET","/api/conversations/"+self.cid+"/export")[1]["export"]["messages"],stored)
+        status,branch=self.call("POST","/api/conversations/continue",{"source_id":self.cid,"kind":"fork","index":1,"expected_count":2})
+        self.assertEqual(status,201)
+        self.assertEqual(self.repo.read_conversation(branch["conversation"]["id"])[1],stored)
+        self.assertEqual(len(self.ollama.requests),1)
+        # Existing idempotency receipt, no model replay.
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        self.assertEqual(self.wait_result("a"*32),result)
+        self.assertEqual(len(self.ollama.requests),1)
+        self.ollama.behavior="unknown_completion"
+        self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32,"Continue"))[0],202)
+        self.assertNotIn("completion_status",self.wait_result("b"*32))
+        self.assertEqual(self.ollama.requests[-1]["messages"][-2],{"role":"assistant","content":result["answer"]})
+        reopened=SQLiteWorkspace(self.path);reopened.initialize()
+        self.assertEqual(reopened.read_chat_job("a"*32)["completion_status"],"length")
+        self.assertEqual(reopened.read_conversation(self.cid)[1][1],stored[1])
+        self.assertNotIn("completion_status",reopened.read_conversation(self.cid)[1][-1])
 
     def test_explicit_generation_parameters_idempotency_and_default_next_turn(self):
         fields={**self.fields(),"generation_options":{"num_predict":1024,"top_p":.85,"temperature":0}}
@@ -596,6 +629,15 @@ class LocalChatTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 canonical_draft(value)
 
+    def test_work_length_does_not_persist_even_valid_draft_shape(self):
+        fields=self._qualified_work()
+        self.ollama.behavior="length"
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        result=self.wait_result("a"*32)
+        self.assertEqual(result["error"],"MODEL_NO_FINAL_ANSWER")
+        self.assertNotIn("completion_status",result)
+        self.assertEqual(self.repo.read_conversation(self.cid)[1],[])
+
     def test_work_cancel_late_reply_never_persists(self):
         fields=self._qualified_work()
         self.ollama.release.clear()
@@ -708,6 +750,7 @@ class LocalChatTests(unittest.TestCase):
             c.execute("DROP TABLE chat_jobs")
             c.execute("ALTER TABLE conversations DROP COLUMN summary_origin_json")
             c.execute("DROP TABLE project_notes")
+            c.execute("ALTER TABLE messages DROP COLUMN completion_status")
             c.execute("ALTER TABLE messages DROP COLUMN knowledge_citation_json")
             c.execute("PRAGMA user_version=2")
         self.repo.initialize()
