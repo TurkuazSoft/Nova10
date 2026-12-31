@@ -19,6 +19,7 @@ from services.conversation_variants import decode_tags
 from services.project_notes import (decode_summary_origin, decode_note_refs, validate_note,
                                     note_snapshot, NOTE_LIMIT, PROJECT_NOTE_LIMIT)
 from services.chat_file_context import decode_metadata
+from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.knowledge_chat_context import decode_citation, present_citation, encode_citation
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
@@ -32,7 +33,7 @@ CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","update
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
 # Conversation and partial job candidate. Full message/job lifecycle,
-# file CRUD remains unimplemented; retain composite foreign keys.
+# selected attachment snapshots remain unimplemented; retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
@@ -442,3 +443,52 @@ class PostgreSQLWorkspacePreferences:
             if c.execute(f"DELETE FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s AND id=%s AND sha256=%s",
                          (owner,project,key,expected_sha)).rowcount!=1:
                 raise WorkspaceConflict("NOTE_CHANGED")
+
+    _FILE_META = ("id","project_id","name","size","sha256","created_at")
+
+    def list_files(self,binding,project):
+        with self._transaction(binding) as (c,owner):
+            self._one(c,owner,project)
+            rows=c.execute(f"SELECT {','.join(self._FILE_META)} FROM {FILE_TABLE} "
+                           "WHERE owner_id=%s AND project_id=%s "
+                           'ORDER BY created_at COLLATE "C",id COLLATE "C" LIMIT %s',
+                           (owner,project,PROJECT_FILE_COUNT+1)).fetchall()
+            if len(rows)>PROJECT_FILE_COUNT:
+                raise WorkspaceLimit("FILE_LIMIT")
+            return [dict(zip(self._FILE_META,row)) for row in rows]
+
+    def create_file(self,binding,identifier,project,name,content,created_at):
+        name,name_key,digest=validate_file(name,content)
+        with self._transaction(binding,write=True) as (c,owner):
+            self._one(c,owner,project)
+            if c.execute(f"SELECT 1 FROM {FILE_TABLE} WHERE owner_id=%s AND project_id=%s AND name_key=%s",
+                         (owner,project,name_key)).fetchone():
+                raise WorkspaceConflict("FILE_EXISTS")
+            count,size=c.execute(f"SELECT count(*),coalesce(sum(size),0) FROM {FILE_TABLE} WHERE owner_id=%s AND project_id=%s",
+                                 (owner,project)).fetchone()
+            total=c.execute(f"SELECT coalesce(sum(size),0) FROM {FILE_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]
+            if count>=PROJECT_FILE_COUNT or size+len(content)>PROJECT_BYTES or total+len(content)>TOTAL_BYTES:
+                raise WorkspaceLimit("FILE_LIMIT")
+            row=c.execute(f"INSERT INTO {FILE_TABLE}(owner_id,id,project_id,name,name_key,size,sha256,created_at,content) "
+                          f"VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {','.join(self._FILE_META)}",
+                          (owner,identifier,project,name,name_key,len(content),digest,created_at,content)).fetchone()
+            return dict(zip(self._FILE_META,row))
+
+    def read_file(self,binding,project,identifier):
+        with self._transaction(binding) as (c,owner):
+            row=c.execute(f"SELECT {','.join(self._FILE_META)},content FROM {FILE_TABLE} "
+                          "WHERE owner_id=%s AND project_id=%s AND id=%s",(owner,project,identifier)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            meta=dict(zip(self._FILE_META,row[:-1]))
+            content=bytes(row[-1])
+            name,_,digest=validate_file(meta["name"],content)
+            if name!=meta["name"] or len(content)!=meta["size"] or digest!=meta["sha256"]:
+                raise ValueError("FILE_INTEGRITY_INVALID")
+            return meta,content
+
+    def delete_file(self,binding,project,identifier):
+        with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"DELETE FROM {FILE_TABLE} WHERE owner_id=%s AND project_id=%s AND id=%s",
+                         (owner,project,identifier)).rowcount!=1:
+                raise WorkspaceMissing("FILE_NOT_FOUND")

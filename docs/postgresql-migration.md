@@ -610,3 +610,17 @@ yanlış proje/bozuk hash reddi ve son sahip gözlemi kaybında rollback.
 Not silme, tarihsel sohbet içindeki kaynak meta verisini yeniden yazmaz.
 Dosya CRUD, canlı not seçimi/model erişimi ve ürün adapteri henüz
 etkin değildir; SQLite referans/test backend olarak korunur.
+
+### Proje dosyaları aday paritesi
+
+Önceki proje notları Windows PostgreSQL kabulünde başarılı
+([52940352241](https://github.com/TurkuazSoft/Nova10/actions/runs/52940352241)).
+Aynı aday dosya tablosunda SQLite ile ortak doğrulayıcı, NFC/casefold
+dosya adı, değişmez bytea içerik, boyut ve SHA-256 kontrolü; oluşturma,
+listeleme, okuma ve silme. 256 KiB/dosya, 32 dosya ve 4 MiB/proje,
+32 MiB/sahip sınırları gerçek iki veritabanında karşılaştırılır.
+Sahipler arası erişim, hatalı içerik, isim çakışması, doğrudan UPDATE
+ve son sahip gözlemi kaybında işlem rollback'i test edilir. Mevcut
+proje silme koruması ve tarihsel kaynak referansları korunur.
+Canlı dosya/not seçimi, model erişimi, ürün adapteri ve veri geçişi
+henüz etkin değildir. SQLite kalıcı test/referans backend'dir.

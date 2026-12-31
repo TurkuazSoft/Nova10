@@ -8,6 +8,7 @@ from repositories.sqlite_workspace import SQLiteWorkspace
 from services.conversation_variants import encode_tags
 from services.project_notes import canonical, encode_note_refs, validate_note
 from services.chat_file_context import encode_metadata
+from services.workspace_files import validate_file, FILE_LIMIT, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
@@ -80,7 +81,10 @@ def create_schema(admin, owner_a, owner_b, role):
             FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE RESTRICT)""")
         admin.execute(f"""CREATE TABLE {FILE_TABLE} (
             owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL, project_id text NOT NULL,
-            payload text NOT NULL, PRIMARY KEY(owner_id,id),
+            name text NOT NULL CHECK(octet_length(name) BETWEEN 1 AND 180), name_key text COLLATE "C" NOT NULL,
+            size bigint NOT NULL CHECK(size BETWEEN 1 AND 262144), sha256 text NOT NULL CHECK(sha256 ~ '^[a-f0-9]{{64}}$'),
+            created_at text NOT NULL, content bytea NOT NULL CHECK(octet_length(content)=size),
+            PRIMARY KEY(owner_id,id), UNIQUE(owner_id,project_id,name_key),
             FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE RESTRICT)""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
         for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE):
@@ -91,7 +95,7 @@ def create_schema(admin, owner_a, owner_b, role):
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
             rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
             if name in (PROJECT_TABLE, CONVERSATION_TABLE): rights += ",DELETE"
-            if name == NOTE_TABLE: rights = "SELECT,INSERT,DELETE"
+            if name in (NOTE_TABLE, FILE_TABLE): rights = "SELECT,INSERT,DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
         admin.execute(f"GRANT UPDATE(title,title_key,body,sha256,updated_at) ON {NOTE_TABLE} TO nova10_qa_data")
         # Trusted candidate can append a turn, but not edit/delete messages.
@@ -197,8 +201,10 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             title,title_key,body,sha=validate_note(note["title"],note["body"])
             admin.execute(f"INSERT INTO {NOTE_TABLE}(owner_id,id,project_id,title,title_key,body,sha256,updated_at) "
                           "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(owner,nid,project,title,title_key,body,sha,note["updated_at"]))
-            admin.execute(f"INSERT INTO {FILE_TABLE}(owner_id,id,project_id,payload) VALUES (%s,%s,%s,%s)",
-                          (owner,fid,project,"fixture"))
+            name,name_key,digest=validate_file(file["name"],b"fixture")
+            admin.execute(f"INSERT INTO {FILE_TABLE}(owner_id,id,project_id,name,name_key,size,sha256,created_at,content) "
+                          "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (owner,fid,project,name,name_key,file["size"],digest,file["created_at"],b"fixture"))
             return note,file
         note,_=attachment_fixture(src_a,owner_a)
         attachment_fixture(src_b,owner_b)
@@ -253,8 +259,49 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         write(ta,pa,repo.delete_note,project,nid,note["sha256"]);src_a.delete_note(project,nid,note["sha256"])
         for fn in (lambda:src_a.delete_project(project),lambda:write(ta,pa,repo.delete_project,project)):
             project_conflict(fn,"PROJECT_HAS_FILES")
-        src_a.delete_file(project,fid)
-        admin.execute(f"DELETE FROM {FILE_TABLE} WHERE owner_id=%s AND id=%s",(owner_a,fid))
+        require(read(ta,pa,repo.list_files,project)==src_a.list_files(project),"PG_FILE_PARITY")
+        require(read(ta,pa,repo.read_file,project,fid)==src_a.read_file(project,fid),"PG_FILE_PARITY")
+        file_key="k"*32
+        blob="Türkçe \r\n".encode()
+        require(write(ta,pa,repo.create_file,file_key,project,"Straße.txt",blob,"later")==
+                src_a.create_file(file_key,project,"Straße.txt",blob,"later"),"PG_FILE_PARITY")
+        for fn in (lambda:write(ta,pa,repo.create_file,"x"*32,project,"STRASSE.TXT",b"dupe","now"),
+                   lambda:src_a.create_file("x"*32,project,"STRASSE.TXT",b"dupe","now")):
+            project_conflict(fn,"FILE_EXISTS")
+        for name,content in (("../bad.txt",b"x"),("bad.bin",b"x"),("empty.txt",b""),("binary.txt",b"\xff"),("large.txt",b"x"*(FILE_LIMIT+1))):
+            denied(lambda:write(ta,pa,repo.create_file,"x"*32,project,name,content,"now"),ValueError)
+            denied(lambda:src_a.create_file("x"*32,project,name,content,"now"),ValueError)
+        denied(lambda:read(ta,pa,repo.read_file,records[1]["id"],file_key),WorkspaceMissing)
+        meta,original=read(ta,pa,repo.read_file,project,file_key)
+        require((meta,original)==src_a.read_file(project,file_key),"PG_FILE_PARITY")
+        # Same-length corruption must fail SHA validation; candidate role has no UPDATE.
+        def modify_file(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"UPDATE {FILE_TABLE} SET content=%s WHERE owner_id=%s AND id=%s",(b"x"*len(blob),owner,file_key))
+        denied(lambda:session.run_bound_write(ta,pa,modify_file),psycopg.errors.InsufficientPrivilege)
+        admin.execute(f"UPDATE {FILE_TABLE} SET content=%s WHERE owner_id=%s AND id=%s",(b"x"*len(blob),owner_a,file_key))
+        denied(lambda:read(ta,pa,repo.read_file,project,file_key),ValueError)
+        admin.execute(f"UPDATE {FILE_TABLE} SET content=%s WHERE owner_id=%s AND id=%s",(blob,owner_a,file_key))
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.create_file,"x"*32,project,"rollback.txt",b"x","now"),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.list_files,project)==src_a.list_files(project),"PG_FILE_REVOKE")
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.delete_file,project,file_key),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_file,project,file_key)==src_a.read_file(project,file_key),"PG_FILE_REVOKE")
+        set_observation(obs_b)
+        tb,pb=pair()
+        denied(lambda:read(tb,pb,repo.read_file,project,file_key),WorkspaceMissing)
+        denied(lambda:write(tb,pb,repo.delete_file,project,file_key),WorkspaceMissing)
+        require(write(tb,pb,repo.create_file,file_key,project,"B.txt",b"B","now")==
+                src_b.create_file(file_key,project,"B.txt",b"B","now"),"PG_FILE_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.read_file,project,file_key)==(meta,original),"PG_FILE_OWNER")
+        write(ta,pa,repo.delete_file,project,file_key);src_a.delete_file(project,file_key)
+        denied(lambda:write(ta,pa,repo.delete_file,project,file_key),WorkspaceMissing)
+        write(ta,pa,repo.delete_file,project,fid);src_a.delete_file(project,fid)
         # Real transaction rollback: project and FK set-null update must
         # revert together when the final owner observation disappears.
         set_final_observation_loss(3)
@@ -606,10 +653,41 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         ta,pa=pair()
         require(read(ta,pa,repo.read_note,"p"+f"{0:031d}",b_key)==
                 src_a.read_note("p"+f"{0:031d}",b_key),"PG_NOTE_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        target="p"+f"{8:031d}"
+        for i in range(PROJECT_FILE_COUNT):
+            k=f"f{i:031d}"; name=f"small{i}.txt"
+            require(write(ta,pa,repo.create_file,k,target,name,b"x","now")==
+                    src_a.create_file(k,target,name,b"x","now"),"PG_FILE_LIMIT")
+        denied(lambda:write(ta,pa,repo.create_file,"y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+        denied(lambda:src_a.create_file("y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+        for i in range(PROJECT_FILE_COUNT):
+            k=f"f{i:031d}"
+            write(ta,pa,repo.delete_file,target,k);src_a.delete_file(target,k)
+        # Full byte boundaries using exact shared caps and actual content.
+        payload=b"x"*FILE_LIMIT
+        for i in range(TOTAL_BYTES//FILE_LIMIT):
+            target=f"p{8+i//(PROJECT_BYTES//FILE_LIMIT):031d}"
+            k=f"f{i:031d}"; name=f"large{i}.txt"
+            require(write(ta,pa,repo.create_file,k,target,name,payload,"now")==
+                    src_a.create_file(k,target,name,payload,"now"),"PG_FILE_LIMIT")
+            if i==PROJECT_BYTES//FILE_LIMIT-1:
+                denied(lambda:write(ta,pa,repo.create_file,"y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+                denied(lambda:src_a.create_file("y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+        target=f"p{16:031d}"
+        denied(lambda:write(ta,pa,repo.create_file,"y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+        denied(lambda:src_a.create_file("y"*32,target,"overflow.txt",b"x","now"),WorkspaceLimit)
+        require(data.execute(f"SELECT count(*) FROM {FILE_TABLE}").fetchone()==(0,),"PG_FILE_OWNER")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.read_file,project,file_key)==src_b.read_file(project,file_key),"PG_FILE_OWNER")
+        require(write(tb,pb,repo.create_file,"y"*32,project,"still.txt",b"B","now")==
+                src_b.create_file("y"*32,project,"still.txt",b"B","now"),"PG_FILE_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
