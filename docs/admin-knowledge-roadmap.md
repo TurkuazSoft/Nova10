@@ -727,3 +727,34 @@ PASS. No OCR product, official gated Bilge or physical PC acceptance.
   or user-material processing claim. After build proof, verify complete
   license closure and native single-purpose host isolation/admission
   before product portable integration.
+
+### P0.80c — fixed PNG native OCR custody candidate
+
+The 1 January exact Windows reference run
+[53038076150](https://github.com/TurkuazSoft/Nova10/actions/runs/53038076150)
+passed all six jobs on `4e47f02375e6805291358f9562cc50122f70fe25`.
+The OCR receipt is still native isolation NOT_RUN: actual PNG and
+raster-only PDF were processed by the fixed Tesseract 5.5.6 engine, but
+not in a native custody boundary.
+
+The next candidate retains the existing Windows job, engine, language,
+fixture and renderer pins. It adds an explicit, ignored Rust test only:
+the verified static engine and two pinned language files are copied to a
+fresh host-owned stage, the source is supplied through inherited stdin,
+the stage is read/execute only for a unique AppContainer, and the
+suspended executable identity is checked before execution. The enforced
+Job has one active process, 256 MiB process memory and kill-on-close.
+The second process must fail while the first is suspended. No network
+capabilities are granted. The fixed arguments, 25-second deadline,
+bounded accepted output and stderr, exact Turkish/English/OEM text,
+unchanged engine/language/input hashes and cleanup are mandatory. This
+is not a product command or a generic arbitrary document launcher.
+
+Windows native PNG receipt is pending exact CI; the Python harness
+cannot infer PASS from a zero exit without the exact test/result marker.
+Fixed Linux native stdin OCR verifies the same pinned image and languages.
+Separate bounded PDFium raster custody, explicit cancel/revoke, actual
+outside-file/network denial probes, extraction revision/provenance,
+backup/restore and UI admission remain open. The regular PDF parser and
+existing text-only backup contract are unchanged. No product authority
+or distribution/release granted.

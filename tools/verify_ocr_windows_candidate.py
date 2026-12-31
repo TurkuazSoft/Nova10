@@ -27,6 +27,34 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def native_png_custody(exe, tessdata, engine_sha):
+    """Run the explicit Rust custody test only for this exact CI-built engine."""
+    env = dict(os.environ)
+    env.update(
+        NOVA10_OCR_NATIVE_QA="fixed-png-only",
+        NOVA10_OCR_QA_ENGINE=str(exe),
+        NOVA10_OCR_QA_MODELS=str(tessdata),
+        NOVA10_OCR_QA_PNG=str(FIXTURES / "synthetic-tr-en.png"),
+        NOVA10_OCR_QA_ENGINE_SHA256=engine_sha,
+    )
+    root = FIXTURES.parent.parent
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "nova10-runtime", "--test",
+         "ocr_windows_custody", "fixed_png_native_custody", "--",
+         "--ignored", "--exact", "--nocapture"],
+        cwd=root, env=env, timeout=900, check=False, capture_output=True,
+    )
+    if result.returncode != 0:
+        # CI output contains only the fixed synthetic test/build diagnostics.
+        print(result.stdout.decode("utf-8", errors="replace")[-12000:])
+        print(result.stderr.decode("utf-8", errors="replace")[-12000:])
+        raise RuntimeError("QA_OCR_NATIVE_CUSTODY_FAILED")
+    need(b"QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS" in result.stdout.splitlines()
+         and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;", result.stdout) is not None,
+         "QA_OCR_NATIVE_RECEIPT")
+    print("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS")
+
+
 def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
     import pypdfium2 as pdfium
     from PIL import Image
@@ -91,13 +119,21 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
             need(len(result)<=8192,"QA_OCR_OUTPUT_LIMIT")
             decoded=result.decode("utf-8")
             need(all(line in decoded for line in REQUIRED_TEXT),"QA_OCR_SYNTHETIC_MISMATCH")
+    engine_sha=sha(exe)
+    if windows:
+        native_png_custody(exe,tessdata,engine_sha)
+        need(sha(exe)==engine_sha,"QA_OCR_ENGINE_CHANGED")
     receipt={"schema":"nova10.ocr-fixed-qa.v1","platform":"windows-x64" if windows else "linux-dev",
              "source_commit":head,"source_tree":tree,"vcpkg_commit":vcpkg_pin,
-             "engine_version":engine,"engine_sha256":sha(exe),"pe_imports":imports,
+             "engine_version":engine,"engine_sha256":engine_sha,"pe_imports":imports,
              "renderer":version("pypdfium2"),"pillow":version("Pillow"),
              "sources":SOURCE_HASHES,"language_sha256":MODELS,
              "fixed_png":"PASS","fixed_raster_pdf":"PASS","exact_tr_en_oem":"PASS",
-             "qa_only":True,"native_isolation":"NOT_RUN","product_authority":False,"release_authorized":False}
+             "qa_only":True,"native_isolation":"FIXED_PNG_PASS" if windows else "NOT_RUN",
+             "native_png_custody":"PASS" if windows else "NOT_RUN",
+             "native_pdf_raster_custody":"NOT_RUN",
+             "native_cancel_revoke":"NOT_RUN",
+             "product_authority":False,"release_authorized":False}
     with output.open("x",encoding="utf-8",newline="\n") as f:
         json.dump(receipt,f,sort_keys=True,ensure_ascii=False,indent=2)
     print("QA_OCR_FIXED_IMAGE_AND_RASTER_PASS",receipt["platform"])
