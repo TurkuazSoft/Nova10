@@ -235,6 +235,9 @@ def exercise_preferences(*, admin, data, restore, admission, session, pair, set_
     with TemporaryDirectory(prefix="nova10-prefs-parity-") as root:
         src_a=SQLiteWorkspace(Path(root)/"a.db");src_a.initialize()
         src_b=SQLiteWorkspace(Path(root)/"b.db");src_b.initialize()
+        from tools.postgresql_workspace_http_qa import verify_preferences_http
+        http_checks=verify_preferences_http(repo,admission,session,src_a,src_b,set_observation,
+            obs_a,obs_b,set_final_observation_loss,psycopg.Error)
         set_observation(obs_a)
         ta,pa=pair()
         # All synchronous data operations now pass the explicit one-request
@@ -1721,7 +1724,7 @@ def exercise_preferences(*, admin, data, restore, admission, session, pair, set_
         denied(held.read_settings,PermissionError)
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
-    return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
+    return {**http_checks,"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",

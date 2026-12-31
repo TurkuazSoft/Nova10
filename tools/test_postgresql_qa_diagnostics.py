@@ -145,6 +145,20 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
         wire=(json.dumps(source)+"\r\n").encode()
         self.assertEqual(json.loads(_decode_text_stream(wire)),source)
 
+    def test_http_candidate_exact_route_scope(self):
+        from tools.postgresql_workspace_http_qa import route_mode
+        self.assertIs(route_mode("GET","/api/settings"),False)
+        self.assertIs(route_mode("GET","/api/projects"),False)
+        for method,path in (("PATCH","/api/settings"),("POST","/api/projects"),
+                            ("PATCH","/api/projects/"+"a"*32),("POST","/api/projects/delete")):
+            self.assertIs(route_mode(method,path),True)
+        for method,path in (("POST","/api/settings"),("GET","/api/projects/delete"),
+                            ("GET","/api/projects/"+"a"*32),("PATCH","/api/projects/"+"a"*31),
+                            ("PATCH","/api/projects/"+"a"*32+"/"),("GET","/api/chat"),
+                            ("POST","/api/workspace/backup/restore"),("POST","/api/research/search"),
+                            ("GET","/api/settings?owner=foreign"),("DELETE","/api/projects")):
+            self.assertIsNone(route_mode(method,path))
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")

@@ -321,21 +321,8 @@ class WebWorkspaceController:
                 return denied(400)
             except (sqlite3.Error,PdfBridgeError):
                 return denied(503)
-        if self._data is None:
-            return denied(403 if method == 'GET' else 404)
         try:
-            if method == "POST" and path == "/api/research/search":
-                if self._research is None:
-                    return denied()
-                fields=self._body(headers,body)
-                proof=headers.get(CSRF_HEADER)
-                job=self.session.run_bound(token,proof,lambda binding:self._research.admit(binding,fields))
-                self._research.wait(job)
-                return self.session.run_bound(token,proof,lambda binding:
-                    _json(200,{"ok":True,**self._research.finish(binding,job)}))
-            run = self.session.run_bound if method == "GET" or re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/preview",path) or path in ("/api/models/local/list","/api/workspace/backup/inspect") else self.session.run_bound_write
-            return run(token, headers.get(CSRF_HEADER),
-                       lambda binding: self._route_data(method,path,headers,body,binding))
+            return self._dispatch_workspace_data(method,path,headers,body,token)
         except PermissionError:
             return denied()
         except ResearchError as exc:
@@ -354,6 +341,23 @@ class WebWorkspaceController:
             return denied(400)
         except sqlite3.Error:
             return denied(503)
+
+    def _dispatch_workspace_data(self, method, path, headers, body, token):
+        """Trusted host dispatch; the default SQLite path keeps its session lock."""
+        if self._data is None:
+            return denied(403 if method == 'GET' else 404)
+        if method == "POST" and path == "/api/research/search":
+            if self._research is None:
+                return denied()
+            fields=self._body(headers,body)
+            proof=headers.get(CSRF_HEADER)
+            job=self.session.run_bound(token,proof,lambda binding:self._research.admit(binding,fields))
+            self._research.wait(job)
+            return self.session.run_bound(token,proof,lambda binding:
+                _json(200,{"ok":True,**self._research.finish(binding,job)}))
+        run = self.session.run_bound if method == "GET" or re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/preview",path) or path in ("/api/models/local/list","/api/workspace/backup/inspect") else self.session.run_bound_write
+        return run(token, headers.get(CSRF_HEADER),
+                   lambda binding: self._route_data(method,path,headers,body,binding))
 
     @staticmethod
     def _body(headers, body):
@@ -428,8 +432,8 @@ class WebWorkspaceController:
         result = self._memory.detail(binding, fields)
         return denied(404) if result is None else _json(200, {"ok": True, **result})
 
-    def _route_data(self, method, path, headers, body, binding=None):
-        data = self._data
+    def _route_data(self, method, path, headers, body, binding=None, *, scoped_data=None):
+        data = self._data if scoped_data is None else scoped_data
         if path in ("/api/bilge/status","/api/bilge/start","/api/bilge/cancel"):
             if self._bilge is None:return denied()
             if path=="/api/bilge/status" and method=="GET" and not body:

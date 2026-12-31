@@ -212,7 +212,8 @@ def main():
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         preferences = receipt["checks"].get("workspace_preferences_parity", {})
-        require(preferences == {"status":"PASS", "settings_fields":5, "project_limit":100,
+        require(preferences == {"http_preferences_parity":"PASS","http_preferences_scope":"PASS",
+                "http_preferences_rollback":"PASS","http_preferences_routes":6, "status":"PASS", "settings_fields":5, "project_limit":100,
                 "owners":2, "writer_lock":"PASS", "revoked_write_rollback":"PASS",
                 "delete_project":"PASS", "delete_attachment_guards":"PASS",
                 "delete_detach_rollback":"PASS", "conversation_metadata":"PASS", "conversation_limit":200,

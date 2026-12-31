@@ -876,3 +876,25 @@ yarışı, geç hata ve revoke rollback testleri kapsamda.
 Gerçek kullanıcı kaydı/DB lifecycle, production restore rolü ve
 controller/native UI entegrasyonu yapılmadı; ürün SQLite varsayılanı
 değişmedi.
+
+### Mevcut HTTP controller bağlantı adayı (QA)
+
+İzole geri yükleme Windows/Linux CI 53000413949 ile 6/6 doğrulandı.
+İlk HTTP dilimi mevcut WebWorkspaceController ve loopback transportu
+kullanır. Yalnız GET/PATCH settings, GET/POST projects, PATCH project ID
+ve POST projects/delete olmak üzere altı sabit method-route admission
+kapsanır. Sonuç ve giriş doğrulaması mevcut WorkspaceData/controller
+kodundan gelir; ayrı API/UI sözleşmesi yoktur. Default SQLite dispatch
+aynı session lock ve davranışla kalır. QA-only controller ayrı bir
+trusted test host'ta run_data_request ile tek session lock alır, data
+portu yalnız callback içindedir; route dışı erişim ve DB hataları
+fail-closed. /api/auth/me full workspace capability ilan etmez;
+product config, model/backup, gerçek native enrollment ve user DB
+cutover bu değişiklikte yoktur.
+
+İki owner aynı project ID ve farklı Türkçe içerikle gerçek PostgreSQL
+ve SQLite HTTP status/JSON karşılaştırması; invalid owner field,
+preferred model seçimi, missing ID, confirmation, Origin/CSRF, eski
+oturum, değişen native owner ve final observation loss rollback
+testleri. Diğer workspace routes mevcut QA allowlist dışında; sonraki
+dilimler mevcut controller üzerinden ayrı doğrulanacaktır.
