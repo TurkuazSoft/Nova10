@@ -31,6 +31,13 @@ class WindowsQAPackageTests(unittest.TestCase):
             for entry,body in entries:z.writestr(entry,body)
         return path
 
+    def test_variant_failure_uses_only_fixed_error_code(self):
+        from tools.verify_windows_console_session import variant_model_failure
+        self.assertEqual(variant_model_failure({"status":"failed","error":"MODEL_NO_FINAL_ANSWER"}),
+                         "QA_DESKTOP_VARIANT_MODEL_FAILED_MODEL_NO_FINAL_ANSWER")
+        self.assertEqual(variant_model_failure({"status":"failed","error":"private customer text"}),
+                         "QA_DESKTOP_VARIANT_MODEL_FAILED_UNKNOWN")
+
     def test_reason_pull_qa_deadlines_no_mutation_retry(self):
         from tools.verify_windows_console_session import begin_reason_pull, reason_pull_status
         from unittest.mock import Mock

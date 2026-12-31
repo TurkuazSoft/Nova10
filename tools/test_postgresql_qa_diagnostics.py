@@ -74,6 +74,54 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 stage_grant_args(base, parent, sid, parent)
 
+    def test_owned_fixture_phase_and_scope(self):
+        from pathlib import Path
+        import tempfile
+        from tools.postgresql_windows_fixture_process import safe_last_phase, fixture_argv
+        with tempfile.TemporaryDirectory() as t:
+            base=Path(t).resolve()
+            marker=base/"native-phase.txt"
+            marker.write_text("INITDB_SHOW\nPG_CTL_START\n",encoding="ascii")
+            self.assertEqual(safe_last_phase(marker),"PG_CTL_START")
+            marker.write_text("INITDB_SHOW\nprivate SQL\n",encoding="ascii")
+            self.assertEqual(safe_last_phase(marker),"UNKNOWN")
+            self.assertEqual(safe_child_codes("RuntimeError: PG_QA_COMMAND_TIMEOUT_PG_CTL_START"),
+                             ("PG_QA_COMMAND_TIMEOUT_PG_CTL_START",))
+            with self.assertRaises(RuntimeError):
+                fixture_argv(base,base)
+            (base/"python").mkdir()
+            (base/"python/python.exe").touch()
+            (base/"server/pgsql/bin").mkdir(parents=True)
+            (base/"server/pgsql/share").mkdir()
+            (base/"tools").mkdir()
+            (base/"tools/postgresql_windows_fixture_entry.py").touch()
+            argv=fixture_argv(base,base)
+            self.assertEqual(argv[:5],[str(base/"python/python.exe"),"-B","-X","utf8","-m"])
+            self.assertIn("--windows-portable-fixture",argv)
+            self.assertNotIn("--preferences-parity",argv)
+
+    @unittest.skipUnless(__import__("os").name=="posix","POSIX synthetic inherited file regression")
+    def test_file_capture_returns_without_descendant_eof(self):
+        import os,sys,tempfile,time
+        from pathlib import Path
+        from tools.postgresql_windows_fixture_process import _file_backed_call
+        # A synthetic child retains inherited file stdout. Direct parent exit
+        # should return while child is still running, not wait for pipe EOF.
+        with tempfile.TemporaryDirectory() as t:
+            marker=Path(t)/"done"
+            code=("import subprocess,sys;"
+                  "subprocess.Popen([sys.executable,'-c',"
+                  "'import time,pathlib,sys; time.sleep(1.5); pathlib.Path(sys.argv[1]).write_text(\"done\")',"
+                  "sys.argv[1]]); print('ready')")
+            result=_file_backed_call([sys.executable,"-c",code,str(marker)],None,os.environ,t,5)
+            self.assertEqual(result.returncode,0)
+            self.assertEqual(result.stdout.strip(),"ready")
+            self.assertFalse(marker.exists())
+            deadline=time.monotonic()+5
+            while not marker.exists() and time.monotonic()<deadline:
+                time.sleep(.05)
+            self.assertTrue(marker.exists())
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")

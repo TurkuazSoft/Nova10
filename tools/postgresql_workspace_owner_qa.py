@@ -34,7 +34,7 @@ class PgFixtureEnrollmentReader:
 
 
 def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_password,
-                   owner_a, owner_b, message_a):
+                   owner_a, owner_b, message_a, preferences=False):
     import psycopg
     import secrets
     params=dict(host="127.0.0.1",port=port,dbname="nova10_qa",connect_timeout=3,autocommit=True,sslmode="disable")
@@ -91,6 +91,21 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
             a=[("A: Türkçe OEM 9807289880",)]
             b=[("B: separate fixture",)]
             require(ask(token,proof)==a,"PG_OWNER_BIND_A")
+            if preferences:
+                from tools.postgresql_workspace_preferences_qa import exercise_preferences
+                def set_observation(value):
+                    nonlocal obs
+                    obs = value
+                def set_final_observation_loss(after):
+                    nonlocal calls, change_after
+                    calls=0
+                    change_after=after
+                prefs=exercise_preferences(admin=admin,data=data,admission=admission,session=session,pair=pair,
+                    set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
+                    obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,data_role=data_role,
+                    set_final_observation_loss=set_final_observation_loss)
+                token,proof=pair()
+                require(ask(token,proof)==a,"PG_OWNER_PREF_BIND")
             def denied(operation):
                 try: operation()
                 except PermissionError: return
@@ -157,3 +172,5 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
         with psycopg.connect(**params,user=AUTH_ROLE,password=password) as reopened:
             row=PgFixtureEnrollmentReader(reopened).lookup(SID_A)
             require(row.owner_id==owner_a and row.revision==4 and row.active is False,"PG_OWNER_PERSISTENCE")
+
+    return prefs if preferences else None

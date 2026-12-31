@@ -18,6 +18,14 @@ import sys
 import time
 
 
+VARIANT_FAILURE_CODES = frozenset({"PROVIDER_UNAVAILABLE", "PROVIDER_RESPONSE_INVALID",
+    "MODEL_NO_FINAL_ANSWER", "MODEL_NOT_INSTALLED", "PERSISTENCE_UNAVAILABLE",
+    "MESSAGE_CONTEXT_TOO_LONG", "JOB_INTERRUPTED", "CHAT_GENERATION_OPTIONS_DENIED"})
+
+def variant_model_failure(status):
+    code = status.get("error") if isinstance(status,dict) else None
+    return "QA_DESKTOP_VARIANT_MODEL_FAILED_" + (code if isinstance(code,str) and code in VARIANT_FAILURE_CODES else "UNKNOWN")
+
 def begin_reason_pull(request, model, headers):
     """One explicit admission; QA waits for all bounded owned-engine probes."""
     try:
@@ -1005,7 +1013,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                     variant_answer,_=request("GET","/api/chat/"+variant_rid,200,headers=headers)
                     if variant_answer["status"]=="completed":break
                     if variant_answer["status"]=="failed":
-                        raise RuntimeError("QA_DESKTOP_VARIANT_MODEL_FAILED")
+                        raise RuntimeError(variant_model_failure(variant_answer))
                     time.sleep(.5)
                 else: raise RuntimeError("QA_DESKTOP_VARIANT_MODEL_TIMEOUT")
                 require(variant_answer.get("provider")=="ollama-local" and bool(variant_answer.get("answer","").strip()),

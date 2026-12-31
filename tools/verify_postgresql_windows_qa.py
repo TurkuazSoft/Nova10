@@ -194,16 +194,15 @@ def main():
         validate_loader_receipt(loader)
         print("PG_LOADER_DIAGNOSTIC " + json.dumps(loader, sort_keys=True), flush=True)
         # Diagnostics are not proof of the native fixture; retain the full gate.
-        result = subprocess.run([str(runtime / "python.exe"), "-B", "-X", "utf8",
-            str(ROOT / "tools/verify_postgresql_owner_boundary.py"), "--bin", str(binary),
-            "--share", str(pg / "share"), "--library-dir", str(binary),
-            "--windows-portable-fixture", "--python-driver", "--workspace-stage", "--owner-admission"],
-            env=env, cwd=base, capture_output=True, encoding="utf-8", timeout=240)
-        # Only fixed code diagnostics; raw SQL, environment and paths are never uploaded.
-        if result.returncode:
-            codes = safe_child_codes(result.stderr)
-            raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes)) from None
-        receipt = json.loads(result.stdout)
+        from tools.postgresql_windows_fixture_process import invoke_fixed_fixture, safe_last_phase
+        (base / "native-stdio").mkdir()
+        code = invoke_fixed_fixture(base, ROOT, env)
+        if code:
+            error = base / "native-error.txt"
+            codes = safe_child_codes("RuntimeError: " + error.read_text(encoding="ascii")) if error.is_file() else ("PG_QA_NATIVE_UNCLASSIFIED",)
+            raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes) + " PHASE_" + safe_last_phase(base/"native-phase.txt")) from None
+        require(safe_last_phase(base/"native-phase.txt") == "COMPLETE", "PG_QA_NATIVE_PHASE_INCOMPLETE")
+        receipt = json.loads((base/"native-result.json").read_text(encoding="utf-8"))
         require(loader["initdb_version"]["status"] == "PASS" and all(
             v["status"] == "PASS" and v.get("origin") == "PASS"
             for v in loader["private_dlls"].values()), "PG_QA_LOADER_CUSTODY")
@@ -215,7 +214,8 @@ def main():
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
                        inventory_count=len(inventory), driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,
-                       native_user_identity="NOT_RUN", release_authorized=False)
+                       native_user_identity="NOT_RUN", release_authorized=False,
+                       native_process_custody="PASS", native_file_stdio="PASS")
         out = Path(os.environ["RUNNER_TEMP"]) / "nova10-postgresql-qa-receipt.json"
         with out.open("x", encoding="utf-8") as f:
             json.dump(receipt, f, ensure_ascii=False, indent=2)

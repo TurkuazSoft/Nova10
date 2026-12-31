@@ -1,0 +1,132 @@
+# Dosya Yolu: REPO_ROOT/repositories/postgresql_workspace_preferences.py
+# Amac: PostgreSQL ayar/proje repository adayi, urun baglantisi yok.
+# Modul - Python Repository | BURAK DEV STANDARD
+"""Partial repository candidate, not a WorkspaceRepository replacement.
+
+Only a trusted caller holding the existing authenticated WorkspaceSession
+lock may use this object. The owner is derived by WorkspaceOwnerAdmission,
+never from a client ID. No credential, enrollment or connection factory
+exposed here. Test-only candidate table names intentionally differ from the
+schema14 migration fixture; final schema cutover is not implemented.
+"""
+from contextlib import contextmanager
+from threading import Lock
+from uuid import UUID
+
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
+from services.assistant_prompt import validate_custom_prompt
+
+SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
+PROJECT = ("id", "name", "pinned", "description", "summary", "updated_at",
+           "instructions", "preferred_model")
+PROJECT_LIMIT = 100
+SETTINGS_TABLE = "data.preference_candidate_settings"
+PROJECT_TABLE = "data.preference_candidate_projects"
+
+
+class PostgreSQLWorkspacePreferences:
+    def __init__(self, connection, admission):
+        self._con = connection
+        self._admission = admission
+        self._lock = Lock()
+
+    @contextmanager
+    def _transaction(self, binding, *, write=False):
+        # Fixed PostgreSQL connection contract; poison or concurrent use is
+        # denied. The existing admission lock remains until data commit.
+        from psycopg.pq import TransactionStatus
+        with self._lock, self._admission.hold(binding) as owner:
+            if type(owner) is not str or str(UUID(owner)) != owner:
+                raise PermissionError("WORKSPACE_OWNER_DENIED")
+            c = self._con
+            if c.closed or not c.autocommit or c.info.transaction_status != TransactionStatus.IDLE:
+                if not c.closed:
+                    c.close()
+                raise RuntimeError("WORKSPACE_CONNECTION_STATE")
+            try:
+                with c.transaction():
+                    if c.execute("SELECT NULLIF(current_setting('nova10.owner_id',true),'')").fetchone() != (None,):
+                        raise RuntimeError("WORKSPACE_OWNER_CONTEXT_STALE")
+                    c.execute("SELECT set_config('nova10.owner_id',%s,true)", (owner,))
+                    if write:
+                        # One pre-enrolled settings row per owner serializes
+                        # writes, including count/insert across connections.
+                        if c.execute(f"SELECT id FROM {SETTINGS_TABLE} WHERE owner_id=%s AND id=1 FOR UPDATE",
+                                     (owner,)).fetchone() != (1,):
+                            raise PermissionError("WORKSPACE_OWNER_DENIED")
+                    yield c, owner
+                    if self._admission.current_owner(binding) != owner:
+                        raise PermissionError("WORKSPACE_OWNER_DENIED")
+            except RuntimeError as exc:
+                if str(exc) == "WORKSPACE_OWNER_CONTEXT_STALE":
+                    c.close()
+                raise
+
+    @staticmethod
+    def _settings(c, owner):
+        row = c.execute(f"SELECT {','.join(SETTINGS)} FROM {SETTINGS_TABLE} WHERE owner_id=%s AND id=1",
+                        (owner,)).fetchone()
+        if row is None:
+            raise ValueError("WORKSPACE_SETTINGS_MISSING")
+        record = dict(zip(SETTINGS, row))
+        record["chat_bubbles"] = bool(record["chat_bubbles"])
+        if validate_custom_prompt(record["assistant_prompt"]) != record["assistant_prompt"]:
+            raise ValueError("WORKSPACE_PROMPT_INVALID")
+        return record
+
+    def read_settings(self, binding):
+        with self._transaction(binding) as (c, owner):
+            return self._settings(c, owner)
+
+    def patch_settings(self, binding, patch):
+        if len(patch) != 1 or not set(patch) <= set(SETTINGS):
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        key, value = next(iter(patch.items()))
+        if key == "assistant_prompt":
+            value = validate_custom_prompt(value)
+        if key == "chat_bubbles" and type(value) is bool:
+            value = int(value)
+        with self._transaction(binding, write=True) as (c, owner):
+            self._settings(c, owner)
+            c.execute(f"UPDATE {SETTINGS_TABLE} SET {key}=%s WHERE owner_id=%s AND id=1", (value, owner))
+            return self._settings(c, owner)
+
+    @staticmethod
+    def _record(row):
+        if row is None:
+            raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+        record = dict(zip(PROJECT, row))
+        record["pinned"] = bool(record["pinned"])
+        return record
+
+    def _one(self, c, owner, identifier):
+        return self._record(c.execute(f"SELECT {','.join(PROJECT)} FROM {PROJECT_TABLE} WHERE owner_id=%s AND id=%s",
+                                      (owner, identifier)).fetchone())
+
+    def list_projects(self, binding):
+        with self._transaction(binding) as (c, owner):
+            rows = c.execute(f"SELECT {','.join(PROJECT)} FROM {PROJECT_TABLE} WHERE owner_id=%s "
+                             'ORDER BY pinned DESC,updated_at COLLATE "C" DESC,id COLLATE "C" LIMIT %s',
+                             (owner, PROJECT_LIMIT+1)).fetchall()
+            if len(rows) > PROJECT_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            return [self._record(row) for row in rows]
+
+    def create_project(self, binding, record):
+        with self._transaction(binding, write=True) as (c, owner):
+            if c.execute(f"SELECT count(*) FROM {PROJECT_TABLE} WHERE owner_id=%s", (owner,)).fetchone()[0] >= PROJECT_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            c.execute(f"INSERT INTO {PROJECT_TABLE}(owner_id,id,name,updated_at) VALUES (%s,%s,%s,%s)",
+                      (owner, record["id"], record["name"], record["updated_at"]))
+            return self._one(c, owner, record["id"])
+
+    def patch_project(self, binding, identifier, patch):
+        if not patch or not set(patch) <= set(PROJECT) - {"id"}:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        values = [int(v) if k == "pinned" and type(v) is bool else v for k,v in patch.items()]
+        with self._transaction(binding, write=True) as (c, owner):
+            self._one(c, owner, identifier)
+            columns = ",".join(f"{key}=%s" for key in patch)
+            c.execute(f"UPDATE {PROJECT_TABLE} SET {columns} WHERE owner_id=%s AND id=%s",
+                      (*values, owner, identifier))
+            return self._one(c, owner, identifier)

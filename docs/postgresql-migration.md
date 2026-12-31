@@ -409,3 +409,62 @@ read/execute for the binaries and share and create-file/subdirectory
 access on the fixture before declaring success. The original full native
 seven-group gate, private libpq custody, no existing data and no release
 remain. Native Windows execution of this correction is pending.
+
+#### Settings and project repository parity candidate (31 December 2026)
+
+`repositories/postgresql_workspace_preferences.py` is a partial, unwired
+repository candidate. It uses a trusted `WorkspaceOwnerAdmission`
+binding inside the existing `WorkspaceSession` boundary, not user-selected
+owner IDs. Owner enrollment stays locked until the data transaction
+commits; a changed native observation rolls the update back. A fixed
+per-owner settings row lock serializes writers across connections, including
+the count/insert limit. All values are bound SQL parameters, dynamic field
+names are from existing fixed allowlists. No new credential, enrollment
+route or generic SQL interface.
+
+With rootless verified PostgreSQL 17.12 and pinned Psycopg, the optional
+`--python-driver --owner-admission --preferences-parity` fixture uses
+separate disposable candidate tables with owner keys, forced RLS, exact
+five settings-field limits and current project defaults/profile constraints.
+It compares the actual SQLite public methods for settings read/patch and
+project list/create/patch (100 cap), Turkish content, invalid fields,
+constraint rollback, same logical ID under owner B, cross-owner/missing
+denial, actual concurrent writer row lock and final native observation
+withdrawal rollback. Other owner lock remains available; unscoped reads
+return zero. The existing seven full fixture groups still pass. These
+tables are distinct from the staging/migration evidence and have no
+production schema authority. Project delete (refuses existing notes/files,
+sets existing conversations' project_id to NULL) and all other repository
+methods, actual login, portable lifecycle and migration cutover remain
+NOT_RUN. No existing user data changed.
+
+#### Native Windows ACL correction confirmed; fixture lifetime hardening
+
+Exact candidate `8891e0f3b3e1e71cea5588090222796235ad588f`,
+[workflow 52901430584](https://github.com/TurkuazSoft/Nova10/actions/runs/52901430584),
+job 163776903906: all 21 restricted-token read/create-access targets PASS,
+12 private DLL origins and system CRT PASS. The earlier access-denied
+root cause is corrected. The full fixture then timed out at 240 seconds;
+its newly created cluster directory was held by a descendant process on
+wrapper cleanup. Exact command phase is not yet known; inherited pipe EOF
+waiting is a plausible Windows subprocess mechanism, not a proven phase.
+The new private fixed child starts suspended in an owned kill-on-close Job,
+with no inherited parent capture handles. Its full initdb/pg_ctl/SQL
+subprocesses use bounded file-backed stdio rather than capture pipes.
+Only a closed phase vocabulary and recognized failure codes are retained.
+The wrapper terminates and drains only this owned job if timeout or orphan
+is observed, and refuses success if an owned descendant survives or the
+complete phase is missing. No global service, PID search, user DB or
+changed SCRAM/role/access gate. The 240 second overall limit is unchanged.
+A synthetic inherited-output regression demonstrates why file capture
+does not wait for descendant EOF; native Windows still requires actual
+CI success. The independent preferences parity remains Linux only until
+the Windows seven-group baseline is proven.
+
+The same exact CI Windows portable app run failed at
+`QA_DESKTOP_VARIANT_MODEL_FAILED` (job 163776903757, failed receipt
+18304146647). No valid package published. Prior runs passed; the specific
+stored model failure code was not recorded, so no speculative provider
+behavior or generation settings change. The QA now exposes only a fixed
+allowlisted status error code, preserving the original real-response,
+lineage, persistence and source-preservation gates.

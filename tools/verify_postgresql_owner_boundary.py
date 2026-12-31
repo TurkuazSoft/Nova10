@@ -100,7 +100,9 @@ def main():
                    help="Schema14 synthetic source backup roundtrip, requires --python-driver")
     p.add_argument("--owner-admission", action="store_true",
                    help="Synthetic native owner enrollment and session lock, requires --python-driver")
+    p.add_argument("--preferences-parity", action="store_true")
     ns = p.parse_args()
+    require(not ns.preferences_parity or ns.owner_admission, "PG_PREF_ADMISSION_REQUIRED")
     require(not ns.owner_admission or ns.python_driver, "PG_OWNER_DRIVER_REQUIRED")
     require(not ns.workspace_stage or ns.python_driver, "PG_STAGE_DRIVER_REQUIRED")
     binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
@@ -128,9 +130,30 @@ def main():
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
 
+    def mark_phase(label):
+        if windows:
+            from tools.postgresql_windows_fixture_process import PHASES
+            require(label in PHASES, "PG_QA_PHASE")
+            with (Path.cwd() / "native-phase.txt").open("a",encoding="ascii") as f:
+                f.write(label + "\n")
+
     def call(args, *, environment=env, sql=None):
-        return subprocess.run([str(binary / (args[0] + ".exe" if windows else args[0])), *args[1:]], input=sql, encoding="utf-8",
-                              capture_output=True, env=environment, timeout=45, check=False)
+        argv=[str(binary / (args[0] + ".exe" if windows else args[0])), *args[1:]]
+        if not windows:
+            return subprocess.run(argv, input=sql, encoding="utf-8", capture_output=True,
+                                  env=environment, timeout=45, check=False)
+        label={"postgres":"POSTGRES_VERSION","initdb":"INITDB_SHOW" if "--show" in args else "INITDB_INIT",
+               "pg_ctl":"PG_CTL_STOP" if args[-1]=="stop" else "PG_CTL_START",
+               "psql":"PSQL","pg_dump":"PG_DUMP","pg_restore":"PG_RESTORE"}[args[0]]
+        mark_phase(label)
+        # File-backed stdio avoids Windows pipe reader threads waiting for EOF
+        # on handles inherited by a long-lived postmaster. Job custody covers
+        # every child if a command or the overall fixture times out.
+        from tools.postgresql_windows_fixture_process import _file_backed_call
+        try:
+            return _file_backed_call(argv, sql, environment, Path.cwd()/"native-stdio", 45)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("PG_QA_COMMAND_TIMEOUT_"+label) from None
 
     def run(args, *, sql=None, phase=None):
         result = call(args, sql=sql)
@@ -254,6 +277,7 @@ RESET ROLE;
             deny("SET ROLE nova10_qa_owner;", "42501")
             checks["separate_roles_and_context_reset"] = "PASS"
             if ns.python_driver:
+                mark_phase("PYTHON_DRIVER")
                 from postgresql_driver_qa import exercise_driver
                 exercise_driver(port=port, role=roles["data"], password=passwords["data"],
                                 owner_a=A, owner_b=B, message_a=M1, message_new=M3,
@@ -263,6 +287,7 @@ RESET ROLE;
                 checks["real_python_driver_parameter_scope_revoke_poison"] = "NOT_RUN"
 
             if ns.workspace_stage:
+                mark_phase("WORKSPACE_STAGE")
                 from postgresql_workspace_stage_qa import exercise_stage
                 stage_receipt = exercise_stage(root=root, port=port,
                     bootstrap_role=roles["bootstrap"], bootstrap_password=passwords["bootstrap"],
@@ -274,10 +299,13 @@ RESET ROLE;
                 checks["schema14_workspace_roundtrip"] = "NOT_RUN"
 
             if ns.owner_admission:
+                mark_phase("OWNER_ADMISSION")
                 from postgresql_workspace_owner_qa import exercise_owner
-                exercise_owner(port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
+                prefs=exercise_owner(port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
                                data_role=roles["data"],data_password=passwords["data"],
-                               owner_a=A,owner_b=B,message_a=M1)
+                               owner_a=A,owner_b=B,message_a=M1,preferences=ns.preferences_parity)
+                if ns.preferences_parity:
+                    checks["workspace_preferences_parity"]=prefs
                 checks["durable_native_owner_admission"] = "PASS"
             else:
                 checks["durable_native_owner_admission"] = "NOT_RUN"
@@ -347,6 +375,7 @@ RESET ROLE;
             expect("SELECT count(*) FROM system.settings;", "1", "system", "nova10_qa_restore")
             expect("SELECT count(*) FROM data.messages;", "0", "data", "nova10_qa_restore")
             if ns.workspace_stage:
+                mark_phase("DUMP_RESTORE_VERIFY")
                 from postgresql_workspace_stage_qa import verify_restored_stage
                 verify_restored_stage(port=port,role=roles["data"],password=passwords["data"],
                                       owner_a=A,owner_b=B,expected=stage_receipt)
@@ -358,6 +387,7 @@ RESET ROLE;
             if (root / "db" / "postmaster.pid").is_file():
                 run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
+    mark_phase("COMPLETE")
     print(json.dumps({"schema": "nova10.postgresql-owner-boundary.qa.v1", "postgres": version,
                       "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
                       "windows_portable": "PASS" if windows else "NOT_RUN", "user_data": "NOT_RUN"}, ensure_ascii=False))
