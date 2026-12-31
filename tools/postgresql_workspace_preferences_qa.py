@@ -13,7 +13,7 @@ from services.workspace_files import validate_file, FILE_LIMIT, PROJECT_FILE_COU
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
-    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE)
+    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, FIXTURE_RESULT_TABLE)
 
 def require(value, code):
     if not value:
@@ -74,6 +74,14 @@ def create_schema(admin, owner_a, owner_b, role):
                 OR (status='completed' AND question IS NULL AND answer_id IS NOT NULL AND error IS NULL)
                 OR (status='failed' AND question IS NULL AND answer_id IS NULL AND error IS NOT NULL)))""")
         admin.execute(f"CREATE UNIQUE INDEX preference_candidate_single_running ON {JOB_READ_TABLE}(owner_id) WHERE status='running'")
+        # Synthetic receipts are provisioned only by the QA harness.
+        admin.execute(f"""CREATE TABLE {FIXTURE_RESULT_TABLE} (
+            owner_id uuid NOT NULL, request_id text NOT NULL, conversation_id text NOT NULL,
+            fingerprint text NOT NULL, answer_id bigint NOT NULL,
+            answer_role text GENERATED ALWAYS AS ('assistant'::text) STORED,
+            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id),
+            FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE,
+            FOREIGN KEY(owner_id,conversation_id,answer_id,answer_role) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id,role) ON DELETE CASCADE)""")
         admin.execute(f"""CREATE TABLE {NOTE_TABLE} (
             owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL, project_id text NOT NULL,
             title text NOT NULL CHECK(length(title) BETWEEN 1 AND 120), title_key text COLLATE "C" NOT NULL,
@@ -94,7 +102,7 @@ def create_schema(admin, owner_a, owner_b, role):
             body text NOT NULL CHECK(octet_length(body) BETWEEN 1 AND 4096),
             updated_at text NOT NULL, PRIMARY KEY(owner_id,id), UNIQUE(owner_id,shortcut))""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
-        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE):
+        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, FIXTURE_RESULT_TABLE):
             admin.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
             admin.execute(f"ALTER TABLE {name} FORCE ROW LEVEL SECURITY")
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
@@ -109,6 +117,9 @@ def create_schema(admin, owner_a, owner_b, role):
         # Trusted candidate can append a turn, but not edit/delete messages.
         # Terminal job rows cannot be modified by the app role (including
         # direct SQL), and answer FK enforces same owner/chat/assistant role.
+        admin.execute(f"CREATE POLICY fixture_job_exclusion ON {JOB_READ_TABLE} AS RESTRICTIVE FOR INSERT TO nova10_qa_data "
+                      f"WITH CHECK (NOT EXISTS (SELECT 1 FROM {FIXTURE_RESULT_TABLE} r WHERE r.owner_id={JOB_READ_TABLE}.owner_id "
+                      f"AND (r.request_id={JOB_READ_TABLE}.request_id OR r.conversation_id={JOB_READ_TABLE}.conversation_id)))")
         admin.execute(f"CREATE POLICY running_job_update ON {JOB_READ_TABLE} AS RESTRICTIVE FOR UPDATE TO nova10_qa_data "
                       "USING (status='running') WITH CHECK (status IN ('failed','completed'))")
         admin.execute(f"CREATE POLICY running_chat_insert ON {MESSAGE_TABLE} AS RESTRICTIVE FOR INSERT TO nova10_qa_data "
@@ -863,10 +874,56 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:write(tb,pb,repo.delete_template,"t"+f"{1:031d}"),WorkspaceMissing)
         require(template(tb,pb,"u"*32,"B independent","fill-0","B2","now",create=True)==
                 src_b.save_template("u"*32,"B independent","fill-0","B2","now",create=True),"PG_TEMPLATE_OWNER")
+        # Separate, read-only fixture receipt provenance. Seed exact rows from
+        # the SQLite deterministic fixture API, never through candidate writes.
+        fixture={"id":"v"*32,"mode":"Ask","title":"Fixture only","project_id":None,"updated_at":"now"}
+        req="fixture-qa"; fp="f"*64
+        def fixture_seed(db,owner,t,p,answer):
+            require(write(t,p,repo.create_conversation,fixture)==db.create_conversation(fixture),"PG_FIXTURE_CREATE")
+            result=db.record_fixture_turn(fixture["id"],req,fp,"synthetic question",lambda rows,q:answer,"later")
+            with db._connection() as c:
+                rows=c.execute("SELECT id,role,content,created_at FROM messages WHERE conversation_id=? ORDER BY id",(fixture["id"],)).fetchall()
+                rid=c.execute("SELECT answer_id FROM chat_results WHERE request_id=?",(req,)).fetchone()[0]
+            for mid,role,body,stamp in rows:
+                admin.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) VALUES (%s,%s,%s,%s,%s,%s)",(owner,mid,fixture["id"],role,body,stamp))
+            admin.execute(f"INSERT INTO {FIXTURE_RESULT_TABLE}(owner_id,request_id,conversation_id,fingerprint,answer_id) VALUES (%s,%s,%s,%s,%s)",(owner,req,fixture["id"],fp,rid))
+            admin.execute(f"UPDATE {CONVERSATION_TABLE} SET updated_at='later' WHERE owner_id=%s AND id=%s",(owner,fixture["id"]))
+            require(read(t,p,repo.read_chat_result,req)==db.read_chat_result(req)==result,"PG_FIXTURE_RECEIPT")
+            require(read(t,p,repo.read_conversation,fixture["id"])==db.read_conversation(fixture["id"]),"PG_FIXTURE_HISTORY")
+            denied(lambda:read(t,p,repo.read_chat_job,req),WorkspaceMissing)
+            for request,error in ((req,"CHAT_REQUEST_CONFLICT"),("new-fixture-qa","CHAT_FIXTURE_HISTORY")):
+                project_conflict(lambda:write(t,p,repo.reserve_chat_job,fixture["id"],request,fp,"new"),error)
+                project_conflict(lambda:db.reserve_chat_job(fixture["id"],request,fp,"new"),error)
+            def direct(binding):
+                with repo._transaction(binding,write=True) as (c,o):
+                    c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question) VALUES (%s,'direct-fixture',%s,%s,'running','new')",(o,fixture["id"],fp))
+            denied(lambda:session.run_bound_write(t,p,direct),psycopg.errors.InsufficientPrivilege)
+            def corrupt(binding):
+                with repo._transaction(binding,write=True) as (c,o):
+                    c.execute(f"DELETE FROM {FIXTURE_RESULT_TABLE} WHERE owner_id=%s AND request_id=%s",(o,req))
+            denied(lambda:session.run_bound_write(t,p,corrupt),psycopg.errors.InsufficientPrivilege)
+        fixture_seed(src_b,owner_b,tb,pb,"B synthetic")
+        set_observation(obs_a)
+        ta,pa=pair()
+        denied(lambda:read(ta,pa,repo.read_chat_result,req),WorkspaceMissing)
+        fixture_seed(src_a,owner_a,ta,pa,"A synthetic")
+        set_final_observation_loss(3)
+        denied(lambda:read(ta,pa,repo.read_chat_result,req),PermissionError)
+        set_final_observation_loss(None)
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.delete_conversation,fixture["id"]),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_chat_result,req)==src_a.read_chat_result(req),"PG_FIXTURE_ROLLBACK")
+        write(ta,pa,repo.delete_conversation,fixture["id"]);src_a.delete_conversation(fixture["id"])
+        denied(lambda:read(ta,pa,repo.read_chat_result,req),WorkspaceMissing)
+        require(data.execute(f"SELECT count(*) FROM {FIXTURE_RESULT_TABLE}").fetchone()==(0,),"PG_FIXTURE_UNSCOPED")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.read_chat_result,req)==src_b.read_chat_result(req),"PG_FIXTURE_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

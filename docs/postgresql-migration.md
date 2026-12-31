@@ -653,3 +653,19 @@ Sahip değişimi izni yok, RLS bağımsız sahip kapsamı ve son gözlem
 kaybında oluşturma/güncelleme/silme rollback kontrol edilir.
 Kütüphane aktif asistan promptundan ayrıdır; otomatik model bağlamı
 yoktur. Gerçek kullanıcı verisi ve ürün adapteri henüz etkin değildir.
+
+### Sentetik fixture makbuzu ayrımı
+
+Önceki kişisel prompt kütüphanesi Windows/Linux fixture kabulünde
+başarılı ([52952163071](https://github.com/TurkuazSoft/Nova10/actions/runs/52952163071)).
+SQLite `chat_results` kayıtlarının ayrı salt okunur QA karşılığı,
+aynı sahip/sohbet/asistan mesajına birleşik yabancı anahtarla bağlıdır.
+Aday uygulama rolü makbuz oluşturamaz, değiştiremez veya silemez.
+Makbuzun istek kimliğiyle yeni bir iş başlatılmaz; fixture geçmişi
+gerçek model rezervasyonuna giremez. Bu iki koşul hem repository
+hem RLS INSERT politikasıyla zorlanır. İki bağımsız sahip için
+gerçek SQLite fixture API'siyle makbuz ve geçmiş eşdeğerliği,
+sahip gözlemi kaybı, sohbet silme rollback/cascade test edilir.
+Fixture makbuzu gerçek iş sonucu değildir. Gerçek kullanıcı
+verisi, model çalıştırma, fixture yazımı/ithalatı ve ürün adapteri
+bu aşamada etkin değildir.

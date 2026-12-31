@@ -34,13 +34,14 @@ CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","update
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
 # Conversation and partial job candidate. Full message/job lifecycle,
-# product adapter and fixture-result separation remain unimplemented.
+# product adapter and fixture-result write path remain unimplemented.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
 NOTE_TABLE = "data.preference_candidate_notes"
 FILE_TABLE = "data.preference_candidate_files"
 TEMPLATE_TABLE = "data.preference_candidate_templates"
+FIXTURE_RESULT_TABLE = "data.preference_candidate_fixture_results"
 
 
 class PostgreSQLWorkspacePreferences:
@@ -262,9 +263,19 @@ class PostgreSQLWorkspacePreferences:
             return record,result
 
 
+    def read_chat_result(self, binding, request_id):
+        # Read-only synthetic receipt; never a completed inference job.
+        with self._transaction(binding) as (c,owner):
+            row=c.execute(f"SELECT r.conversation_id,r.fingerprint,m.content FROM {FIXTURE_RESULT_TABLE} r "
+                          f"JOIN {MESSAGE_TABLE} m ON (m.owner_id,m.conversation_id,m.id)=(r.owner_id,r.conversation_id,r.answer_id) "
+                          "AND m.role='assistant' WHERE r.owner_id=%s AND r.request_id=%s",(owner,request_id)).fetchone()
+            if row is None:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            return dict(zip(("conversation_id","fingerprint","answer"),row))
+
     def reserve_chat_job(self, binding, conversation_id, request_id, fingerprint, question, *,
                          requested_mode="Ask", file_selection=(), note_selection=(), answer_source="ollama-local"):
-        # Candidate only: selected attachment snapshots, no fixture-result import.
+        # Candidate only: no fixture-result write/import or inference authority.
         # No inference worker is invoked; trusted completion is separate.
         from services.time_context import is_local_clock_question
         if answer_source not in ("ollama-local","local-time-context") or (
@@ -272,6 +283,8 @@ class PostgreSQLWorkspacePreferences:
                 or file_selection or note_selection or not is_local_clock_question(question))):
             raise WorkspaceConflict("CHAT_LOCAL_CONTEXT_DENIED")
         with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"SELECT 1 FROM {FIXTURE_RESULT_TABLE} WHERE owner_id=%s AND request_id=%s",(owner,request_id)).fetchone():
+                raise WorkspaceConflict("CHAT_REQUEST_CONFLICT")
             existing=c.execute(f"SELECT conversation_id,fingerprint FROM {JOB_READ_TABLE} WHERE owner_id=%s AND request_id=%s",
                                (owner,request_id)).fetchone()
             if existing is not None:
@@ -287,6 +300,8 @@ class PostgreSQLWorkspacePreferences:
             if c.execute(f"SELECT 1 FROM {JOB_READ_TABLE} WHERE owner_id=%s AND status='running'",(owner,)).fetchone():
                 raise WorkspaceConflict("CHAT_BUSY")
             scope=(owner,conversation_id)
+            if c.execute(f"SELECT 1 FROM {FIXTURE_RESULT_TABLE} WHERE owner_id=%s AND conversation_id=%s",scope).fetchone():
+                raise WorkspaceConflict("CHAT_FIXTURE_HISTORY")
             if c.execute(f"SELECT count(*) FROM {JOB_READ_TABLE} WHERE owner_id=%s AND conversation_id=%s",scope).fetchone()[0]>=300:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
             count,size=c.execute(f"SELECT count(*),COALESCE(sum(octet_length(content)),0) FROM "
