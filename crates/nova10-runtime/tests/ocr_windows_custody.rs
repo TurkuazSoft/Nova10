@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use win_custody::{
-    current_user_sid_string, AppContainerProfile, Job, JobLimits, Launch, SecurityDescriptor,
-    WaitOutcome,
+    anonymous_pipe, current_user_sid_string, AppContainerProfile, Job, JobLimits, Launch,
+    SecurityDescriptor, WaitOutcome,
 };
 
 const PNG_SHA: &str = "db6f93700c10ed732b176cae3f306247127e957f4b5fcf6e3d8e021959ed8f46";
@@ -101,11 +101,25 @@ fn fixed_png_native_custody() {
     assert!(png.is_absolute());
     let data = bounded(&png, 4 * 1024 * 1024);
     assert_eq!(digest(&data), PNG_SHA);
-    run_native_ocr(&data);
+    run_native_ocr(&data, false);
     println!("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS");
 }
 
-fn run_native_ocr(data: &[u8]) {
+#[test]
+#[ignore = "explicit pinned synthetic Windows OCR active-process cancellation only"]
+fn fixed_png_native_cancel() {
+    assert_eq!(required("NOVA10_OCR_NATIVE_QA"), "fixed-png-cancel");
+    let png = PathBuf::from(required("NOVA10_OCR_QA_PNG"));
+    assert!(png.is_absolute());
+    let data = bounded(&png, 4 * 1024 * 1024);
+    assert_eq!(digest(&data), PNG_SHA);
+    run_native_ocr(&data, true);
+    // A cancelled job must not poison an independent fresh OCR job.
+    run_native_ocr(&data, false);
+    println!("QA_OCR_NATIVE_FIXED_PNG_CANCEL_PASS");
+}
+
+fn run_native_ocr(data: &[u8], cancel: bool) {
     // The executable comes from the exact pinned static CI build after PE
     // import/version checks. The fixture and language data are immutable pins.
     let exe = PathBuf::from(required("NOVA10_OCR_QA_ENGINE"));
@@ -163,7 +177,17 @@ fn run_native_ocr(data: &[u8]) {
     .unwrap();
     assert_eq!(inventory(&root), before);
 
-    let input = File::open(&input_path).unwrap();
+    // For the cancel case, give the actual OCR process only the PNG
+    // signature, withholding EOF. No timer race with fast recognition.
+    // The rest of the source remains in the immutable host-only fixture.
+    let (input, held_writer) = if cancel {
+        let (read, write) = anonymous_pipe().unwrap();
+        let mut writer = File::from(write);
+        writer.write_all(&data[..8]).unwrap();
+        (File::from(read), Some(writer))
+    } else {
+        (File::open(&input_path).unwrap(), None)
+    };
     let stdout = stage.0.join("stdout");
     let stderr = stage.0.join("stderr");
     let output = File::create_new(&stdout).unwrap();
@@ -217,20 +241,39 @@ fn run_native_ocr(data: &[u8]) {
     assert!(launch.spawn_suspended_in_job(&job).is_err());
     assert_eq!(job.limits().unwrap(), limits);
     let process = suspended.resume().unwrap();
+    if cancel {
+        // The actual process has resumed but its input transaction is
+        // incomplete. Assert that it is still alive, then terminate the
+        // entire owned Job before closing the input writer.
+        assert_eq!(
+            process.wait(Some(Duration::from_millis(500))).unwrap(),
+            WaitOutcome::TimedOut,
+            "QA_OCR_CANCEL_CHILD_NOT_ACTIVE"
+        );
+        assert_eq!(process.exit_code().unwrap(), None);
+        job.terminate(79).unwrap();
+        assert_eq!(
+            process.wait(Some(Duration::from_secs(5))).unwrap(),
+            WaitOutcome::Signaled
+        );
+        assert_eq!(process.exit_code().unwrap(), Some(79));
+    }
     let deadline = Instant::now() + Duration::from_secs(25);
-    loop {
-        if Instant::now() >= deadline || !output_ok(&stdout, &stderr) {
-            job.terminate(78).unwrap();
-            assert_eq!(
-                process.wait(Some(Duration::from_secs(5))).unwrap(),
-                WaitOutcome::Signaled
-            );
-            panic!("QA_OCR_NATIVE_DEADLINE_OR_OUTPUT_LIMIT");
-        }
-        match process.wait(Some(Duration::from_millis(20))).unwrap() {
-            WaitOutcome::Signaled => break,
-            WaitOutcome::TimedOut => {}
-            WaitOutcome::Abandoned => panic!("QA_OCR_NATIVE_WAIT_ABANDONED"),
+    if !cancel {
+        loop {
+            if Instant::now() >= deadline || !output_ok(&stdout, &stderr) {
+                job.terminate(78).unwrap();
+                assert_eq!(
+                    process.wait(Some(Duration::from_secs(5))).unwrap(),
+                    WaitOutcome::Signaled
+                );
+                panic!("QA_OCR_NATIVE_DEADLINE_OR_OUTPUT_LIMIT");
+            }
+            match process.wait(Some(Duration::from_millis(20))).unwrap() {
+                WaitOutcome::Signaled => break,
+                WaitOutcome::TimedOut => {}
+                WaitOutcome::Abandoned => panic!("QA_OCR_NATIVE_WAIT_ABANDONED"),
+            }
         }
     }
     assert_eq!(job.limits().unwrap(), limits);
@@ -242,9 +285,19 @@ fn run_native_ocr(data: &[u8]) {
     drop(output);
     drop(error);
     drop(input);
+    drop(held_writer);
     guard.0.take().unwrap().delete().unwrap();
     assert_eq!(inventory(&root), before);
     assert_eq!(digest(&bounded(&input_path, 8 * 1024 * 1024)), input_sha);
+    if cancel {
+        assert_eq!(exit, Some(79));
+        assert!(bounded(&stdout, OUTPUT_LIMIT).is_empty());
+        // Do not treat any partial output or diagnostic as recognized text.
+        let _ = bounded(&stderr, STDERR_LIMIT);
+        fs::remove_dir_all(&stage.0).expect("QA_OCR_CANCEL_STAGE_CLEANUP");
+        assert!(!stage.0.exists());
+        return;
+    }
     let diagnostic = bounded(&stderr, STDERR_LIMIT);
     assert!(
         diagnostic.is_empty(),
@@ -469,6 +522,6 @@ fn fixed_pdf_raster_native_custody() {
     assert_eq!(&png[24..29], &[8, 2, 0, 0, 0]);
     // Separate children, roots and AppContainer profiles, no child launch
     // from the renderer; the host transfers only bounded PNG bytes.
-    run_native_ocr(&png);
+    run_native_ocr(&png, false);
     println!("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS");
 }

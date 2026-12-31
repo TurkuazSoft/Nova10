@@ -52,3 +52,17 @@ required. The candidate receipt records both source and derived image
 hash, native raster and separate OCR outcome. User files, cancellation
 and revocation, arbitrary scanning and product authorization remain
 separate unqualified gates.
+
+
+## Active native OCR cancellation candidate
+
+A dedicated fixed PNG test creates a fresh AppContainer and one-process
+Job, resumes the actual pinned Tesseract executable with only a PNG
+signature on its inherited anonymous stdin pipe, and withholds EOF.
+The host must observe the child still running, terminate its Job,
+observe exit 79 within 5 seconds, accept no recognized output, verify
+unchanged source/runtime hashes and remove the private stage/profile.
+A separate fresh job must still recognize all fixed TR/EN/OEM strings.
+The candidate receipt distinguishes this native incomplete-input
+cancellation from mid-recognition, PDF-render cancellation, late-result
+revocation and actual product authorization; those are not yet qualified.

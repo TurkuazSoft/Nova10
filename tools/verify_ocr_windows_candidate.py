@@ -55,6 +55,30 @@ def native_png_custody(exe, tessdata, engine_sha):
     print("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS")
 
 
+def native_png_cancel(exe, tessdata, engine_sha):
+    """Prove real owned OCR termination and a clean fresh-job restart."""
+    env = dict(os.environ, NOVA10_OCR_NATIVE_QA="fixed-png-cancel",
+               NOVA10_OCR_QA_ENGINE=str(exe), NOVA10_OCR_QA_MODELS=str(tessdata),
+               NOVA10_OCR_QA_PNG=str(FIXTURES / "synthetic-tr-en.png"),
+               NOVA10_OCR_QA_ENGINE_SHA256=engine_sha)
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "nova10-runtime", "--test",
+         "ocr_windows_custody", "fixed_png_native_cancel", "--",
+         "--ignored", "--exact", "--nocapture"],
+        cwd=FIXTURES.parent.parent, env=env, timeout=900, check=False,
+        capture_output=True)
+    if result.returncode != 0:
+        print(result.stdout.decode("utf-8", errors="replace")[-12000:])
+        print(result.stderr.decode("utf-8", errors="replace")[-12000:])
+        raise RuntimeError("QA_OCR_NATIVE_CANCEL_FAILED")
+    need(b"QA_OCR_NATIVE_FIXED_PNG_CANCEL_PASS" in result.stdout.splitlines()
+         and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;", result.stdout) is not None,
+         "QA_OCR_NATIVE_CANCEL_RECEIPT")
+    return {"active_process": "PASS", "job_exit": 79,
+            "partial_output": "DISCARDED", "runtime_source_unchanged": "PASS",
+            "fresh_job": "PASS", "scope": "fixed-png-incomplete-input"}
+
+
 PDFIUM_WHEEL = {
     "filename": "pypdfium2-5.16.1-py3-none-win_amd64.whl",
     "url": "https://files.pythonhosted.org/packages/27/50/73023b28115d518e2e6a5b8f55e597bc6f64302bedc0fb80abb90fbe2e1c/pypdfium2-5.16.1-py3-none-win_amd64.whl",
@@ -212,9 +236,11 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
             need(all(line in decoded for line in REQUIRED_TEXT),"QA_OCR_SYNTHETIC_MISMATCH")
     engine_sha=sha(exe)
     raster_receipt = None
+    cancel_receipt = None
     if windows:
         native_png_custody(exe,tessdata,engine_sha)
         raster_receipt = native_raster_custody(exe,tessdata,engine_sha)
+        cancel_receipt = native_png_cancel(exe,tessdata,engine_sha)
         need(sha(exe)==engine_sha,"QA_OCR_ENGINE_CHANGED")
     receipt={"schema":"nova10.ocr-fixed-qa.v1","platform":"windows-x64" if windows else "linux-dev",
              "source_commit":head,"source_tree":tree,"vcpkg_commit":vcpkg_pin,
@@ -226,6 +252,8 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
              "native_png_custody":"PASS" if windows else "NOT_RUN",
              "native_pdf_raster_custody":"PASS" if raster_receipt is not None else "NOT_RUN",
              "native_pdf_raster_receipt":raster_receipt,
+             "native_png_cancel":"PASS" if cancel_receipt is not None else "NOT_RUN",
+             "native_png_cancel_receipt":cancel_receipt,
              "native_cancel_revoke":"NOT_RUN",
              "product_authority":False,"release_authorized":False}
     with output.open("x",encoding="utf-8",newline="\n") as f:
