@@ -7,12 +7,13 @@ from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.conversation_variants import encode_tags
 from services.project_notes import canonical, encode_note_refs, validate_note
+from services.prompt_library import PROMPT_LIMIT
 from services.chat_file_context import encode_metadata
 from services.workspace_files import validate_file, FILE_LIMIT, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
-    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE)
+    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE)
 
 def require(value, code):
     if not value:
@@ -86,8 +87,14 @@ def create_schema(admin, owner_a, owner_b, role):
             created_at text NOT NULL, content bytea NOT NULL CHECK(octet_length(content)=size),
             PRIMARY KEY(owner_id,id), UNIQUE(owner_id,project_id,name_key),
             FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE RESTRICT)""")
+        admin.execute(f"""CREATE TABLE {TEMPLATE_TABLE} (
+            owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
+            title text NOT NULL CHECK(length(title) BETWEEN 1 AND 120),
+            shortcut text COLLATE "C" NOT NULL CHECK(shortcut ~ '^[a-z0-9][a-z0-9_-]{{0,39}}$'),
+            body text NOT NULL CHECK(octet_length(body) BETWEEN 1 AND 4096),
+            updated_at text NOT NULL, PRIMARY KEY(owner_id,id), UNIQUE(owner_id,shortcut))""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
-        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE):
+        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE):
             admin.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
             admin.execute(f"ALTER TABLE {name} FORCE ROW LEVEL SECURITY")
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
@@ -95,9 +102,10 @@ def create_schema(admin, owner_a, owner_b, role):
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
             rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
             if name in (PROJECT_TABLE, CONVERSATION_TABLE): rights += ",DELETE"
-            if name in (NOTE_TABLE, FILE_TABLE): rights = "SELECT,INSERT,DELETE"
+            if name in (NOTE_TABLE, FILE_TABLE, TEMPLATE_TABLE): rights = "SELECT,INSERT,DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
         admin.execute(f"GRANT UPDATE(title,title_key,body,sha256,updated_at) ON {NOTE_TABLE} TO nova10_qa_data")
+        admin.execute(f"GRANT UPDATE(title,shortcut,body,updated_at) ON {TEMPLATE_TABLE} TO nova10_qa_data")
         # Trusted candidate can append a turn, but not edit/delete messages.
         # Terminal job rows cannot be modified by the app role (including
         # direct SQL), and answer FK enforces same owner/chat/assistant role.
@@ -780,10 +788,85 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         require(read(tb,pb,repo.read_file,project,file_key)==src_b.read_file(project,file_key),"PG_FILE_OWNER")
         require(write(tb,pb,repo.create_file,"y"*32,project,"still.txt",b"B","now")==
                 src_b.create_file("y"*32,project,"still.txt",b"B","now"),"PG_FILE_OWNER")
+        # Personal prompt library is separate from the active assistant
+        # prompt. ASCII NOCASE ordering must match even with Turkish titles.
+        require(read(tb,pb,repo.list_templates)==src_b.list_templates()==[],"PG_TEMPLATE_PARITY")
+        def template(t,p,key,title,shortcut,body,stamp,*,create):
+            return session.run_bound_write(t,p,lambda binding:repo.save_template(binding,key,title,shortcut,body,stamp,create=create))
+        key="t"*32
+        b=template(tb,pb,key,"B template","Quick","B","now",create=True)
+        require(b==src_b.save_template(key,"B template","Quick","B","now",create=True),"PG_TEMPLATE_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.list_templates)==src_a.list_templates()==[],"PG_TEMPLATE_OWNER")
+        titles=["  Z  ","a","A","İ","I","ı","Ä","ä","å"]
+        for i,title in enumerate(titles):
+            k=key if i==0 else f"t{i:031d}"
+            shortcut="  QUICK  " if i==0 else f"Q{i}"
+            require(template(ta,pa,k,title,shortcut," Türkçe\nmetin ","now",create=True)==
+                    src_a.save_template(k,title,shortcut," Türkçe\nmetin ","now",create=True),"PG_TEMPLATE_PARITY")
+        require(read(ta,pa,repo.list_templates)==src_a.list_templates(),"PG_TEMPLATE_ORDER")
+        require(read(ta,pa,repo.read_settings)==src_a.read_settings(),"PG_TEMPLATE_PARITY")
+        before=src_a.list_templates()
+        for opts in (("title","QUICK","body"),("title","Q1","body")):
+            for fn in (lambda:template(ta,pa,"u"*32,*opts,"now",create=True),
+                       lambda:src_a.save_template("u"*32,*opts,"now",create=True)):
+                project_conflict(fn,"PROMPT_SHORTCUT_EXISTS")
+        for fn in (lambda:template(ta,pa,key,"title","Q1","body","now",create=False),
+                   lambda:src_a.save_template(key,"title","Q1","body","now",create=False)):
+            project_conflict(fn,"PROMPT_SHORTCUT_EXISTS")
+        for title,shortcut,body in (("x"*121,"ok","ok"),("title","/invalid","ok"),("title","x"*41,"ok"),
+                                      ("title","ok","ş"*2049),("title","ok"," "),("title","ok","x\x00")):
+            denied(lambda:template(ta,pa,"u"*32,title,shortcut,body,"now",create=True),ValueError)
+            denied(lambda:src_a.save_template("u"*32,title,shortcut,body,"now",create=True),ValueError)
+        for fn in (lambda:template(ta,pa,"u"*32,"title","unused","body","now",create=False),
+                   lambda:src_a.save_template("u"*32,"title","unused","body","now",create=False)):
+            denied(fn,WorkspaceMissing)
+        set_final_observation_loss(3)
+        denied(lambda:template(ta,pa,"u"*32,"new","unused","new","now",create=True),PermissionError)
+        set_final_observation_loss(None)
+        set_final_observation_loss(3)
+        denied(lambda:template(ta,pa,key,"changed","unused","new","now",create=False),PermissionError)
+        set_final_observation_loss(None)
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.delete_template,key),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.list_templates)==before,"PG_TEMPLATE_REVOKE")
+        require(template(ta,pa,key,"ş"*120,"x"*40,"ş"*2048,"later",create=False)==
+                src_a.save_template(key,"ş"*120,"x"*40,"ş"*2048,"later",create=False),"PG_TEMPLATE_PARITY")
+        write(ta,pa,repo.delete_template,key);src_a.delete_template(key)
+        denied(lambda:write(ta,pa,repo.delete_template,key),WorkspaceMissing)
+        require(read(ta,pa,repo.list_templates)==src_a.list_templates(),"PG_TEMPLATE_PARITY")
+        # Direct SQL owner reassignment is not granted; RLS also prevents
+        # insertion into the other owner's scope.
+        def reassign(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"UPDATE {TEMPLATE_TABLE} SET owner_id=%s WHERE owner_id=%s",(owner_b,owner))
+        denied(lambda:session.run_bound_write(ta,pa,reassign),psycopg.errors.InsufficientPrivilege)
+        def other_insert(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"INSERT INTO {TEMPLATE_TABLE}(owner_id,id,title,shortcut,body,updated_at) VALUES (%s,%s,'X','foreign','x','now')",(owner_b,"u"*32))
+        denied(lambda:session.run_bound_write(ta,pa,other_insert),psycopg.errors.InsufficientPrivilege)
+        count=len(src_a.list_templates())
+        for i in range(PROMPT_LIMIT-count):
+            k=f"u{i:031d}";shortcut=f"fill-{i}"
+            require(template(ta,pa,k,"title",shortcut,"body","now",create=True)==
+                    src_a.save_template(k,"title",shortcut,"body","now",create=True),"PG_TEMPLATE_LIMIT")
+        for fn in (lambda:template(ta,pa,"z"*32,"overflow","overflow","body","now",create=True),
+                   lambda:src_a.save_template("z"*32,"overflow","overflow","body","now",create=True)):
+            denied(fn,WorkspaceLimit)
+        require(read(ta,pa,repo.list_templates)==src_a.list_templates(),"PG_TEMPLATE_LIMIT")
+        require(data.execute(f"SELECT count(*) FROM {TEMPLATE_TABLE}").fetchone()==(0,),"PG_TEMPLATE_OWNER")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.list_templates)==src_b.list_templates()==[b],"PG_TEMPLATE_OWNER")
+        denied(lambda:write(tb,pb,repo.delete_template,"t"+f"{1:031d}"),WorkspaceMissing)
+        require(template(tb,pb,"u"*32,"B independent","fill-0","B2","now",create=True)==
+                src_b.save_template("u"*32,"B independent","fill-0","B2","now",create=True),"PG_TEMPLATE_OWNER")
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

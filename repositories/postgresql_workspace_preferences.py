@@ -20,6 +20,7 @@ from services.project_notes import (decode_summary_origin, decode_note_refs, enc
                                     note_snapshot, NOTE_LIMIT, PROJECT_NOTE_LIMIT)
 from services.chat_file_context import decode_metadata, encode_metadata, validate_selection, snapshot_reference
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
+from services.prompt_library import validate_template, PROMPT_LIMIT
 from services.knowledge_chat_context import decode_citation, present_citation, encode_citation
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
@@ -39,6 +40,7 @@ MESSAGE_TABLE = "data.preference_candidate_messages"
 JOB_READ_TABLE = "data.preference_candidate_job_read"
 NOTE_TABLE = "data.preference_candidate_notes"
 FILE_TABLE = "data.preference_candidate_files"
+TEMPLATE_TABLE = "data.preference_candidate_templates"
 
 
 class PostgreSQLWorkspacePreferences:
@@ -525,3 +527,43 @@ class PostgreSQLWorkspacePreferences:
             if c.execute(f"DELETE FROM {FILE_TABLE} WHERE owner_id=%s AND project_id=%s AND id=%s",
                          (owner,project,identifier)).rowcount!=1:
                 raise WorkspaceMissing("FILE_NOT_FOUND")
+
+    _TEMPLATE = ("id","title","shortcut","body","updated_at")
+
+    def list_templates(self,binding):
+        with self._transaction(binding) as (c,owner):
+            # SQLite NOCASE folds ASCII only, not Turkish or other Unicode.
+            # PostgreSQL lower() depends on locale; explicit ASCII translate
+            # and C collation reproduce the SQLite ordering without that drift.
+            rows=c.execute(f"SELECT {','.join(self._TEMPLATE)} FROM {TEMPLATE_TABLE} "
+                           "WHERE owner_id=%s ORDER BY translate(title,"
+                           "'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE \"C\",id COLLATE \"C\" LIMIT %s",
+                           (owner,PROMPT_LIMIT+1)).fetchall()
+            if len(rows)>PROMPT_LIMIT:
+                raise WorkspaceLimit("PROMPT_LIMIT")
+            return [dict(zip(self._TEMPLATE,row)) for row in rows]
+
+    def save_template(self,binding,key,title,shortcut,body,updated_at,*,create):
+        title,shortcut,body=validate_template(title,shortcut,body)
+        with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"SELECT 1 FROM {TEMPLATE_TABLE} WHERE owner_id=%s AND shortcut=%s AND id<>%s",
+                         (owner,shortcut,key)).fetchone():
+                raise WorkspaceConflict("PROMPT_SHORTCUT_EXISTS")
+            if create:
+                if c.execute(f"SELECT count(*) FROM {TEMPLATE_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=PROMPT_LIMIT:
+                    raise WorkspaceLimit("PROMPT_LIMIT")
+                row=c.execute(f"INSERT INTO {TEMPLATE_TABLE}(owner_id,id,title,shortcut,body,updated_at) "
+                              f"VALUES (%s,%s,%s,%s,%s,%s) RETURNING {','.join(self._TEMPLATE)}",
+                              (owner,key,title,shortcut,body,updated_at)).fetchone()
+            else:
+                row=c.execute(f"UPDATE {TEMPLATE_TABLE} SET title=%s,shortcut=%s,body=%s,updated_at=%s "
+                              f"WHERE owner_id=%s AND id=%s RETURNING {','.join(self._TEMPLATE)}",
+                              (title,shortcut,body,updated_at,owner,key)).fetchone()
+                if row is None:
+                    raise WorkspaceMissing("PROMPT_MISSING")
+            return dict(zip(self._TEMPLATE,row))
+
+    def delete_template(self,binding,key):
+        with self._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"DELETE FROM {TEMPLATE_TABLE} WHERE owner_id=%s AND id=%s",(owner,key)).rowcount!=1:
+                raise WorkspaceMissing("PROMPT_MISSING")

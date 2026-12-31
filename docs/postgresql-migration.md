@@ -639,3 +639,17 @@ iş başlatmaz. Kaynak silinse bile tamamlanan işin tarihsel meta verisi
 kalır, sonraki sohbet otomatik kaynak seçmez. Yalnız sentetik QA
 repository paritesi; gerçek model çalıştırma, kaynak yetkisi, kullanıcı
 verisi, ürün adapteri ve fixture-result geçişi henüz doğrulanmadı.
+
+### Kişisel prompt kütüphanesi aday paritesi
+
+Önceki seçili dosya/not rezervasyonu Windows/Linux fixture kabulünde
+başarılı ([52948837512](https://github.com/TurkuazSoft/Nova10/actions/runs/52948837512)).
+SQLite prompt şablonları ile aynı oluşturma/listeleme/güncelleme/silme,
+ortak başlık/kısayol/metin doğrulayıcısı (120 karakter başlık, 40 ASCII
+kısayol, 4096 UTF-8 bayt metin), sahip başına 100 kayıt ve eşsiz
+kısayol. SQLite NOCASE yalnız ASCII katlar; PostgreSQL sıralaması
+ASCII translate + C collation ile Türkçe dahil aynı sonucu verir.
+Sahip değişimi izni yok, RLS bağımsız sahip kapsamı ve son gözlem
+kaybında oluşturma/güncelleme/silme rollback kontrol edilir.
+Kütüphane aktif asistan promptundan ayrıdır; otomatik model bağlamı
+yoktur. Gerçek kullanıcı verisi ve ürün adapteri henüz etkin değildir.
