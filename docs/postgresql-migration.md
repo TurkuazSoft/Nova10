@@ -701,3 +701,22 @@ iki ayrı sahip, proje ayrımı, arşiv, silme ve erişim iptali karşılaştır
 Mevcut fixture geçmişi SQLite gibi kullanıcı aramasında okunabilir,
 ama gerçek model işine veya otomatik model bağlamına dönüşmez.
 Aday arama gerçek kullanıcı verisi veya ürün adapteri etkinleştirmez.
+
+### Sohbet dallandırma: salt okunur ön kontrol
+
+Önceki sohbet geçmişi araması Windows/Linux fixture kabulünde başarılı
+([52965346581](https://github.com/TurkuazSoft/Nova10/actions/runs/52965346581)).
+SQLite'ın mevcut fork/edit/regenerate/continue geçmiş doğrulamasını
+paylaşılan iç plan fonksiyonuna ayırdık. SQLite aynı atomik yazımı korur;
+PostgreSQL ön kontrolü ise yalnız sahip kapsamlı okunabilir snapshot
+üretir, hiçbir sohbet, mesaj veya iş yazmaz. Kaynak mod/arşiv,
+çalışan iş, fixture makbuzu, 200 sohbet sınırı, tam beklenen geçmiş
+sayısı, sıra ve yeni cevapların tamamlanmış iş makbuzu doğrulanır.
+Continue son 14 mesajı seçer; kopya 198 satır ve 236 KiB sınırında
+kalır. Başlık, etiketler, proje, ham alıntı/tamamlama meta verisi ve
+düzenleme taslağı SQLite gerçek test dallarıyla eşleşir. Uygulama
+rolünden doğrudan lineage alanları ekleme/değiştirme izni kaldırıldı;
+mevcut iş tabanlı mesaj INSERT kuralı değişmedi. PostgreSQL atomik
+fork yazımı, güvenli özel kopyalama yolu ve gerçek ürün bağlantısı
+henüz etkin değildir. Ön kontrol gelecekteki yazma izni sayılmaz;
+yazma aşaması kaynak koşullarını yeniden doğrulamalıdır.

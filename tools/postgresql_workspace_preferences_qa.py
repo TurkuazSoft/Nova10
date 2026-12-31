@@ -109,10 +109,15 @@ def create_schema(admin, owner_a, owner_b, role):
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
                 (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
-            rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
+            rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE) else "SELECT"
             if name in (PROJECT_TABLE, CONVERSATION_TABLE): rights += ",DELETE"
             if name in (NOTE_TABLE, FILE_TABLE, TEMPLATE_TABLE): rights = "SELECT,INSERT,DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
+        # Only the existing verified create/patch fields are writable;
+        # direct lineage manufacture or mutation must not be possible.
+        admin.execute(f"GRANT INSERT(owner_id,id,mode,title,project_id,updated_at), "
+                      f"UPDATE(title,summary,pinned,archived,project_id,updated_at,tags_json,summary_origin_json) "
+                      f"ON {CONVERSATION_TABLE} TO nova10_qa_data")
         admin.execute(f"GRANT UPDATE(title,title_key,body,sha256,updated_at) ON {NOTE_TABLE} TO nova10_qa_data")
         admin.execute(f"GRANT UPDATE(title,shortcut,body,updated_at) ON {TEMPLATE_TABLE} TO nova10_qa_data")
         # Trusted candidate can append a turn, but not edit/delete messages.
@@ -1042,10 +1047,98 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         set_observation(obs_b)
         tb,pb=pair()
         require(len(search(src_b,tb,pb,"common",project))==12 and search(src_b,tb,pb,"A-only")==[],"PG_SEARCH_OWNER")
+        # Read-only fork preflight from existing true paired synthetic job
+        # results. Compare to the actual SQLite fork operation and delete only
+        # its test copy; no PostgreSQL fork/message write is enabled.
+        extra_key="fork-preflight-extra"
+        require(write(tb,pb,repo.reserve_chat_job,search_id,extra_key,fp,"آخر سؤال")==
+                src_b.reserve_chat_job(search_id,extra_key,fp,"آخر سؤال"),"PG_FORK_PLAN")
+        write(tb,pb,repo.finish_chat_job,extra_key,"final answer","now")
+        src_b.finish_chat_job(extra_key,"final answer","now")
+        baseline=read(tb,pb,repo.list_conversations)
+        original=read(tb,pb,repo.read_conversation,search_id)
+        def preflight(t,p,source,kind,index,count):
+            return read(t,p,repo.preflight_fork,source,kind,index,count)
+        def compare(db,t,p,source,kind,index,count):
+            plan=preflight(t,p,source,kind,index,count)
+            result,draft=db.fork_conversation(source,"fork-oracle",kind,index,count,"new")
+            require((plan.mode,plan.title,plan.project_id,list(plan.tags),plan.start,len(plan.rows),plan.draft)==
+                    (result["mode"],result["title"],result["project_id"],result["tags"],result["fork_start"],result["fork_count"],draft),"PG_FORK_PLAN")
+            with db._connection() as c:
+                copied=[tuple(r) for r in c.execute("SELECT role,content,created_at,knowledge_citation_json,completion_status FROM messages WHERE conversation_id='fork-oracle' ORDER BY id")]
+            require(copied==[r[1:] for r in plan.rows],"PG_FORK_PLAN")
+            db.delete_conversation("fork-oracle")
+            return plan
+        for kind,index in (("fork",3),("edit",0),("edit",4),("regenerate",6),("continue",15)):
+            plan=compare(src_b,tb,pb,search_id,kind,index,16)
+            if kind=="continue":
+                require(plan.start==2 and len(plan.rows)==14,"PG_FORK_WINDOW")
+        require(read(tb,pb,repo.list_conversations)==baseline==src_b.list_conversations()
+                and read(tb,pb,repo.read_conversation,search_id)==original,"PG_FORK_READONLY")
+        def negative(t,p,db,source,kind,index,count,reason):
+            for fn in (lambda:preflight(t,p,source,kind,index,count),
+                       lambda:db.fork_conversation(source,"fork-oracle",kind,index,count,"now")):
+                project_conflict(fn,reason)
+        negative(tb,pb,src_b,search_id,"fork",1,14,"CHAT_HISTORY_CHANGED")
+        negative(tb,pb,src_b,fixture["id"],"fork",1,2,"CHAT_FIXTURE_HISTORY")
+        negative(tb,pb,src_b,work["id"],"fork",1,2,"CHAT_MODE_DENIED")
+        for kind,index in (("fork",0),("continue",1),("edit",1),("regenerate",19),("other",1)):
+            for fn in (lambda:preflight(tb,pb,search_id,kind,index,16),
+                       lambda:src_b.fork_conversation(search_id,"fork-oracle",kind,index,16,"now")):
+                try: fn()
+                except ValueError as exc:
+                    require(str(exc)==("CHAT_FORK_KIND_INVALID" if kind=="other" else "CHAT_FORK_INDEX_INVALID"),"PG_FORK_PLAN")
+                else: raise RuntimeError("PG_FORK_PLAN")
+        # Existing app role cannot forge lineage or append without a job.
+        def forged_lineage(binding):
+            with repo._transaction(binding,write=True) as (c,o):
+                c.execute(f"UPDATE {CONVERSATION_TABLE} SET fork_count=2 WHERE owner_id=%s AND id=%s",(o,search_id))
+        denied(lambda:session.run_bound_write(tb,pb,forged_lineage),psycopg.errors.InsufficientPrivilege)
+        def forged_branch(binding):
+            with repo._transaction(binding,write=True) as (c,o):
+                c.execute(f"INSERT INTO {CONVERSATION_TABLE}(owner_id,id,mode,title,updated_at,fork_source_id,fork_kind,fork_count) VALUES (%s,'forged','Ask','bad','now',%s,'fork',2)",(o,search_id))
+        denied(lambda:session.run_bound_write(tb,pb,forged_branch),psycopg.errors.InsufficientPrivilege)
+        set_final_observation_loss(3)
+        denied(lambda:preflight(tb,pb,search_id,"fork",1,16),PermissionError)
+        set_final_observation_loss(None)
+        # A running job anywhere within this owner blocks the preview.
+        require(write(tb,pb,repo.reserve_chat_job,search_id,"fork-busy",fp,"busy")==
+                src_b.reserve_chat_job(search_id,"fork-busy",fp,"busy"),"PG_FORK_PLAN")
+        negative(tb,pb,src_b,search_id,"fork",1,16,"CHAT_BUSY")
+        write(tb,pb,repo.fail_chat_job,"fork-busy","QA");src_b.fail_chat_job("fork-busy","QA")
+        require(read(tb,pb,repo.list_conversations)==baseline,"PG_FORK_READONLY")
+        set_observation(obs_a)
+        ta,pa=pair()
+        denied(lambda:preflight(ta,pa,search_id,"fork",1,16),WorkspaceMissing)
+        negative(ta,pa,src_a,cid,"fork",1,16,"CHAT_HISTORY_UNQUALIFIED")
+        # Previously copied (QA-provisioned) lineage after original deletion
+        # still has the exact permitted prefix. This is not model provenance.
+        compare(src_a,ta,pa,branch,"fork",1,2)
+        # Enforce conversation cap for an otherwise valid existing prefix.
+        fill={"id":"fork-cap","mode":"Ask","title":"Cap","project_id":None,"updated_at":"now"}
+        require(write(ta,pa,repo.create_conversation,fill)==src_a.create_conversation(fill),"PG_FORK_PLAN")
+        for fn in (lambda:preflight(ta,pa,branch,"fork",1,2),
+                   lambda:src_a.fork_conversation(branch,"fork-oracle","fork",1,2,"now")):
+            denied(fn,WorkspaceLimit)
+        write(ta,pa,repo.delete_conversation,fill["id"]);src_a.delete_conversation(fill["id"])
+        # Exact shared copy budget: 198 rows, 236 KiB UTF-8; 200
+        # rows or one additional byte fail, even with qualifying receipts.
+        from repositories.workspace_repository import make_fork_copy_plan
+        source=read(ta,pa,repo.read_conversation,branch)[0]
+        source={**source,"fork_count":0}
+        rows=[{"id":i,"role":"assistant" if i%2 else "user","content":"",
+               "created_at":"now","knowledge_citation_json":"","completion_status":""} for i in range(200)]
+        actual=set(range(1,200,2))
+        rows[1]["content"]="ş"*((256*1024-20480)//2)
+        require(len(make_fork_copy_plan(source,rows,actual,"fork",197,200).rows)==198,"PG_FORK_LIMIT")
+        denied(lambda:make_fork_copy_plan(source,rows,actual,"fork",199,200),WorkspaceLimit)
+        rows[1]["content"]+="x"
+        denied(lambda:make_fork_copy_plan(source,rows,actual,"fork",197,200),WorkspaceLimit)
+
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"NOT_RUN","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

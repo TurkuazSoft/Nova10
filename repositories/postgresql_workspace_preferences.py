@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from threading import Lock
 from uuid import UUID
 
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot, make_fork_copy_plan
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.conversation_variants import decode_tags
 from services.project_notes import (decode_summary_origin, decode_note_refs, encode_note_refs, validate_note,
@@ -414,6 +414,30 @@ class PostgreSQLWorkspacePreferences:
             raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
         with self._transaction(binding) as (c,owner):
             return self._work_rows(c,owner,request_id)
+
+    def _fork_plan(self,c,owner,source_id,kind,index,expected_count):
+        source=self._conversation_one(c,owner,source_id)
+        if source["mode"] not in ("Auto","Ask","Reason") or source["archived"]:
+            raise WorkspaceConflict("CHAT_MODE_DENIED")
+        if c.execute(f"SELECT 1 FROM {JOB_READ_TABLE} WHERE owner_id=%s AND status='running'",(owner,)).fetchone():
+            raise WorkspaceConflict("CHAT_BUSY")
+        scope=(owner,source_id)
+        if c.execute(f"SELECT 1 FROM {FIXTURE_RESULT_TABLE} WHERE owner_id=%s AND conversation_id=%s",scope).fetchone():
+            raise WorkspaceConflict("CHAT_FIXTURE_HISTORY")
+        if c.execute(f"SELECT count(*) FROM {CONVERSATION_TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=CONVERSATION_LIMIT:
+            raise WorkspaceLimit("WORKSPACE_LIMIT")
+        fields=("id","role","content","created_at","knowledge_citation_json","completion_status")
+        rows=[dict(zip(fields,row)) for row in c.execute(f"SELECT {','.join(fields)} FROM {MESSAGE_TABLE} "
+                 "WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201",scope)]
+        actual={r[0] for r in c.execute(f"SELECT answer_id FROM {JOB_READ_TABLE} "
+                 "WHERE owner_id=%s AND conversation_id=%s AND status='completed'",scope)}
+        return make_fork_copy_plan(source,rows,actual,kind,index,expected_count)
+
+    def preflight_fork(self,binding,source_id,kind,index,expected_count):
+        # Candidate-only read. No new branch, job or message can be written
+        # by this method. A future write must re-evaluate under its own lock.
+        with self._transaction(binding) as (c,owner):
+            return self._fork_plan(c,owner,source_id,kind,index,expected_count)
 
     def search_messages(self,binding,query,project_id):
         # SQLite lower()/instr() uses ASCII case folding and literal

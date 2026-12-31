@@ -67,3 +67,51 @@ class WorkspaceLimit(ValueError):
 
 class WorkspaceConflict(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ForkCopyPlan:
+    """Internal validated snapshot, not a permission to write or run a model."""
+    mode: str
+    title: str
+    project_id: str | None
+    tags: tuple[str, ...]
+    start: int
+    rows: tuple[tuple, ...] = field(repr=False)
+    draft: str = field(repr=False)
+
+
+def make_fork_copy_plan(source, rows, actual, kind, index, expected_count):
+    # Shared SQLite/PG history rules; caller must check owner, mode, busy,
+    # fixture receipts and capacity under its own transaction first.
+    if (len(rows)!=expected_count or len(rows)>200 or not rows or len(rows)%2
+            or any(r["role"]!=("user" if i%2==0 else "assistant") for i,r in enumerate(rows))):
+        raise WorkspaceConflict("CHAT_HISTORY_CHANGED")
+    copied=source["fork_count"]
+    if copied>len(rows) or any(rows[i]["id"] not in actual for i in range(copied+1,len(rows),2)):
+        raise WorkspaceConflict("CHAT_HISTORY_UNQUALIFIED")
+    draft=""
+    if kind in ("edit","regenerate"):
+        if index<0 or index>=len(rows) or index%2:
+            raise ValueError("CHAT_FORK_INDEX_INVALID")
+        end=index
+        draft=rows[index]["content"]
+    elif kind=="fork":
+        if index<1 or index>=len(rows) or index%2!=1:
+            raise ValueError("CHAT_FORK_INDEX_INVALID")
+        end=index+1
+    elif kind=="continue":
+        if index!=len(rows)-1:
+            raise ValueError("CHAT_FORK_INDEX_INVALID")
+        end=len(rows)
+    else:
+        raise ValueError("CHAT_FORK_KIND_INVALID")
+    start=max(0,end-14) if kind=="continue" else 0
+    selected=rows[start:end]
+    if len(selected)>198 or sum(len(r["content"].encode("utf-8")) for r in selected)>256*1024-20480:
+        raise WorkspaceLimit("WORKSPACE_LIMIT")
+    label={"fork":"Dal","edit":"Düzenleme","regenerate":"Yeni yanıt","continue":"Devam"}[kind]
+    fields=("id","role","content","created_at","knowledge_citation_json","completion_status")
+    return ForkCopyPlan(source["mode"],(label+": "+source["title"])[:120],source["project_id"],
+                        tuple(source["tags"]),start,
+                        tuple(tuple(r[k] for k in fields) for r in selected),draft)

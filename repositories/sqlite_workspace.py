@@ -8,7 +8,7 @@
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot, make_fork_copy_plan
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
 from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
 from services.knowledge_chat_context import encode_citation, decode_citation, present_citation
@@ -506,42 +506,14 @@ class SQLiteWorkspace:
             if c.execute("SELECT count(*) FROM conversations").fetchone()[0]>=CONVERSATION_LIMIT:
                 raise WorkspaceLimit("WORKSPACE_LIMIT")
             rows=c.execute("SELECT id,role,content,created_at,knowledge_citation_json,completion_status FROM messages WHERE conversation_id=? ORDER BY id LIMIT 201",(source_id,)).fetchall()
-            if (len(rows)!=expected_count or len(rows)>200 or not rows or len(rows)%2
-                or any(r["role"]!=("user" if i%2==0 else "assistant") for i,r in enumerate(rows))):
-                raise WorkspaceConflict("CHAT_HISTORY_CHANGED")
-            # Legacy/fixture content may not acquire false real-model provenance.
-            # Already copied prefixes have explicit immutable lineage; all new
-            # source turns must be backed by completed job receipts.
-            copied=source["fork_count"]
             actual={r[0] for r in c.execute("SELECT answer_id FROM chat_jobs WHERE conversation_id=? AND status='completed'",(source_id,))}
-            if copied>len(rows) or any(rows[i]["id"] not in actual for i in range(copied+1,len(rows),2)):
-                raise WorkspaceConflict("CHAT_HISTORY_UNQUALIFIED")
-            draft=""
-            if kind in ("edit","regenerate"):
-                if index<0 or index>=len(rows) or index%2:
-                    raise ValueError("CHAT_FORK_INDEX_INVALID")
-                end=index
-                draft=rows[index]["content"]
-            elif kind=="fork":
-                if index<1 or index>=len(rows) or index%2!=1:
-                    raise ValueError("CHAT_FORK_INDEX_INVALID")
-                end=index+1
-            elif kind=="continue":
-                if index!=len(rows)-1: raise ValueError("CHAT_FORK_INDEX_INVALID")
-                end=len(rows)
-            else: raise ValueError("CHAT_FORK_KIND_INVALID")
-            start=max(0,end-14) if kind=="continue" else 0
-            selected=rows[start:end]
-            if len(selected)>198 or sum(len(r["content"].encode("utf-8")) for r in selected)>256*1024-20480:
-                raise WorkspaceLimit("WORKSPACE_LIMIT")
-            label={"fork":"Dal","edit":"Düzenleme","regenerate":"Yeni yanıt","continue":"Devam"}[kind]
-            title=(label+": "+source["title"])[:120]
+            plan=make_fork_copy_plan(source,rows,actual,kind,index,expected_count)
             c.execute("""INSERT INTO conversations(id,mode,title,project_id,updated_at,tags_json,fork_source_id,fork_kind,fork_start,fork_count)
-                VALUES (?,?,?,?,?,?,?,?,?,?)""",(new_id,source["mode"],title,source["project_id"],updated_at,
-                    encode_tags(source["tags"]),source_id,kind,start,len(selected)))
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",(new_id,plan.mode,plan.title,plan.project_id,updated_at,
+                    encode_tags(list(plan.tags)),source_id,kind,plan.start,len(plan.rows)))
             c.executemany("INSERT INTO messages(conversation_id,role,content,created_at,knowledge_citation_json,completion_status) VALUES (?,?,?,?,?,?)",
-                          ((new_id,r["role"],r["content"],r["created_at"],r["knowledge_citation_json"],r["completion_status"]) for r in selected))
-            return self._one(c,"conversations",new_id),draft
+                          ((new_id,*row[1:]) for row in plan.rows))
+            return self._one(c,"conversations",new_id),plan.draft
 
     def _patch(self, table, identifier, patch, allowed):
         if not patch or not set(patch) <= allowed:
