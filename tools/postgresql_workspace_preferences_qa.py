@@ -5,8 +5,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
-from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
+from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
+    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE)
 
 def require(value, code):
     if not value:
@@ -32,14 +33,24 @@ def create_schema(admin, owner_a, owner_b, role):
             description text NOT NULL DEFAULT '', summary text NOT NULL DEFAULT '',
             updated_at text NOT NULL, instructions text NOT NULL DEFAULT '' CHECK(octet_length(instructions)<=2048),
             preferred_model text NOT NULL DEFAULT '' CHECK(length(preferred_model)<=256))""")
+        # These three synthetic relational projections exercise deletion
+        # without pretending the full conversation/note/file schemas exist.
+        for name, nullable, action in ((CONVERSATION_TABLE, "", "SET NULL (project_id)"),
+                     (NOTE_TABLE,"NOT NULL","RESTRICT"), (FILE_TABLE,"NOT NULL","RESTRICT")):
+            admin.execute(f"""CREATE TABLE {name} (
+                owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
+                project_id text {nullable}, payload text NOT NULL, PRIMARY KEY(owner_id,id),
+                FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE {action})""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
-        for name in (SETTINGS_TABLE, PROJECT_TABLE):
+        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE):
             admin.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
             admin.execute(f"ALTER TABLE {name} FORCE ROW LEVEL SECURITY")
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
                 (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
-            admin.execute(f"GRANT SELECT,INSERT,UPDATE ON {name} TO nova10_qa_data")
+            rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE) else "SELECT"
+            if name == PROJECT_TABLE: rights += ",DELETE"
+            admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
 
 def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
                          obs_a, obs_b, owner_a, owner_b, data_role, set_final_observation_loss):
@@ -116,5 +127,62 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:src_a.create_project(rec),WorkspaceLimit)
         require(read(ta,pa,repo.list_projects)==src_a.list_projects(),"PG_PREF_LIMIT")
         require(data.execute(f"SELECT count(*) FROM {PROJECT_TABLE}").fetchone()==(0,),"PG_PREF_UNSCOPED")
+        # Use actual SQLite public API plus identically keyed PostgreSQL
+        # fixture relationships. Provisioned admin fixtures are not product
+        # note/file/conversation write endpoints.
+        project=records[0]["id"]
+        cid,nid,fid="c"*32,"n"*32,"f"*32
+        def attachment_fixture(db,owner):
+            record={"id":cid,"mode":"Ask","title":"Konuşma Türkçe","project_id":project,"updated_at":"now"}
+            db.create_conversation(record)
+            note=db.save_note(project,nid,"Not","Korunan not","now",create=True)
+            file=db.create_file(fid,project,"belge.txt",b"fixture", "now")
+            for table,key,payload in ((CONVERSATION_TABLE,cid,"Konuşma Türkçe"),
+                         (NOTE_TABLE,nid,"Korunan not"),(FILE_TABLE,fid,"fixture")):
+                admin.execute(f"INSERT INTO {table}(owner_id,id,project_id,payload) VALUES (%s,%s,%s,%s)",
+                              (owner,key,project,payload))
+            return note,file
+        note,_=attachment_fixture(src_a,owner_a)
+        attachment_fixture(src_b,owner_b)
+        def project_conflict(fn,reason):
+            try: fn()
+            except WorkspaceConflict as exc: require(str(exc)==reason,"PG_PREF_DELETE_REASON")
+            else: raise RuntimeError("PG_PREF_DELETE_NOT_BLOCKED")
+        # Notes have priority, and both protect the actual source data.
+        for fn in (lambda:src_a.delete_project(project),lambda:write(ta,pa,repo.delete_project,project)):
+            project_conflict(fn,"PROJECT_HAS_NOTES")
+        src_a.delete_note(project,nid,note["sha256"])
+        admin.execute(f"DELETE FROM {NOTE_TABLE} WHERE owner_id=%s AND id=%s",(owner_a,nid))
+        for fn in (lambda:src_a.delete_project(project),lambda:write(ta,pa,repo.delete_project,project)):
+            project_conflict(fn,"PROJECT_HAS_FILES")
+        src_a.delete_file(project,fid)
+        admin.execute(f"DELETE FROM {FILE_TABLE} WHERE owner_id=%s AND id=%s",(owner_a,fid))
+        # Real transaction rollback: project and FK set-null update must
+        # revert together when the final owner observation disappears.
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.delete_project,project),PermissionError)
+        set_final_observation_loss(None)
+        require(admin.execute(f"SELECT project_id FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+                              (owner_a,cid)).fetchone()==(project,),"PG_PREF_DELETE_ROLLBACK")
+        require(read(ta,pa,repo.list_projects)==src_a.list_projects(),"PG_PREF_DELETE_ROLLBACK_PROJECT")
+        require(write(ta,pa,repo.delete_project,project)==src_a.delete_project(project)==1,"PG_PREF_DELETE_COUNT")
+        require(read(ta,pa,repo.list_projects)==src_a.list_projects(),"PG_PREF_DELETE_A")
+        require(admin.execute(f"SELECT project_id,payload FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+                              (owner_a,cid)).fetchone()==(None,"Konuşma Türkçe"),"PG_PREF_DELETE_DETACH")
+        require(src_a.list_conversations()[0]["project_id"] is None,"PG_PREF_DELETE_SQLITE_DETACH")
+        require(admin.execute(f"SELECT project_id FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+                              (owner_b,cid)).fetchone()==(project,),"PG_PREF_DELETE_B_PRESERVE")
+        for table,key in ((NOTE_TABLE,nid),(FILE_TABLE,fid)):
+            require(admin.execute(f"SELECT project_id FROM {table} WHERE owner_id=%s AND id=%s",
+                                  (owner_b,key)).fetchone()==(project,),"PG_PREF_B_ATTACHMENT")
+        denied(lambda:write(ta,pa,repo.delete_project,project),WorkspaceMissing)
+        denied(lambda:write(ta,pa,repo.delete_project,"z"*32),WorkspaceMissing)
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.list_projects)==src_b.list_projects(),"PG_PREF_DELETE_B_LIST")
+        project_conflict(lambda:write(tb,pb,repo.delete_project,project),"PROJECT_HAS_NOTES")
+        # Return fixture observation to A for the caller's existing owner QA.
+        set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
-            "delete_project":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
+            "full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

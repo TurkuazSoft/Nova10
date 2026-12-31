@@ -51,7 +51,7 @@ def fixture_argv(base, root):
         raise RuntimeError("PG_QA_JOB_SCOPE")
     return [str(runtime), "-B", "-X", "utf8", "-m", "tools.postgresql_windows_fixture_entry",
             "--bin", str(binary), "--share", str(share), "--library-dir", str(binary),
-            "--windows-portable-fixture", "--python-driver", "--workspace-stage", "--owner-admission"]
+            "--windows-portable-fixture", "--python-driver", "--workspace-stage", "--owner-admission", "--preferences-parity"]
 
 
 def _decode_text_stream(raw, *, errors="strict"):

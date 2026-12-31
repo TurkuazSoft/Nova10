@@ -98,7 +98,7 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
             argv=fixture_argv(base,base)
             self.assertEqual(argv[:5],[str(base/"python/python.exe"),"-B","-X","utf8","-m"])
             self.assertIn("--windows-portable-fixture",argv)
-            self.assertNotIn("--preferences-parity",argv)
+            self.assertIn("--preferences-parity",argv)
 
     @unittest.skipUnless(__import__("os").name=="posix","POSIX synthetic inherited file regression")
     def test_file_capture_returns_without_descendant_eof(self):

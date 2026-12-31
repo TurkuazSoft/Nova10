@@ -208,9 +208,15 @@ def main():
             for v in loader["private_dlls"].values()), "PG_QA_LOADER_CUSTODY")
         require(receipt["windows_portable"] == "PASS" and receipt["fixture_only"] is True
                 and loader["restricted_read"]["status"] == "PASS"
-                and len(receipt["checks"]) == 7 and all(
+                and len(receipt["checks"]) == 8 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
+        preferences = receipt["checks"].get("workspace_preferences_parity", {})
+        require(preferences == {"status":"PASS", "settings_fields":5, "project_limit":100,
+                "owners":2, "writer_lock":"PASS", "revoked_write_rollback":"PASS",
+                "delete_project":"PASS", "delete_attachment_guards":"PASS",
+                "delete_detach_rollback":"PASS", "full_relational_crud":"NOT_RUN",
+                "product_adapter":"NOT_RUN"}, "PG_QA_PREFERENCES_RECEIPT")
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
                        inventory_count=len(inventory), driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,

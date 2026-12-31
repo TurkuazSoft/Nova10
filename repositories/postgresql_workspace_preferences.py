@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from threading import Lock
 from uuid import UUID
 
-from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from services.assistant_prompt import validate_custom_prompt
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
@@ -22,6 +22,11 @@ PROJECT = ("id", "name", "pinned", "description", "summary", "updated_at",
 PROJECT_LIMIT = 100
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
+# Relational candidate projections only; full notes/files/conversation CRUD
+# remains unimplemented and must retain these composite foreign keys.
+CONVERSATION_TABLE = "data.preference_candidate_conversations"
+NOTE_TABLE = "data.preference_candidate_notes"
+FILE_TABLE = "data.preference_candidate_files"
 
 
 class PostgreSQLWorkspacePreferences:
@@ -130,3 +135,22 @@ class PostgreSQLWorkspacePreferences:
             c.execute(f"UPDATE {PROJECT_TABLE} SET {columns} WHERE owner_id=%s AND id=%s",
                       (*values, owner, identifier))
             return self._one(c, owner, identifier)
+
+
+    def delete_project(self, binding, identifier):
+        # Same SQLite deletion contract: refuse if attached notes/files,
+        # detach conversations via the composite owner-aware FK, no cascade.
+        with self._transaction(binding, write=True) as (c, owner):
+            self._one(c, owner, identifier)
+            if c.execute(f"SELECT 1 FROM {NOTE_TABLE} WHERE owner_id=%s AND project_id=%s LIMIT 1",
+                         (owner, identifier)).fetchone():
+                raise WorkspaceConflict("PROJECT_HAS_NOTES")
+            if c.execute(f"SELECT 1 FROM {FILE_TABLE} WHERE owner_id=%s AND project_id=%s LIMIT 1",
+                         (owner, identifier)).fetchone():
+                raise WorkspaceConflict("PROJECT_HAS_FILES")
+            count = c.execute(f"SELECT count(*) FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND project_id=%s",
+                              (owner, identifier)).fetchone()[0]
+            if c.execute(f"DELETE FROM {PROJECT_TABLE} WHERE owner_id=%s AND id=%s",
+                         (owner,identifier)).rowcount != 1:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            return count

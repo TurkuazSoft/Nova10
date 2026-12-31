@@ -490,3 +490,30 @@ JSON CR/LF in serialized fields is not altered. No SQL, expected row,
 scope or security check changed. The two early data-role assertions now
 have separate fixed codes, and Windows SQL errors preserve sanitized
 failure class. Actual native seven-group receipt remains required.
+
+#### Native Windows baseline PASS; project deletion parity candidate
+
+Exact candidate `3e860e0733fc6e925d0959aa584ef8fd121ac40c`,
+workflow [52908892881](https://github.com/TurkuazSoft/Nova10/actions/runs/52908892881)
+job 163801317176, artifact 18306087881 (outer SHA-256
+`798bee00cf4f3603e874f97787679dfa3597a88f67671d427e1918adb19e39c6`):
+actual PostgreSQL 17.12 native Windows seven baseline groups PASS, 21
+restricted access targets, all private DLL origins, job custody and
+file stdio PASS; 9 tables / 21 rows schema14 migration fixture and dump
+restore PASS. No user data, native user identity, product adapter or
+release. The universal newline transport correction resolved the
+previous data-role assertion failure without relaxing expected rows.
+
+The next optional preference candidate now covers project deletion as
+well as read/patch/create/list. Three small synthetic relationship
+projections exercise composite owner FK ON DELETE SET NULL (project_id)
+for conversations, and RESTRICT for note and file relationships; full
+conversation/note/file CRUD and production schemas remain unimplemented.
+The trusted repository explicitly refuses own notes first, then files;
+a successful delete counts and detaches only own conversations. Actual
+SQLite API and PostgreSQL fixture agree; owner B with same logical ID
+remains intact, even its notes/files; missing project denied; final native
+observation withdrawal rolls the project deletion and detach back
+together. Linux PostgreSQL actual eight groups PASS. Native Windows QA
+now requires exactly eight groups and the full preference receipt
+including new deletion guards; no product activation.
