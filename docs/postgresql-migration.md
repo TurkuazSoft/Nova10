@@ -805,3 +805,26 @@ Eski SQLite ve aday PG iç repository metotları korunur; bu port gerçek
 controller/worker entegrasyonu değildir. Fixture yazımı, lifecycle,
 backup, native kullanıcı kaydı ve ürün seçimi ayrı kapılardır; mevcut
 SQLite varsayılanı ve veri değiştirilmez.
+
+### Kullanıcı yedeği: PostgreSQL salt okunur aday portu
+
+Ayrı sohbet iş portunun 52986329576 Windows/Linux CI kabulü 6/6 başarılıdır.
+Yeni salt okunur yedek portu, mevcut session token/CSRF ve native owner
+admission altında aynı repeatable-read işleminde dokuz schema14 tablosunu
+sabit kolon listeleriyle projekte eder. Aktif sohbet işi varsa reddeder.
+Tablo satır sayısı ve açılmış mantıksal byte uzunlukları (sıkıştırılmış
+disk boyutu değil) gövdeler driver'a taşınmadan önce sınırlandırılır;
+ortak export_bundle doğrulayıcısı gerçek JSON/base64 uzunluğunu,
+ilişkileri, not/dosya SHA'larını ve kaynak geçmişini kontrol eder.
+Owner ID, reservation generation ve SQL-only sütunlar yedeğe girmez.
+Mesaj kimliği ve iş sırası korunur; SQLite rowid karşılığı olmayan
+diğer aday tablolarda sabit mantıksal anahtar sırası kullanılır.
+Yalnız bu sıralaması eşleşen fixture için byte/digest eşitliği iddia edilir.
+İki sentetik SQLite kaynağının aynı ID'li, farklı içerikli yedeği
+aday PG'ye seed edilip bağımsız export ve tekrar SQLite restore ile
+karşılaştırılır; fixture receipt, iş sırası, seçilmiş kaynaklar,
+not/dosya, kısmi yanıt/citation ve onaylı özet/branch korunur.
+Hatalı CSRF, yeniden eşleme, işlem sırasında revoke, aktif iş,
+sınır aşımı ve bozuk kaydın export edilmemesi test edilir.
+PostgreSQL restore, ürün controller bağlantısı, gerçek kullanıcı
+verisi ve ürün aktivasyonu bu aşamada yapılmaz.

@@ -1435,6 +1435,97 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         write(tb,pb,repo.delete_conversation,jid);src_b.delete_conversation(jid)
         set_observation(obs_a);ta,pa=pair()
 
+        # Isolated backup fixture: existing broad parity cases contain
+        # intentionally invalid synthetic IDs. Rebuild the nine candidate
+        # tables from two real SQLite schema14 backups, not actual user data.
+        from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBackupPort, _PROJECTIONS
+        from services.workspace_backup import TABLES, export_bundle, parse_bundle
+        from tools.test_workspace_backup import source_fixture
+        from unittest.mock import patch
+        from repositories import postgresql_workspace_backup_port as backup_module
+        back=PostgreSQLWorkspaceBackupPort(session,repo)
+        seeds=[]
+        for label in ("A","B"):
+            db=source_fixture(Path(root)/f"backup-{label}.db")
+            db.patch_settings({"display_name":f"Yedek {label}"})
+            nm=db.save_note("p"*32,"n"*32,"Not",f"Türkçe {label}","now",create=True)
+            fm=db.create_file("y"*32,"p"*32,f"{label}.txt",f"Özel {label}".encode(),"now")
+            ask="x"*32; branch_id="z"*32
+            db.create_conversation({"id":ask,"mode":"Ask","title":"Kaynaklı","project_id":"p"*32,"updated_at":"now"})
+            db.patch_conversation(ask,{"tags_json":encode_tags(["QA"])})
+            db.reserve_chat_job(ask,"m"*32,"d"*64,"OEM")
+            db.finish_chat_job("m"*32,"Kaynaklı yanıt","now",
+                knowledge_citation={"schema":CITATION_SCHEMA,"collection":"a"*32,"query":"620690",
+                    "ref":{"sha256":"a"*64,"page":2,"offset":3,"original_page_sha":"b"*64,"text_sha":"c"*64,"revision":1}},
+                completion_status="length")
+            db.reserve_chat_job(ask,"n"*32,"e"*64,"Kaynaklar",
+                file_selection=[{"id":fm["id"],"sha256":fm["sha256"]}],
+                note_selection=[{"id":nm["id"],"sha256":nm["sha256"]}])
+            db.finish_chat_job("n"*32,"İkinci yanıt","now")
+            db.fork_conversation(ask,branch_id,"continue",3,4,"now")
+            db.reserve_chat_job(branch_id,"p"*32,"f"*64,"Özet")
+            db.finish_chat_job("p"*32,f"Onaylanan {label}","now")
+            db.save_summary(ask,f"Özet {label}",branch_id,"now",expected_sha=sha256(f"Onaylanan {label}".encode()).hexdigest())
+            # A request whose ID sorts before the earlier jobs must still
+            # appear LAST (the SQLite rowid/PG job_order contract).
+            db.reserve_chat_job("w"*32,"a"*32,"b"*64,"late",requested_mode="Work")
+            db.fail_chat_job("a"*32,"JOB_INTERRUPTED")
+            seeds.append(db)
+        # Reset only the candidate test relations; separate system fixture,
+        # actual schema14 migration tables and owner enrollments unchanged.
+        admin.execute("TRUNCATE "+",".join(relation for relation,_ in _PROJECTIONS.values()))
+        for db,owner in zip(seeds,(owner_a,owner_b)):
+            for table,rows in db.backup_snapshot().items():
+                relation,_=_PROJECTIONS[table]
+                columns=TABLES[table]
+                for order,row in enumerate(rows,1):
+                    keys=("owner_id",*columns)
+                    values=(owner,*(row[key] for key in columns))
+                    if table=="chat_jobs":
+                        keys+=("job_order",);values+=(order,)
+                    admin.execute(f"INSERT INTO {relation}({','.join(keys)}) VALUES ({','.join(['%s']*len(keys))})",values)
+        for label,db,obs in zip(("A","B"),seeds,(obs_a,obs_b)):
+            set_observation(obs);t,p=pair()
+            expected=export_bundle(db.backup_snapshot())
+            actual=back.export(t,p)
+            require(actual==expected and actual==back.export(t,p),"PG_BACKUP_EXPORT_EXACT")
+            rows,counts,digest=parse_bundle(actual)
+            require(rows==db.backup_snapshot() and len(counts)==9 and digest==sha256(actual).hexdigest(),"PG_BACKUP_EXPORT_EXACT")
+            require(counts["chat_results"]==1 and counts["chat_jobs"]==6
+                    and rows["chat_jobs"][-1]["request_id"]=="a"*32,"PG_BACKUP_EXPORT_ORDER")
+            require(all("owner_id" not in row and "reservation_generation" not in row and "job_order" not in row
+                        for values in rows.values() for row in values),"PG_BACKUP_EXPORT_SCOPE")
+            restored=SQLiteWorkspace(Path(root)/f"backup-restored-{label}.db");restored.initialize()
+            restored.restore_backup(rows)
+            require(export_bundle(restored.backup_snapshot())==actual,"PG_BACKUP_SQLITE_RESTORE")
+            denied(lambda:back.export(t,"wrong"),PermissionError)
+            set_final_observation_loss(3)
+            denied(lambda:back.export(t,p),PermissionError)
+            set_final_observation_loss(None)
+            require(back.export(t,p)==actual,"PG_BACKUP_REVOKE")
+            # Budget enforced before fetching bodies. Patch only the test
+            # budget; production constants retain the existing 128 MiB cap.
+            with patch.object(backup_module,"BACKUP_MAX",100):
+                denied(lambda:back.export(t,p),WorkspaceLimit)
+            with patch.dict(backup_module.LIMITS,{"chat_jobs":2}):
+                denied(lambda:back.export(t,p),WorkspaceLimit)
+            db.reserve_chat_job("w"*32,"o"*32,"c"*64,"busy",requested_mode="Work")
+            result=jobs.reserve(t,p,"w"*32,"o"*32,"c"*64,"busy",requested_mode="Work")
+            require(result is not None,"PG_BACKUP_BUSY")
+            project_conflict(lambda:back.export(t,p),"BACKUP_CHAT_BUSY")
+            jobs.fail(result,"JOB_INTERRUPTED");db.fail_chat_job("o"*32,"JOB_INTERRUPTED")
+            require(back.export(t,p)==export_bundle(db.backup_snapshot()),"PG_BACKUP_EXPORT_EXACT")
+        # Native malformed stored data must not generate a partial backup.
+        admin.execute(f"UPDATE {PROJECT_TABLE} SET name='' WHERE owner_id=%s AND id=%s",(owner_b,"p"*32))
+        denied(lambda:back.export(t,p),ValueError)
+        admin.execute(f"UPDATE {PROJECT_TABLE} SET name=repeat('x',1048577) WHERE owner_id=%s AND id=%s",(owner_b,"p"*32))
+        denied(lambda:back.export(t,p),WorkspaceLimit)
+        admin.execute(f"UPDATE {PROJECT_TABLE} SET name='QA Türkçe' WHERE owner_id=%s AND id=%s",(owner_b,"p"*32))
+        require(back.export(t,p)==export_bundle(seeds[1].backup_snapshot()),"PG_BACKUP_EXPORT_EXACT")
+        set_observation(obs_a);ta,pa=pair()
+        denied(lambda:back.export(t,p),PermissionError)
+        require(back.export(ta,pa)==export_bundle(seeds[0].backup_snapshot()),"PG_BACKUP_EXPORT_SCOPE")
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
@@ -1444,4 +1535,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","backup_export_exact":"PASS","backup_export_scope":"PASS","backup_export_limits":"PASS","backup_export_sqlite_restore":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
