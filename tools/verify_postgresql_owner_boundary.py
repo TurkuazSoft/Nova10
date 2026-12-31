@@ -95,7 +95,10 @@ def main():
                    help="Explicit isolated Psycopg 3.3.11 and private libpq Linux QA")
     p.add_argument("--workspace-stage", action="store_true",
                    help="Schema14 synthetic source backup roundtrip, requires --python-driver")
+    p.add_argument("--owner-admission", action="store_true",
+                   help="Synthetic native owner enrollment and session lock, requires --python-driver")
     ns = p.parse_args()
+    require(not ns.owner_admission or ns.python_driver, "PG_OWNER_DRIVER_REQUIRED")
     require(not ns.workspace_stage or ns.python_driver, "PG_STAGE_DRIVER_REQUIRED")
     binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
     require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
@@ -228,6 +231,15 @@ RESET ROLE;
                                                           "rows":stage_receipt["rows"]}
             else:
                 checks["schema14_workspace_roundtrip"] = "NOT_RUN"
+
+            if ns.owner_admission:
+                from postgresql_workspace_owner_qa import exercise_owner
+                exercise_owner(port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
+                               data_role=roles["data"],data_password=passwords["data"],
+                               owner_a=A,owner_b=B,message_a=M1)
+                checks["durable_native_owner_admission"] = "PASS"
+            else:
+                checks["durable_native_owner_admission"] = "NOT_RUN"
 
             # Other owner's primary key is not a valid FK target under A.
             deny(scoped(A, f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C2}','cross',NULL)"), "23503")

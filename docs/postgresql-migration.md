@@ -290,3 +290,37 @@ PYTHONPATH="$PWD:$DRIVER_DIR" PSYCOPG_IMPL=python LD_LIBRARY_PATH="$PRIVATE_LIBP
   istemciye verilmez. Mevcut native principal/memory consent
   yetkileri genişlemez. Tam adapter ve user-specific backup/export
   yeni bu gerçek auth contract tamamlanınca aktive edilebilir.
+
+## Native workspace owner admission adayı — 31 Aralık
+
+`services/workspace_owner_admission.py` uygulamaya henüz bağlanmamış ayrı
+workspace-domain kontratıdır. Mevcut WindowsAccountObservation biçimi
+(SID hash + logon authentication ID + console session) yeniden
+kullanılır, fakat memory principal veya native OWNER grant olarak
+yorumlanmaz. Server-only pre-enrolled owner UUID, active revision;
+mevcut WorkspaceSession pair callback ile opaque binding, cookie/CSRF
+ve session lock; her kısa data transaction öncesi ve commit öncesi
+native observation/enrollment tekrar kontrolü. No HTTP owner selector,
+no automatic enrollment, no client-supplied identity or privilege.
+Native account token insanın fiziksel varlığı/onayı anlamına gelmez.
+
+`--owner-admission` gerçek PostgreSQL17.12 disposable QA:
+`system.workspace_owner_enrollments` mevcut synthetic accounts'a FK,
+ayrı least privilege auth login sadece enrollment SELECT + sabit
+`SECURITY DEFINER` exact active/revision lock function (fixed
+search_path, no PUBLIC execute, no dynamic SQL). Row FOR SHARE auth
+transaction içinde kalır; trusted caller data commit/rollback sonlanana
+kadar auth transaction kapatmaz. Concurrent revoke gerçek 150ms lock
+timeout ile reddedilir; data commit sonrası revoke başarılı ve eski
+session artık erişemez. System role/data credentials yeni yetki almaz;
+data role enrollment ve function'a, auth role kullanıcı mesajına ve
+enrollment update'e erişemez. Native gözlem değişirse, aynı SID dahi,
+eski pairing reddedilir; yeni owner aynı logical store'a karışmaz.
+Native observation final commit kontrolünde kaybolursa gerçek UPDATE rollback olur.
+Revision değişikliğinde eski oturum geçerli olmaz; logout, reissue,
+CSRF, unknown binding, persistent revoke/reopen gerçek DB ile sınanır.
+Pure Python testler expiry, identity validation ve failed hold kapsar.
+Örnek CLI önceki `--python-driver --workspace-stage` komutuna
+`--owner-admission` ekler. WindowsAccountObservation bu QA'da **sentetik**;
+gerçek native enrollment UI/approval, Windows token ve driver portable,
+full product adapter ve cutover hâlâ NOT_RUN. Önceki SQLite korunur.
