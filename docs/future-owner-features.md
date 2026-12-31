@@ -77,4 +77,12 @@ B Studio (açılıp kapanabilir kaynak/model/proje yan paneli),
 C ayrı Yönetim Merkezi (Gözcü, sürüm yönetimi, veri seti kartları).
 Öneri: A/B tek mevcut sohbet arayüzünde iki görünüm, C mevcut
 AdminPanel; her üç tema ile kullanılabilir. Görseller örnek durumlar
-içerir, ürün kabulü değildir. Kesin görsel tercih henüz onaylanmadı.
+içerir, ürün kabulü değildir.
+
+03:03 kullanıcı onayı: **Studio varsayılan**, Odak alternatif görünüm;
+mevcut Yönetim Merkezi aynı görsel sistemde uygulama içi geniş
+modal (ayrı tarayıcı penceresi değil), desktop genişletilebilir ve
+mobilde tam ekran. Modal aç/kapat, Escape, focus trap/return, mevcut
+sohbet state'i ve gerçek server-side rol/kapsam korunur. Yönetim
+verisi kişisel ekrana sızmaz; ikinci admin paneli oluşturulmaz.
+Önce mevcut işlevler, sonra görünüm ve gerçek browser kabulü.

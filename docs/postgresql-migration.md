@@ -152,3 +152,40 @@ açmak için current owner/grant ve hash/revision ayrıca doğrulanır.
 Gözcü sistem gözlemleri yalnız system şeması; Veri Seti Merkezi
 owner scope ve açık export izni ile ayrı. Bkz.
 [gelecek özellikler](future-owner-features.md).
+
+## Gerçek PostgreSQL 17.12 izolasyon fizibilitesi — 03:03
+
+[verify_postgresql_owner_boundary.py](../tools/verify_postgresql_owner_boundary.py)
+gerçek, geçici, rootless Linux PostgreSQL kümesi ile çalıştırıldı:
+Debian PostgreSQL 17.12 (17.12-0+deb13u1), loopback, SCRAM,
+açık bin/share/library yolu, rastgele test parolaları ve boş sentetik DB.
+Sistem/kullanıcı verisine veya kurulu DB'ye bağlanılmaz.
+
+- İki schema, ayrı login rolleri, NOLOGIN schema sahibi; FORCE RLS,
+  default deny. Transaction-local owner bağlamı aynı bağlantıda commit
+  ve rollback ardından temizlenir. Global owner/proje id karışmaz.
+- `(owner_id,id)` anahtar + `(owner_id,conversation_id)` FK: başka
+  sahibin sohbetine mesaj ekleme, owner değiştirme, diğer kullanıcı
+  update/delete, yetkisiz schema/DDL/SET ROLE reddedildi; kendi
+  create/read/update/delete ve join gerçek DB'de çalıştı.
+- Sadece seçili owner'ın ID/label/message/citation örneği JSON export;
+  sistem/kimlik/şifre/izin yok. Sınırlı sentetik import shape ve
+  ilişki kontrolü, preview SHA, değişen/bozulmuş payload reddi;
+  hedef owner bağlamı server tarafında bağlanır, imported owner yok.
+  Aynı owner içinde mükerrer ID overwrite edilmez; ikinci statement
+  çakışırsa ilk insert dahil bütün transaction geri alınır.
+- İki schema birlikte pg_dump/pg_restore, kullanıcı verileri ve
+  kaynak kimlikleri birebir, RLS ve sistem rol sınırı restore sonrası
+  da doğrulandı.
+
+GUC yalnız **güvenilir server** transaction'ı tarafından belirlenebilir;
+bu RLS modeli data rolünün parolası çalınırsa veya kullanıcılar serbest
+SQL çalıştırabiliyorsa güvenlik sınırı değildir. Ürün için parametreli
+SQL, server-authenticated owner, connection checkout reset ve en az
+yetki gerekir; hiç bir istemciye DB kimliği veya GUC kontrolü verilmez.
+Sentetik citation fixture ürünün schema13 citation contract'ı değildir;
+gerçek adapter aynı typed citation codec ve migration kurallarını
+kullanmalıdır. Linux test dört grup PASS; PostgreSQL ürün adapteri,
+gerçek kullanıcı import/migration, Windows portable, CI gate ve
+gerçek kullanıcı kabulü **NOT_RUN**. Sonraki: gerçek repository
+adapter tasarımı + exact parity, migration ve portable Windows.

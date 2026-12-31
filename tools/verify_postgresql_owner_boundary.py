@@ -1,0 +1,276 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_postgresql_owner_boundary.py
+# Amac: Sentetik verilerle gercek PostgreSQL sahiplik ve geri yukleme QA
+# Modul - Python QA
+# Version: 0.1.0
+# Aciklama: Urun adapteri veya kullanici DB migration araci degildir
+# Bagimli Oldugu Katman: Repository | QA
+"""Run a disposable loopback-only PostgreSQL cluster with explicit local binaries.
+
+This is a feasibility gate, not a product adapter or user-data import tool.
+The data-role credentials and owner context belong to a trusted server only.
+RLS with a custom GUC does NOT protect against a stolen data-role password
+or arbitrary SQL execution by that role.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import uuid
+
+A = "10000000-0000-0000-0000-000000000001"
+B = "10000000-0000-0000-0000-000000000002"
+C1 = "20000000-0000-0000-0000-000000000001"
+C2 = "20000000-0000-0000-0000-000000000002"
+M1 = "30000000-0000-0000-0000-000000000001"
+M2 = "30000000-0000-0000-0000-000000000002"
+C3 = "20000000-0000-0000-0000-000000000003"
+C4 = "20000000-0000-0000-0000-000000000004"
+M3 = "30000000-0000-0000-0000-000000000003"
+M4 = "30000000-0000-0000-0000-000000000004"
+
+
+def require(condition, code):
+    if not condition:
+        raise RuntimeError(code)
+
+
+def validated_import(bundle):
+    """Fixture's bounded, owner-free, relation-checked import contract."""
+    if type(bundle) is not dict or set(bundle) != {"schema", "conversations", "messages"} or bundle["schema"] != 1:
+        raise ValueError("IMPORT_SHAPE")
+    conversations, messages = bundle["conversations"], bundle["messages"]
+    if type(conversations) is not list or type(messages) is not list or len(conversations) > 32 or len(messages) > 128:
+        raise ValueError("IMPORT_LIMIT")
+    ids = set()
+    for row in conversations:
+        if type(row) is not dict or set(row) != {"id", "label"}:
+            raise ValueError("IMPORT_SHAPE")
+        if type(row["id"]) is not str or str(uuid.UUID(row["id"])) != row["id"] or row["id"] in ids:
+            raise ValueError("IMPORT_ID")
+        if type(row["label"]) is not str or not 1 <= len(row["label"].encode()) <= 256 or "\x00" in row["label"]:
+            raise ValueError("IMPORT_VALUE")
+        ids.add(row["id"])
+    message_ids = set()
+    for row in messages:
+        if type(row) is not dict or set(row) != {"id", "conversation_id", "body", "citation"}:
+            raise ValueError("IMPORT_SHAPE")
+        if type(row["id"]) is not str or str(uuid.UUID(row["id"])) != row["id"] or row["id"] in message_ids:
+            raise ValueError("IMPORT_ID")
+        if type(row["conversation_id"]) is not str or row["conversation_id"] not in ids:
+            raise ValueError("IMPORT_REFERENCE")
+        if type(row["body"]) is not str or not 1 <= len(row["body"].encode()) <= 16384 or "\x00" in row["body"]:
+            raise ValueError("IMPORT_VALUE")
+        citation = row["citation"]
+        # Synthetic opaque citation fixture, never a current access grant.
+        if citation is not None and (type(citation) is not dict or set(citation) != {"source", "page"} or
+                type(citation["source"]) is not str or len(citation["source"]) != 64 or
+                any(ch not in "0123456789abcdef" for ch in citation["source"]) or
+                type(citation["page"]) is not int or not 1 <= citation["page"] <= 10000):
+            raise ValueError("IMPORT_CITATION")
+        message_ids.add(row["id"])
+    encoded = json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(encoded) > 262144:
+        raise ValueError("IMPORT_LIMIT")
+    # Hex literal only; values never interpolate into SQL syntax.
+    return encoded
+
+
+def preview_import(bundle):
+    encoded = validated_import(bundle)
+    return {"sha256": hashlib.sha256(encoded).hexdigest(), "conversations": len(bundle["conversations"]),
+            "messages": len(bundle["messages"])}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--bin", type=Path, required=True)
+    p.add_argument("--share", type=Path, required=True)
+    p.add_argument("--library-dir", type=Path)
+    ns = p.parse_args()
+    binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
+    require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PG") and k not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}
+    if ns.library_dir:
+        env["LD_LIBRARY_PATH"] = str(ns.library_dir.resolve(strict=True))
+    env.update(PGHOST="127.0.0.1", PGDATABASE="postgres", LC_ALL="C.UTF-8")
+    roles = {r: "nova10_qa_" + r for r in ("bootstrap", "system", "data")}
+    passwords = {r: secrets.token_hex(32) for r in roles}
+    checks = {}
+
+    def call(args, *, environment=env, sql=None):
+        return subprocess.run([str(binary / args[0]), *args[1:]], input=sql, encoding="utf-8",
+                              capture_output=True, env=environment, timeout=45, check=False)
+
+    def run(args, *, sql=None):
+        result = call(args, sql=sql)
+        require(result.returncode == 0, "PG_QA_" + args[0].upper() + "_FAIL")
+        return result.stdout.strip()
+
+    def db(sql, role="bootstrap", database="nova10_qa"):
+        e = {**env, "PGUSER": roles[role], "PGPASSWORD": passwords[role], "PGDATABASE": database}
+        return call(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"], environment=e, sql=sql)
+
+    def expect(sql, value, role="bootstrap", database="nova10_qa"):
+        result = db(sql, role, database)
+        require(result.returncode == 0 and result.stdout.strip() == value, "PG_QA_ASSERT_" + role)
+
+    def deny(sql, state, role="data"):
+        result = db(sql, role)
+        require(result.returncode != 0 and f"ERROR:  {state}:" in result.stderr, "PG_QA_EXPECTED_" + state)
+
+    def scoped(owner, sql, end="COMMIT"):
+        return f"BEGIN; SET LOCAL nova10.owner_id='{owner}'; {sql}; {end};"
+
+    def export(owner, database="nova10_qa"):
+        result = db(scoped(owner, """SELECT jsonb_build_object('schema',1,
+            'conversations',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'label',label) ORDER BY id) FROM data.conversations),'[]'::jsonb),
+            'messages',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'conversation_id',conversation_id,'body',body,'citation',citation) ORDER BY id) FROM data.messages),'[]'::jsonb))"""), "data", database)
+        require(result.returncode == 0, "PG_QA_EXPORT")
+        return json.loads(result.stdout.strip())
+
+    def import_sql(owner, bundle, approved_digest):
+        encoded = validated_import(bundle)
+        require(hashlib.sha256(encoded).hexdigest() == approved_digest, "PG_QA_IMPORT_PREVIEW_CHANGED")
+        value = f"convert_from(decode('{encoded.hex()}','hex'),'UTF8')::jsonb"
+        return scoped(owner, f"""INSERT INTO data.conversations(owner_id,id,label)
+          SELECT current_setting('nova10.owner_id')::uuid,id,label FROM jsonb_to_recordset(({value})->'conversations') AS c(id uuid,label text);
+          INSERT INTO data.messages(owner_id,id,conversation_id,body,citation)
+          SELECT current_setting('nova10.owner_id')::uuid,id,conversation_id,body,citation FROM jsonb_to_recordset(({value})->'messages') AS m(id uuid,conversation_id uuid,body text,citation jsonb)""")
+
+    version = run(["postgres", "--version"])
+    with tempfile.TemporaryDirectory(prefix="nova10-pg-qa-") as tmp:
+        root = Path(tmp)
+        f = root / "pw"
+        with os.fdopen(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as w:
+            w.write(passwords["bootstrap"] + "\n")
+        run(["initdb", "-D", str(root / "db"), "-L", str(share), "-U", roles["bootstrap"],
+             "-A", "scram-sha-256", "--pwfile", str(f), "--locale=C.UTF-8", "--encoding=UTF8"])
+        f.unlink()
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        env.update(PGPORT=str(port), PGUSER=roles["bootstrap"], PGPASSWORD=passwords["bootstrap"])
+        run(["pg_ctl", "-D", str(root / "db"), "-l", str(root / "postgres.log"), "-o",
+             f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c jit=off", "-w", "start"])
+        try:
+            run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"], sql="CREATE DATABASE nova10_qa;")
+            result = db(f"""
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+CREATE ROLE nova10_qa_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE {roles['system']} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{passwords['system']}';
+CREATE ROLE {roles['data']} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{passwords['data']}';
+CREATE SCHEMA system AUTHORIZATION nova10_qa_owner;
+CREATE SCHEMA data AUTHORIZATION nova10_qa_owner;
+SET ROLE nova10_qa_owner;
+CREATE TABLE system.accounts(id uuid PRIMARY KEY,label text NOT NULL);
+CREATE TABLE system.settings(key text PRIMARY KEY,value jsonb NOT NULL);
+CREATE TABLE data.conversations(owner_id uuid NOT NULL REFERENCES system.accounts(id),id uuid NOT NULL,label text NOT NULL,PRIMARY KEY(owner_id,id));
+CREATE TABLE data.messages(owner_id uuid NOT NULL,id uuid NOT NULL,conversation_id uuid NOT NULL,body text NOT NULL,citation jsonb,
+ PRIMARY KEY(owner_id,id),FOREIGN KEY(owner_id,conversation_id) REFERENCES data.conversations(owner_id,id));
+CREATE INDEX ON data.messages(owner_id,conversation_id,id);
+INSERT INTO system.accounts VALUES ('{A}','A'),('{B}','B');
+INSERT INTO system.settings VALUES ('ocr.enabled','false'::jsonb);
+INSERT INTO data.conversations VALUES ('{A}','{C1}','A chat'),('{B}','{C2}','B chat');
+INSERT INTO data.messages VALUES ('{A}','{M1}','{C1}','A: Türkçe OEM 9807289880','{{"source":"{"a"*64}","page":1}}'),('{B}','{M2}','{C2}','B: separate fixture',NULL);
+ALTER TABLE data.conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE data.messages ENABLE ROW LEVEL SECURITY;
+CREATE POLICY owner_conversations ON data.conversations TO nova10_qa_data USING (owner_id = NULLIF(current_setting('nova10.owner_id',true),'')::uuid) WITH CHECK (owner_id = NULLIF(current_setting('nova10.owner_id',true),'')::uuid);
+CREATE POLICY owner_messages ON data.messages TO nova10_qa_data USING (owner_id = NULLIF(current_setting('nova10.owner_id',true),'')::uuid) WITH CHECK (owner_id = NULLIF(current_setting('nova10.owner_id',true),'')::uuid);
+ALTER TABLE data.conversations FORCE ROW LEVEL SECURITY;
+ALTER TABLE data.messages FORCE ROW LEVEL SECURITY;
+GRANT USAGE ON SCHEMA system TO nova10_qa_system;
+GRANT SELECT ON system.accounts,system.settings TO nova10_qa_system;
+GRANT USAGE ON SCHEMA data TO nova10_qa_data;
+GRANT SELECT,INSERT,UPDATE,DELETE ON data.conversations,data.messages TO nova10_qa_data;
+RESET ROLE;
+""")
+            require(result.returncode == 0, "PG_QA_SCHEMA")
+            expect("SELECT COUNT(*) FROM data.messages;", "0", "data")
+            expect(scoped(A, "SELECT body FROM data.messages") + "SELECT COUNT(*) FROM data.messages;" +
+                   scoped(B, "SELECT body FROM data.messages", "ROLLBACK") + "SELECT COUNT(*) FROM data.messages;",
+                   "A: Türkçe OEM 9807289880\n0\nB: separate fixture\n0", "data")
+            expect("SELECT COUNT(*) FROM system.settings;", "1", "system")
+            deny("SELECT * FROM data.messages;", "42501", "system")
+            deny("SELECT * FROM system.settings;", "42501")
+            deny("ALTER TABLE data.messages DISABLE ROW LEVEL SECURITY;", "42501")
+            deny("SET ROLE nova10_qa_owner;", "42501")
+            checks["separate_roles_and_context_reset"] = "PASS"
+            # Other owner's primary key is not a valid FK target under A.
+            deny(scoped(A, f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C2}','cross',NULL)"), "23503")
+            deny(scoped(A, f"INSERT INTO data.messages VALUES ('{B}','{M3}','{C2}','cross',NULL)"), "42501")
+            deny(scoped(A, f"UPDATE data.messages SET owner_id='{B}' WHERE id='{M1}'"), "42501")
+            expect(scoped(A, f"WITH changed AS (UPDATE data.messages SET body='bad' WHERE id='{M2}' RETURNING id) SELECT count(*) FROM changed"), "0", "data")
+            expect(scoped(A, f"WITH deleted AS (DELETE FROM data.messages WHERE id='{M2}' RETURNING id) SELECT count(*) FROM deleted"), "0", "data")
+            expect(scoped(A, "SELECT c.label||':'||m.body FROM data.conversations c JOIN data.messages m USING(owner_id) WHERE c.id=m.conversation_id"), "A chat:A: Türkçe OEM 9807289880", "data")
+            expect(scoped(A, f"INSERT INTO data.conversations VALUES ('{A}','{C3}','temporary')"), "", "data")
+            expect(scoped(A, f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C3}','test',NULL)"), "", "data")
+            expect(scoped(A, f"WITH changed AS (UPDATE data.messages SET body='updated' WHERE id='{M3}' RETURNING body) SELECT body FROM changed"), "updated", "data")
+            expect(scoped(A, f"WITH removed AS (DELETE FROM data.messages WHERE id='{M3}' RETURNING id) SELECT count(*) FROM removed"), "1", "data")
+            expect(scoped(A, f"WITH removed AS (DELETE FROM data.conversations WHERE id='{C3}' RETURNING id) SELECT count(*) FROM removed"), "1", "data")
+            deny(f"INSERT INTO data.conversations VALUES ('{A}','{C3}','unscoped');", "42501")
+            # Even an administrative insert cannot attach A's message to B's conversation.
+            deny(f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C2}','cross',NULL);", "23503", "bootstrap")
+            checks["composite_foreign_key_and_owner_crud"] = "PASS"
+            before_a, before_b = export(A), export(B)
+            require(before_a["messages"][0]["citation"] == {"source": "a"*64, "page": 1}, "PG_QA_CITATION")
+            require(before_b["messages"][0]["body"] == "B: separate fixture", "PG_QA_EXPORT_B")
+            # Export only one's own scope: identical logical IDs can exist in separate owners.
+            preview_a = preview_import(before_a)
+            require(preview_a["conversations"] == preview_a["messages"] == 1 and export(A) == before_a and export(B) == before_b, "PG_QA_PREVIEW_READONLY")
+            expect(import_sql(B, before_a, preview_a["sha256"]), "", "data")
+            require(export(A) == before_a and len(export(B)["messages"]) == 2, "PG_QA_REBIND")
+            deny(import_sql(B, before_a, preview_a["sha256"]), "23505")
+            require(len(export(B)["messages"]) == 2, "PG_QA_DUPLICATE")
+            fixture = {"schema": 1, "conversations": [{"id": C3, "label": "Imported"}],
+                       "messages": [{"id": M3, "conversation_id": C3, "body": "Türkçe 'quote' ; SELECT 1", "citation": None}]}
+            preview = preview_import(fixture)
+            changed = {**fixture, "messages": [{**fixture["messages"][0], "body": "changed after preview"}]}
+            try:
+                import_sql(A, changed, preview["sha256"])
+            except RuntimeError as exc:
+                require(str(exc) == "PG_QA_IMPORT_PREVIEW_CHANGED", "PG_QA_PREVIEW_ERROR")
+            else:
+                raise RuntimeError("PG_QA_PREVIEW_CHANGED_ACCEPTED")
+            require(export(A) == before_a, "PG_QA_PREVIEW_MUTATED")
+            expect(import_sql(A, fixture, preview["sha256"]), "", "data")
+            a_after = export(A)
+            require(a_after["messages"][-1] == fixture["messages"][0], "PG_QA_EXACT_IMPORT")
+            # First conversation insert succeeds but following duplicate message rolls it back.
+            collision = {"schema": 1, "conversations": [{"id": C4, "label": "rollback"}],
+                         "messages": [{"id": M3, "conversation_id": C4, "body": "duplicate", "citation": None}]}
+            deny(import_sql(A, collision, preview_import(collision)["sha256"]), "23505")
+            require(export(A) == a_after and len(export(B)["messages"]) == 2, "PG_QA_ATOMIC_ROLLBACK")
+            for invalid in [
+                {**fixture, "owner_id": B},
+                {**fixture, "messages": [{**fixture["messages"][0], "owner_id": B}]},
+                {**fixture, "messages": [{**fixture["messages"][0], "conversation_id": C2}]},
+                {**fixture, "messages": [{**fixture["messages"][0], "citation": {"grant": True}}]},
+            ]:
+                try:
+                    validated_import(invalid)
+                except ValueError:
+                    continue
+                raise RuntimeError("PG_QA_IMPORT_VALIDATION")
+            checks["owner_free_typed_export_import_atomic_rollback"] = "PASS"
+            saved_a, saved_b = export(A), export(B)
+            run(["pg_dump", "-Fc", "-f", str(root / "both-schema.dump"), "nova10_qa"])
+            run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"], sql="CREATE DATABASE nova10_qa_restore;")
+            run(["pg_restore", "--exit-on-error", "-d", "nova10_qa_restore", str(root / "both-schema.dump")])
+            require(export(A, "nova10_qa_restore") == saved_a and export(B, "nova10_qa_restore") == saved_b, "PG_QA_RESTORE")
+            expect("SELECT count(*) FROM system.settings;", "1", "system", "nova10_qa_restore")
+            expect("SELECT count(*) FROM data.messages;", "0", "data", "nova10_qa_restore")
+            checks["consistent_system_data_dump_restore"] = "PASS"
+        finally:
+            run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
+    print(json.dumps({"schema": "nova10.postgresql-owner-boundary.qa.v1", "postgres": version,
+                      "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
+                      "windows_portable": "NOT_RUN", "user_data": "NOT_RUN"}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
