@@ -828,3 +828,23 @@ Hatalı CSRF, yeniden eşleme, işlem sırasında revoke, aktif iş,
 sınır aşımı ve bozuk kaydın export edilmemesi test edilir.
 PostgreSQL restore, ürün controller bağlantısı, gerçek kullanıcı
 verisi ve ürün aktivasyonu bu aşamada yapılmaz.
+
+### Kullanıcı yedeği: salt okunur geri yükleme ön incelemesi
+
+Dokuz tablonun export, iki owner izolasyonu ve SQLite'a birebir
+geri yükleme kontrolü Windows/Linux CI 52991283754 ile 6/6 başarılıdır.
+Aday PG backup portunun inspect işlemi yalnız yetkili session token/CSRF
+sonrası ortak parse_bundle ile doğrulanmış byte dizisini kabul eder.
+Tam girdi SHA-256 ve sayılar döner; hiçbir veri, bilet veya restore
+yetkisi saklanmaz. SQL öncesi PostgreSQL text tipinde temsil edilemeyen
+NUL karakterleri reddedilir (SQLite dosyası değiştirilmez).
+Admitted repeatable-read read-only işleminde yalnız mevcut owner'ın
+sekiz veri tablosunda boşluk ve settings satırında ortak varsayılan
+veya tam eşleşme kuralı kontrol edilir. Aktif iş de dolu hedef demektir.
+SQLite'ın mevcut staging + target kontrolüyle karşılaştırılmıştır:
+boş hedef, tam eşleşen ve farklı settings, mevcut veri, aktif iş,
+iki owner, değişmiş/bozuk girdi, exact-byte SHA, tekrar pairing ve revoke.
+Aday, mantıksal inceleme ve target_compatible bilgisidir; PostgreSQL
+üzerinde staging/restore, kalıcı receipt veya uygulama entegrasyonu
+değildir. Her dönüş restore_supported=false; gelecekteki writer,
+hedefi ve tam girdiyi yeniden doğrulamadan yazamaz.

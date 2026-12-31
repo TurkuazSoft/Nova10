@@ -1526,6 +1526,90 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:back.export(t,p),PermissionError)
         require(back.export(ta,pa)==export_bundle(seeds[0].backup_snapshot()),"PG_BACKUP_EXPORT_SCOPE")
 
+        # Read-only inspection: compare to the SQLite empty-target rule
+        # using exact authenticated bytes. Never return a usable receipt.
+        import json
+        from services.workspace_backup import _json
+        raw=export_bundle(seeds[0].backup_snapshot())
+        rows,counts,digest=parse_bundle(raw)
+        def inspect_expected(db,t,p,value=raw):
+            incoming,cnt,sha=parse_bundle(value)
+            ready=db.inspect_backup(incoming)
+            expected={"counts":cnt,"sha256":sha,"target_compatible":ready,
+                      "reason":None if ready else "BACKUP_TARGET_NOT_EMPTY",
+                      "restore_supported":False}
+            require(back.inspect(t,p,value)==expected,"PG_BACKUP_INSPECT_PARITY")
+        inspect_expected(seeds[0],ta,pa)
+        require(back.export(ta,pa)==raw,"PG_BACKUP_INSPECT_READ_ONLY")
+        # Active job is an occupied target, not an overwrite opportunity.
+        busy="b"*32
+        seeds[0].reserve_chat_job("w"*32,busy,"c"*64,"busy inspection",requested_mode="Work")
+        ticket=jobs.reserve(ta,pa,"w"*32,busy,"c"*64,"busy inspection",requested_mode="Work")
+        require(ticket is not None,"PG_BACKUP_INSPECT_BUSY")
+        inspect_expected(seeds[0],ta,pa)
+        jobs.fail(ticket,"JOB_INTERRUPTED");seeds[0].fail_chat_job(busy,"JOB_INTERRUPTED")
+        set_observation(obs_b);tb,pb=pair()
+        b_before=back.export(tb,pb)
+        inspect_expected(seeds[1],tb,pb)
+        denied(lambda:back.inspect(ta,pa,raw),PermissionError)
+        require(back.export(tb,pb)==b_before,"PG_BACKUP_INSPECT_READ_ONLY")
+        # Clear only synthetic A data in the isolated harness; B stays
+        # populated, ensuring no cross-owner target checks or disclosure.
+        for table in reversed(TABLES):
+            if table!="workspace_settings":
+                admin.execute(f"DELETE FROM {_PROJECTIONS[table][0]} WHERE owner_id=%s",(owner_a,))
+        admin.execute(f"UPDATE {SETTINGS_TABLE} SET display_name='',default_model='',ui_scale=100,chat_bubbles=0,assistant_prompt='' WHERE owner_id=%s",(owner_a,))
+        empty=SQLiteWorkspace(Path(root)/"inspect-empty-a.db");empty.initialize()
+        set_observation(obs_a);ta,pa=pair()
+        before=back.export(ta,pa)
+        inspect_expected(empty,ta,pa)
+        # Same payload with changed whitespace: exact input SHA must differ,
+        # not merely the canonical payload hash.
+        inspect_expected(empty,ta,pa,raw+b" ")
+        require(back.inspect(ta,pa,raw)["sha256"]!=back.inspect(ta,pa,raw+b" ")["sha256"],"PG_BACKUP_INSPECT_DIGEST")
+        # Invalid input is rejected before opening the data transaction.
+        invalid=json.loads(raw);invalid["data"]["projects"][0]["name"]="tampered"
+        with patch.object(repo,"_transaction",side_effect=AssertionError("SQL before validation")):
+            denied(lambda:back.inspect(ta,pa,_json(invalid)),ValueError)
+            denied(lambda:back.inspect(ta,pa,bytearray(raw)),ValueError)
+            denied(lambda:back.inspect(ta,"incorrect",raw),PermissionError)
+            denied(lambda:back.inspect(ta,pa,b""),WorkspaceLimit)
+        set_final_observation_loss(3)
+        denied(lambda:back.inspect(ta,pa,raw),PermissionError)
+        set_final_observation_loss(None)
+        require(back.export(ta,pa)==before,"PG_BACKUP_INSPECT_READ_ONLY")
+        # Existing SQLite NUL text is legal in the backup but cannot be
+        # represented in PG text; reject instead of making a lossy migration.
+        nonportable=seeds[0].backup_snapshot()
+        nonportable["messages"][0]["content"]+="\x00"
+        null_raw=export_bundle(nonportable)
+        with patch.object(repo,"_transaction",side_effect=AssertionError("SQL before validation")):
+            denied(lambda:back.inspect(ta,pa,null_raw),ValueError)
+        # A default or exact imported settings row is eligible; any other
+        # settings (even with all relations empty) must remain unchanged.
+        options=rows["workspace_settings"][0]
+        for key in TABLES["workspace_settings"][1:]:
+            patch_value={key:options[key]}
+            empty.patch_settings(patch_value)
+            write(ta,pa,repo.patch_settings,patch_value)
+        inspect_expected(empty,ta,pa)
+        empty.patch_settings({"display_name":"Other settings"})
+        write(ta,pa,repo.patch_settings,{"display_name":"Other settings"})
+        inspect_expected(empty,ta,pa)
+        require(back.export(ta,pa)==export_bundle(empty.backup_snapshot()),"PG_BACKUP_INSPECT_READ_ONLY")
+        # A new nonempty project also prevents inspection eligibility even
+        # when all settings match. No source rows have been written.
+        empty.patch_settings({"display_name":options["display_name"]})
+        write(ta,pa,repo.patch_settings,{"display_name":options["display_name"]})
+        record={"id":"i"*32,"name":"Target only","updated_at":"now"}
+        empty.create_project(record);write(ta,pa,repo.create_project,record)
+        inspect_expected(empty,ta,pa)
+        require(back.export(ta,pa)==export_bundle(empty.backup_snapshot()),"PG_BACKUP_INSPECT_READ_ONLY")
+        set_observation(obs_b);tb,pb=pair()
+        denied(lambda:back.inspect(ta,pa,raw),PermissionError)
+        require(back.export(tb,pb)==b_before,"PG_BACKUP_INSPECT_SCOPE")
+        set_observation(obs_a);ta,pa=pair()
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
@@ -1535,4 +1619,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","backup_export_exact":"PASS","backup_export_scope":"PASS","backup_export_limits":"PASS","backup_export_sqlite_restore":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","backup_export_exact":"PASS","backup_export_scope":"PASS","backup_export_limits":"PASS","backup_export_sqlite_restore":"PASS","backup_inspect_parity":"PASS","backup_inspect_scope":"PASS","backup_inspect_digest":"PASS","backup_inspect_read_only":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

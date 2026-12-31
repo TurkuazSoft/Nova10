@@ -39,6 +39,14 @@ TABLES = {
 LIMITS = {"workspace_settings":1,"projects":100,"conversations":200,
           "messages":40000,"chat_results":20000,"chat_jobs":60000,"project_files":3200,"prompt_templates":PROMPT_LIMIT,"project_notes":NOTE_LIMIT}
 
+def compatible_restore_settings(current, incoming):
+    # Existing empty-workspace rule, shared by both adapters. The incoming
+    # row must already have passed schema14 backup validation.
+    defaults={"id":1,"display_name":"","default_model":"","ui_scale":100,
+              "chat_bubbles":0,"assistant_prompt":""}
+    return current==defaults or current==incoming
+
+
 def _check(ok):
     if not ok:
         raise ValueError("BACKUP_INVALID")

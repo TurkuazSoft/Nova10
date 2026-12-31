@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot, make_fork_copy_plan
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
-from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA
+from services.workspace_backup import TABLES, LIMITS, WORKSPACE_SCHEMA, compatible_restore_settings
 from services.knowledge_chat_context import encode_citation, decode_citation, present_citation
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.prompt_library import validate_template, PROMPT_LIMIT
@@ -157,8 +157,7 @@ class SQLiteWorkspace:
             if table!="workspace_settings" and c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
         current=dict(c.execute("SELECT * FROM workspace_settings WHERE id=1").fetchone())
-        defaults={"id":1,"display_name":"","default_model":"","ui_scale":100,"chat_bubbles":0,"assistant_prompt":""}
-        if current!=defaults and current!=rows["workspace_settings"][0]:
+        if not compatible_restore_settings(current,rows["workspace_settings"][0]):
             raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
 
     @staticmethod

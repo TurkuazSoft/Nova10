@@ -1,13 +1,14 @@
 # Dosya Yolu: REPO_ROOT/repositories/postgresql_workspace_backup_port.py
 # Amac: PostgreSQL kullanici yedegi, salt okunur aday port.
 # Modul - Python Repository | BURAK DEV STANDARD
-"""Owner-only schema14 export candidate; no restore or product activation."""
+"""Owner-only schema14 export and logical inspection; no restore or product activation."""
 from repositories.postgresql_workspace_preferences import (
     SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, MESSAGE_TABLE,
     FIXTURE_RESULT_TABLE, JOB_READ_TABLE, TEMPLATE_TABLE, NOTE_TABLE, FILE_TABLE,
 )
 from repositories.workspace_repository import WorkspaceConflict, WorkspaceLimit
-from services.workspace_backup import BACKUP_MAX, LIMITS, TABLES, export_bundle
+from services.workspace_backup import (BACKUP_MAX, LIMITS, TABLES, export_bundle,
+                                       parse_bundle, compatible_restore_settings)
 
 # Fixed internal names only. Preserve observable job insertion order and message
 # IDs; other PG relations have no SQLite rowid, so use stable logical keys.
@@ -55,8 +56,25 @@ def _snapshot(c, owner):
     return rows
 
 
+def _inspect_target(c, owner, rows):
+    # No restore or lock upgrade: one read-only snapshot. A separate writer
+    # must repeat these checks under the owner lock before inserting anything.
+    columns = TABLES["workspace_settings"]
+    current = c.execute(f"SELECT {','.join(columns)} FROM {SETTINGS_TABLE} WHERE owner_id=%s AND id=1",
+                        (owner,)).fetchone()
+    if current is None:
+        raise PermissionError("WORKSPACE_OWNER_DENIED")
+    if not compatible_restore_settings(dict(zip(columns,current)),rows["workspace_settings"][0]):
+        return False
+    for table,(relation,_) in _PROJECTIONS.items():
+        if table!="workspace_settings" and c.execute(
+                f"SELECT 1 FROM {relation} WHERE owner_id=%s LIMIT 1",(owner,)).fetchone():
+            return False
+    return True
+
+
 class PostgreSQLWorkspaceBackupPort:
-    """Explicit export only, bound to the existing session and owner admission."""
+    """Explicit read-only operations under the existing session and admission."""
 
     def __init__(self, session, repository):
         self._session = session
@@ -68,4 +86,24 @@ class PostgreSQLWorkspaceBackupPort:
                 # Do not return a partial/incomplete snapshot. Shared exact
                 # validator includes all nine tables, provenance and hashes.
                 return export_bundle(_snapshot(c,owner))
+        return self._session.run_bound(token,proof,bound)
+
+    def inspect(self, token, proof, raw):
+        # Parse only after session authorization, before beginning SQL. The
+        # exact bytes' digest is informational, not a restore receipt. Neither
+        # the uploaded content nor any authorization is retained.
+        def bound(binding):
+            if type(raw) is not bytes:
+                raise ValueError("BACKUP_INVALID")
+            rows,counts,digest = parse_bundle(raw)
+            # PostgreSQL text cannot represent U+0000 (SQLite can); refuse
+            # instead of silently changing a user's verified backup.
+            if any("\x00" in value for records in rows.values() for row in records
+                   for value in row.values() if type(value) is str):
+                raise ValueError("BACKUP_POSTGRESQL_TEXT_UNSUPPORTED")
+            with self._repository._transaction(binding) as (c, owner):
+                compatible = _inspect_target(c,owner,rows)
+                return {"counts":counts,"sha256":digest,"target_compatible":compatible,
+                        "reason":None if compatible else "BACKUP_TARGET_NOT_EMPTY",
+                        "restore_supported":False}
         return self._session.run_bound(token,proof,bound)
