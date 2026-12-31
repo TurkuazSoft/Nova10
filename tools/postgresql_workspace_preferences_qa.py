@@ -223,7 +223,7 @@ def create_schema(admin, owner_a, owner_b, role):
         admin.execute(f"REVOKE ALL ON FUNCTION {FORK_FUNCTION}(text,text,text,bigint,bigint,text) FROM PUBLIC")
         admin.execute(f"GRANT EXECUTE ON FUNCTION {FORK_FUNCTION}(text,text,text,bigint,bigint,text) TO nova10_qa_data")
 
-def exercise_preferences(*, admin, data, admission, session, pair, set_observation,
+def exercise_preferences(*, admin, data, restore, admission, session, pair, set_observation,
                          obs_a, obs_b, owner_a, owner_b, data_role, set_final_observation_loss):
     import psycopg
     create_schema(admin, owner_a, owner_b, data_role)
@@ -1610,6 +1610,112 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         require(back.export(tb,pb)==b_before,"PG_BACKUP_INSPECT_SCOPE")
         set_observation(obs_a);ta,pa=pair()
 
+        # The candidate import login is created only by the synthetic
+        # owner harness. Ordinary data role has no membership or grants.
+        from repositories.postgresql_workspace_restore_candidate import PostgreSQLWorkspaceRestoreCandidate, RESTORE_ROLE
+        from repositories import postgresql_workspace_restore_candidate as restore_module
+        admin.execute(f"GRANT USAGE ON SCHEMA data TO {RESTORE_ROLE}")
+        for table,columns in TABLES.items():
+            relation,_=_PROJECTIONS[table]
+            select=("owner_id",*columns)
+            if table=="chat_jobs":select+=("job_order",)
+            admin.execute(f"GRANT SELECT({','.join(select)}) ON {relation} TO {RESTORE_ROLE}")
+            if table=="workspace_settings":
+                admin.execute(f"GRANT UPDATE({','.join(columns[1:])}) ON {relation} TO {RESTORE_ROLE}")
+            else:
+                admin.execute(f"GRANT INSERT({','.join(select)}) ON {relation} TO {RESTORE_ROLE}")
+        admin.execute(f"CREATE POLICY restore_terminal_only ON {JOB_READ_TABLE} AS RESTRICTIVE FOR INSERT TO {RESTORE_ROLE} WITH CHECK (status IN ('completed','failed'))")
+        require(data.execute("SELECT pg_has_role(current_user,%s,'MEMBER')",(RESTORE_ROLE,)).fetchone()==(False,),"PG_BACKUP_RESTORE_ROLE")
+        denied(lambda:data.execute(f"SET ROLE {RESTORE_ROLE}"),psycopg.errors.InsufficientPrivilege)
+        denied(lambda:restore.execute("SELECT * FROM system.accounts"),psycopg.errors.InsufficientPrivilege)
+        denied(lambda:restore.execute("SELECT * FROM data.conversations"),psycopg.errors.InsufficientPrivilege)
+        require(restore.execute("SELECT id FROM "+PROJECT_TABLE).fetchall()==[],"PG_BACKUP_RESTORE_ROLE")
+        candidate=PostgreSQLWorkspaceRestoreCandidate(session,restore,admission)
+        def import_direct(binding,kind):
+            with candidate._repository._transaction(binding,write=True) as (c,o):
+                if kind=="cross":
+                    c.execute(f"INSERT INTO {PROJECT_TABLE}(owner_id,id,name,updated_at) VALUES (%s,%s,'other','now')",(owner_b,"g"*32))
+                elif kind=="running":
+                    c.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,fingerprint,status,question,job_order) VALUES (%s,%s,%s,%s,'running','forbidden',999999)",(o,"g"*32,"w"*32,"f"*64))
+                elif kind=="update":
+                    c.execute(f"UPDATE {JOB_READ_TABLE} SET error='forbidden' WHERE owner_id=%s",(o,))
+                else:
+                    c.execute(f"DELETE FROM {PROJECT_TABLE} WHERE owner_id=%s",(o,))
+        denied(lambda:session.run_bound_write(ta,pa,lambda b:import_direct(b,"cross")),psycopg.errors.InsufficientPrivilege)
+        for kind in ("update","delete"):
+            denied(lambda:session.run_bound_write(ta,pa,lambda b:import_direct(b,kind)),psycopg.errors.InsufficientPrivilege)
+        wrong=PostgreSQLWorkspaceRestoreCandidate(session,data,admission)
+        denied(lambda:wrong.prepare(ta,pa,raw),PermissionError)
+        # A currently has a project, B has a full independent backup.
+        project_conflict(lambda:candidate.prepare(ta,pa,raw),"BACKUP_TARGET_NOT_EMPTY")
+        write(ta,pa,repo.delete_project,record["id"]);empty.delete_project(record["id"])
+        target_before=back.export(ta,pa)
+        def prepare(t,p,value):
+            return candidate.prepare(t,p,value)["receipt"]
+        def apply(t,p,value,r,confirm=True):
+            return candidate.apply(t,p,value,r,confirm=confirm)
+        r=prepare(ta,pa,raw)
+        project_conflict(lambda:apply(ta,pa,raw+b" ",r),"BACKUP_INSPECTION_REQUIRED")
+        project_conflict(lambda:apply(ta,pa,raw,r),"BACKUP_INSPECTION_REQUIRED")
+        r=prepare(ta,pa,raw)
+        project_conflict(lambda:apply(ta,pa,raw,r,False),"BACKUP_INSPECTION_REQUIRED")
+        r=prepare(ta,pa,raw)
+        project_conflict(lambda:apply(ta,pa,raw,"ş"),"BACKUP_INSPECTION_REQUIRED")
+        r=prepare(ta,pa,raw)
+        with patch.object(restore_module,"BACKUP_MAX",len(raw)-1):
+            project_conflict(lambda:apply(ta,pa,raw,r),"BACKUP_INSPECTION_REQUIRED")
+        r=prepare(ta,pa,raw)
+        with patch.object(restore_module.time,"monotonic",return_value=10**12):
+            project_conflict(lambda:apply(ta,pa,raw,r),"BACKUP_INSPECTION_REQUIRED")
+        r=prepare(ta,pa,raw)
+        write(ta,pa,repo.create_project,record)
+        project_conflict(lambda:apply(ta,pa,raw,r),"BACKUP_TARGET_NOT_EMPTY")
+        write(ta,pa,repo.delete_project,record["id"])
+        require(back.export(ta,pa)==target_before,"PG_BACKUP_RESTORE_ROLLBACK")
+        # Simulate late write failure after actual inserts, then revocation.
+        real_insert=restore_module._insert
+        def late(c,o,rows):
+            real_insert(c,o,rows)
+            raise RuntimeError("PG_BACKUP_RESTORE_INJECTED")
+        r=prepare(ta,pa,raw)
+        with patch.object(restore_module,"_insert",side_effect=late):
+            denied(lambda:apply(ta,pa,raw,r),RuntimeError)
+        require(back.export(ta,pa)==target_before,"PG_BACKUP_RESTORE_ROLLBACK")
+        r=prepare(ta,pa,raw)
+        set_final_observation_loss(3)
+        denied(lambda:apply(ta,pa,raw,r),PermissionError)
+        set_final_observation_loss(None)
+        require(back.export(ta,pa)==target_before,"PG_BACKUP_RESTORE_ROLLBACK")
+        r=prepare(ta,pa,raw)
+        denied(lambda:apply(ta,"bad",raw,r),PermissionError)
+        set_observation(obs_b);tb,pb=pair()
+        denied(lambda:apply(ta,pa,raw,r),PermissionError)
+        project_conflict(lambda:apply(tb,pb,raw,r),"BACKUP_INSPECTION_REQUIRED")
+        require(back.export(tb,pb)==b_before,"PG_BACKUP_RESTORE_SCOPE")
+        set_observation(obs_a);ta,pa=pair()
+        r=prepare(ta,pa,raw)
+        require(apply(ta,pa,raw,r)==counts,"PG_BACKUP_RESTORE_EXACT")
+        require(back.export(ta,pa)==raw,"PG_BACKUP_RESTORE_EXACT")
+        project_conflict(lambda:apply(ta,pa,raw,r),"BACKUP_INSPECTION_REQUIRED")
+        project_conflict(lambda:candidate.prepare(ta,pa,raw),"BACKUP_TARGET_NOT_EMPTY")
+        # Restored receipts remain synthetic fixture history, not permitted
+        # new jobs. Generated UUIDs are unique across both owners.
+        require(admin.execute(f"SELECT count(*)=count(DISTINCT reservation_generation) FROM {JOB_READ_TABLE}").fetchone()==(True,),"PG_BACKUP_RESTORE_EXACT")
+        project_conflict(lambda:write(ta,pa,repo.reserve_chat_job,"c"*32,"z"*32,"f"*64,"fixture history"),"CHAT_FIXTURE_HISTORY")
+        denied(lambda:session.run_bound_write(ta,pa,lambda b:import_direct(b,"running")),psycopg.errors.InsufficientPrivilege)
+        set_observation(obs_b);tb,pb=pair()
+        require(back.export(tb,pb)==b_before,"PG_BACKUP_RESTORE_SCOPE")
+        # Independently restore the second synthetic owner with identical
+        # IDs but distinct content; neither restore touches the first.
+        for table in reversed(TABLES):
+            if table!="workspace_settings":
+                admin.execute(f"DELETE FROM {_PROJECTIONS[table][0]} WHERE owner_id=%s",(owner_b,))
+        _,b_counts,_=parse_bundle(b_before)
+        require(apply(tb,pb,b_before,prepare(tb,pb,b_before))==b_counts,"PG_BACKUP_RESTORE_EXACT")
+        require(back.export(tb,pb)==b_before,"PG_BACKUP_RESTORE_SCOPE")
+        set_observation(obs_a);ta,pa=pair()
+        require(back.export(ta,pa)==raw,"PG_BACKUP_RESTORE_SCOPE")
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
@@ -1619,4 +1725,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","backup_export_exact":"PASS","backup_export_scope":"PASS","backup_export_limits":"PASS","backup_export_sqlite_restore":"PASS","backup_inspect_parity":"PASS","backup_inspect_scope":"PASS","backup_inspect_digest":"PASS","backup_inspect_read_only":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","data_port_contract":"PASS","data_port_scope":"PASS","data_port_service":"PASS","data_port_methods":27,"job_port_parity":"PASS","job_port_replay":"PASS","job_port_fence":"PASS","job_port_owner_rollback":"PASS","backup_export_exact":"PASS","backup_export_scope":"PASS","backup_export_limits":"PASS","backup_export_sqlite_restore":"PASS","backup_inspect_parity":"PASS","backup_inspect_scope":"PASS","backup_inspect_digest":"PASS","backup_inspect_read_only":"PASS","backup_restore_exact":"PASS","backup_restore_role":"PASS","backup_restore_scope":"PASS","backup_restore_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

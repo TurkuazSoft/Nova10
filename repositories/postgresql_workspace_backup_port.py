@@ -73,6 +73,17 @@ def _inspect_target(c, owner, rows):
     return True
 
 
+def _parse_postgresql_backup(raw):
+    if type(raw) is not bytes:
+        raise ValueError("BACKUP_INVALID")
+    rows,counts,digest = parse_bundle(raw)
+    # PostgreSQL text cannot represent U+0000 (SQLite can); refuse
+    # instead of silently changing a user's verified backup.
+    if any("\x00" in value for records in rows.values() for row in records
+           for value in row.values() if type(value) is str):
+        raise ValueError("BACKUP_POSTGRESQL_TEXT_UNSUPPORTED")
+    return rows,counts,digest
+
 class PostgreSQLWorkspaceBackupPort:
     """Explicit read-only operations under the existing session and admission."""
 
@@ -93,14 +104,7 @@ class PostgreSQLWorkspaceBackupPort:
         # exact bytes' digest is informational, not a restore receipt. Neither
         # the uploaded content nor any authorization is retained.
         def bound(binding):
-            if type(raw) is not bytes:
-                raise ValueError("BACKUP_INVALID")
-            rows,counts,digest = parse_bundle(raw)
-            # PostgreSQL text cannot represent U+0000 (SQLite can); refuse
-            # instead of silently changing a user's verified backup.
-            if any("\x00" in value for records in rows.values() for row in records
-                   for value in row.values() if type(value) is str):
-                raise ValueError("BACKUP_POSTGRESQL_TEXT_UNSUPPORTED")
+            rows,counts,digest = _parse_postgresql_backup(raw)
             with self._repository._transaction(binding) as (c, owner):
                 compatible = _inspect_target(c,owner,rows)
                 return {"counts":counts,"sha256":digest,"target_compatible":compatible,

@@ -100,10 +100,14 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
                     nonlocal calls, change_after
                     calls=0
                     change_after=after
-                prefs=exercise_preferences(admin=admin,data=data,admission=admission,session=session,pair=pair,
-                    set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
-                    obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,data_role=data_role,
-                    set_final_observation_loss=set_final_observation_loss)
+                from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
+                restore_password=secrets.token_hex(32)
+                admin.execute(f"CREATE ROLE {RESTORE_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD '{restore_password}'")
+                with psycopg.connect(**params,user=RESTORE_ROLE,password=restore_password) as restore:
+                    prefs=exercise_preferences(admin=admin,data=data,restore=restore,admission=admission,session=session,pair=pair,
+                        set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
+                        obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,data_role=data_role,
+                        set_final_observation_loss=set_final_observation_loss)
                 token,proof=pair()
                 require(ask(token,proof)==a,"PG_OWNER_PREF_BIND")
             def denied(operation):

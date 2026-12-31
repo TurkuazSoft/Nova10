@@ -848,3 +848,31 @@ Aday, mantıksal inceleme ve target_compatible bilgisidir; PostgreSQL
 üzerinde staging/restore, kalıcı receipt veya uygulama entegrasyonu
 değildir. Her dönüş restore_supported=false; gelecekteki writer,
 hedefi ve tam girdiyi yeniden doğrulamadan yazamaz.
+
+### Izole PostgreSQL geri yükleme adayı (QA)
+
+Salt okunur ön inceleme native Windows/Linux CI 52996648379 ile 6/6
+başarılıdır. Bu yeni aday gerçek kullanıcıya açılmaz. Test harness'ı
+ayrı, NOINHERIT/NOSUPERUSER/NOBYPASSRLS restore login ve yalnız aday
+dokuz tablonun sabit SELECT/INSERT kolonları ile settings UPDATE
+yetkisini verir; sistem/genel veri tablolarına erişim, DELETE, terminal
+job UPDATE veya running job INSERT yoktur. Normal data rolüne üyelik,
+yeni grant veya restore RPC verilmez. Restore credential yalnız güvenilir
+izole test bağlantısındadır; istemciye verilmesi yasaktır.
+
+Aday prepare/apply aynı mevcut session/CSRF ve native owner admission
+ile çalışır. Prepare yalnız logical validation ve hedef uygunluğu,
+5 dakikalık tek kullanımlık opaque receipt, exact raw SHA ve binding
+saklar; kaynak içerik tutulmaz. Explicit confirm ve aynı byte dizisi
+olmadan apply başlamaz. Write transaction mevcut owner settings row
+lock ile hedefi tekrar kontrol eder, sadece boş/default veya exact
+settings hedefe sıralı parametreli typed insert yapar. Job order korunur,
+yeni DB-only generation üretilir, imported history çalıştırma/iş yetkisi
+oluşturmaz. Transaction içinde dokuz tablonun doğrulanmış snapshot
+eşitliği ve final native observation zorunludur. İki bağımsız SQLite
+yedek fixture'ı aynı ID ve farklı içerikle restore/export test edilir;
+başka owner, role, changed bytes, expiry/replay, no confirm, hedef
+yarışı, geç hata ve revoke rollback testleri kapsamda.
+Gerçek kullanıcı kaydı/DB lifecycle, production restore rolü ve
+controller/native UI entegrasyonu yapılmadı; ürün SQLite varsayılanı
+değişmedi.
