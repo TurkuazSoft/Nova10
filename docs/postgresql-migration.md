@@ -231,3 +231,62 @@ Windows CPython3.14, signed pinned libpq DLL, licenses and actual
 migration are NOT_RUN. A real durable principal mapping and full schema14
 repository parity must precede any application wiring or user DB cutover;
 the fixture's revoke callback is not a product authorization protocol.
+
+## Schema14 gerçek mantıksal yedek turu — 31 Aralık
+
+`--python-driver --workspace-stage` isteğe bağlı kapısı, disposable QA
+cluster içinde mevcut SQLiteWorkspace API ile oluşturulmuş gerçek
+schema14 sentetik yedeği, dokuz normalize aday tabloya aktarır. Mevcut
+`export_bundle/parse_bundle` codec ve doğrulama kuralları aynen kullanılır.
+Sıra indeksi, özgün TEXT içindeki JSON bytes (JSONB normalizasyonu yok),
+sayısal message ID, proje/chat/notes/files ilişki ve BYTEA birebir
+korunur. User ve system rolleri ayrı; her staging tablo FORCE RLS ve
+owner composite key, ilişkiler owner composite FK. Sadece insert/read,
+üstüne yazma yok. İki owner aynı mantıksal ID'lere sahip olabilir.
+Synthetic QA: 9 tablo/21 satır, 16 KiB UTF-8 cutoff, typed citation,
+fork, notes, dosya BLOB, prompt, tamamlanan/başarısız chat job'ları;
+her iki owner ayrı exact export. Son tabloya kasıtlı geçici CHECK
+kısıtı ile gerçek statement failure ardından önceki sekiz tablo da boş;
+preview SHA mismatch ve tekrar import reddi; cross-owner FK ve system
+read reddi; yeni bağlantı, schema14 SQLite geri dönüşü ve iki şema
+pg_dump/pg_restore sonrası her iki logical SHA birebir. Kaynak SQLite
+dosyasının SHA değişmez. Bu bir **staging QA**, tam canlı repository
+CRUD/constraint parity, büyük veri performansı, Windows runtime ve
+gerçek veri migration henüz NOT_RUN. Normal uygulama bu kodu yüklemez.
+
+Linux komutu önceki private driver/PG pinleriyle, proje root dahil:
+```sh
+PYTHONPATH="$PWD:$DRIVER_DIR" PSYCOPG_IMPL=python LD_LIBRARY_PATH="$PRIVATE_LIBPQ_DIR" \
+  python tools/verify_postgresql_owner_boundary.py --bin "$PG_BIN" \
+    --share "$PG_SHARE" --library-dir "$PRIVATE_LIBPQ_DIR" \
+    --python-driver --workspace-stage
+```
+
+### Gerçek kimlik sınırı (kaynak 6a5961f)
+
+- `services/web_workspace_session.py`: token+CSRF, tek geçici binding
+  object, login yanıtı "Yerel operatör", role user, permissions boş;
+  binding yeni pairing/reset ile değişir. Bu nesneyi kalıcı account
+  UUID saymak, username/display_name veya client parametresinden owner
+  üretmek **yanlış**. Session lock ile revocation/son commit sıralaması
+  korunmalı; uzun model, OCR ve ağ işlemi lock dışında.
+- `tools/runtime_composition_root.py`: tek local WorkspaceData ve
+  SQLiteWorkspace; `services/knowledge_owner.py` binding/lookup scope
+  yönetir ama koleksiyon DB'sinde durable user ownership yok. Admin
+  ekranını açmak, başka kullanıcının sohbetine erişim vermez.
+- `repositories/sqlite_principal_repository.py`: native principal,
+  presence, memory project membership ve Windows memory account SID
+  hash/revision/active ayrı. Memory-only principal genel workspace
+  hesabı veya native execution grant değildir; ControlPlane bearer
+  tek yerel transport authorization, user hesabı değildir.
+- Sonraki ürün kapısı: native güvenilir enrollment tarafından açıkça
+  doğrulanmış kalıcı user account/owner ve workspace association;
+  server-only mapping opaque session binding -> owner UUID/revision,
+  revoke ve expiry read/commit sınırında kontrol; migration preview
+  eski **tek** workspace'i onaylı tek hedef owner'a bağlamalı, herhangi
+  bir yeni login'e otomatik miras veya tüm kullanıcılara kopya yok.
+  Eski kayıtların owner bilgisi yoksa varsayma; doğrulanmış kaynak
+  snapshot ve owner onayı korunmalı. PostgreSQL login bilgileri
+  istemciye verilmez. Mevcut native principal/memory consent
+  yetkileri genişlemez. Tam adapter ve user-specific backup/export
+  yeni bu gerçek auth contract tamamlanınca aktive edilebilir.

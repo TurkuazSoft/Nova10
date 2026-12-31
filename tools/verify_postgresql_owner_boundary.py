@@ -93,7 +93,10 @@ def main():
     p.add_argument("--library-dir", type=Path)
     p.add_argument("--python-driver", action="store_true",
                    help="Explicit isolated Psycopg 3.3.11 and private libpq Linux QA")
+    p.add_argument("--workspace-stage", action="store_true",
+                   help="Schema14 synthetic source backup roundtrip, requires --python-driver")
     ns = p.parse_args()
+    require(not ns.workspace_stage or ns.python_driver, "PG_STAGE_DRIVER_REQUIRED")
     binary, share = ns.bin.resolve(strict=True), ns.share.resolve(strict=True)
     require(os.name == "posix" and os.geteuid() != 0, "PG_QA_ROOTLESS_LINUX_REQUIRED")
     env = {k: v for k, v in os.environ.items() if not k.startswith("PG") and k not in ("LD_PRELOAD", "LD_LIBRARY_PATH")}
@@ -215,6 +218,17 @@ RESET ROLE;
             else:
                 checks["real_python_driver_parameter_scope_revoke_poison"] = "NOT_RUN"
 
+            if ns.workspace_stage:
+                from postgresql_workspace_stage_qa import exercise_stage
+                stage_receipt = exercise_stage(root=root, port=port,
+                    bootstrap_role=roles["bootstrap"], bootstrap_password=passwords["bootstrap"],
+                    role=roles["data"], password=passwords["data"],
+                    system_role=roles["system"], system_password=passwords["system"], owner_a=A, owner_b=B)
+                checks["schema14_workspace_roundtrip"] = {"status":"PASS","tables":stage_receipt["tables"],
+                                                          "rows":stage_receipt["rows"]}
+            else:
+                checks["schema14_workspace_roundtrip"] = "NOT_RUN"
+
             # Other owner's primary key is not a valid FK target under A.
             deny(scoped(A, f"INSERT INTO data.messages VALUES ('{A}','{M3}','{C2}','cross',NULL)"), "23503")
             deny(scoped(A, f"INSERT INTO data.messages VALUES ('{B}','{M3}','{C2}','cross',NULL)"), "42501")
@@ -279,6 +293,11 @@ RESET ROLE;
             require(export(A, "nova10_qa_restore") == saved_a and export(B, "nova10_qa_restore") == saved_b, "PG_QA_RESTORE")
             expect("SELECT count(*) FROM system.settings;", "1", "system", "nova10_qa_restore")
             expect("SELECT count(*) FROM data.messages;", "0", "data", "nova10_qa_restore")
+            if ns.workspace_stage:
+                from postgresql_workspace_stage_qa import verify_restored_stage
+                verify_restored_stage(port=port,role=roles["data"],password=passwords["data"],
+                                      owner_a=A,owner_b=B,expected=stage_receipt)
+                checks["schema14_workspace_roundtrip"]["dump_restore"]="PASS"
             checks["consistent_system_data_dump_restore"] = "PASS"
         finally:
             run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
