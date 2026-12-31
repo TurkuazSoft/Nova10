@@ -517,3 +517,15 @@ observation withdrawal rolls the project deletion and detach back
 together. Linux PostgreSQL actual eight groups PASS. Native Windows QA
 now requires exactly eight groups and the full preference receipt
 including new deletion guards; no product activation.
+
+
+### Konuşma meta verileri aday paritesi
+
+Mevcut sentetik konuşma projeksiyonu gerçek SQLite alanları, varsayılanları
+ve kısıtlarıyla genişletildi; ayrı paralel tablo yok. Sahibi doğrulanan
+create/list/patch işlemleri; 200 konuşma sınırı; pin/archive, etiket,
+özet kaynak bilgisinin elle özet güncellemesinde temizlenmesi; aynı
+mantıksal ID'nin iki sahip için bağımsızlığı; çapraz proje/konuşma erişimi
+reddi ve gözlem iptalindeki işlem rollback'i gerçek PostgreSQL ve mevcut
+SQLite metotlarıyla karşılaştırılır. Mesaj, job, fork geçmişi ve sohbet
+silme işlemleri henüz uygulanmadı; kullanıcı verisi ve ürün DB'si değişmez.

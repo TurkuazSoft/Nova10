@@ -15,15 +15,21 @@ from uuid import UUID
 
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from services.assistant_prompt import validate_custom_prompt
+from services.conversation_variants import decode_tags
+from services.project_notes import decode_summary_origin
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
 PROJECT = ("id", "name", "pinned", "description", "summary", "updated_at",
            "instructions", "preferred_model")
 PROJECT_LIMIT = 100
+CONVERSATION_LIMIT = 200
+CONVERSATION = ("id","mode","title","pinned","archived","project_id","summary","updated_at",
+                "tags_json","fork_source_id","fork_kind","fork_start","fork_count","summary_origin_json")
+CONVERSATION_PATCH = {"title","summary","pinned","archived","project_id","updated_at","tags_json","summary_origin_json"}
 SETTINGS_TABLE = "data.preference_candidate_settings"
 PROJECT_TABLE = "data.preference_candidate_projects"
-# Relational candidate projections only; full notes/files/conversation CRUD
-# remains unimplemented and must retain these composite foreign keys.
+# Conversation metadata candidate; full message, job, note and file CRUD
+# remain unimplemented and must retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
 NOTE_TABLE = "data.preference_candidate_notes"
 FILE_TABLE = "data.preference_candidate_files"
@@ -154,3 +160,58 @@ class PostgreSQLWorkspacePreferences:
                          (owner,identifier)).rowcount != 1:
                 raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
             return count
+
+
+    @staticmethod
+    def _conversation_record(row):
+        if row is None:
+            raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+        record = dict(zip(CONVERSATION, row))
+        for key in ("pinned","archived"):
+            record[key] = bool(record[key])
+        record["tags"] = decode_tags(record.pop("tags_json"))
+        origin = decode_summary_origin(record.pop("summary_origin_json"))
+        if origin is not None:
+            record["summary_origin"] = origin
+        return record
+
+    def _conversation_one(self, c, owner, identifier):
+        return self._conversation_record(c.execute(
+            f"SELECT {','.join(CONVERSATION)} FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+            (owner, identifier)).fetchone())
+
+    def list_conversations(self, binding):
+        with self._transaction(binding) as (c, owner):
+            rows = c.execute(f"SELECT {','.join(CONVERSATION)} FROM {CONVERSATION_TABLE} WHERE owner_id=%s "
+                             'ORDER BY pinned DESC,updated_at COLLATE "C" DESC,id COLLATE "C" LIMIT %s',
+                             (owner, CONVERSATION_LIMIT+1)).fetchall()
+            if len(rows) > CONVERSATION_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            return [self._conversation_record(row) for row in rows]
+
+    def create_conversation(self, binding, record):
+        with self._transaction(binding, write=True) as (c, owner):
+            if c.execute(f"SELECT count(*) FROM {CONVERSATION_TABLE} WHERE owner_id=%s",
+                         (owner,)).fetchone()[0] >= CONVERSATION_LIMIT:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            if record["project_id"] is not None:
+                self._one(c, owner, record["project_id"])
+            c.execute(f"INSERT INTO {CONVERSATION_TABLE}(owner_id,id,mode,title,project_id,updated_at) "
+                      "VALUES (%s,%s,%s,%s,%s,%s)",
+                      (owner,record["id"],record["mode"],record["title"],record["project_id"],record["updated_at"]))
+            return self._conversation_one(c,owner,record["id"])
+
+    def patch_conversation(self, binding, identifier, patch):
+        if "summary" in patch:
+            patch = {**patch,"summary_origin_json":""}
+        if not patch or not set(patch) <= CONVERSATION_PATCH:
+            raise ValueError("WORKSPACE_FIELDS_INVALID")
+        values = [int(v) if k in ("pinned","archived") and type(v) is bool else v for k,v in patch.items()]
+        with self._transaction(binding, write=True) as (c, owner):
+            self._conversation_one(c,owner,identifier)
+            if "project_id" in patch and patch["project_id"] is not None:
+                self._one(c,owner,patch["project_id"])
+            columns = ",".join(f"{key}=%s" for key in patch)
+            c.execute(f"UPDATE {CONVERSATION_TABLE} SET {columns} WHERE owner_id=%s AND id=%s",
+                      (*values,owner,identifier))
+            return self._conversation_one(c,owner,identifier)

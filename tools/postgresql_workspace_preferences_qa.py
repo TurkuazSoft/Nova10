@@ -5,6 +5,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
+from services.conversation_variants import encode_tags
+from services.project_notes import canonical
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
     CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE)
@@ -33,10 +35,21 @@ def create_schema(admin, owner_a, owner_b, role):
             description text NOT NULL DEFAULT '', summary text NOT NULL DEFAULT '',
             updated_at text NOT NULL, instructions text NOT NULL DEFAULT '' CHECK(octet_length(instructions)<=2048),
             preferred_model text NOT NULL DEFAULT '' CHECK(length(preferred_model)<=256))""")
-        # These three synthetic relational projections exercise deletion
-        # without pretending the full conversation/note/file schemas exist.
-        for name, nullable, action in ((CONVERSATION_TABLE, "", "SET NULL (project_id)"),
-                     (NOTE_TABLE,"NOT NULL","RESTRICT"), (FILE_TABLE,"NOT NULL","RESTRICT")):
+        # Expand the existing conversation projection in place (fixture only).
+        # Message/job CRUD and note/file metadata are separate future slices.
+        admin.execute(f"""CREATE TABLE {CONVERSATION_TABLE} (
+            owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
+            mode text NOT NULL CHECK(mode IN ('Auto','Ask','Reason','Work')), title text NOT NULL,
+            pinned bigint NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+            archived bigint NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+            project_id text, summary text NOT NULL DEFAULT '', updated_at text NOT NULL,
+            tags_json text NOT NULL DEFAULT '[]', fork_source_id text,
+            fork_kind text NOT NULL DEFAULT '' CHECK(fork_kind IN ('','fork','edit','regenerate','continue')),
+            fork_start bigint NOT NULL DEFAULT 0 CHECK(fork_start BETWEEN 0 AND 200 AND fork_start%2=0),
+            fork_count bigint NOT NULL DEFAULT 0 CHECK(fork_count BETWEEN 0 AND 198 AND fork_count%2=0),
+            summary_origin_json text NOT NULL DEFAULT '', PRIMARY KEY(owner_id,id),
+            FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE SET NULL (project_id))""")
+        for name, nullable, action in ((NOTE_TABLE,"NOT NULL","RESTRICT"), (FILE_TABLE,"NOT NULL","RESTRICT")):
             admin.execute(f"""CREATE TABLE {name} (
                 owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
                 project_id text {nullable}, payload text NOT NULL, PRIMARY KEY(owner_id,id),
@@ -48,7 +61,7 @@ def create_schema(admin, owner_a, owner_b, role):
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
                 (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
-            rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE) else "SELECT"
+            rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
             if name == PROJECT_TABLE: rights += ",DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
 
@@ -137,8 +150,9 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             db.create_conversation(record)
             note=db.save_note(project,nid,"Not","Korunan not","now",create=True)
             file=db.create_file(fid,project,"belge.txt",b"fixture", "now")
-            for table,key,payload in ((CONVERSATION_TABLE,cid,"Konuşma Türkçe"),
-                         (NOTE_TABLE,nid,"Korunan not"),(FILE_TABLE,fid,"fixture")):
+            admin.execute(f"INSERT INTO {CONVERSATION_TABLE}(owner_id,id,mode,title,project_id,updated_at) VALUES (%s,%s,%s,%s,%s,%s)",
+                          (owner,cid,record["mode"],record["title"],project,record["updated_at"]))
+            for table,key,payload in ((NOTE_TABLE,nid,"Korunan not"),(FILE_TABLE,fid,"fixture")):
                 admin.execute(f"INSERT INTO {table}(owner_id,id,project_id,payload) VALUES (%s,%s,%s,%s)",
                               (owner,key,project,payload))
             return note,file
@@ -167,7 +181,7 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         require(read(ta,pa,repo.list_projects)==src_a.list_projects(),"PG_PREF_DELETE_ROLLBACK_PROJECT")
         require(write(ta,pa,repo.delete_project,project)==src_a.delete_project(project)==1,"PG_PREF_DELETE_COUNT")
         require(read(ta,pa,repo.list_projects)==src_a.list_projects(),"PG_PREF_DELETE_A")
-        require(admin.execute(f"SELECT project_id,payload FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+        require(admin.execute(f"SELECT project_id,title FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
                               (owner_a,cid)).fetchone()==(None,"Konuşma Türkçe"),"PG_PREF_DELETE_DETACH")
         require(src_a.list_conversations()[0]["project_id"] is None,"PG_PREF_DELETE_SQLITE_DETACH")
         require(admin.execute(f"SELECT project_id FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
@@ -181,8 +195,44 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         tb,pb=pair()
         require(read(tb,pb,repo.list_projects)==src_b.list_projects(),"PG_PREF_DELETE_B_LIST")
         project_conflict(lambda:write(tb,pb,repo.delete_project,project),"PROJECT_HAS_NOTES")
+        # Actual public conversation metadata parity, including independent
+        # same logical IDs and denial of the other owner's project or chat.
+        require(read(tb,pb,repo.list_conversations)==src_b.list_conversations(),"PG_CONV_B_LIST")
+        extra={"id":"d"*32,"mode":"Reason","title":"B Türkçe","project_id":project,"updated_at":"2026-12-31T00:00:00Z"}
+        require(write(tb,pb,repo.create_conversation,extra)==src_b.create_conversation(extra),"PG_CONV_CREATE")
+        denied(lambda:write(tb,pb,repo.create_conversation,{**extra,"id":"e"*32,"project_id":records[1]["id"]}),WorkspaceMissing)
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CONV_A_LIST")
+        denied(lambda:write(ta,pa,repo.patch_conversation,extra["id"],{"title":"cross"}),WorkspaceMissing)
+        own={**extra,"title":"A farklı","project_id":records[1]["id"]}
+        require(write(ta,pa,repo.create_conversation,own)==src_a.create_conversation(own),"PG_CONV_SAME_ID")
+        origin=canonical({"branch_id":"a"*32,"answer_sha256":"a"*64,"approved_sha256":"b"*64,"copied_count":2})
+        for patch in ({"summary_origin_json":origin},{"title":"Türkçe 'alıntı'","summary":"Yeni özet","pinned":True,
+                       "tags_json":encode_tags(["Türkçe","QA"]),"archived":True,"project_id":None,
+                       "updated_at":"2026-12-31T02:00:00Z"}):
+            require(write(ta,pa,repo.patch_conversation,own["id"],patch)==src_a.patch_conversation(own["id"],patch),"PG_CONV_PATCH")
+        require("summary_origin" not in read(ta,pa,repo.list_conversations)[0],"PG_CONV_ORIGIN_RESET")
+        denied(lambda:write(ta,pa,repo.patch_conversation,own["id"],{"project_id":project}),WorkspaceMissing)
+        denied(lambda:write(ta,pa,repo.patch_conversation,own["id"],{"owner_id":owner_b}),ValueError)
+        denied(lambda:write(ta,pa,repo.patch_conversation,own["id"],{"tags_json":"invalid"}),ValueError)
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.patch_conversation,own["id"],{"title":"rollback"}),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CONV_ROLLBACK")
+        for i in range(198):
+            rec={"id":f"c{i:031d}","mode":"Ask","title":"limit","project_id":None,"updated_at":"now"}
+            require(write(ta,pa,repo.create_conversation,rec)==src_a.create_conversation(rec),"PG_CONV_FILL")
+        denied(lambda:write(ta,pa,repo.create_conversation,{**own,"id":"v"*32}),WorkspaceLimit)
+        denied(lambda:src_a.create_conversation({**own,"id":"v"*32}),WorkspaceLimit)
+        require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CONV_LIMIT")
+        require(data.execute(f"SELECT count(*) FROM {CONVERSATION_TABLE}").fetchone()==(0,),"PG_CONV_UNSCOPED")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.list_conversations)==src_b.list_conversations(),"PG_CONV_B_PRESERVED")
         # Return fixture observation to A for the caller's existing owner QA.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
-            "full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
+            "conversation_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

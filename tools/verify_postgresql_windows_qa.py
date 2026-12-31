@@ -215,7 +215,9 @@ def main():
         require(preferences == {"status":"PASS", "settings_fields":5, "project_limit":100,
                 "owners":2, "writer_lock":"PASS", "revoked_write_rollback":"PASS",
                 "delete_project":"PASS", "delete_attachment_guards":"PASS",
-                "delete_detach_rollback":"PASS", "full_relational_crud":"NOT_RUN",
+                "delete_detach_rollback":"PASS", "conversation_metadata":"PASS", "conversation_limit":200,
+                "conversation_cross_owner":"PASS", "conversation_rollback":"PASS", "message_crud":"NOT_RUN",
+                "full_relational_crud":"NOT_RUN",
                 "product_adapter":"NOT_RUN"}, "PG_QA_PREFERENCES_RECEIPT")
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
