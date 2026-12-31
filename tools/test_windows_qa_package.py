@@ -91,6 +91,59 @@ class WindowsQAPackageTests(unittest.TestCase):
                     knowledge_qa_request(fake,phase,"POST","/fixture",202,{}, {})
                 fake.assert_called_once_with("POST","/fixture",202,{}, {},timeout=timeout)
 
+    def test_cutoff_qa_requires_real_length_and_exact_receipts(self):
+        from unittest.mock import Mock
+        from tools.verify_windows_console_session import verify_ask_length_completion,ASK_CUTOFF_QA_PROMPTS
+
+        def exercise(statuses, corrupt=False):
+            conversations={}
+            jobs={}
+            sent=[]
+            def request(method,path,status,body=None,headers=None,*,timeout=4):
+                if path=="/api/conversations":
+                    cid=str(len(conversations)+1)
+                    conversations[cid]=[]
+                    return {"conversation":{"id":cid}},None
+                if method=="POST" and path=="/api/chat":
+                    rid=body["request_id"]
+                    self.assertNotIn(rid,jobs)
+                    self.assertEqual(body["generation_options"],{"temperature":0,"num_predict":128})
+                    question=body["messages"][0]["content"]
+                    self.assertEqual(question,ASK_CUTOFF_QA_PROMPTS[len(sent)])
+                    sent.append(body)
+                    answer={"status":"completed","provider":"ollama-local","answer":"synthetic product receipt"}
+                    assistant={"role":"assistant","content":answer["answer"]}
+                    completion=statuses[len(sent)-1]
+                    if completion:
+                        answer["completion_status"]=completion
+                        assistant["completion_status"]=completion
+                    conversations[body["conversation_id"]]=[{"role":"user","content":question},assistant]
+                    jobs[rid]=answer
+                    return {},None
+                if path.startswith("/api/chat/"):
+                    return jobs[path.rsplit("/",1)[-1]],None
+                cid=path.split("/")[3]
+                messages=conversations[cid]
+                if path.endswith("/export"):
+                    return {"export":{"messages":[] if corrupt else messages}},None
+                return {"messages":messages},None
+            return request,sent
+
+        request,sent=exercise([None,"length"])
+        diagnose=Mock(return_value={"reason":"stop","eval_count":42})
+        receipt=verify_ask_length_completion(request,"smollm2:135m",{},diagnostic=diagnose)
+        self.assertEqual(receipt,{"actual_provider_cutoff":"PASS","exact_history_export":"PASS"})
+        self.assertEqual(len(sent),2)
+        diagnose.assert_called_once_with("smollm2:135m",ASK_CUTOFF_QA_PROMPTS[0])
+        request,sent=exercise([None,None,None])
+        with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_COMPLETION_LENGTH_NOT_OBSERVED$"):
+            verify_ask_length_completion(request,"smollm2:135m",{})
+        self.assertEqual(len(sent),3)
+        request,sent=exercise(["length"],corrupt=True)
+        with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_COMPLETION_PERSIST$"):
+            verify_ask_length_completion(request,"smollm2:135m",{})
+        self.assertEqual(len(sent),1)
+
     def test_native_qa_marker_prerequisite_before_build(self):
         from tools.windows_qa_package import validate_native_qa_prerequisites
         # Exact failing candidate selected the PDF host without the marker

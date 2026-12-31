@@ -123,3 +123,26 @@ devam etme isteği yalnız composer taslağı, mevcut taslak korunur,
 kullanıcı göndermeden inference yapılmaz. Gerçek browser ve
 bound raw-text/source receipt testleri; native Windows actual
 smollm2 cutoff gate ve schema4->14 migration ayrı.
+
+#### 04:00 Windows native cutoff follow-up
+
+CI 52871824043: Linux/Windows verification, dependency review and
+actual fixed-image OCR succeeded. Windows portable acceptance failed at
+`QA_DESKTOP_COMPLETION_LENGTH_NOT_OBSERVED`: the small model did not
+provide the required explicit length receipt in the single numeric
+sequence probe. The complete Windows package was not accepted. This
+is not proof of a product regression or of a natural stop, since the
+earlier probe did not log a bounded engine reason/eval count.
+
+Rather than weakening the gate or fabricating the provider's reason,
+use three fixed distinct long-form synthetic prompts through the
+authenticated real application, each at the same 128-token bound.
+Normal outputs must still match poll/history/export; only a real
+explicit cutoff can PASS. Non-cutoff attempts record byte count and
+a separate synthetic-only diagnostic on the QA-owned loopback engine
+(reason allowlist, eval count, byte count, done; no raw text or user
+data). No PASS on a diagnostic alone, no retry of timed-out POST,
+no product limit/permission change. If every prompt fails to produce
+an explicit cutoff, native acceptance remains FAIL. Mock tests cover
+early natural completion, later explicit length, all non-cutoffs
+and malformed export; real Windows run separately required.

@@ -63,6 +63,85 @@ def reason_qa_request(request, phase, method, path, status, body=None, headers=N
     return result
 
 
+# Fixed synthetic prompts, distinct explicit jobs, never replay one request.
+# A small instruction model may legitimately stop early. The acceptance gate
+# still requires a real provider length event through the normal product API.
+ASK_CUTOFF_QA_PROMPTS = (
+    "Write a detailed original story of at least 1000 words about a gardener discovering a mysterious seed. Begin the story immediately and keep writing descriptive paragraphs until all 1000 words are written.",
+    "Write a full detailed guide of at least 1200 words explaining how to grow tomatoes in a garden. Include many paragraphs of detailed explanations; do not summarize or give a short answer.",
+    "Write 100 separate lines, one unique sentence per line, describing a peaceful mountain village. Number every line from 1 to 100 and do not omit any lines.",
+)
+
+
+def cutoff_engine_diagnostic(model, question):
+    """QA-only observation of the owned loopback engine, never a PASS substitute."""
+    import http.client
+    from services.assistant_prompt import chat_system_prompt
+    payload = {"model":model,"messages":[{"role":"system","content":chat_system_prompt(model=model)},
+        {"role":"user","content":question}],"stream":False,"options":{"temperature":0,"num_predict":128}}
+    connection = http.client.HTTPConnection("127.0.0.1",11434,timeout=90)
+    try:
+        connection.request("POST","/api/chat",json.dumps(payload).encode("utf-8"),
+                           {"Content-Type":"application/json"})
+        result=connection.getresponse()
+        raw=result.read(100001)
+        if result.status!=200 or len(raw)>100000:
+            return {"http_status":result.status,"receipt":"unavailable"}
+        data=json.loads(raw)
+        reason=data.get("done_reason")
+        count=data.get("eval_count")
+        message=data.get("message")
+        value=message.get("content") if isinstance(message,dict) else None
+        return {"reason":reason if reason in ("stop","length","load") else "unknown",
+                "eval_count":count if type(count) is int and 0<=count<=100000 else None,
+                "answer_bytes":len(value.encode("utf-8")) if isinstance(value,str) else None,
+                "done":data.get("done") is True}
+    except (OSError,ValueError,http.client.HTTPException):
+        return {"receipt":"unavailable"}
+    finally:
+        connection.close()
+
+
+def verify_ask_length_completion(request,model,headers,*,diagnostic=None):
+    import uuid
+    from tools.verify_windows_portable_desktop import require
+    for attempt,question in enumerate(ASK_CUTOFF_QA_PROMPTS,1):
+        record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers,timeout=10)
+        cid=record["conversation"]["id"]
+        rid=uuid.uuid4().hex
+        request("POST","/api/chat",202,{"model":model,"mode":"Ask","conversation_id":cid,
+            "request_id":rid,"messages":[{"role":"user","content":question}],
+            "generation_options":{"temperature":0,"num_predict":128}},headers,timeout=20)
+        deadline=time.monotonic()+95
+        while time.monotonic()<deadline:
+            partial,_=request("GET","/api/chat/"+rid,200,headers=headers,timeout=10)
+            if partial["status"]=="completed":break
+            if partial["status"]=="failed":raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_FAILED")
+            time.sleep(.5)
+        else:raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_TIMEOUT")
+        answer=partial.get("answer")
+        require(partial.get("provider")=="ollama-local" and type(answer) is str and bool(answer.strip()),
+                "QA_DESKTOP_COMPLETION_INVALID_ANSWER")
+        saved,_=request("GET","/api/conversations/"+cid,200,headers=headers,timeout=10)
+        exported,_=request("GET","/api/conversations/"+cid+"/export",200,headers=headers,timeout=10)
+        messages=saved["messages"]
+        require(len(messages)==2 and messages[0]["content"]==question and messages[1]["content"]==answer
+                and messages[1].get("completion_status")==partial.get("completion_status")
+                and exported["export"]["messages"]==messages,"QA_DESKTOP_COMPLETION_PERSIST")
+        status=partial.get("completion_status")
+        require(status in (None,"length"),"QA_DESKTOP_COMPLETION_INVALID_STATUS")
+        print("QA_DESKTOP_COMPLETION_ATTEMPT",json.dumps({"attempt":attempt,"length_observed":status=="length",
+              "answer_bytes":len(answer.encode("utf-8"))}),flush=True)
+        if status=="length":
+            return {"actual_provider_cutoff":"PASS","exact_history_export":"PASS"}
+        # A naturally stopped answer (or older provider without explicit reason)
+        # must stay truthful. Diagnose with synthetic engine request only.
+        if diagnostic is not None:
+            observed=diagnostic(model,question)
+            print("QA_DESKTOP_COMPLETION_ENGINE_DIAGNOSTIC",json.dumps(observed,sort_keys=True),flush=True)
+    raise RuntimeError("QA_DESKTOP_COMPLETION_LENGTH_NOT_OBSERVED")
+
+
 class COORD(C.Structure):
     _fields_ = [("X", W.SHORT), ("Y", W.SHORT)]
 
@@ -653,29 +732,8 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                           "installed_inventory_before_activation":"PASS","explicit_activation":"PASS","persisted_turn":"PASS",
                           "bilge_catalog_access_boundary":"PASS","bilge_actual_model":"NOT_RUN"}
             if download_model and import_source is None:
-                cutoff_record,_=request("POST","/api/conversations",201,{"mode":"Ask"},headers)
-                cutoff_cid=cutoff_record["conversation"]["id"]
-                cutoff_id=uuid.uuid4().hex
-                cutoff_question="List all integers 1 through 1000 in ascending order separated by commas. Do not summarize or skip numbers. Start with: 1, 2, 3, 4, 5,"
-                request("POST","/api/chat",202,{"model":item.id,"mode":"Ask","conversation_id":cutoff_cid,
-                    "request_id":cutoff_id,"messages":[{"role":"user","content":cutoff_question}],
-                    "generation_options":{"temperature":0,"num_predict":128}},headers)
-                deadline=time.monotonic()+95
-                while time.monotonic()<deadline:
-                    partial,_=request("GET","/api/chat/"+cutoff_id,200,headers=headers)
-                    if partial["status"]=="completed":break
-                    if partial["status"]=="failed":raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_FAILED")
-                    time.sleep(.5)
-                else:raise RuntimeError("QA_DESKTOP_COMPLETION_MODEL_TIMEOUT")
-                require(partial.get("completion_status")=="length" and partial.get("provider")=="ollama-local"
-                        and bool(partial.get("answer","").strip()),"QA_DESKTOP_COMPLETION_LENGTH_NOT_OBSERVED")
-                cutoff_saved,_=request("GET","/api/conversations/"+cutoff_cid,200,headers=headers)
-                cutoff_export,_=request("GET","/api/conversations/"+cutoff_cid+"/export",200,headers=headers)
-                require(len(cutoff_saved["messages"])==2 and cutoff_saved["messages"][0]["content"]==cutoff_question
-                        and cutoff_saved["messages"][1]["content"]==partial["answer"]
-                        and cutoff_saved["messages"][1]["completion_status"]=="length"
-                        and cutoff_export["export"]["messages"]==cutoff_saved["messages"],"QA_DESKTOP_COMPLETION_PERSIST")
-                model_result["ask_length_completion"]={"actual_provider_cutoff":"PASS","exact_history_export":"PASS"}
+                model_result["ask_length_completion"]=verify_ask_length_completion(
+                    request,item.id,headers,diagnostic=cutoff_engine_diagnostic)
                 require("coding.save" in status["permissions"],"QA_DESKTOP_CODING_PERMISSION")
                 coding=f"/api/conversations/{conversation}/coding/save"
                 source="raise RuntimeError('must not execute')\n# Windows QA"
