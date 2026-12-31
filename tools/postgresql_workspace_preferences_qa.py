@@ -6,10 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.conversation_variants import encode_tags
-from services.project_notes import canonical
+from services.project_notes import canonical, encode_note_refs
+from services.chat_file_context import encode_metadata
+from services.knowledge_chat_context import encode_citation, CITATION_SCHEMA
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from repositories.postgresql_workspace_preferences import (PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE,
-    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE)
+    CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE)
 
 def require(value, code):
     if not value:
@@ -49,13 +51,30 @@ def create_schema(admin, owner_a, owner_b, role):
             fork_count bigint NOT NULL DEFAULT 0 CHECK(fork_count BETWEEN 0 AND 198 AND fork_count%2=0),
             summary_origin_json text NOT NULL DEFAULT '', PRIMARY KEY(owner_id,id),
             FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE SET NULL (project_id))""")
+        admin.execute(f"""CREATE TABLE {MESSAGE_TABLE} (
+            owner_id uuid NOT NULL, id bigint NOT NULL, conversation_id text NOT NULL,
+            role text NOT NULL CHECK(role IN ('user','assistant')), content text NOT NULL, created_at text NOT NULL,
+            knowledge_citation_json text NOT NULL DEFAULT '' CHECK(role='assistant' OR knowledge_citation_json=''),
+            completion_status text NOT NULL DEFAULT '' CHECK(completion_status IN ('','length') AND (role='assistant' OR completion_status='')),
+            PRIMARY KEY(owner_id,id), UNIQUE(owner_id,conversation_id,id),
+            FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE)""")
+        # Only completed-job historical reference projection is needed for
+        # read parity. No job reservation, creation or provenance authority.
+        admin.execute(f"""CREATE TABLE {JOB_READ_TABLE} (
+            owner_id uuid NOT NULL, request_id text NOT NULL, conversation_id text NOT NULL,
+            status text NOT NULL CHECK(status IN ('running','completed','failed')),
+            answer_id bigint, file_refs_json text NOT NULL DEFAULT '[]', note_refs_json text NOT NULL DEFAULT '[]',
+            PRIMARY KEY(owner_id,request_id), UNIQUE(owner_id,answer_id),
+            FOREIGN KEY(owner_id,conversation_id) REFERENCES {CONVERSATION_TABLE}(owner_id,id) ON DELETE CASCADE,
+            FOREIGN KEY(owner_id,conversation_id,answer_id) REFERENCES {MESSAGE_TABLE}(owner_id,conversation_id,id) ON DELETE CASCADE,
+            CHECK((status='completed')=(answer_id IS NOT NULL)))""")
         for name, nullable, action in ((NOTE_TABLE,"NOT NULL","RESTRICT"), (FILE_TABLE,"NOT NULL","RESTRICT")):
             admin.execute(f"""CREATE TABLE {name} (
                 owner_id uuid NOT NULL REFERENCES system.accounts(id), id text NOT NULL,
                 project_id text {nullable}, payload text NOT NULL, PRIMARY KEY(owner_id,id),
                 FOREIGN KEY(owner_id,project_id) REFERENCES {PROJECT_TABLE}(owner_id,id) ON DELETE {action})""")
         admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1),(%s,1)",(owner_a,owner_b))
-        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE):
+        for name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE, NOTE_TABLE, FILE_TABLE, MESSAGE_TABLE, JOB_READ_TABLE):
             admin.execute(f"ALTER TABLE {name} ENABLE ROW LEVEL SECURITY")
             admin.execute(f"ALTER TABLE {name} FORCE ROW LEVEL SECURITY")
             admin.execute(f"""CREATE POLICY owner_only ON {name} USING
@@ -220,6 +239,76 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         denied(lambda:write(ta,pa,repo.patch_conversation,own["id"],{"title":"rollback"}),PermissionError)
         set_final_observation_loss(None)
         require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CONV_ROLLBACK")
+        require(read(ta,pa,repo.read_conversation,own["id"])==src_a.read_conversation(own["id"]),"PG_HISTORY_EMPTY")
+        # Synthetic imported history, not evidence that a real model ran.
+        # Use SQLite's public read API as oracle; identical fixed raw rows.
+        citation=encode_citation({"schema":CITATION_SCHEMA,"collection":"a"*32,"query":"620690",
+            "ref":{"sha256":"a"*64,"page":2,"offset":3,"original_page_sha":"b"*64,"text_sha":"c"*64,"revision":1}})
+        file_refs=encode_metadata([{"id":"f"*32,"project_id":project,"name":"belge.txt","sha256":"a"*64,
+            "size":7,"excerpt_bytes":7,"truncated":False}])
+        note_refs=encode_note_refs([{"id":"n"*32,"project_id":project,"title":"Not","sha256":"b"*64,
+            "size":3,"excerpt_bytes":3,"truncated":False}])
+        def seed(db,owner,identifier,answer,with_refs=True):
+            # Non-sequential IDs inserted out of order to verify stable ordering.
+            rows=[(11,identifier,"assistant",answer,"now",citation if with_refs else "", "length" if with_refs else ""),
+                  (2,identifier,"user","Türkçe soru","now","",""),
+                  (15,identifier,"user","İkinci soru","now","",""),
+                  (21,identifier,"assistant","İkinci yanıt","now","","")]
+            with db._connection(write=True) as c:
+                c.executemany("INSERT INTO messages(id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) VALUES (?,?,?,?,?,?,?)",rows)
+                c.execute("INSERT INTO chat_jobs(request_id,conversation_id,fingerprint,status,answer_id,file_refs_json,note_refs_json) VALUES (?,?,?,'completed',?,?,?)",
+                          ("r"*32,identifier,"a"*64,11,file_refs if with_refs else "[]",note_refs if with_refs else "[]"))
+            for row in rows:
+                admin.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at,knowledge_citation_json,completion_status) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(owner,*row))
+            admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id,file_refs_json,note_refs_json) VALUES (%s,%s,%s,'completed',%s,%s,%s)",
+                          (owner,"r"*32,identifier,11,file_refs if with_refs else "[]",note_refs if with_refs else "[]"))
+        seed(src_a,owner_a,own["id"],"A cevap")
+        seed(src_b,owner_b,own["id"],"B cevap",False)
+        history=read(ta,pa,repo.read_conversation,own["id"])
+        require(history==src_a.read_conversation(own["id"]) and history[1][0]["file_refs"] and
+                history[1][0]["note_refs"] and history[1][1]["knowledge_citation"] and
+                history[1][1]["completion_status"]=="length" and "file_refs" not in history[1][2],"PG_HISTORY_PARITY")
+        # Exact same logical message and job IDs are isolated across owners.
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.read_conversation,own["id"])==src_b.read_conversation(own["id"]),"PG_HISTORY_B")
+        set_observation(obs_a)
+        ta,pa=pair()
+        denied(lambda:read(tb,pb,repo.read_conversation,own["id"]),PermissionError)
+        denied(lambda:read(ta,pa,repo.read_conversation,"z"*32),WorkspaceMissing)
+        set_final_observation_loss(3)
+        denied(lambda:read(ta,pa,repo.read_conversation,own["id"]),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_conversation,own["id"])==history,"PG_HISTORY_REVOKE")
+        # Enforce both byte and count limit using the existing detached chat.
+        def limit_fixture(rows, *, accepted=False):
+            with src_a._connection(write=True) as c:
+                c.execute("DELETE FROM messages WHERE conversation_id=?",(cid,))
+                c.executemany("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)",rows)
+            admin.execute(f"DELETE FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s",(owner_a,cid))
+            for row in rows:
+                admin.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) VALUES (%s,%s,%s,%s,%s,%s)",(owner_a,*row))
+            if accepted:
+                require(read(ta,pa,repo.read_conversation,cid)==src_a.read_conversation(cid),"PG_HISTORY_BOUNDARY")
+            else:
+                denied(lambda:read(ta,pa,repo.read_conversation,cid),WorkspaceLimit)
+                denied(lambda:src_a.read_conversation(cid),WorkspaceLimit)
+        limit_fixture([(100,cid,"user","ş"*131072,"now")],accepted=True)
+        limit_fixture([(100,cid,"user","ş"*131073,"now")])
+        limit_fixture([(100+i,cid,"user","x","now") for i in range(200)],accepted=True)
+        limit_fixture([(100+i,cid,"user","x","now") for i in range(201)])
+        for owner,target in ((owner_b,cid),(owner_a,own["id"])):
+            denied(lambda:admin.execute(f"INSERT INTO {JOB_READ_TABLE}(owner_id,request_id,conversation_id,status,answer_id) VALUES (%s,%s,%s,'completed',100)",
+                         (owner,"x"*32,target)),psycopg.errors.ForeignKeyViolation)
+        # The product candidate role cannot create history or job receipts,
+        # even inside a genuine admitted owner's write transaction.
+        # Do not catch a failed SQL command inside a committing transaction.
+        def forbidden_history_write(binding):
+            with repo._transaction(binding,write=True) as (c,owner):
+                c.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) VALUES (%s,999,%s,'user','x','now')",(owner,cid))
+        denied(lambda:session.run_bound_write(ta,pa,forbidden_history_write),psycopg.errors.InsufficientPrivilege)
+        require(data.execute(f"SELECT count(*) FROM {MESSAGE_TABLE}").fetchone()==(0,) and
+                data.execute(f"SELECT count(*) FROM {JOB_READ_TABLE}").fetchone()==(0,),"PG_HISTORY_UNSCOPED")
         for i in range(198):
             rec={"id":f"c{i:031d}","mode":"Ask","title":"limit","project_id":None,"updated_at":"now"}
             require(write(ta,pa,repo.create_conversation,rec)==src_a.create_conversation(rec),"PG_CONV_FILL")
@@ -235,4 +324,5 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
-            "conversation_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
+            "historical_job_refs":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}

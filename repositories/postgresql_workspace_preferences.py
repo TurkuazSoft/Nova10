@@ -16,7 +16,9 @@ from uuid import UUID
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 from services.assistant_prompt import validate_custom_prompt
 from services.conversation_variants import decode_tags
-from services.project_notes import decode_summary_origin
+from services.project_notes import decode_summary_origin, decode_note_refs
+from services.chat_file_context import decode_metadata
+from services.knowledge_chat_context import decode_citation, present_citation
 
 SETTINGS = ("display_name", "default_model", "ui_scale", "chat_bubbles", "assistant_prompt")
 PROJECT = ("id", "name", "pinned", "description", "summary", "updated_at",
@@ -31,6 +33,8 @@ PROJECT_TABLE = "data.preference_candidate_projects"
 # Conversation metadata candidate; full message, job, note and file CRUD
 # remain unimplemented and must retain composite foreign keys.
 CONVERSATION_TABLE = "data.preference_candidate_conversations"
+MESSAGE_TABLE = "data.preference_candidate_messages"
+JOB_READ_TABLE = "data.preference_candidate_job_read"
 NOTE_TABLE = "data.preference_candidate_notes"
 FILE_TABLE = "data.preference_candidate_files"
 
@@ -56,6 +60,8 @@ class PostgreSQLWorkspacePreferences:
                 raise RuntimeError("WORKSPACE_CONNECTION_STATE")
             try:
                 with c.transaction():
+                    if not write:
+                        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     if c.execute("SELECT NULLIF(current_setting('nova10.owner_id',true),'')").fetchone() != (None,):
                         raise RuntimeError("WORKSPACE_OWNER_CONTEXT_STALE")
                     c.execute("SELECT set_config('nova10.owner_id',%s,true)", (owner,))
@@ -215,3 +221,38 @@ class PostgreSQLWorkspacePreferences:
             c.execute(f"UPDATE {CONVERSATION_TABLE} SET {columns} WHERE owner_id=%s AND id=%s",
                       (*values,owner,identifier))
             return self._conversation_one(c,owner,identifier)
+
+
+    def read_conversation(self, binding, identifier):
+        # One read-only repeatable snapshot. No job creation, model invocation,
+        # source retrieval, or claim that imported historical metadata is live.
+        with self._transaction(binding) as (c, owner):
+            record = self._conversation_one(c,owner,identifier)
+            scope = (owner,identifier)
+            count, size = c.execute(
+                f"SELECT count(*),COALESCE(sum(octet_length(content)),0) FROM "
+                f"(SELECT content FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201) AS bounded",
+                scope).fetchone()
+            if count > 200 or size > 256*1024:
+                raise WorkspaceLimit("WORKSPACE_LIMIT")
+            rows = c.execute(f"SELECT id,role,content,created_at,knowledge_citation_json,completion_status "
+                             f"FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s ORDER BY id LIMIT 201",scope).fetchall()
+            refs = {}
+            notes = {}
+            for answer,files,note_refs in c.execute(
+                f"SELECT answer_id,file_refs_json,note_refs_json FROM {JOB_READ_TABLE} "
+                "WHERE owner_id=%s AND conversation_id=%s AND status='completed'",scope):
+                refs[answer] = decode_metadata(files)
+                notes[answer] = decode_note_refs(note_refs)
+            result = []
+            for i,(mid,role,content,created,citation_raw,completion) in enumerate(rows):
+                value = {"role":role,"content":content,"created_at":created}
+                if role=="user" and i+1<len(rows) and rows[i+1][1]=="assistant":
+                    answer=rows[i+1][0]
+                    if refs.get(answer): value["file_refs"]=refs[answer]
+                    if notes.get(answer): value["note_refs"]=notes[answer]
+                citation=decode_citation(citation_raw)
+                if citation is not None: value["knowledge_citation"]=present_citation(citation)
+                if completion: value["completion_status"]=completion
+                result.append(value)
+            return record,result

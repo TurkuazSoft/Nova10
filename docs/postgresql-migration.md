@@ -529,3 +529,14 @@ mantıksal ID'nin iki sahip için bağımsızlığı; çapraz proje/konuşma eri
 reddi ve gözlem iptalindeki işlem rollback'i gerçek PostgreSQL ve mevcut
 SQLite metotlarıyla karşılaştırılır. Mesaj, job, fork geçmişi ve sohbet
 silme işlemleri henüz uygulanmadı; kullanıcı verisi ve ürün DB'si değişmez.
+
+
+### Salt okunur sohbet geçmişi aday paritesi
+
+Aynı aday konuşma tablosuna bağlı sahip + mesaj ve tamamlanmış iş referansı
+projeksiyonları salt okunurdur. Tek repeatable-read snapshot, önce 200
+mesaj/256 KiB sınırı, ardından mevcut gerçek SQLite API ile aynı mesaj
+sırası, kaynak alıntısı, kesilme durumu, dosya/not referans meta verileri.
+Sahip değişir veya gözlem iptal olursa sonuç verilmez. Sentetik içe aktarılan
+geçmiş gerçek model çalıştırma kanıtı değildir; iş oluşturma, mesaj yazma,
+silme, tam ilişkisel CRUD ve ürün aktivasyonu NOT_RUN.
