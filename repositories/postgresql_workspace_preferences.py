@@ -10,13 +10,14 @@ exposed here. Test-only candidate table names intentionally differ from the
 schema14 migration fixture; final schema cutover is not implemented.
 """
 from contextlib import contextmanager
+from hashlib import sha256
 from threading import Lock
 from uuid import UUID
 
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict, ChatContextSnapshot, make_fork_copy_plan
 from services.assistant_prompt import validate_custom_prompt, validate_summary_context
 from services.conversation_variants import decode_tags
-from services.project_notes import (decode_summary_origin, decode_note_refs, encode_note_refs, validate_note,
+from services.project_notes import (canonical, decode_summary_origin, decode_note_refs, encode_note_refs, validate_note,
                                     note_snapshot, NOTE_LIMIT, PROJECT_NOTE_LIMIT)
 from services.chat_file_context import decode_metadata, encode_metadata, validate_selection, snapshot_reference
 from services.workspace_files import validate_file, PROJECT_FILE_COUNT, PROJECT_BYTES, TOTAL_BYTES
@@ -459,6 +460,36 @@ class PostgreSQLWorkspacePreferences:
             if copied!=[row[1:] for row in plan.rows]:
                 raise WorkspaceConflict("CHAT_FORK_COPY_CHANGED")
             return branch,plan.draft
+
+    def save_summary(self,binding,target,summary,source,updated,expected_sha=None):
+        # Approval is explicit; copied history is not a model receipt.
+        # Revalidate source and answer within the same owner write lock.
+        with self._transaction(binding,write=True) as (c,owner):
+            original=self._conversation_one(c,owner,target)
+            origin=""
+            if source:
+                branch=self._conversation_one(c,owner,source)
+                if (not summary or branch["project_id"]!=original["project_id"]
+                    or branch["fork_source_id"]!=target or branch["fork_kind"]!="continue"
+                    or branch["fork_count"]<=0 or branch["mode"]=="Work"):
+                    raise WorkspaceConflict("SUMMARY_SOURCE_INVALID")
+                scope=(owner,source)
+                row=c.execute(f"SELECT m.content FROM {MESSAGE_TABLE} m JOIN {JOB_READ_TABLE} j "
+                              "ON (j.owner_id,j.conversation_id,j.answer_id)=(m.owner_id,m.conversation_id,m.id) "
+                              "AND j.status='completed' "
+                              "WHERE m.owner_id=%s AND m.conversation_id=%s AND m.role='assistant' "
+                              "ORDER BY m.id DESC LIMIT 1",scope).fetchone()
+                busy=c.execute(f"SELECT 1 FROM {JOB_READ_TABLE} WHERE owner_id=%s "
+                               "AND conversation_id=%s AND status='running'",scope).fetchone()
+                if not row or busy or sha256(row[0].encode()).hexdigest()!=expected_sha:
+                    raise WorkspaceConflict("SUMMARY_SOURCE_INVALID")
+                origin=canonical({"branch_id":source,"answer_sha256":expected_sha,
+                                  "approved_sha256":sha256(summary.encode()).hexdigest(),
+                                  "copied_count":branch["fork_count"]})
+                decode_summary_origin(origin)
+            c.execute(f"UPDATE {CONVERSATION_TABLE} SET summary=%s,summary_origin_json=%s,updated_at=%s "
+                      "WHERE owner_id=%s AND id=%s",(summary,origin,updated,owner,target))
+            return self._conversation_one(c,owner,target)
 
     def search_messages(self,binding,query,project_id):
         # SQLite lower()/instr() uses ASCII case folding and literal

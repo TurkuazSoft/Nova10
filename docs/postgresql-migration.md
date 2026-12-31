@@ -740,3 +740,18 @@ dal/düzenleme/yeni yanıt/devam, ham citation/tamamlama ve ID paritesi,
 tekrar kimlik reddi, doğrudan SQL olumsuz kontrolleri ve kaynak silinse
 de zincirlenmiş dalın korunması sentetik fixture'da test edilir.
 Bu aday ürün adapteri veya gerçek kullanıcı verisi geçişi değildir.
+
+### Onaylı sohbet özeti: aday repository paritesi
+
+Atomik dallandırma Windows/Linux fixture kabulünde başarılı
+([52973142027](https://github.com/TurkuazSoft/Nova10/actions/runs/52973142027)).
+Özet kaydetme mevcut SQLite kontratına göre aynı sahip yazma işleminde
+doğrulanır: aynı proje, hedefin devam dalı, kopyalanmış geçmişten değil
+tamamlanmış yeni cevap makbuzundan en son cevap SHA-256 değeri ve açıkça
+onaylanan özetin ayrı SHA-256 değeri. Çalışan iş, yanlış/stale kaynak,
+başka sahip ve yetki iptalinde yazım yapılmaz. Özgün mesajlar değişmez;
+kaynak sonradan silinse de tarihsel özet kaynağı korunur, manuel özet
+kaydı kaynak bilgisini temizler. Mevcut trusted repository patch
+kontratı ve rol izinleri genişletilmez; API yalnız onaylı özet yolunu
+kullanmalıdır. Bu sentetik aday gerçek model çalışması, kullanıcı veri
+taşıması veya ürün adaptörü etkinleştirmesi değildir.

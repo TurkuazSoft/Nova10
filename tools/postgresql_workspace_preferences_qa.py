@@ -3,6 +3,7 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Fixed synthetic candidate; no actual owner identity or product startup."""
 from pathlib import Path
+from hashlib import sha256
 from tempfile import TemporaryDirectory
 from repositories.sqlite_workspace import SQLiteWorkspace
 from services.conversation_variants import encode_tags
@@ -1208,18 +1209,62 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         set_final_observation_loss(None)
         denied(lambda:read(tb,pb,repo.read_conversation,"revoked-copy"),WorkspaceMissing)
         # Actual branch, later turn and chained branch. Source remains intact.
-        first="fork-chain-1"; second="fork-chain-2"
+        first="s"*32; second="summary-chain-2"
         require(write(tb,pb,repo.fork_conversation,search_id,first,"continue",15,16,"now")==
                 src_b.fork_conversation(search_id,first,"continue",15,16,"now"),"PG_FORK_WRITE")
         denied(lambda:write(tb,pb,repo.fork_conversation,search_id,first,"fork",1,16,"now"),psycopg.errors.UniqueViolation)
+        # Shared repository source approval, not an inferred answer or copied prefix.
+        def summary(t,p,target,source,value,digest,updated="summary-now"):
+            return session.run_bound_write(t,p,lambda b:repo.save_summary(b,target,value,source,updated,expected_sha=digest))
+        def summary_bad(db,t,p,target,source,value,digest):
+            for fn in (lambda:summary(t,p,target,source,value,digest),
+                       lambda:db.save_summary(target,value,source,"summary-now",expected_sha=digest)):
+                project_conflict(fn,"SUMMARY_SOURCE_INVALID")
+        digest=lambda value:sha256(value.encode()).hexdigest()
+        summary_bad(src_b,tb,pb,search_id,first,"approved",digest("final answer"))
+
         require(write(tb,pb,repo.reserve_chat_job,first,"fork-next",fp,"next")==src_b.reserve_chat_job(first,"fork-next",fp,"next"),"PG_FORK_CHAIN")
+        summary_bad(src_b,tb,pb,search_id,first,"approved",digest("new answer"))
         write(tb,pb,repo.finish_chat_job,"fork-next","new answer","now");src_b.finish_chat_job("fork-next","new answer","now")
+        approved="Türkçe onaylı özet"
+        answer_sha=digest("new answer")
+        for value,sha in (("",answer_sha),(approved,digest("wrong"))):
+            summary_bad(src_b,tb,pb,search_id,first,value,sha)
+        summary_bad(src_b,tb,pb,search_id,fixture["id"],approved,answer_sha)
+        summary_bad(src_b,tb,pb,search_id,work["id"],approved,answer_sha)
+        # Move branch to another project and back, without changing lineage.
+        write(tb,pb,repo.patch_conversation,first,{"project_id":None})
+        src_b.patch_conversation(first,{"project_id":None})
+        summary_bad(src_b,tb,pb,search_id,first,approved,answer_sha)
+        write(tb,pb,repo.patch_conversation,first,{"project_id":project})
+        src_b.patch_conversation(first,{"project_id":project})
+        set_final_observation_loss(3)
+        denied(lambda:summary(tb,pb,search_id,first,approved,answer_sha),PermissionError)
+        set_final_observation_loss(None)
+        require(read(tb,pb,repo.read_conversation,search_id)==original,"PG_SUMMARY_ROLLBACK")
+        got=summary(tb,pb,search_id,first,approved,answer_sha)
+        require(got==src_b.save_summary(search_id,approved,first,"summary-now",expected_sha=answer_sha)
+                and got["summary_origin"]=={"branch_id":first,"answer_sha256":answer_sha,
+                  "approved_sha256":digest(approved),"copied_count":14}
+                and got["summary"]==approved,"PG_SUMMARY_PARITY")
+        require(read(tb,pb,repo.read_conversation,search_id)[1]==original[1],"PG_SUMMARY_PARITY")
+        # A cannot read B's source even with the exact ID and hash.
+        set_observation(obs_a);ta,pa=pair()
+        denied(lambda:summary(ta,pa,cid,first,approved,answer_sha),WorkspaceMissing)
+        set_observation(obs_b);tb,pb=pair()
+
         require(write(tb,pb,repo.fork_conversation,first,second,"fork",15,16,"now")==
                 src_b.fork_conversation(first,second,"fork",15,16,"now"),"PG_FORK_CHAIN")
         saved=read(tb,pb,repo.read_conversation,second)
         write(tb,pb,repo.delete_conversation,first);src_b.delete_conversation(first)
         require(read(tb,pb,repo.read_conversation,second)==saved==src_b.read_conversation(second)
-                and read(tb,pb,repo.read_conversation,search_id)==original,"PG_FORK_CHAIN")
+                and read(tb,pb,repo.read_conversation,search_id)[0]==got
+                and read(tb,pb,repo.read_conversation,search_id)[1]==original[1],"PG_SUMMARY_HISTORY")
+        denied(lambda:summary(tb,pb,search_id,first,approved,answer_sha),WorkspaceMissing)
+        summary_bad(src_b,tb,pb,search_id,second,approved,answer_sha)
+        reset=summary(tb,pb,search_id,None,original[0]["summary"],None,original[0]["updated_at"])
+        require(reset==src_b.save_summary(search_id,original[0]["summary"],None,original[0]["updated_at"])
+                and reset==original[0],"PG_SUMMARY_PARITY")
         write(tb,pb,repo.delete_conversation,second);src_b.delete_conversation(second)
         # Existing app role cannot forge lineage or append without a job.
         def forged_lineage(binding):
@@ -1277,4 +1322,4 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","note_crud":"PASS","note_limits":"PASS","note_owner_rollback":"PASS","file_crud":"PASS","file_limits":"PASS","file_owner_rollback":"PASS","selected_attachment_snapshot":"PASS","selected_attachment_revoke":"PASS","selected_attachment_metadata":"PASS","template_crud":"PASS","template_limits":"PASS","template_owner_rollback":"PASS","fixture_receipt_read":"PASS","fixture_job_exclusion":"PASS","fixture_owner_rollback":"PASS","work_job_read":"PASS","work_job_order_limit":"PASS","work_job_owner_revoke":"PASS","message_search_literal":"PASS","message_search_limit":"PASS","message_search_owner_revoke":"PASS","fork_plan_parity":"PASS","fork_plan_boundary":"PASS","fork_plan_owner_readonly":"PASS","fork_write":"PASS","fork_write_owner_rollback":"PASS","fork_write_chain":"PASS","fork_sql_boundary":"PASS","summary_save_parity":"PASS","summary_owner_rollback":"PASS","summary_source_history":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
