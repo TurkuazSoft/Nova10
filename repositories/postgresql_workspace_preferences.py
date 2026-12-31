@@ -374,3 +374,21 @@ class PostgreSQLWorkspacePreferences:
                          "WHERE owner_id=%s AND request_id=%s AND status='running'",(mid+2,owner,request_id)).rowcount!=1:
                 raise WorkspaceConflict("CHAT_JOB_NOT_RUNNING")
             c.execute(f"UPDATE {CONVERSATION_TABLE} SET updated_at=%s WHERE owner_id=%s AND id=%s",(updated_at,owner,identifier))
+
+
+    def interrupt_chat_jobs(self,binding):
+        # Candidate caller must hold the runtime's exclusive recovery lock.
+        # Only the admitted owner's running job is interrupted; no retry.
+        with self._transaction(binding,write=True) as (c,owner):
+            c.execute(f"UPDATE {JOB_READ_TABLE} SET status='failed',question=NULL,error='JOB_INTERRUPTED' "
+                      "WHERE owner_id=%s AND status='running'",(owner,))
+
+    def delete_conversation(self,binding,identifier):
+        # Trusted caller requires explicit user confirmation at service layer.
+        # SQLite cascades jobs/messages even for a running job, while copied
+        # fork history and its historical source identifier remain intact.
+        with self._transaction(binding,write=True) as (c,owner):
+            self._conversation_one(c,owner,identifier)
+            if c.execute(f"DELETE FROM {CONVERSATION_TABLE} WHERE owner_id=%s AND id=%s",
+                         (owner,identifier)).rowcount!=1:
+                raise WorkspaceMissing("WORKSPACE_NOT_FOUND")

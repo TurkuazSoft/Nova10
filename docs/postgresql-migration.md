@@ -577,3 +577,22 @@ geçersiz alıntı/kesilme ve yanlış rol FK rollback test edilir. Gerçek
 model kullanımı veya kaynak yetkisi kanıtı değildir. Fork, edit/delete,
 dosya/not seçimi, gerçek fixture-result ayrımı, ürün bağlantısı ve
 kullanıcı DB geçişi henüz yapılmadı.
+
+### Sohbet silme ve kesilen iş kurtarma aday paritesi
+
+Önceki atomik iş tamamlama Windows ve Linux gerçek PostgreSQL fixture
+kabulünde başarılı: [52931425822](https://github.com/TurkuazSoft/Nova10/actions/runs/52931425822),
+commit `a8279b5af30e7780363a6d5b960800ca9fcbb9de`.
+Adayın güvenilir repository çağrısı SQLite davranışıyla aynı: onaylı
+sohbet silme yalnız sahibin hedef sohbetini ve bağlı mesaj/işleri
+kompozit FK ile kaldırır; çalışmakta olan iş dahil, kopyalanmış fork
+geçmişi ve tarihsel kaynak kimliği korunur. Doğrudan mesaj düzenleme
+ve silme yetkisi verilmez. Kesilen iş kurtarması yalnız doğrulanmış
+sahibin running kaydını JOB_INTERRUPTED yapar, soru metnini kaldırır;
+otomatik tekrar yoktur. Ürün entegrasyonunda mevcut açık kullanıcı
+onayı ve özel runtime recovery kilidi zorunludur; bu testler
+sentetik fixture ile sınırlıdır. İki sahibin aynı mantıksal ID'leri,
+cascade, iptal/rollback, tekrar kesme, tamamlanmış kayıt ve lineage
+korunumu karşılaştırılır. SQLite adaptörü kalıcı test/referans backend
+olarak korunur. Kullanıcı DB, ürün adapteri, fork oluşturma ve tam
+ilişkisel CRUD henüz etkin değildir.

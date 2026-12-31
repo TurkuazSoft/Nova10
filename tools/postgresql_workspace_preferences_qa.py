@@ -85,7 +85,7 @@ def create_schema(admin, owner_a, owner_b, role):
                 (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
                 WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
             rights = "SELECT,INSERT,UPDATE" if name in (SETTINGS_TABLE, PROJECT_TABLE, CONVERSATION_TABLE) else "SELECT"
-            if name == PROJECT_TABLE: rights += ",DELETE"
+            if name in (PROJECT_TABLE, CONVERSATION_TABLE): rights += ",DELETE"
             admin.execute(f"GRANT {rights} ON {name} TO nova10_qa_data")
         # Trusted candidate can append a turn, but not edit/delete messages.
         # Terminal job rows cannot be modified by the app role (including
@@ -474,10 +474,69 @@ def exercise_preferences(*, admin, data, admission, session, pair, set_observati
         set_observation(obs_b)
         tb,pb=pair()
         require(read(tb,pb,repo.list_conversations)==src_b.list_conversations(),"PG_CONV_B_PRESERVED")
-        # Return fixture observation to A for the caller's existing owner QA.
+        # Both owners have the same logical conversation and completed request.
+        # Recovery can affect only the admitted owner while preserving terminal
+        # rows, history, and the other owner's running job.
+        pending="z"*32
+        require(write(tb,pb,repo.reserve_chat_job,fresh["id"],pending,fingerprint,question)==
+                src_b.reserve_chat_job(fresh["id"],pending,fingerprint,question),"PG_RECOVER_OWNER")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(write(ta,pa,repo.reserve_chat_job,fresh["id"],pending,fingerprint,question)==
+                src_a.reserve_chat_job(fresh["id"],pending,fingerprint,question),"PG_RECOVER_OWNER")
+        set_final_observation_loss(3)
+        denied(lambda:write(ta,pa,repo.interrupt_chat_jobs),PermissionError)
+        set_final_observation_loss(None)
+        require(read(ta,pa,repo.read_chat_job,pending)==src_a.read_chat_job(pending),"PG_RECOVER_REVOKE")
+        write(ta,pa,repo.interrupt_chat_jobs);src_a.interrupt_chat_jobs()
+        write(ta,pa,repo.interrupt_chat_jobs);src_a.interrupt_chat_jobs()
+        require(read(ta,pa,repo.read_chat_job,pending)==src_a.read_chat_job(pending) and
+                read(ta,pa,repo.read_conversation,fresh["id"])==completed,"PG_RECOVER_PARITY")
+        set_observation(obs_b)
+        tb,pb=pair()
+        require(read(tb,pb,repo.read_chat_job,pending)==src_b.read_chat_job(pending),"PG_RECOVER_OWNER")
+        # Explicit deletion of a running chat matches trusted SQLite API.
+        # Revoke rollback preserves both running and completed receipts.
+        before_b=read(tb,pb,repo.read_conversation,fresh["id"])
+        set_final_observation_loss(3)
+        denied(lambda:write(tb,pb,repo.delete_conversation,fresh["id"]),PermissionError)
+        set_final_observation_loss(None)
+        require(read(tb,pb,repo.read_conversation,fresh["id"])==before_b and
+                read(tb,pb,repo.read_chat_job,pending)==src_b.read_chat_job(pending) and
+                read(tb,pb,repo.read_chat_job,complete)==src_b.read_chat_job(complete),"PG_CHAT_DELETE_REVOKE")
+        write(tb,pb,repo.delete_conversation,fresh["id"]);src_b.delete_conversation(fresh["id"])
+        for key in (pending,complete):
+            denied(lambda:read(tb,pb,repo.read_chat_job,key),WorkspaceMissing)
+            denied(lambda:src_b.read_chat_job(key),WorkspaceMissing)
+        denied(lambda:read(tb,pb,repo.read_conversation,fresh["id"]),WorkspaceMissing)
+        denied(lambda:write(tb,pb,repo.delete_conversation,fresh["id"]),WorkspaceMissing)
+        require(admin.execute(f"SELECT count(*) FROM {MESSAGE_TABLE} WHERE owner_id=%s AND conversation_id=%s",(owner_b,fresh["id"])).fetchone()==(0,) and
+                admin.execute(f"SELECT count(*) FROM {JOB_READ_TABLE} WHERE owner_id=%s AND conversation_id=%s",(owner_b,fresh["id"])).fetchone()==(0,),"PG_CHAT_DELETE_CASCADE")
+        set_observation(obs_a)
+        ta,pa=pair()
+        require(read(ta,pa,repo.read_conversation,fresh["id"])==completed and
+                read(ta,pa,repo.read_chat_job,complete)==src_a.read_chat_job(complete),"PG_CHAT_DELETE_OWNER")
+        # Synthetic existing copied fork lineage is not a claim of actual model
+        # provenance. Deleting source preserves the historical pointer and rows.
+        branch="c"+f"{0:031d}"
+        with src_a._connection(write=True) as c:
+            c.execute("UPDATE conversations SET fork_source_id=?,fork_kind='fork',fork_count=2 WHERE id=?",(fresh["id"],branch))
+            c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'user','copy question','now')",(branch,))
+            c.execute("INSERT INTO messages(conversation_id,role,content,created_at) VALUES (?,'assistant','copy answer','now')",(branch,))
+        admin.execute(f"UPDATE {CONVERSATION_TABLE} SET fork_source_id=%s,fork_kind='fork',fork_count=2 WHERE owner_id=%s AND id=%s",(fresh["id"],owner_a,branch))
+        mid=admin.execute(f"SELECT max(id) FROM {MESSAGE_TABLE} WHERE owner_id=%s",(owner_a,)).fetchone()[0]
+        for offset,role,body in ((1,"user","copy question"),(2,"assistant","copy answer")):
+            admin.execute(f"INSERT INTO {MESSAGE_TABLE}(owner_id,id,conversation_id,role,content,created_at) VALUES (%s,%s,%s,%s,%s,'now')",(owner_a,mid+offset,branch,role,body))
+        copied=read(ta,pa,repo.read_conversation,branch)
+        write(ta,pa,repo.delete_conversation,fresh["id"]);src_a.delete_conversation(fresh["id"])
+        require(read(ta,pa,repo.read_conversation,branch)==copied==src_a.read_conversation(branch),"PG_CHAT_DELETE_LINEAGE")
+        denied(lambda:read(ta,pa,repo.read_chat_job,pending),WorkspaceMissing)
+        denied(lambda:read(ta,pa,repo.read_chat_job,complete),WorkspaceMissing)
+        require(read(ta,pa,repo.list_conversations)==src_a.list_conversations(),"PG_CHAT_DELETE_PARITY")
+        # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
     return {"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",
-            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
+            "historical_job_refs":"PASS","job_reserve_fail":"PASS","job_replay_owner_rollback":"PASS","job_finish_atomic":"PASS","job_finish_owner_rollback":"PASS","chat_delete_cascade":"PASS","chat_delete_owner_rollback":"PASS","job_interrupt_owner":"PASS","message_crud":"NOT_RUN","full_relational_crud":"NOT_RUN","product_adapter":"NOT_RUN"}
