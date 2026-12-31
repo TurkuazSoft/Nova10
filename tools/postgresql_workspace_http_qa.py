@@ -2,6 +2,7 @@
 # Amac: Mevcut HTTP controller ile PostgreSQL ayar/proje adayini sinamak
 # Modul - Python QA | BURAK DEV STANDARD
 """Synthetic loopback-only controller candidate; no product startup option."""
+import base64
 import http.client
 import json
 import re
@@ -19,13 +20,31 @@ from tools.control_plane_http_server import ControlPlaneHttpServer
 def route_mode(method, path):
     # None is denied, not a fallback. The existing controller owns validation
     # and result projection; this table only scopes the admitted operation.
-    if method == "GET" and path in ("/api/settings", "/api/projects"):
+    if method == "GET" and path in ("/api/settings", "/api/projects",
+                                     "/api/conversations", "/api/prompt-templates", "/api/tasks"):
+        return False
+    if (method,path) == ("POST","/api/conversations/search"):
         return False
     if (method, path) in (("PATCH", "/api/settings"), ("POST", "/api/projects"),
-                          ("POST", "/api/projects/delete")):
+                          ("POST", "/api/projects/delete"), ("POST", "/api/conversations"),
+                          ("POST", "/api/conversations/delete"), ("POST", "/api/conversations/continue"),
+                          ("POST", "/api/prompt-templates")):
         return True
-    if method == "PATCH" and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}", path):
+    if method == "PATCH" and re.fullmatch(r"/api/(?:projects|conversations|prompt-templates)/[A-Za-z0-9_-]{32}", path):
         return True
+    if method == "GET" and re.fullmatch(r"/api/(?:conversations|tasks)/[A-Za-z0-9_-]{32}(?:/export)?", path):
+        return False
+    if method == "POST" and re.fullmatch(r"/api/prompt-templates/[A-Za-z0-9_-]{32}/delete", path):
+        return True
+    match = re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/(notes|files)(?:/([A-Za-z0-9_-]{32})(/delete)?)?", path)
+    if match:
+        kind,key,remove=match.groups()
+        if method=="GET" and not remove:
+            return False
+        if method=="POST" and (key is None or remove):
+            return True
+        if method=="PATCH" and kind=="notes" and key and not remove:
+            return True
     return None
 
 
@@ -90,6 +109,12 @@ def verify_preferences_http(repository, admission, session, src_a, src_b, set_ob
             raise RuntimeError(code)
     key="h"*32
     path="/api/projects/"+key
+    cid,fid,nid,tid=("j"*32,"f"*32,"n"*32,"t"*32)
+    conversation="/api/conversations/"+cid
+    files,notes=path+"/files",path+"/notes"
+    file,note=files+"/"+fid,notes+"/"+nid
+    templates="/api/prompt-templates"
+    template=templates+"/"+tid
     # Same ID and clock for deterministic comparison, not a production ID
     # generator. These calls use the real HTTP transport and controller.
     sa,sb=WorkspaceSession(),WorkspaceSession()
@@ -131,6 +156,50 @@ def verify_preferences_http(repository, admission, session, src_a, src_b, set_ob
                 both(i,ph,"POST","/api/projects",{"name":f"Proje {i}"},201)
                 both(i,ph,"PATCH",path,{"description":f"Açıklama {i}","pinned":True})
             both(i,ph,"GET","/api/projects")
+            # New synchronous routes all reuse the same scoped service and
+            # real controller. Each owner starts empty even after A writes.
+            for route,field in (("/api/conversations","conversations"),(files,"files"),
+                                (notes,"notes"),(templates,"templates")):
+                require(both(i,ph,"GET",route)[field]==[],"PG_HTTP_RESOURCE_SCOPE")
+            for route in (conversation,file,note):
+                both(i,ph,"GET",route,code=404)
+            stamp="2026-12-31T00:00:00.000+00:00"
+            with patch("services.web_workspace_data.uuid4",return_value=SimpleNamespace(hex=cid)), \
+                    patch("services.web_workspace_data._now",return_value=stamp):
+                both(i,ph,"POST","/api/conversations",{"mode":"Ask","project_id":key},201)
+                for fields in ({"title":f"Sohbet {i}"},{"pinned":True},{"archived":True},
+                               {"summary":f"Özet {i}"},{"tags":["Türkçe",f"etiket{i}"]}):
+                    both(i,ph,"PATCH",conversation,fields)
+            both(i,ph,"GET","/api/conversations")
+            both(i,ph,"GET",conversation)
+            both(i,ph,"GET",conversation+"/export")
+            both(i,ph,"POST","/api/conversations/search",{"query":"Türkçe","project_id":key})
+            both(i,ph,"POST","/api/conversations/search",{"query":"Türkçe","project_id":"z"*32},404)
+            both(i,ph,"PATCH",conversation,{"project_id":"z"*32},404)
+            payload={"name":"Belge.txt","content_base64":base64.b64encode(f"Türkçe kaynak {i}".encode()).decode("ascii")}
+            with patch("services.web_workspace_data.uuid4",return_value=SimpleNamespace(hex=fid)), \
+                    patch("services.web_workspace_data._now",return_value=stamp):
+                both(i,ph,"POST",files,payload,201)
+            both(i,ph,"GET",files)
+            both(i,ph,"GET",file)
+            both(i,ph,"GET","/api/projects/"+"z"*32+"/files/"+fid,code=404)
+            both(i,ph,"POST",file+"/delete",{"confirm":False},400)
+            with patch("services.web_workspace_data.uuid4",return_value=SimpleNamespace(hex=nid)), \
+                    patch("services.web_workspace_data._now",return_value=stamp):
+                n=both(i,ph,"POST",notes,{"title":"Not","body":f"Gövde {i}"},201)["note"]
+                both(i,ph,"PATCH",note,{"title":"Not2","body":f"Düzeltme {i}","expected_sha256":"a"*64},409)
+                both(i,ph,"PATCH",note,{"title":"Not2","body":f"Düzeltme {i}","expected_sha256":n["sha256"]})
+            both(i,ph,"GET",notes)
+            both(i,ph,"GET",note)
+            both(i,ph,"GET","/api/projects/"+"z"*32+"/notes/"+nid,code=404)
+            both(i,ph,"POST",note+"/delete",{"confirm":True,"expected_sha256":n["sha256"]},409)
+            with patch("services.web_workspace_data.uuid4",return_value=SimpleNamespace(hex=tid)), \
+                    patch("services.web_workspace_data._now",return_value=stamp):
+                both(i,ph,"POST",templates,{"title":"Şablon","shortcut":"qa","body":f"Yanıt {i}"},201)
+                both(i,ph,"PATCH",template,{"title":"Şablon2","shortcut":"qa2","body":f"Yeni {i}"})
+            both(i,ph,"GET",templates)
+            both(i,ph,"POST",template+"/delete",{"confirm":False},400)
+            both(i,ph,"POST","/api/projects/delete",{"id":key,"confirm":True},409)
             both(i,ph,"PATCH","/api/settings",{"owner_id":"foreign"},400)
             both(i,ph,"PATCH",path,{"preferred_model":"not-admitted"},403)
             both(i,ph,"PATCH","/api/projects/"+"z"*32,{"name":"missing"},404)
@@ -139,7 +208,7 @@ def verify_preferences_http(repository, admission, session, src_a, src_b, set_ob
                          {CSRF_HEADER:"wrong"})[0]==403,"PG_HTTP_SCOPE")
             require(call(pg,ph,"PATCH","/api/settings",{"display_name":"invalid"},
                          {"Origin":"http://127.0.0.1:1"})[0]==403,"PG_HTTP_SCOPE")
-            for method,route in (("GET","/api/conversations"),("POST","/api/workspace/backup/restore"),
+            for method,route in (("GET","/api/tasks/native"),("POST","/api/workspace/backup/restore"),
                                  ("POST","/api/chat"),("POST","/api/models/local/activate")):
                 require(call(pg,ph,method,route)[0] in (403,404),"PG_HTTP_SCOPE")
             # A current session cannot authorize a different native owner.
@@ -151,13 +220,33 @@ def verify_preferences_http(repository, admission, session, src_a, src_b, set_ob
             set_final_observation_loss(None)
             both(i,ph,"GET","/api/settings")
             both(i,ph,"GET","/api/projects")
+            # Revocation after real write also tested on new note and
+            # conversation endpoints; no partial update is observable.
+            for route,fields in ((conversation,{"title":"rollback"}),
+                                 (note,{"title":"Rollback","body":"no","expected_sha256":both(i,ph,"GET",note)["note"]["sha256"]})):
+                set_final_observation_loss(3)
+                require(call(pg,ph,"PATCH",route,fields)[0]==403,"PG_HTTP_RESOURCE_ROLLBACK")
+                set_final_observation_loss(None)
+                both(i,ph,"GET",route)
         # A's same-ID project is intact after B's writes; independently
         # delete test rows/reset settings using the same HTTP paths.
         for i,obs in enumerate(owners):
             set_observation(obs)
             ph=_login(pg,session,admission.bind)
             require(both(i,ph,"GET","/api/projects")["projects"][0]["name"]==f"Proje {i}","PG_HTTP_SCOPE")
+            require(both(i,ph,"GET",conversation)["conversation"]["title"]==f"Sohbet {i}","PG_HTTP_RESOURCE_SCOPE")
+            require(both(i,ph,"GET",file)["file"]["content_base64"]==
+                    base64.b64encode(f"Türkçe kaynak {i}".encode()).decode("ascii"),"PG_HTTP_RESOURCE_SCOPE")
+            n=both(i,ph,"GET",note)["note"]
+            require(n["body"]==f"Düzeltme {i}","PG_HTTP_RESOURCE_SCOPE")
+            require(both(i,ph,"GET",templates)["templates"][0]["body"]==f"Yeni {i}","PG_HTTP_RESOURCE_SCOPE")
+            both(i,ph,"POST",file+"/delete",{"confirm":True})
+            both(i,ph,"POST",note+"/delete",{"confirm":True,"expected_sha256":n["sha256"]})
+            both(i,ph,"POST",template+"/delete",{"confirm":True})
+            both(i,ph,"POST","/api/conversations/delete",{"id":cid,"confirm":True})
             both(i,ph,"POST","/api/projects/delete",{"id":key,"confirm":True})
+            for route,field in (("/api/conversations","conversations"),(templates,"templates")):
+                require(both(i,ph,"GET",route)[field]==[],"PG_HTTP_RESOURCE_SCOPE")
             both(i,ph,"PATCH","/api/settings",{"display_name":""})
             both(i,ph,"PATCH","/api/settings",{"ui_scale":100})
             require(both(i,ph,"GET","/api/projects")["projects"]==[],"PG_HTTP_PARITY")
@@ -166,4 +255,67 @@ def verify_preferences_http(repository, admission, session, src_a, src_b, set_ob
     session.start()
     set_observation(obs_a)
     return {"http_preferences_parity":"PASS","http_preferences_scope":"PASS",
-            "http_preferences_rollback":"PASS","http_preferences_routes":6}
+            "http_preferences_rollback":"PASS","http_preferences_routes":6,
+            "http_resources_parity":"PASS","http_resources_scope":"PASS",
+            "http_resources_rollback":"PASS","http_resource_routes":26}
+
+def verify_history_http(repository, admission, session, seeds, set_observation,
+                        obs_a, obs_b, set_final_observation_loss, driver_error):
+    """Exercise nonempty restored history and Work plans, never model execution."""
+    def require(condition, code):
+        if not condition:
+            raise RuntimeError(code)
+    sa,sb=WorkspaceSession(),WorkspaceSession()
+    with _server(PreferencesHttpCandidate(session,repository,driver_error)) as pg, \
+            _server(WebWorkspaceController(sa,{},WorkspaceData(seeds[0]))) as sql_a, \
+            _server(WebWorkspaceController(sb,{},WorkspaceData(seeds[1]))) as sql_b:
+        sqls=(sql_a,sql_b)
+        sh=(_login(sql_a,sa),_login(sql_b,sb))
+        def call(req,h,m,p,b=None):
+            status,_,raw=req(m,p,b,h)
+            return status,json.loads(raw)
+        for i,obs in enumerate((obs_a,obs_b)):
+            label="AB"[i]
+            set_observation(obs)
+            ph=_login(pg,session,admission.bind)
+            def both(m,p,b=None,expected=200):
+                actual=call(pg,ph,m,p,b)
+                require(actual==call(sqls[i],sh[i],m,p,b) and actual[0]==expected,"PG_HTTP_HISTORY_PARITY")
+                return actual[1]
+            # Actual restored history includes a typed PDF citation, a
+            # partial answer flag and distinct owner-approved summaries.
+            history=both("GET","/api/conversations/"+"x"*32)
+            require(len(history["messages"])==4,"PG_HTTP_HISTORY_PARITY")
+            both("GET","/api/conversations/"+"x"*32+"/export")
+            results=both("POST","/api/conversations/search",{"query":"Onaylanan "+label,"project_id":"p"*32})["results"]
+            require(len(results)==1 and "Onaylanan "+label in results[0]["excerpt"],"PG_HTTP_HISTORY_SCOPE")
+            require(both("POST","/api/conversations/search",{"query":"Onaylanan "+"BA"[i]})["results"]==[],"PG_HTTP_HISTORY_SCOPE")
+            both("GET","/api/tasks")
+            completed=both("GET","/api/tasks/"+"j"*32)
+            require(completed["task"]["status"]=="completed","PG_HTTP_HISTORY_PARITY")
+            both("GET","/api/tasks/"+"j"*32+"/export")
+            both("GET","/api/tasks/"+"k"*32+"/export",expected=409)
+            both("GET","/api/tasks/"+"m"*32,expected=404)
+            both("GET","/api/tasks/"+"z"*32,expected=404)
+            fork={"source_id":"x"*32,"kind":"continue","index":3,"expected_count":4}
+            target="i"*32
+            with patch("services.web_workspace_data.uuid4",return_value=SimpleNamespace(hex=target)), \
+                    patch("services.web_workspace_data._now",return_value="now"):
+                both("POST","/api/conversations/continue",{**fork,"expected_count":2},expected=409)
+                set_final_observation_loss(3)
+                require(call(pg,ph,"POST","/api/conversations/continue",fork)[0]==403,"PG_HTTP_HISTORY_ROLLBACK")
+                set_final_observation_loss(None)
+                both("GET","/api/conversations/"+target,expected=404)
+                both("POST","/api/conversations/continue",fork,expected=201)
+            copied=both("GET","/api/conversations/"+target)
+            require(len(copied["messages"])==4,"PG_HTTP_HISTORY_PARITY")
+            both("POST","/api/conversations/delete",{"id":target,"confirm":True})
+            both("GET","/api/conversations/"+target,expected=404)
+            set_final_observation_loss(3)
+            require(call(pg,ph,"GET","/api/tasks")[0]==403,"PG_HTTP_HISTORY_SCOPE")
+            set_final_observation_loss(None)
+            both("GET","/api/tasks")
+    session.start()
+    set_observation(obs_a)
+    return {"http_history_parity":"PASS","http_history_scope":"PASS",
+            "http_history_rollback":"PASS","http_total_routes":30}

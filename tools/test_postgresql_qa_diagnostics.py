@@ -147,14 +147,29 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
 
     def test_http_candidate_exact_route_scope(self):
         from tools.postgresql_workspace_http_qa import route_mode
-        self.assertIs(route_mode("GET","/api/settings"),False)
-        self.assertIs(route_mode("GET","/api/projects"),False)
-        for method,path in (("PATCH","/api/settings"),("POST","/api/projects"),
-                            ("PATCH","/api/projects/"+"a"*32),("POST","/api/projects/delete")):
+        key="a"*32
+        project="/api/projects/"+key
+        conv="/api/conversations/"+key
+        task="/api/tasks/"+key
+        template="/api/prompt-templates/"+key
+        notes,files=project+"/notes",project+"/files"
+        note,file=notes+"/"+key,files+"/"+key
+        reads=[("GET",path) for path in ("/api/settings","/api/projects","/api/conversations",
+                 "/api/tasks","/api/prompt-templates",conv,conv+"/export",task,task+"/export",
+                 notes,note,files,file)]+[("POST","/api/conversations/search")]
+        writes=[("PATCH",path) for path in ("/api/settings",project,conv,template,note)]
+        writes += [("POST",path) for path in ("/api/projects","/api/projects/delete","/api/conversations",
+                   "/api/conversations/delete","/api/conversations/continue","/api/prompt-templates",
+                   template+"/delete",notes,note+"/delete",files,file+"/delete")]
+        self.assertEqual(len(set(reads+writes)),30)
+        for method,path in reads:
+            self.assertIs(route_mode(method,path),False)
+        for method,path in writes:
             self.assertIs(route_mode(method,path),True)
         for method,path in (("POST","/api/settings"),("GET","/api/projects/delete"),
-                            ("GET","/api/projects/"+"a"*32),("PATCH","/api/projects/"+"a"*31),
-                            ("PATCH","/api/projects/"+"a"*32+"/"),("GET","/api/chat"),
+                            ("GET",project),("PATCH","/api/projects/"+"a"*31),("PATCH",project+"/"),
+                            ("GET",note+"/delete"),("PATCH",file),("GET",template),("GET","/api/tasks/native"),
+                            ("POST",task),("GET","/api/chat"),("POST","/api/chat"),
                             ("POST","/api/workspace/backup/restore"),("POST","/api/research/search"),
                             ("GET","/api/settings?owner=foreign"),("DELETE","/api/projects")):
             self.assertIsNone(route_mode(method,path))

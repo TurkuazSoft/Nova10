@@ -1719,12 +1719,32 @@ def exercise_preferences(*, admin, data, restore, admission, session, pair, set_
         set_observation(obs_a);ta,pa=pair()
         require(back.export(ta,pa)==raw,"PG_BACKUP_RESTORE_SCOPE")
 
+        # Real HTTP nonempty history, fork and Work read/export against
+        # both independently restored fixture workspaces.
+        from tools.postgresql_workspace_http_qa import verify_history_http
+        # Restore the exact A/B byte snapshots to fresh SQLite references.
+        # A's original seed was mutated by the later busy-inspection test,
+        # so comparing that old object would not compare the restored data.
+        references=[]
+        for label,blob in (("A",raw),("B",b_before)):
+            reference=SQLiteWorkspace(Path(root)/f"http-history-{label}.db");reference.initialize()
+            reference.restore_backup(parse_bundle(blob)[0])
+            require(export_bundle(reference.backup_snapshot())==blob,"PG_HTTP_HISTORY_SCOPE")
+            references.append(reference)
+        history_checks=verify_history_http(repo,admission,session,references,set_observation,
+            obs_a,obs_b,set_final_observation_loss,psycopg.Error)
+        ta,pa=pair()
+        require(back.export(ta,pa)==raw,"PG_HTTP_HISTORY_SCOPE")
+        set_observation(obs_b);tb,pb=pair()
+        require(back.export(tb,pb)==b_before,"PG_HTTP_HISTORY_SCOPE")
+        set_observation(obs_a);ta,pa=pair()
+
         require(covered==data_methods,"PG_DATA_PORT_COVERAGE")
         # A stale port cannot be revived by a new pairing, even for same owner.
         denied(held.read_settings,PermissionError)
         # Retain the explicit SQLite comparison backend; no user DB touched.
         set_observation(obs_a)
-    return {**http_checks,"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
+    return {**http_checks,**history_checks,"status":"PASS","settings_fields":5,"project_limit":100,"owners":2,"writer_lock":"PASS","revoked_write_rollback":"PASS",
             "delete_project":"PASS","delete_attachment_guards":"PASS","delete_detach_rollback":"PASS",
             "conversation_metadata":"PASS","conversation_limit":200,"conversation_cross_owner":"PASS",
             "conversation_rollback":"PASS","conversation_read":"PASS","history_bounds":"PASS","history_owner_revoke":"PASS",

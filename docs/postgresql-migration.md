@@ -898,3 +898,35 @@ preferred model seçimi, missing ID, confirmation, Origin/CSRF, eski
 oturum, değişen native owner ve final observation loss rollback
 testleri. Diğer workspace routes mevcut QA allowlist dışında; sonraki
 dilimler mevcut controller üzerinden ayrı doğrulanacaktır.
+
+### HTTP data contract — 30 scoped method-route pairs
+
+The initial six current-controller routes passed native Windows/Linux
+[CI 53004599696](https://github.com/TurkuazSoft/Nova10/actions/runs/53004599696);
+exact source 563783cc8ab18d4339c93e6289fd4b7a2b1a609f. The next QA
+candidate extends that SAME scoped dispatch, not the product config or
+public API: conversation CRUD/read/export, literal history search (read-only
+POST), notes/files/prompts CRUD, Work history/detail/report export, and
+conversation fork/continue. 30 fixed method-route pairs, 14 read and 16
+write; unsupported method/path and native/model/backup routes stay denied.
+The normal SQLite controller continues unchanged. No worker admission.
+
+Actual loopback HTTP against real PostgreSQL and independent SQLite
+references, two owners with identical IDs and distinct Turkish data:
+same status and JSON, immutable file bytes, note digest and stale edit,
+template CRUD, project delete guards, conversation tags/summary, owner
+scope, absent resources, read/export of restored nonempty typed history,
+literal owner-specific search, completed/failed Work exports, atomic
+fork and revoke rollback. A copied branch is deleted through the same
+HTTP contract; both original restored backup bytes remain exact.
+
+First local history fixture comparison failed at GET /api/tasks because
+the original A SQLite seed contained a subsequently failed busy-inspection
+job absent from the snapshot actually restored. Recreate two SQLite
+references from the exact verified A/B backup bytes with a pre-comparison
+digest/equality gate, not from mutated fixture objects. The corrected
+native Linux PostgreSQL 17.12 run passed all eight groups and all new
+resource/history markers; Windows CI required. Product default and actual
+user data remain unchanged. Next: actual asynchronous chat/backup lifecycle,
+native portable provisioning/enrollment/canonical schema, admin/knowledge
+and memory, without delaying independent OCR/WebSearch implementation.
