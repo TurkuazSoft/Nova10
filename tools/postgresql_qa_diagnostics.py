@@ -82,7 +82,9 @@ def failure_codes(command, returncode, stdout, stderr, phase=None):
     out = [f"PG_QA_{command.upper()}_FAIL", f"PG_DIAG_EXIT_{code:08X}"]
     if code in EXIT_CLASSES:
         out.append("PG_DIAG_" + EXIT_CLASSES[code])
-    if phase == "show":
+    if phase == "version":
+        out.append("PG_DIAG_PREFLIGHT_VERSION")
+    elif phase == "show":
         out.append("PG_DIAG_PREFLIGHT_SHOW")
     elif phase == "init":
         out.append("PG_DIAG_FULL_INIT")
@@ -107,7 +109,7 @@ def safe_child_codes(stderr):
     known = {"PG_DIAG_" + x for x in FAILURE_PATTERNS}
     known |= {"PG_DIAG_PHASE_" + x for x in PHASES}
     known |= {"PG_DIAG_" + x for x in EXIT_CLASSES.values()}
-    known |= {"PG_DIAG_PREFLIGHT_SHOW", "PG_DIAG_FULL_INIT"}
+    known |= {"PG_DIAG_PREFLIGHT_VERSION", "PG_DIAG_PREFLIGHT_SHOW", "PG_DIAG_FULL_INIT"}
     known |= {f"PG_DIAG_WINERR_{x}" for x in (5, 1314, 1316, 1326)}
     out = []
     for token in patterns[-1].split(","):

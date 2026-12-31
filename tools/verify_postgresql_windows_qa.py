@@ -107,6 +107,41 @@ def extract_pg(archive, dest):
     return inventory
 
 
+def validate_loader_receipt(row):
+    # Child output is published only after exact shape and vocabulary checks.
+    from tools.postgresql_windows_loader_probe import SYSTEM_DLLS
+    require(type(row) is dict and set(row) == {"schema", "initdb_version", "private_dlls",
+            "system_only_dlls", "restricted_read"} and row["schema"] == "nova10.pg-windows-loader.v1",
+            "PG_QA_LOADER_SHAPE")
+    def entry(item, *, origin=False):
+        require(type(item) is dict and set(item) in ({"status", "winerror"},
+                {"status", "winerror", "origin"} if origin else {"status", "winerror"})
+                and item["status"] in {"PASS", "FAIL"} and type(item["winerror"]) is int
+                and 0 <= item["winerror"] <= 0xFFFFFFFF
+                and ("origin" not in item or item["origin"] in {"PASS", "FAIL"}),
+                "PG_QA_LOADER_ENTRY")
+    version = row["initdb_version"]
+    require(type(version) is dict and set(version) == {"status", "codes"} and
+            version["status"] in {"PASS", "FAIL"} and type(version["codes"]) is list
+            and len(version["codes"]) <= 32 and all(type(x) is str for x in version["codes"])
+            and (not version["codes"] or list(safe_child_codes("RuntimeError: " + ",".join(version["codes"]))) == version["codes"]),
+            "PG_QA_LOADER_VERSION")
+    for key, names, origin in (("private_dlls", BIN_DLLS, True), ("system_only_dlls", set(SYSTEM_DLLS), False)):
+        require(type(row[key]) is dict and set(row[key]) == names, "PG_QA_LOADER_MODULES")
+        for item in row[key].values(): entry(item, origin=origin)
+    access = row["restricted_read"]
+    require(type(access) is dict, "PG_QA_LOADER_ACCESS")
+    if access.get("status") == "NOT_RUN":
+        require(set(access) == {"status", "stage", "winerror"} and access["stage"] in {
+            "open_own_token", "fixed_sid", "restrict_own_token", "restricted_impersonation"} and
+            type(access["winerror"]) is int and 0 <= access["winerror"] <= 0xFFFFFFFF,
+            "PG_QA_LOADER_ACCESS")
+    else:
+        require(set(access) == {"status", "targets"} and access["status"] in {"PASS", "FAIL"}
+                and type(access["targets"]) is dict and set(access["targets"]) == BIN_DLLS | set(PINS) | {"bin"},
+                "PG_QA_LOADER_ACCESS")
+        for item in access["targets"].values(): entry(item)
+
 def main():
     require(platform.system() == "Windows" and platform.machine().upper() == "AMD64",
             "PG_QA_WINDOWS_ONLY")
@@ -143,6 +178,14 @@ def main():
         env.update(PATH=str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
                    PSYCOPG_IMPL="python", NOVA10_PG_FIXED_QA="synthetic-only",
                    PYTHONUTF8="1")
+        diagnostic = subprocess.run([str(runtime / "python.exe"), "-B", "-X", "utf8",
+            "-m", "tools.postgresql_windows_loader_probe", str(binary)], env=env, cwd=base,
+            capture_output=True, encoding="utf-8", timeout=90)
+        require(diagnostic.returncode == 0, "PG_QA_LOADER_DIAGNOSTIC_FAILED")
+        loader = json.loads(diagnostic.stdout)
+        validate_loader_receipt(loader)
+        print("PG_LOADER_DIAGNOSTIC " + json.dumps(loader, sort_keys=True), flush=True)
+        # Diagnostics are not proof of the native fixture; retain the full gate.
         result = subprocess.run([str(runtime / "python.exe"), "-B", "-X", "utf8",
             str(ROOT / "tools/verify_postgresql_owner_boundary.py"), "--bin", str(binary),
             "--share", str(pg / "share"), "--library-dir", str(binary),
@@ -153,13 +196,16 @@ def main():
             codes = safe_child_codes(result.stderr)
             raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes)) from None
         receipt = json.loads(result.stdout)
+        require(loader["initdb_version"]["status"] == "PASS" and all(
+            v["status"] == "PASS" and v.get("origin") == "PASS"
+            for v in loader["private_dlls"].values()), "PG_QA_LOADER_CUSTODY")
         require(receipt["windows_portable"] == "PASS" and receipt["fixture_only"] is True
                 and len(receipt["checks"]) == 7 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
-                       inventory_count=len(inventory), driver_sha256=DRIVER_SHA, qa_only=True,
+                       inventory_count=len(inventory), driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,
                        native_user_identity="NOT_RUN", release_authorized=False)
         out = Path(os.environ["RUNNER_TEMP"]) / "nova10-postgresql-qa-receipt.json"
         with out.open("x", encoding="utf-8") as f:

@@ -29,6 +29,31 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
         self.assertEqual(safe_child_codes("RuntimeError: PG_DRIVER_LIBPQ_ORIGIN"), ("PG_DRIVER_LIBPQ_ORIGIN",))
         self.assertEqual(safe_child_codes("RuntimeError: PG_QA_ASSERT_data"), ("PG_QA_ASSERT_data",))
 
+    def test_loader_receipt_allowlist(self):
+        from copy import deepcopy
+        from tools.verify_postgresql_windows_qa import BIN_DLLS, PINS, validate_loader_receipt
+        from tools.postgresql_windows_loader_probe import SYSTEM_DLLS, DLL_PINS
+        self.assertEqual(set(DLL_PINS), BIN_DLLS)
+        entry = {"status": "PASS", "winerror": 0}
+        receipt = {"schema": "nova10.pg-windows-loader.v1",
+                    "initdb_version": {"status": "FAIL", "codes": list(failure_codes(
+                        "initdb", -1073741515, "", "", "version"))},
+                    "private_dlls": {n: {**entry, "origin": "PASS"} for n in BIN_DLLS},
+                    "system_only_dlls": {n: dict(entry) for n in SYSTEM_DLLS},
+                    "restricted_read": {"status": "PASS", "targets":
+                        {n: dict(entry) for n in BIN_DLLS | set(PINS) | {"bin"}}}}
+        validate_loader_receipt(receipt)
+        for mutate in (
+            lambda x: x["private_dlls"].update({"C:\\private.dll": entry}),
+            lambda x: x["private_dlls"]["libpq.dll"].update({"path": "secret"}),
+            lambda x: x["initdb_version"]["codes"].append("PG_DIAG_SECRET"),
+            lambda x: x["restricted_read"]["targets"]["bin"].update({"winerror": "secret"}),
+        ):
+            changed = deepcopy(receipt)
+            mutate(changed)
+            with self.assertRaises(RuntimeError):
+                validate_loader_receipt(changed)
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")

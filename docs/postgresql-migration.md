@@ -363,3 +363,30 @@ Only fixed subprocess exit/status, matched error categories and phases are
 reported; no raw SQL, passwords, path, user names or trace text.
 This diagnostic change is not a proven initdb fix. No user database,
 privilege, global install or authentication gate changed.
+
+#### Windows preflight DLL status (31 December 2026)
+
+Second exact candidate `329e24baba644eacae3ab93e1287727bfe75f08e`,
+[workflow 52894332769](https://github.com/TurkuazSoft/Nova10/actions/runs/52894332769)
+job 163753740584: native `initdb --show` returned NTSTATUS
+`0xC0000135` (DLL not found) before any observed initialization phase.
+Earlier `postgres --version` and actual private Python libpq custody
+passed. The failed native subprocess does not identify a missing module.
+Static PE analysis of the exact archive found no delay imports for the
+seven pinned executables and 12 bin DLLs, and all direct private imports
+are present. Do not infer that a missing OS DLL or ACL is already proven.
+
+The next bounded, read-only diagnostic runs native `initdb --version`
+before restricted-token re-execution, checks the twelve separately pinned
+private DLLs with explicit safe Windows loader flags and actual module
+origins, reports system-only CRT availability, and checks file read/execute
+access using a temporary restricted copy of the current process token with
+the same two deny-only groups as PG17 upstream. All outputs are validated
+against a fixed schema, module names and error codes. The restricted thread
+always reverts or exits; no privilege enablement, ACL, registry or global
+search-path change. This does not replace the untouched full initdb and
+seven actual PostgreSQL tests. A failed/missing proof is not a migration.
+References:
+[LoadLibraryExW](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw),
+[CreateRestrictedToken](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken),
+[PG17 restricted token source](https://github.com/postgres/postgres/blob/REL_17_12/src/common/restricted_token.c).
