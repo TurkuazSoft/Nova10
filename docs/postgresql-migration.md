@@ -1063,3 +1063,15 @@ sanitized without returning driver details. No alternate public routes
 or shared workspace data endpoints are admitted in the test host.
 Windows CI, actual native owner-authenticated product startup,
 native parser/real OCR integration and live migration remain open.
+
+### Portable motor hazırlığı (ürün yerleşimi, native kabul bekliyor)
+
+`tools/portable_postgresql.py` trusted-host installer: sabit EDB Windows x64
+17.12-4 arşivini (386261230 byte, SHA-256 a8cc32b7...0502806a08)
+örtük ağ erişimi olmadan hazırlayabilir; açık host indirme seçeneği yalnız
+sabit HTTPS kaynağı kullanır. `runtime/postgresql/runtime-v17.12-4/pgsql`
+altında 1473 dosyanın sabit içerik özeti, CRC, yeniden kullanım ve
+değiştirilmiş/izinsiz dosya reddi. SQLite veya kullanıcı DB'ye dokunmaz.
+PGDATA ayrı kalır; initdb/owned process lifecycle, kimlik ve ürün yönetim
+merkezi izni bu aşamada etkinleşmez. Windows native QA mevcut fixture'ı
+bu aynı uygulama içi motor yolundan çalıştırır; CI kanıtı bekleniyor.

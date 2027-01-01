@@ -43,7 +43,8 @@ def safe_last_phase(path):
 def fixture_argv(base, root):
     base, root = Path(base), Path(root)
     runtime = base / "python" / "python.exe"
-    binary = base / "server" / "pgsql" / "bin"
+    from tools.portable_postgresql import PortablePostgreSQLInstaller
+    binary = PortablePostgreSQLInstaller(base / "app-root").verify().binary_dir
     share = binary.parent / "share"
     if (not base.is_absolute() or base.resolve(strict=True) != base or
             not runtime.is_file() or not binary.is_dir() or not share.is_dir() or

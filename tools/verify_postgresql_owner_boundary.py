@@ -206,7 +206,9 @@ def main():
         cluster = Path(os.environ["NOVA10_PG_FIXTURE_ROOT"]).resolve(strict=True)
         base = Path.cwd().resolve(strict=True)
         from tools.windows_qa_package import plain
-        require(cluster == base / "cluster-fixture" and binary == base / "server" / "pgsql" / "bin"
+        from tools.portable_postgresql import PortablePostgreSQLInstaller
+        installed = PortablePostgreSQLInstaller(base / "app-root").verify()
+        require(cluster == base / "cluster-fixture" and binary == installed.binary_dir
                 and cluster.is_dir() and plain(cluster) and not any(cluster.iterdir()),
                 "PG_QA_CLUSTER_SCOPE")
         directory = nullcontext(cluster)

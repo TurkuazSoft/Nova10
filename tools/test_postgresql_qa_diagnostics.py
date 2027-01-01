@@ -91,11 +91,27 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
                 fixture_argv(base,base)
             (base/"python").mkdir()
             (base/"python/python.exe").touch()
-            (base/"server/pgsql/bin").mkdir(parents=True)
-            (base/"server/pgsql/share").mkdir()
+            from tools import portable_postgresql as pg
+            from unittest.mock import patch
+            import hashlib,json
+            (base/"app-root").mkdir()
+            installer=pg.PortablePostgreSQLInstaller(base/"app-root")
+            (installer.install_dir/"pgsql/bin").mkdir(parents=True)
+            (installer.install_dir/"pgsql/share").mkdir()
+            payload=installer.install_dir/"pgsql/share/fixture"
+            payload.write_bytes(b"fixed")
+            inventory={"pgsql/share/fixture":hashlib.sha256(b"fixed").hexdigest()}
+            pin=pg.inventory_digest(inventory)
+            (installer.install_dir/pg.MARKER).write_text(json.dumps({
+                "version":pg.VERSION,"archive_sha256":pg.PG_SHA,"inventory_sha256":pin,"count":1
+            }),encoding="utf-8")
             (base/"tools").mkdir()
             (base/"tools/postgresql_windows_fixture_entry.py").touch()
-            argv=fixture_argv(base,base)
+            with self.assertRaises(RuntimeError):
+                fixture_argv(base,base)
+            with patch.multiple(pg,INVENTORY_COUNT=1,INVENTORY_SHA=pin,PINS={},BIN_DLLS=set(),NOTICES=set()):
+                argv=fixture_argv(base,base)
+            self.assertIn(str(installer.install_dir/"pgsql/bin"),argv)
             self.assertEqual(argv[:5],[str(base/"python/python.exe"),"-B","-X","utf8","-m"])
             self.assertIn("--windows-portable-fixture",argv)
             self.assertIn("--preferences-parity",argv)
