@@ -1050,3 +1050,52 @@ Known browser assertion phases are sanitized; no raw response content or
 user data in CI logs. Hosted Windows browser execution remains NOT_RUN until
 that exact candidate's six CI jobs and three artifacts are accepted. Real
 physical user-PC and production installation/enablement remain separate.
+
+### Selected scanned PDF page and provenance (independent native candidate)
+
+The existing PNG path, fixed Windows raster chain and document text reader
+remain unchanged. A separate, bounded transport contract accepts exactly one
+explicitly selected page of an already admitted PDF (source digest, 1-based
+page, byte length, PDF bytes). No filename, URL, password, arbitrary renderer,
+or secondary panel. The isolated raster candidate rejects encrypted PDFs,
+including empty-password encryption, text-bearing pages, pages outside the
+range, documents over 100 pages, and unsupported dimensions. It selects the
+highest integral 100–200 DPI fitting the existing 2M-pixel / 4096-side RGB
+limit, does not initialize forms and does not draw annotations. Ordinary A4
+pages reduce DPI to stay within that bound; image bytes remain limited to 8
+MiB. Before releasing them, the guest emits one fixed-size frame binding the
+PDF hash, page, count, DPI, dimensions, PNG length and PNG hash. Only the
+native host may release the exact image after rechecking the owner; no image
+bytes before G. Cancel/deny cannot release the image.
+
+The host-side contract independently validates the bounded frame and PNG
+shape/CRC/digest. It binds the subsequent OCR receipt to the derived PNG,
+original PDF hash, selected page, render DPI and independently admitted
+renderer/engine hashes. Result stays unverified, confidence unknown and not
+persisted. Neither original text nor an existing human correction is
+overwritten. This is an input/provenance candidate, **not** a new HTTP route,
+user-file admission, package installation, automatic OCR or persistence.
+
+**Actual Linux qualification:** official pinned PDFium 5.16.1 manylinux
+x86-64 wheel SHA-256
+`d0267f03985910f8e43e7b59047a8e89a26c64d842c7f30e3328f560edcb2f98`;
+pypdf 7.4.2 fixture builder exact SHA
+`50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7`.
+The independently pinned three-page synthetic PDF was rendered at page 2,
+200 DPI, 2000×850 RGB under the existing Linux kernel network/exec-denial
+probes and 256 MiB address-space/15s CPU/25s host deadline. Actual positive
+release, no image before G, cancellation without image, a separate local
+Tesseract 5.5.0 tur+eng recognition of the exact fixture, and original SHA
+unchanged passed. The initial OCR assertion incorrectly expected English as
+the label rather than the fixture's literal `İngilizce`; the actual
+recognized text hash matched the previous accepted fixed text and the
+revised assertion requires that exact hash and lines. No inference about
+user data. This Linux fixed proof is not full user-file filesystem custody.
+
+Next: independent exact approved Windows portable PDFium stage + selected
+page guest, native AppContainer/Job custody, active cancellation/revocation
+and exact result receipt. Only then compose the existing enrolled PG owner
+route and Yönetim Merkezi selected-PDF preview; verify that the prior text
+reader and owner/session/backup isolation remain unchanged. No normal
+startup or product authority is granted by the Linux proof. Original-source
+and human-revision provenance plus explicit persistence remain separate.
