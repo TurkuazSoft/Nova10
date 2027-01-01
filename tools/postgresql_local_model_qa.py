@@ -169,8 +169,33 @@ def main():
                     stored,_=request(url,"POST","/api/knowledge/backup/export",200,
                                       {"collection":ident,"sha256":SOURCE_SHA,"confirm":True},h,raw=True)
                     need(stored==document_backup,"QA_PG_KNOWLEDGE_RESTART")
+    print("QA_PG_MODEL_PHASE_RESTORE",flush=True)
+    from tools.postgresql_local_restore_qa import restore_http
+    other=WindowsAccountObservation("b"*64,(3,4),2)
+    current[0]=other
+    with _owned_setup_job(app,prepared,observe_now=observe,before=other,fixture=True) as (job,pw):
+        need(_ensure_owner(job,prepared,pw,observe_now=observe,before=other,
+                           approve=lambda:True,fixture=True)=="created","QA_PG_RESTORE_ENROLL")
+        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True,enable_restore=True) as host:
+            with workspace_listener(host,{}) as url:
+                hb=login(url,host)
+                restore_http(url,hb,saved)
+                current[0]=before
+                request(url,"POST","/api/workspace/backup/inspect",403,saved,
+                        {**hb,"Content-Type":"application/json"})
+                ha=login(url,host)
+                original,_=request(url,"GET","/api/workspace/backup/export",200,headers=ha,raw=True)
+                need(original==saved,"QA_PG_RESTORE_SOURCE")
+                current[0]=other
+    with _owned_setup_job(app,prepared,observe_now=observe,before=other,fixture=True) as (job,pw):
+        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True,enable_restore=True) as host:
+            with workspace_listener(host,{}) as url:
+                hb=login(url,host)
+                restored,_=request(url,"GET","/api/workspace/backup/export",200,headers=hb,raw=True)
+                need(restored==saved,"QA_PG_RESTORE_RESTART")
     print("QA_PG_ACTUAL_LOCAL_MODEL_PASS",flush=True)
     print("QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS",flush=True)
+    print("QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS",flush=True)
 
 def verify_selectable_model_linux(port,passwords):
     """Real PostgreSQL + explicitly synthetic HTTP on a disposable Linux fixture."""

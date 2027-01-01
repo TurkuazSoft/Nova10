@@ -1182,7 +1182,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         requestAnimationFrame(() => appearanceReturnFocus.current?.focus());
       }}/>}
       <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
-        {(pgDataOnly || pgModel) && <p className="composer-caption" role="status">Ayrı PostgreSQL deneme alanı · Mevcut SQLite verilerine dokunulmaz. {pgDataOnly ? "Model, OCR, çalışma alanı geri yükleme ve sistem yönetimi kapalı." : "Yerel model seçimi açık; OCR, çalışma alanı geri yükleme ve sistem yönetimi kapalı."} {permissions.includes("knowledge.manage") ? "PDF bilgi tabanı Yönetim Merkezi’nde kullanılabilir." : "PDF bilgi tabanı kapalı."}</p>}
+        {(pgDataOnly || pgModel) && <p className="composer-caption" role="status">Ayrı PostgreSQL deneme alanı · Mevcut SQLite verilerine dokunulmaz. {pgDataOnly ? "Model, OCR ve sistem yönetimi kapalı." : "Yerel model seçimi açık; OCR ve sistem yönetimi kapalı."} {permissions.includes("knowledge.manage") ? "PDF bilgi tabanı Yönetim Merkezi’nde kullanılabilir." : "PDF bilgi tabanı kapalı."} {permissions.includes("workspace.backup") ? "Boş çalışma alanına onaylı yedek geri yükleme açık." : "Çalışma alanı geri yükleme kapalı."}</p>}
         {section === "Sohbet" && messages.length === 0 && !pgDataOnly && (
           <div className="nova-home-modes" role="group" aria-label="Sohbet veya çalışma">
             <button type="button" className={mode === "Work" ? "" : "active"}

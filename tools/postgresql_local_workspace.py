@@ -66,7 +66,7 @@ def run_local_workspace(*, source, output):
     assets=load_webui_assets(app_root/"app"/"webui"/"dist")
     if not _confirm(source,output,"Ayrı PostgreSQL deneme çalışma alanı açılacak. "
                     "Sohbet geçmişi, projeler, ayarlar ve yedek indirme kullanılabilir; "
-                    "Yerel motor ve PDF bilgi tabanı ayrı izinlerle açılabilir. OCR, çalışma alanı geri yükleme ve sistem yönetimi kapalı."):
+                    "Yerel motor ve PDF bilgi tabanı ayrı izinlerle açılabilir. OCR ve sistem yönetimi kapalı; çalışma alanı geri yükleme ayrı onay gerektirir."):
         return "cancelled"
     require(read_windows_account()==before,REFUSED)
     enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini açmak ister misin? "
@@ -80,6 +80,9 @@ def run_local_workspace(*, source, output):
                     "Belgeler yalnız kendi PostgreSQL alanında saklanır; OCR ve model bağlamı kapalı."):
             pdf_bridge=candidate
     require(read_windows_account()==before,REFUSED)
+    enable_restore=_confirm(source,output,"Bu oturumda kendi çalışma alanı yedeğini geri yüklemeyi açmak ister misin? "
+        "Yalnız boş çalışma alanında doğrulanmış yedek kullanılabilir; gerekli ayrı restore rolü izinleri etkinleştirilir.")
+    require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -88,7 +91,7 @@ def run_local_workspace(*, source, output):
                           before=before) as (job,password):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
-        with open_owned_vault_workspace(job,prepared,password,expected_observation=before) as host:
+        with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with workspace_listener(host,assets,portable_runtime=runtime,pdf_bridge=pdf_bridge) as url:

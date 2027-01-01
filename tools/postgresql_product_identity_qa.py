@@ -229,6 +229,9 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         require(verify_selectable_model_linux(port,passwords)=="PASS","PG_QA_LOCAL_MODEL_SCOPE")
         from tools.postgresql_local_knowledge_qa import verify_scoped_knowledge_linux
         require(verify_scoped_knowledge_linux(port,passwords)=="PASS","PG_QA_LOCAL_KNOWLEDGE_SCOPE")
+        from tools.postgresql_local_restore_qa import verify_restore_linux
+        with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
+            require(verify_restore_linux(port,passwords,admin)=="PASS","PG_QA_LOCAL_RESTORE_SCOPE")
     return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
 
 

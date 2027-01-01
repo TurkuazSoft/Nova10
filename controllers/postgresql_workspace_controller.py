@@ -12,7 +12,10 @@ import re
 import json
 
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, ME, _read_cookie, _json, denied)
+    WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, ME, _read_cookie, _json, denied,
+    BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER)
+from repositories.postgresql_workspace_restore_candidate import PostgreSQLWorkspaceRestoreCandidate
+from repositories.workspace_repository import WorkspaceConflict
 from services.knowledge_owner import KnowledgeOwner
 from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
@@ -53,7 +56,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None):
+                 knowledge_owner=None,restore=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -64,6 +67,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._driver_error = driver_error
         self._pg_backup = backup
         self._local_admission = local_admission
+        self._restore=restore
+        if restore is not None and (local_admission is None or
+                type(restore) is not PostgreSQLWorkspaceRestoreCandidate or
+                not restore.scoped_for(session,local_admission)):
+            raise ValueError("PG_LOCAL_RESTORE_SCOPE")
         # A scoped PG owner is distinct from the SQLite workspace data port.
         # The default controller constructor continues to require its original
         # desktop composition. No dummy data port is introduced here.
@@ -72,6 +80,23 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                     or not knowledge_owner.scoped_for(session,local_admission)):
                 raise ValueError("PG_LOCAL_KNOWLEDGE_SCOPE")
             self._knowledge=knowledge_owner
+
+    def _backup_upload_available(self):
+        return self._local_admission is not None and self._restore is not None
+
+    def backup_upload_admitted(self,headers,origin):
+        if self._local_admission is None or not super().backup_upload_admitted(headers,origin):
+            return False
+        try:
+            self.session.run_bound(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER),
+                                   self._local_admission.current_owner)
+            return True
+        except (PermissionError,self._driver_error):
+            return False
+
+    def stop_chat(self):
+        if self._restore is not None:self._restore.revoke()
+        super().stop_chat()
 
     def _knowledge_storage_available(self):
         return self._local_admission is not None and self._knowledge is not None
@@ -85,6 +110,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
 
     def handle(self, method, path, headers, body, *, origin):
         response=super().handle(method,path,headers,body,origin=origin)
+        if self._restore is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
+            self._restore.revoke()
         if self._local_admission is None or method!="GET" or path!=ME or body or response.status!=200:
             return response
         status=json.loads(response.body)
@@ -101,7 +128,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             knowledge_ready=self.session.run_bound(token,proof,scoped)
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview",
-                "workspace.backup.export",
+                *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
                 *(["knowledge.manage"] if knowledge_ready else [])])
@@ -114,6 +141,20 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if method=="POST" and path in BACKUP_UPLOAD_PATHS and self._restore is not None:
+                if headers.get("Content-Type")!="application/json":
+                    return denied(400)
+                if path.endswith("/inspect"):
+                    try:result=self._restore.inspect_for_restore(token,proof,body)
+                    except ValueError:return _json(400,{"ok":False,"error":"BACKUP_INVALID"})
+                    return _json(200,{"ok":True,**result})
+                try:
+                    result=self._restore.apply(token,proof,body,headers.get(BACKUP_RECEIPT_HEADER),confirm=True)
+                except WorkspaceConflict as exc:
+                    if str(exc)=="BACKUP_INSPECTION_REQUIRED":
+                        return _json(409,{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
+                    raise
+                return _json(200,{"ok":True,"restored":result})
             if self._local_admission is not None and (method,path) in (
                     ("GET","/api/models"),("GET","/api/models/local/portable"),
                     ("POST","/api/models/local/prepare"),("POST","/api/models/local/list"),

@@ -1572,3 +1572,30 @@ disposable PG cluster'da gerçek PDF parse, literal OEM, correction,
 belge export/restore, duplicate refusal, revoke ve native restart
 sonrası byte equality. Windows native kabul bu adayda henüz beklemede;
 fiziksel kullanıcı, OCR ve production migration ayrı kapılardır.
+
+### PostgreSQL çalışma alanı yedek geri yükleme (aday)
+
+Ayrı native PostgreSQL çalışma alanında kullanıcı açıkça kendi çalışma
+alanı restore yetkisini seçebilir; varsayılan davranış salt export.
+Mevcut korumalı cluster'ın sabit `nova10_restore` rolü yalnız bu
+açık izinli native açılışta kullanılır. Bootstrap'in tek atomik ACL
+adımı: exact FORCE RLS tabloları ve owner policy, no membership, mevcut
+sabit restore rolünün beklendiği gibi boş veya exact column ACL olması,
+terminal-only job insert kısıtı. Eksik/kirli ACL onarılmaz. Beklediğimiz
+yeni izin yalnız gerekli SELECT/INSERT sütunları ve ayar satırı sütun
+UPDATE ile sınırlı; system/knowledge/ordinary data rollerine grant yok.
+Native custody kaybında işlem rollback; grant tekrarlandığında aynı
+exact ACL ile no-op. Normal kullanıcı verisi/tabloları bu adımda taşınmaz.
+
+Aynı önceden test edilen restore portu ve mevcut WebUI yedek paneli.
+Yükleme öncesinde durable owner, CSRF, same-origin; doğrulanmış
+schema14 mantıksal yedek, tek kullanımlık 300 saniyelik exact SHA preview,
+boş/uygun hedef, owner writer lock ve commit öncesi yeniden kontrol.
+Değişmiş bytes, tekrar, başka owner, dolu hedef ve aktif iş reddedilir;
+başarısız restore rollback. Restore edilen geçmiş kayıtları model çalıştırma
+yetkisi değildir. Kullanıcı hesabı/rolü/DB parolaları ve bilgi tabanı
+dahil değildir: PDF belge yedeği ayrı kalır. Mevcut SQLite varsayılanı ve
+verileri otomatik değişmez. Native Windows birleşik paket QA aynı gerçek
+model+PDF fixture'da ikinci sentetik owner ile exact geri yükleme/replay,
+ilk owner kaydı korunması ve restart sonrası export doğrular. Fiziksel
+kullanıcı ve production migration ayrı kapılardır.

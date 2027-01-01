@@ -87,8 +87,8 @@ class PostgreSQLWorkspaceHost:
     exposed. Neither a successful role login nor construction starts a
     session or issues a code.
     """
-    def __init__(self, auth, data, knowledge, *, observe, custody):
-        self._resources = (auth,data,knowledge)
+    def __init__(self, auth, data, knowledge, *, observe, custody, restore_connection=None):
+        self._resources = (auth,data,knowledge)+((restore_connection,) if restore_connection is not None else ())
         self._custody = custody
         self._observe = observe
         self._closed = False
@@ -108,6 +108,11 @@ class PostgreSQLWorkspaceHost:
         self.knowledge = PostgreSQLKnowledgeStore(knowledge,self.admission,role="nova10_knowledge")
         self.chat_jobs = PostgreSQLChatJobPort(self.session,self.repository)
         self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
+        self.restore=None
+        if restore_connection is not None:
+            from repositories.postgresql_workspace_restore_candidate import PostgreSQLWorkspaceRestoreCandidate
+            self.restore=PostgreSQLWorkspaceRestoreCandidate(self.session,restore_connection,
+                self.admission,role="nova10_restore")
         self._controller = None
 
     def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None):
@@ -138,7 +143,8 @@ class PostgreSQLWorkspaceHost:
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,
                 local_admission=self.admission if local_data_only else None,
-                portable_runtime=portable_runtime,knowledge_owner=knowledge_owner)
+                portable_runtime=portable_runtime,knowledge_owner=knowledge_owner,
+                restore=self.restore if local_data_only else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -191,15 +197,17 @@ class PostgreSQLWorkspaceHost:
 
 
 @contextmanager
-def _open_workspace_roles(port, credential, *, observe, custody):
+def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=False):
     """Shared fixed factory; credential callback stays with the trusted host."""
     with ExitStack() as stack:
         connections=[]
-        for role in WORKSPACE_ROLES:
+        roles=WORKSPACE_ROLES+(("nova10_restore",) if enable_restore else ())
+        for role in roles:
             connection = _connect_fixed(port,role,credential(role),custody)
             stack.callback(connection.close)
             connections.append(connection)
-        workspace = PostgreSQLWorkspaceHost(*connections,observe=observe,custody=custody)
+        workspace = PostgreSQLWorkspaceHost(*connections[:3],observe=observe,custody=custody,
+                                             restore_connection=connections[3] if enable_restore else None)
         # On partial opening every connection was registered. On successful
         # opening let the host own the connections through its shutdown.
         stack.pop_all()
@@ -210,7 +218,7 @@ def _open_workspace_roles(port, credential, *, observe, custody):
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -221,7 +229,7 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.postgresql_windows_job import WindowsPostgresJob
     from tools.postgresql_cluster_layout import PreparedCluster
     _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
-             and type(fixture) is bool and os.name=="nt")
+             and type(fixture) is bool and type(enable_restore) is bool and os.name=="nt")
     expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     _require(prepared.bootstrap_role == expected)
     if fixture:
@@ -244,8 +252,14 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.portable_postgresql_driver import require_loaded_driver
     require_loaded_driver(job.assert_workspace_target(prepared))
     credentials = {}
+    def approved_custody():
+        _require(observe() is not None)
+        custody()
     with _connect_fixed(job.port,expected,bootstrap_password,custody) as admin:
-        for role in WORKSPACE_ROLES:
+        if enable_restore:
+            from repositories.postgresql_restore_grants import ensure_product_restore_grants
+            ensure_product_restore_grants(admin,custody=approved_custody)
+        for role in WORKSPACE_ROLES+(("nova10_restore",) if enable_restore else ()):
             credentials[role] = read_role_password(admin,prepared.cluster_id,role,fixture=fixture)
     bootstrap_password = None
     # Bootstrap is closed before the normal login and no plaintext is held
@@ -253,7 +267,8 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     def credential(role):
         return credentials.pop(role)
     try:
-        with _open_workspace_roles(job.port,credential,observe=observe,custody=custody) as workspace:
+        with _open_workspace_roles(job.port,credential,observe=observe,custody=custody,
+                                   enable_restore=enable_restore) as workspace:
             yield workspace
     finally:
         credentials.clear()

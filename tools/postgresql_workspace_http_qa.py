@@ -32,6 +32,20 @@ class BackupHttpCandidate(PreferencesHttpCandidate):
     def _backup_upload_available(self):
         return True
 
+    def backup_upload_admitted(self,headers,origin):
+        # Separate synthetic role uses its actual durable owner admission.
+        # The product now refuses uploads before reading without its native
+        # local admission. Retain the harness's equivalent bound preflight.
+        if not WebWorkspaceController.backup_upload_admitted(self,headers,origin):
+            return False
+        from controllers.web_workspace_controller import _read_cookie
+        try:
+            self.session.run_bound(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER),
+                                   self._restore._repository._admission.current_owner)
+            return True
+        except (PermissionError,self._driver_error):
+            return False
+
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof=headers.get(CSRF_HEADER)
         try:

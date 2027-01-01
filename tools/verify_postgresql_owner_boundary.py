@@ -669,6 +669,7 @@ RESET ROLE;
                       "native_local_workspace":native_local_workspace,
                       "product_model_selection_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_knowledge_management_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
+                      "product_workspace_restore_scope":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

@@ -21,8 +21,8 @@ from services.workspace_backup import BACKUP_MAX, TABLES
 RESTORE_ROLE = "nova10_qa_restore"
 
 
-def _check_role(c):
-    if c.execute("SELECT current_user,session_user").fetchone() != (RESTORE_ROLE,RESTORE_ROLE):
+def _check_role(c,role=RESTORE_ROLE):
+    if c.execute("SELECT current_user,session_user").fetchone() != (role,role):
         raise PermissionError("WORKSPACE_RESTORE_ROLE_DENIED")
 
 
@@ -66,16 +66,25 @@ def _same_snapshot(actual, expected):
 
 class PostgreSQLWorkspaceRestoreCandidate:
     """Trusted QA-only restore port, with one short-lived session receipt."""
-    def __init__(self, session, connection, admission):
+    def __init__(self, session, connection, admission, *, role=RESTORE_ROLE):
+        if role not in (RESTORE_ROLE,"nova10_restore"):
+            raise PermissionError("WORKSPACE_RESTORE_ROLE_DENIED")
+        self._role=role
         self._session=session
         self._repository=PostgreSQLWorkspacePreferences(connection,admission)
+        self._preview=None
+
+    def scoped_for(self,session,admission):
+        return self._role=="nova10_restore" and self._session is session and self._repository._admission is admission
+
+    def revoke(self):
         self._preview=None
 
     def _prepare_bound(self, binding, raw):
         self._preview=None
         rows,counts,digest=_parse_postgresql_backup(raw)
         with self._repository._transaction(binding) as (c,owner):
-            _check_role(c)
+            _check_role(c,self._role)
             ready=_inspect_target(c,owner,rows)
         receipt=secrets.token_urlsafe(32) if ready else None
         if ready:
@@ -107,7 +116,7 @@ class PostgreSQLWorkspaceRestoreCandidate:
                 raise WorkspaceConflict("BACKUP_INSPECTION_REQUIRED")
             rows,counts,_=_parse_postgresql_backup(raw)
             with self._repository._transaction(binding,write=True) as (c,owner):
-                _check_role(c)
+                _check_role(c,self._role)
                 if not _inspect_target(c,owner,rows):
                     raise WorkspaceConflict("BACKUP_TARGET_NOT_EMPTY")
                 _insert(c,owner,rows)
