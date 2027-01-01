@@ -1178,3 +1178,49 @@ SHA-256 `75ddb3b10bbf268104ea636c94923fad130d00434268c80b5b0bf7ba4234b53b`.
 This is real PostgreSQL but synthetic raster/OCR, not native product or
 physical Windows acceptance. Native selected raster and actual owner
 transport/HTTP/browser remain separate required gates.
+
+### Reusable selected-page native host
+
+The selected renderer now has a reusable Rust byte contract, separate
+from the fixed native fixture driver. The exact nested 129-file inventory
+is computed from retained bounded bytes (64 MiB total, 32 MiB per file).
+Reject redirect/reparse paths, reserved or ambiguous names, case-folded
+duplicates, empty/excess directories and unexpected payloads. Exact
+PDFium DLL, guest and full inventory SHA remain compiled pins. The host
+never launches from an installed pathname, accepts no request path or
+command, and uses a fresh host/SYSTEM-only stage. Guest access is only
+read/execute over its staged runtime; the document is transferred through
+a bounded inherited pipe, not exposed as a file. Native custody is zero
+network-capability AppContainer and one-process 256 MiB kill-on-close
+Job, with 25-second deadline and bounded stderr/READY/image output.
+The exact selected PDF digest and page bind the 91-byte header, page
+count, geometry, DPI, projected length and derived normalized RGB PNG
+digest; no image publication without the explicit release byte and final
+cancellation check. The fixed native CI retains its independent old
+post-render cancellation gate and now requires the reusable host's
+actual exact-render match, pre-cancel, text-page and range-refusal
+checks and explicit receipt field. No HTTP or user authority is granted.
+
+Developer acceptance: the new reusable verifier opened the already
+accepted exact 128-file Windows raster package plus the pinned selected
+guest on Linux (129 exact files). Rust contract, Windows-target Clippy
+and strict receipt checks pass locally. Native Windows execution remains
+NOT_RUN until its exact CI, and owner/browser admission still needs the
+fixed native CLI transport and installed candidate selection.
+
+The internal canonical executable now also supports the fixed
+selected-raster status/stdio candidate under the existing OCR native
+feature, with a separated READY/G/cancel handshake and independently
+verified binary frame in the Python transport. No request path or
+executable is accepted. The existing explicit OCR QA package preparation
+stages the exact previously accepted raster input independently in
+`runtime/ocr-raster/`, adds the exact selected guest, checks all 129
+payload bytes before writing and refuses a previous target. The original
+archive and existing Tesseract runtime are unchanged. The PG CI additionally
+requires `selected_pdf_native_cli_transport=PASS` from actual Windows:
+native status/tamper restore, pre-gate cancellation, selected native
+renderer followed by separate native OCR with exact fixture text,
+text-page/out-of-range refusal. The existing PG owner-scope gate remains.
+There is no default download, route, or actual owner/browser enablement.
+The next step is the same local owner management/KnowledgeAdmin
+composition with explicit renderer admission, not a second admin panel.

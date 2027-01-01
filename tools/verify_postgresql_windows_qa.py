@@ -250,7 +250,7 @@ def main():
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         preferences = receipt["checks"].get("workspace_preferences_parity", {})
-        expected_ocr={"knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
+        expected_ocr={"selected_pdf_native_cli_transport":"PASS","knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
         require(preferences == {**expected_ocr,"selected_pdf_owner_repository_scope":"PASS","research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","http_preferences_parity":"PASS","http_preferences_scope":"PASS",
                 "http_preferences_rollback":"PASS","http_preferences_routes":6,
                 "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",

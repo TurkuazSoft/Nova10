@@ -267,6 +267,8 @@ def verify_knowledge_http(store, admission, set_observation, obs_a, obs_b,
                         and package.name.startswith("nova10-ocr-owner-"),"PG_OCR_NATIVE_QA_ROOT")
                 native=InstalledOcrCandidate(package)
                 require(native.status(),"PG_OCR_NATIVE_STATUS")
+                from tools.verify_ocr_bridge_qa import native_raster_preflight
+                ocr_receipt.update(native_raster_preflight(package))
                 ocr_receipt.update(verify_ocr_preview_http(
                     store,admission,set_observation,obs_a,obs_b,set_b_active,bridge=FixedOcrBridge(native)))
 

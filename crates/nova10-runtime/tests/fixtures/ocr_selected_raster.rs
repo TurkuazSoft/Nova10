@@ -96,6 +96,37 @@ fn fixed_selected_pdf_native_custody() {
             "İngilizce: FRONT RIGHT DOOR TRIM",
         ]
     );
+    // The reusable native host uses an independently retained exact
+    // installation payload and fresh protected staging, not the fixture
+    // runner's directory or writable source.
+    use nova10_runtime::ocr_native::raster::{
+        rasterize_windows, RasterSelection, VerifiedRasterRuntime,
+    };
+    use nova10_runtime::ocr_native::OcrError;
+    let installed =
+        VerifiedRasterRuntime::verify(&fs::canonicalize(parent.join("runtime")).unwrap()).unwrap();
+    assert_eq!(installed.file_count(), 129);
+    assert_eq!(installed.renderer_sha256(), PDFIUM_SHA);
+    let selection = RasterSelection::new(SOURCE, SOURCE_SHA, 2).unwrap();
+    let reused =
+        rasterize_windows(&installed, SOURCE, &selection, &AtomicBool::new(false)).unwrap();
+    assert_eq!(reused.header, head);
+    assert_eq!(reused.png, png);
+    assert!(matches!(
+        rasterize_windows(&installed, SOURCE, &selection, &AtomicBool::new(true)),
+        Err(OcrError::Cancelled)
+    ));
+    let text = RasterSelection::new(SOURCE, SOURCE_SHA, 1).unwrap();
+    assert!(matches!(
+        rasterize_windows(&installed, SOURCE, &text, &AtomicBool::new(false)),
+        Err(OcrError::Rejected)
+    ));
+    let range = RasterSelection::new(SOURCE, SOURCE_SHA, 4).unwrap();
+    assert!(matches!(
+        rasterize_windows(&installed, SOURCE, &range, &AtomicBool::new(false)),
+        Err(OcrError::Rejected)
+    ));
+    println!("QA_OCR_REUSABLE_SELECTED_HOST_PASS");
     write_new(&parent.join("selected-text"), result.text.as_bytes());
     println!("QA_OCR_NATIVE_SELECTED_RASTER_PASS");
 }

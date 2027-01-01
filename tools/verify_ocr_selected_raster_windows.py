@@ -88,7 +88,7 @@ def verify_result(parent, fixture, engine_sha):
             "renderer_sha256":packaged.PDFIUM_DLL_SHA,"engine_sha256":engine_sha,
             "text_sha256":result["text_sha256"],"runtime_inventory_sha256":INVENTORY_SHA,
             "runtime_files":129,"guest_sha256":GUEST_SHA,
-            "native_selected_render":"PASS","native_cancel_gate":"PASS",
+            "native_selected_render":"PASS","native_reusable_selected_host":"PASS","native_cancel_gate":"PASS",
             "no_image_before_release":"PASS","native_text_page_refused":"PASS",
             "native_range_refused":"PASS","separate_native_ocr":"PASS",
             "source_unchanged":True,"product_authority":False,"persisted":False}
@@ -102,7 +102,7 @@ def validate_receipt(receipt,engine_sha):
            "selected_page":2,"page_count":3,"dpi":200,"dimensions":[2000,850],
            "renderer_sha256":packaged.PDFIUM_DLL_SHA,"engine_sha256":engine_sha,
            "runtime_inventory_sha256":INVENTORY_SHA,"runtime_files":129,"guest_sha256":GUEST_SHA,
-           "native_selected_render":"PASS","native_cancel_gate":"PASS",
+           "native_selected_render":"PASS","native_reusable_selected_host":"PASS","native_cancel_gate":"PASS",
            "no_image_before_release":"PASS","native_text_page_refused":"PASS",
            "native_range_refused":"PASS","separate_native_ocr":"PASS",
            "source_unchanged":True,"product_authority":False,"persisted":False}
@@ -138,7 +138,8 @@ def native_selected_raster(exe,tessdata,engine_sha,archive,archive_sha,source,tr
         if result.returncode!=0:
             _diagnose(result)
             raise RuntimeError("QA_SELECTED_NATIVE_TEST_FAILED")
-        need(b"QA_OCR_NATIVE_SELECTED_RASTER_PASS" in result.stdout.splitlines()
+        need(b"QA_OCR_REUSABLE_SELECTED_HOST_PASS" in result.stdout.splitlines()
+         and b"QA_OCR_NATIVE_SELECTED_RASTER_PASS" in result.stdout.splitlines()
              and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;",result.stdout) is not None,
              "QA_SELECTED_NATIVE_RECEIPT")
         receipt=verify_result(parent,fixture,engine_sha)

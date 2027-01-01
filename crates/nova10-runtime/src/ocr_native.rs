@@ -205,6 +205,8 @@ pub fn validate_text(raw: &[u8]) -> Result<String, OcrError> {
     Ok(text.to_owned())
 }
 
+pub mod raster;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

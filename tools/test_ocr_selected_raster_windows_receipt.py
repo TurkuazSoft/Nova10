@@ -14,7 +14,7 @@ def receipt():
             "source_sha256":native.SOURCE_SHA,"selected_page":2,"page_count":3,"dpi":200,
             "dimensions":[2000,850],"renderer_sha256":PDFIUM_DLL_SHA,"engine_sha256":ENGINE,
             "runtime_inventory_sha256":native.INVENTORY_SHA,"runtime_files":129,
-            "guest_sha256":native.GUEST_SHA,"native_selected_render":"PASS","native_cancel_gate":"PASS",
+            "guest_sha256":native.GUEST_SHA,"native_selected_render":"PASS","native_reusable_selected_host":"PASS","native_cancel_gate":"PASS",
             "no_image_before_release":"PASS","native_text_page_refused":"PASS","native_range_refused":"PASS",
             "separate_native_ocr":"PASS","source_unchanged":True,"product_authority":False,"persisted":False,
             "png_sha256":"2"*64,"png_size":37404,
@@ -30,7 +30,7 @@ class SelectedNativeReceiptTests(unittest.TestCase):
 
     def test_strict_receipt(self):
         self.assertTrue(native.validate_receipt(receipt(),ENGINE))
-        for changed in ({"native_cancel_gate":"NOT_RUN"},{"source_unchanged":1},
+        for changed in ({"native_reusable_selected_host":"NOT_RUN"},{"native_cancel_gate":"NOT_RUN"},{"source_unchanged":1},
                         {"product_authority":True},{"persisted":True},{"selected_page":1},
                         {"page_count":True},{"runtime_files":128},{"png_size":True},
                         {"png_sha256":"bad"},{"text_sha256":"0"*64},{"engine_sha256":"3"*64},

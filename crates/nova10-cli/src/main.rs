@@ -9,6 +9,8 @@ mod authority_query;
 #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
 mod coding_stdio;
 #[cfg(all(feature = "ocr-native-app-qa", any(windows, test)))]
+mod ocr_raster_stdio;
+#[cfg(all(feature = "ocr-native-app-qa", any(windows, test)))]
 mod ocr_stdio;
 #[cfg(all(feature = "pdf-native-app-qa", any(windows, test)))]
 mod pdf_stdio;
@@ -393,6 +395,10 @@ fn main() -> ExitCode {
         [arg] if arg == "--ocr-runtime-status-qa" => ocr_stdio::status(),
         #[cfg(all(windows, feature = "ocr-native-app-qa"))]
         [arg] if arg == "--ocr-read-stdio-qa" => ocr_stdio::run(),
+        #[cfg(all(windows, feature = "ocr-native-app-qa"))]
+        [arg] if arg == "--ocr-raster-runtime-status-qa" => ocr_raster_stdio::status(),
+        #[cfg(all(windows, feature = "ocr-native-app-qa"))]
+        [arg] if arg == "--ocr-raster-read-stdio-qa" => ocr_raster_stdio::run(),
         #[cfg(all(windows, feature = "pdf-native-app-qa"))]
         [arg] if arg == "--pdf-runtime-status-qa" => pdf_stdio::status(),
         #[cfg(all(windows, feature = "pdf-native-app-qa"))]
