@@ -3,6 +3,7 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Fixed developer fixture. No SearXNG import, network service or product authority."""
 import asyncio
+import errno
 import json
 import os
 from pathlib import Path
@@ -26,16 +27,34 @@ def denied(path, mode):
     return False
 
 
-def loopback_denied(port):
-    # Parent listener has already been reached by a host positive control.
-    # Refused connection or timeout alone is NOT proof of denied authority.
+def error_code(exc):
+    code = getattr(exc, "winerror", None)
+    number = getattr(exc, "errno", None)
+    return (code if type(code) is int and 0 <= code <= 65535 else None,
+            number if type(number) is int and 0 <= number <= 65535 else None)
+
+
+def explicit_wsaeacces(exc):
+    win, number = error_code(exc)
+    return win == 10013 or (win is None and number == 10013)
+
+
+def loopback_observation(port):
+    # The native host independently checks no exemption and positive
+    # connectivity before and after. A timeout is recorded, never promoted
+    # to explicit policy denial or permission to start upstream.
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2):
             raise SystemExit(14)
     except OSError as exc:
-        if getattr(exc, "winerror", None) != 10013:
-            print("SEARX_LOOPBACK_UNEXPECTED", getattr(exc, "winerror", None), file=sys.stderr)
-            raise SystemExit(15) from None
+        win, number = error_code(exc)
+        if explicit_wsaeacces(exc):
+            return "wsaeacces"
+        if isinstance(exc, TimeoutError) and win in (None,10060) and number in (None,10060,errno.ETIMEDOUT):
+            return "timeout_observed"
+        print("SEARX_LOOPBACK_UNEXPECTED", "win", win, "errno", number,
+              "timeout", int(isinstance(exc, TimeoutError)), file=sys.stderr)
+        raise SystemExit(15) from None
 
 
 async def tick():
@@ -49,9 +68,11 @@ def eventloop_probe():
     except OSError as exc:
         # A genuine WSAEACCES is a useful incompatibility result, not success
         # or authority to change firewall, capability or asyncio settings.
-        if getattr(exc, "winerror", None) == 10013:
+        if explicit_wsaeacces(exc):
             return "blocked_wsaeacces"
-        print("SEARX_EVENT_LOOP_UNEXPECTED", getattr(exc, "winerror", None), file=sys.stderr)
+        win, number = error_code(exc)
+        print("SEARX_EVENT_LOOP_UNEXPECTED", "win", win, "errno", number,
+              "timeout", int(isinstance(exc, TimeoutError)), file=sys.stderr)
         raise SystemExit(16) from None
     try:
         if type(loop).__name__ != "ProactorEventLoop":
@@ -87,16 +108,17 @@ def main():
         child.wait(timeout=5)
         raise SystemExit(12)
     port = int(sys.argv[1])
-    loopback_denied(port)
+    before = loopback_observation(port)
     # Exact progress marker allows the host to distinguish a native timeout
     # during event-loop initialization from a failure to launch the guest.
-    print("SEARX_NATIVE_CONTROLS_PASS", flush=True)
+    print("SEARX_NATIVE_CONTROLS_OBSERVED", before, flush=True)
     status = eventloop_probe()
-    loopback_denied(port)
-    print(json.dumps({"schema": "nova10.searxng-windows-eventloop-qa.v1",
+    after = loopback_observation(port)
+    print(json.dumps({"schema": "nova10.searxng-windows-eventloop-qa.v2",
                       "cpython": "3.14.11", "readonly": True,
                       "outside_denied": True, "descendant_denied": True,
-                      "loopback_wsaeacces": True, "eventloop": status,
+                      "loopback_before": before, "loopback_after": after,
+                      "loopback_explicit_denial": before == after == "wsaeacces", "eventloop": status,
                       "upstream_execution": "NOT_RUN",
                       "product_authority": False}, sort_keys=True))
 

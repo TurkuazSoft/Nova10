@@ -9,12 +9,13 @@ import platform
 import re
 import subprocess
 import tempfile
+import sys
 
 from tools.build_pdf_runtime import CPYTHON_SHA, CPYTHON_SIZE
 from tools.windows_qa_package import pinned_inputs, obtain_inputs, extract_verified_zip, digest, plain
 
 ROOT = Path(__file__).resolve().parents[1]
-INVENTORY_SHA = "d418ff6c6a8d3bb659046517822e0ddfd1e3a3f9b5178afa1c181a45bae7182c"
+INVENTORY_SHA = "3d378697f44f27db7cce81c6efa39ef7f3a4dbd0117269f774e7ff6cbc4ee692"
 
 
 def need(ok, code):
@@ -33,14 +34,19 @@ def unique_object(pairs):
 def parsed_receipt(raw):
     need(len(raw) <= 4096, "SEARX_PROBE_RECEIPT_SIZE")
     lines = raw.decode("utf-8").splitlines()
-    need(len(lines) == 2 and lines[0] == "SEARX_NATIVE_CONTROLS_PASS", "SEARX_PROBE_RECEIPT_FRAME")
+    need(len(lines) == 2, "SEARX_PROBE_RECEIPT_FRAME")
     result = json.loads(lines[1], object_pairs_hook=unique_object)
     need(isinstance(result, dict), "SEARX_PROBE_RECEIPT_TYPE")
     status = result.get("eventloop")
     need(isinstance(status, str) and status in {"blocked_wsaeacces", "proactor_ready"}, "SEARX_PROBE_EVENTLOOP")
-    expected = {"schema": "nova10.searxng-windows-eventloop-qa.v1", "cpython": "3.14.11",
+    before,after=result.get("loopback_before"),result.get("loopback_after")
+    need(type(before) is str and type(after) is str
+         and before in {"wsaeacces","timeout_observed"} and after in {"wsaeacces","timeout_observed"}
+         and lines[0]=="SEARX_NATIVE_CONTROLS_OBSERVED "+before,"SEARX_PROBE_LOOPBACK_OBSERVATION")
+    expected = {"schema": "nova10.searxng-windows-eventloop-qa.v2", "cpython": "3.14.11",
                 "readonly": True, "outside_denied": True, "descendant_denied": True,
-                "loopback_wsaeacces": True, "eventloop": status, "upstream_execution": "NOT_RUN",
+                "loopback_before":before,"loopback_after":after,
+                "loopback_explicit_denial":before==after=="wsaeacces", "eventloop": status, "upstream_execution": "NOT_RUN",
                 "product_authority": False}
     # JSON bool and numeric 0/1 must not be interchangeable.
     need(json.dumps(result, sort_keys=True) == json.dumps(expected, sort_keys=True), "SEARX_PROBE_RECEIPT")
@@ -77,7 +83,9 @@ def run():
         manifest.write_bytes(("\n".join(lines)+"\n").encode("ascii"))
         need(len(lines) == 39 and digest(manifest) == INVENTORY_SHA, "SEARX_PROBE_STAGE_PIN")
         env = dict(os.environ, NOVA10_SEARX_QA="fixed-eventloop-only",
-                   NOVA10_SEARX_QA_ROOT=str(parent), NOVA10_SEARX_INVENTORY_SHA=digest(manifest))
+                   NOVA10_SEARX_QA_ROOT=str(parent), NOVA10_SEARX_INVENTORY_SHA=digest(manifest),
+                   NOVA10_SEARX_HOST_PYTHON=sys.executable,
+                   NOVA10_SEARX_EXEMPTION_HELPER=str(ROOT/"tools/verify_searxng_windows_exemption.py"))
         result = subprocess.run(["cargo", "test", "--locked", "-p", "nova10-runtime", "--test",
                                  "pdf_windows_custody", "--", "--ignored", "--exact",
                                  "searxng_windows_probe::fixed_searxng_windows_eventloop", "--nocapture"],
@@ -89,10 +97,10 @@ def run():
             out = parent/"stdout"
             guest_error = []
             if err.is_file() and plain(err) and err.stat().st_size <= 4096:
-                guest_error = re.findall(rb"SEARX_(?:LOOPBACK|EVENT_LOOP)_UNEXPECTED (?:None|[0-9]{1,5})",
+                guest_error = re.findall(rb"SEARX_(?:LOOPBACK|EVENT_LOOP)_UNEXPECTED win (?:None|[0-9]{1,5}) errno (?:None|[0-9]{1,5}) timeout [01]",
                                          err.read_bytes())
             entered = (out.is_file() and plain(out) and out.stat().st_size <= 4096 and
-                       out.read_bytes().startswith(b"SEARX_NATIVE_CONTROLS_PASS"))
+                       out.read_bytes().startswith(b"SEARX_NATIVE_CONTROLS_OBSERVED "))
             print("SEARX_WINDOWS_PROBE_FAILED", result.returncode, "controls_passed", entered,
                   "guest_diagnostics", [item.decode("ascii") for item in guest_error],
                   "rust_codes", sorted(set(re.findall(r"error\[E[0-9]{4}\]", evidence))),
@@ -101,7 +109,10 @@ def run():
             raise RuntimeError("SEARX_PROBE_NATIVE_CUSTODY")
         raw = (parent/"stdout").read_bytes()
         receipt = parsed_receipt(raw)
+        need(evidence.count("SEARX_NATIVE_NO_LOOPBACK_EXEMPTION")==2,"SEARX_PROBE_EXEMPTION_RECEIPT")
         print("SEARX_WINDOWS_EVENTLOOP_QA", json.dumps({"source": source, "status": "diagnostic_completed",
+              "loopback_qualification":"EXPLICIT_DENIAL" if receipt["loopback_explicit_denial"] else "TIMEOUT_NOT_QUALIFIED",
+              "host_positive_before_after":True,"no_loopback_exemption_before_after":True,
               "runtime_files": len(lines), "inventory_sha256": digest(manifest), "guest_sha256": digest(guest),
               "cpython_archive_sha256": CPYTHON_SHA, "receipt": receipt}, sort_keys=True))
 

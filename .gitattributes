@@ -18,3 +18,4 @@ tools/searxng-qa/requirements-windows-py314.lock text eol=lf
 tools/searxng-qa/windows-valkey-diagnostics.patch text eol=lf
 tools/searxng-qa/windows-version-frozen.py text eol=lf
 tools/searxng-qa/windows_eventloop_guest.py text eol=lf
+tools/verify_searxng_windows_exemption.py text eol=lf

@@ -238,3 +238,27 @@ on Linux (SHA-256
 `d418ff6c6a8d3bb659046517822e0ddfd1e3a3f9b5178afa1c181a45bae7182c`);
 the Windows-target Rust typecheck and Clippy passed. These are preflight
 inputs and compile checks, not actual Windows execution.
+
+#### First real Windows diagnostic and corrective gate
+
+Foundation 53199695481 / exact 3fd67ba failed the fixed native diagnostic
+before entering the event loop (Windows test 164743749714, exit 15;
+`SEARX_LOOPBACK_UNEXPECTED None`). The prior implementation required
+WinError 10013 unconditionally, but the established native
+`windows_coding_probe_payload.py` and `windows_token_probe.py` explicitly
+distinguish a real timeout from WSAEACCES; timeout is NOT qualified policy
+denial. The first receipt does not reveal exception type or errno, so it
+does not prove which occurred. The corrective diagnostic captures those
+bounded numeric/type fields, identifies actual TimeoutError separately,
+and retains the old failure for unexplained errors and accepted connections.
+The host also repeats the successful real loopback positive control and
+read-only native AppContainer no-exemption check before/after, using the
+existing NetworkIsolationGetAppContainerConfig query. No firewall or
+capability configuration is changed; profile ID is private. Both
+observations must be WSAEACCES for the explicit loopback-denial label.
+Timeout is explicitly TIMEOUT_NOT_QUALIFIED, even if the real default
+Proactor loop can initialize, and does **not** qualify upstream Windows
+execution. Any loop creation timeout or unexpected error still fails.
+The diagnostic receipt schema is v2 to prevent reinterpretation of v1.
+Corrected 39-file exact official CPython stage inventory SHA
+`3d378697f44f27db7cce81c6efa39ef7f3a4dbd0117269f774e7ff6cbc4ee692`.

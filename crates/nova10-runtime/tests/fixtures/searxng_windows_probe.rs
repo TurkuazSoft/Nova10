@@ -3,10 +3,60 @@
 // Modul - Rust Test | BURAK DEV STANDARD
 //! Explicit QA only. Reuse the fixed PDF custody helpers; no product route.
 use super::*;
+use std::process::{Command, Stdio};
 
 const LIMIT: u64 = 4096;
-const INVENTORY_SHA: &str = "d418ff6c6a8d3bb659046517822e0ddfd1e3a3f9b5178afa1c181a45bae7182c";
+const INVENTORY_SHA: &str = "3d378697f44f27db7cce81c6efa39ef7f3a4dbd0117269f774e7ff6cbc4ee692";
 const GUEST: &[u8] = include_bytes!("../../../../tools/searxng-qa/windows_eventloop_guest.py");
+
+fn no_loopback_exemption(sid: &str) {
+    let python = PathBuf::from(required("NOVA10_SEARX_HOST_PYTHON"));
+    let helper = PathBuf::from(required("NOVA10_SEARX_EXEMPTION_HELPER"));
+    assert!(python.is_absolute() && helper.is_absolute());
+    assert_eq!(
+        read(&helper, 16 * 1024),
+        include_bytes!("../../../../tools/verify_searxng_windows_exemption.py")
+    );
+    let mut child = Command::new(python)
+        .arg("-I")
+        .arg("-B")
+        .arg(helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("SEARX_NATIVE_EXEMPTION_HOST");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(sid.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success() && output.stderr.is_empty());
+    assert_eq!(
+        std::str::from_utf8(&output.stdout).unwrap().trim(),
+        "WINDOWS_APPCONTAINER_NO_LOOPBACK_EXEMPTION"
+    );
+    println!("SEARX_NATIVE_NO_LOOPBACK_EXEMPTION");
+}
+
+fn positive_control(listener: &TcpListener) {
+    listener.set_nonblocking(false).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+    let (mut positive, _) = listener.accept().unwrap();
+    positive
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    tcp.write_all(b"OK").unwrap();
+    let mut marker = [0; 2];
+    positive.read_exact(&mut marker).unwrap();
+    assert_eq!(&marker, b"OK");
+    drop(tcp);
+    drop(positive);
+    listener.set_nonblocking(true).unwrap();
+}
 
 #[test]
 #[ignore = "only explicit fixed synthetic SearXNG Windows preflight"]
@@ -42,18 +92,7 @@ fn fixed_searxng_windows_eventloop() {
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
-    let (mut positive, _) = listener.accept().unwrap();
-    positive
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .unwrap();
-    tcp.write_all(b"OK").unwrap();
-    let mut marker = [0; 2];
-    positive.read_exact(&mut marker).unwrap();
-    assert_eq!(&marker, b"OK");
-    drop(tcp);
-    drop(positive);
-    listener.set_nonblocking(true).unwrap();
+    positive_control(&listener);
 
     let mut random = [0_u8; 16];
     getrandom::fill(&mut random).unwrap();
@@ -65,6 +104,7 @@ fn fixed_searxng_windows_eventloop() {
     let sid = profile.sid_string().unwrap();
     let owner = current_user_sid_string().unwrap();
     assert!(sid.starts_with("S-1-15-2-") && owner.starts_with("S-1-"));
+    no_loopback_exemption(&sid);
     SecurityDescriptor::from_sddl(&format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})"))
         .unwrap()
         .apply_to_tree(&parent, true)
@@ -138,8 +178,8 @@ fn fixed_searxng_windows_eventloop() {
                 process.wait(Some(Duration::from_secs(5))).unwrap(),
                 WaitOutcome::Signaled
             );
-            let entered =
-                !oversize && read(&output_path, LIMIT).starts_with(b"SEARX_NATIVE_CONTROLS_PASS");
+            let entered = !oversize
+                && read(&output_path, LIMIT).starts_with(b"SEARX_NATIVE_CONTROLS_OBSERVED ");
             println!("SEARX_NATIVE_DEADLINE controls_passed={entered} oversize={oversize}");
             panic!("fixed SearXNG eventloop preflight exceeded cap or deadline");
         }
@@ -152,6 +192,8 @@ fn fixed_searxng_windows_eventloop() {
     assert_eq!(exit, Some(0));
     assert_eq!(job.limits().unwrap(), limits);
     assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    positive_control(&listener);
+    no_loopback_exemption(&sid);
     drop(process);
     drop(launch);
     drop(job);
@@ -165,6 +207,6 @@ fn fixed_searxng_windows_eventloop() {
     let kind = startup_stderr_kind(&stderr, &exe);
     println!("SEARX_NATIVE_STDERR bytes={} kind={kind:?}", stderr.len());
     assert!(kind.is_some(), "unexpected fixed SearXNG preflight stderr");
-    assert!(read(&output_path, LIMIT).starts_with(b"SEARX_NATIVE_CONTROLS_PASS"));
+    assert!(read(&output_path, LIMIT).starts_with(b"SEARX_NATIVE_CONTROLS_OBSERVED "));
     println!("NOVA10_FIXED_SEARXNG_WINDOWS_CONTROLS_PASS");
 }
