@@ -62,11 +62,46 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
         compare("list_documents",B)
         hit=compare("search",A,"9807289880")[0]
         compare("preview_page",A,SHA,1)
+        scan=compare("preview_page",A,SHA,3)
+        selected=compare("selected_ocr_page",A,SHA,3,scan["text_sha"],0)
+        require(selected.source==SOURCE and selected.page_count==3,"PG_SELECTED_OCR_SOURCE")
+        denied(lambda:call("selected_ocr_page",A,SHA,1,hit["text_sha"],0),ValueError,"OCR_TEXT_PAGE")
+        denied(lambda:call("selected_ocr_page",A,SHA,3,scan["text_sha"],1),ValueError,"PAGE_CHANGED")
         compare("correct_page",A,SHA,1,"OEM 123456789 Türkçe",hit["text_sha"],write=True)
         page=compare("preview_page",A,SHA,1)
         compare("correct_page",A,SHA,1,"OEM 987654321",page["text_sha"],write=True)
         backup=compare("export_document",A,SHA)
         require(owner_a.encode() not in backup and A.encode() not in backup,"PG_KNOWLEDGE_BACKUP_SCOPE")
+        # Exercise the actual owner service against the real FORCE RLS
+        # store. Fixed RGB/receipt transport only, not a native qualification.
+        from unittest.mock import Mock
+        from services.knowledge_owner import KnowledgeOwner
+        from tools.test_knowledge_owner import SelectedRasterBridge,SelectedOcrBridge,SELECTED_SHA
+        raster=SelectedRasterBridge();ocr=SelectedOcrBridge();ocr.arm()
+        preview_owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=ocr,raster_bridge=raster)
+        try:
+            fields={"collection":A,"sha256":SHA,"page":3,"expected_sha256":scan["text_sha"],
+                    "expected_revision":0,"confirm":True}
+            job=session.run_bound_write(token,proof,lambda b:preview_owner.start_pdf_ocr_preview(b,fields))
+            preview_owner._thread.join(8)
+            require(not preview_owner._thread.is_alive(),"PG_SELECTED_OCR_WORKER_TIMEOUT")
+            completed=session.run_bound(token,proof,preview_owner.status)["job"]
+            require(completed["job_id"]==job["job_id"] and completed["phase"]=="completed",
+                    "PG_SELECTED_OCR_OWNER_JOB")
+            result=completed["result"]
+            require(result["source_sha256"]==SHA and result["page"]==3 and result["page_count"]==3
+                    and result["raster"]["sha256"]==SELECTED_SHA and result["original_page_sha"]==scan["original_sha"]
+                    and not result["verified"] and not result["persisted"] and ocr.calls==1,
+                    "PG_SELECTED_OCR_OWNER_PREVIEW")
+            require(compare("export_document",A,SHA)==backup,"PG_SELECTED_OCR_OWNER_UNCHANGED")
+            require(session.run_bound_write(token,proof,lambda b:preview_owner.cancel(b,job["job_id"]))["cancelled"],
+                    "PG_SELECTED_OCR_OWNER_CANCEL")
+            require("result" not in session.run_bound(token,proof,preview_owner.status)["job"],
+                    "PG_SELECTED_OCR_OWNER_DISCARD")
+        finally:
+            raster.release.set();ocr.release.set()
+            require(preview_owner.stop(),"PG_SELECTED_OCR_OWNER_STOP")
+
         compare("restore_document",B,backup,native,write=True)
         require(compare("export_document",B,SHA)==backup,"PG_KNOWLEDGE_RESTORE_DIGEST")
         denied(lambda:call("restore_document",B,backup,native,write=True),ValueError,"ALREADY_EXISTS")
@@ -79,6 +114,8 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
         token,proof=pair()
         require(call("list_collections")==(),"PG_KNOWLEDGE_B_EMPTY")
         denied(lambda:call("preview_page",C,SHA,1),ValueError,"COLLECTION_MISSING")
+        denied(lambda:call("selected_ocr_page",C,SHA,3,scan["text_sha"],0),ValueError,"COLLECTION_MISSING")
+        denied(lambda:store.bind(old_binding).selected_ocr_page(A,SHA,3,scan["text_sha"],0))
         call("create_collection",A,"B farklı",write=True)
         call("add_document",A,"b.pdf",SOURCE,native,write=True)
         require(call("search",A,"9807289880")[0]["name"]=="b.pdf","PG_KNOWLEDGE_B_SCOPE")
@@ -185,4 +222,4 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
     return {"knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
             "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
             "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
-            "knowledge_owner_writer_lock":"PASS",**http_receipt}
+            "knowledge_owner_writer_lock":"PASS","selected_pdf_owner_repository_scope":"PASS",**http_receipt}

@@ -6,6 +6,7 @@ must be enforced by the composing service, not by DB objects or PDF content.
 No ingestion from URLs, filesystem traversal, cloud access or model training.
 """
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
 import re
@@ -101,6 +102,19 @@ class KnowledgeStatements:
             cursor.executemany(self._sql(query), parameters)
 
 
+@dataclass(frozen=True, slots=True)
+class SelectedOcrPage:
+    """Trusted repository snapshot; never serialize source to a job response."""
+    collection: str
+    source_sha256: str
+    page: int
+    page_count: int
+    original_sha: str
+    text_sha: str
+    revision: int
+    source: bytes = field(repr=False)
+
+
 class KnowledgeOperations:
     """Data-only document operations shared across separate storage adapters."""
     @staticmethod
@@ -170,6 +184,26 @@ class KnowledgeOperations:
             row=self._page(c,collection,source_sha,page)
             return {"sha256":source_sha,"name":doc["name"],"page":page,
                     "page_count":doc["page_count"],"ocr_performed":False,**row}
+
+    def selected_ocr_page(self, collection, source_sha, page, expected_sha, expected_revision):
+        """Read one already indexed scan page, with exact correction lineage.
+
+        The owning service supplies the authorized collection and explicit
+        expected page version. No path, query, bulk export or write is admitted.
+        PostgreSQL performs the same read inside its bound RLS transaction.
+        """
+        self._sha(expected_sha)
+        need(type(expected_revision) is int and 0 <= expected_revision <= MAX_REVISIONS_PER_PAGE,
+             "KNOWLEDGE_REVISION")
+        with self._connection() as c:
+            doc=self._document(c,collection,source_sha)
+            row=self._page(c,collection,source_sha,page)
+            need(page<=doc["page_count"],"KNOWLEDGE_PAGE_COUNT")
+            need(not row["original_text"].strip(),"KNOWLEDGE_OCR_TEXT_PAGE")
+            need(row["text_sha"]==expected_sha and row["revision"]==expected_revision,
+                 "KNOWLEDGE_PAGE_CHANGED")
+            return SelectedOcrPage(collection,source_sha,page,doc["page_count"],
+                                   row["original_sha"],row["text_sha"],row["revision"],doc["source_bytes"])
 
     def add_document(self, collection, name, source, verified_wire):
         # The service must supply ONLY the exact result of the authorized

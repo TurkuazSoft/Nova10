@@ -128,6 +128,31 @@ class TestKnowledge(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"DOCUMENT_STATE"):
             self.repo.preview_page(A,SHA,1)
 
+    def test_selected_ocr_page_exact_source_and_revision(self):
+        self.add()
+        backup=self.repo.export_document(A,SHA)
+        page=self.repo.preview_page(A,SHA,3)
+        snapshot=self.repo.selected_ocr_page(A,SHA,3,page["text_sha"],0)
+        self.assertEqual((snapshot.source,snapshot.page,snapshot.page_count,snapshot.revision),(SOURCE,3,3,0))
+        self.assertEqual(snapshot.original_sha,page["original_sha"])
+        self.assertNotIn(repr(SOURCE),repr(snapshot))
+        self.assertEqual(self.repo.export_document(A,SHA),backup)
+        for args,code in (((B,SHA,3,page["text_sha"],0),"DOCUMENT_MISSING"),
+                          ((A,SHA,1,self.repo.preview_page(A,SHA,1)["text_sha"],0),"OCR_TEXT_PAGE"),
+                          ((A,SHA,3,"0"*64,0),"PAGE_CHANGED"),
+                          ((A,SHA,3,page["text_sha"],True),"REVISION")):
+            with self.subTest(code=code),self.assertRaisesRegex(ValueError,code):
+                self.repo.selected_ocr_page(*args)
+        corrected=self.repo.correct_page(A,SHA,3,"OEM 9807289880",page["text_sha"])
+        with self.assertRaisesRegex(ValueError,"PAGE_CHANGED"):
+            self.repo.selected_ocr_page(A,SHA,3,page["text_sha"],0)
+        updated=self.repo.selected_ocr_page(A,SHA,3,corrected["text_sha"],1)
+        self.assertEqual((updated.source,updated.original_sha,updated.revision),(SOURCE,snapshot.original_sha,1))
+        with fixture_transaction(self.path) as c:
+            c.execute("UPDATE documents SET source_bytes=? WHERE collection_id=?",(SOURCE+b"x",A))
+        with self.assertRaisesRegex(ValueError,"SOURCE_MISMATCH"):
+            self.repo.selected_ocr_page(A,SHA,3,corrected["text_sha"],1)
+
     def test_fixture_transaction_releases_connection(self):
         other=Path(self.tmp.name)/"close.db"
         with fixture_transaction(other) as c:

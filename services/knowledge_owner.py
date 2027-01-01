@@ -19,11 +19,12 @@ from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
 from services.ocr_preview_contract import verify_png, verify_preview, SHA as OCR_SHA
+from services.ocr_raster_contract import request_frame, verify_ready, verify_raster, verify_raster_preview
 from services.knowledge_chat_context import validate_selection,resolve_reference,KnowledgeContextChanged
 
 
 class KnowledgeOwner:
-    def __init__(self,repository,bridge,session,*,ocr_bridge=None):
+    def __init__(self,repository,bridge,session,*,ocr_bridge=None,raster_bridge=None):
         self._repo=repository
         # An explicit trusted composition may supply a scoped PostgreSQL
         # store. No browser field or ordinary pairing selects the backend.
@@ -38,6 +39,13 @@ class KnowledgeOwner:
             if not self._scoped or type(pin) is not str or not OCR_SHA.fullmatch(pin):
                 raise ValueError("KNOWLEDGE_OCR_SCOPE")
             self._ocr_engine_sha=pin
+        self._raster_bridge=raster_bridge
+        self._renderer_sha=None
+        if raster_bridge is not None:
+            pin=getattr(raster_bridge,"renderer_sha256",None)
+            if self._ocr_engine_sha is None or type(pin) is not str or not OCR_SHA.fullmatch(pin):
+                raise ValueError("KNOWLEDGE_OCR_RASTER_SCOPE")
+            self._renderer_sha=pin
         self._session=session
         self._lock=Lock()
         self._binding=self._job=self._thread=None
@@ -67,7 +75,7 @@ class KnowledgeOwner:
         if self._ocr_bridge is not None:
             with self._lock:
                 if (self._binding is binding and self._job is not None
-                        and self._job["operation"]=="ocr_preview"):
+                        and self._job["operation"] in ("ocr_preview","ocr_pdf_preview")):
                     self._cancel.set()
                     self._binding=self._job=None
 
@@ -170,8 +178,17 @@ class KnowledgeOwner:
         self._bound(binding)
         if type(fields) is not dict or set(fields)!={"collection","sha256","page","text","expected_sha256","confirm"} or fields["confirm"] is not True:
             raise ValueError("KNOWLEDGE_FIELDS")
-        return self._repository(binding).correct_page(fields["collection"],fields["sha256"],fields["page"],
+        result=self._repository(binding).correct_page(fields["collection"],fields["sha256"],fields["page"],
                                        fields["text"],fields["expected_sha256"])
+        with self._lock:
+            job=self._job
+            if (self._binding is binding and job is not None and job["operation"]=="ocr_pdf_preview"
+                    and (job["collection"],job["sha256"],job["page"])==
+                        (fields["collection"],fields["sha256"],fields["page"])):
+                self._cancel.set()
+                job.pop("result",None)
+                job.update(phase="cancelling" if job["phase"] in ("running","cancelling") else "cancelled",error=None)
+        return result
 
     def export_document(self,binding,fields):
         self._bound(binding)
@@ -203,7 +220,26 @@ class KnowledgeOwner:
         with self._lock:
             # No old session's document name, digest or receipt is disclosed.
             job=deepcopy(self._job) if self._binding is binding and self._job is not None else None
-            return {"job":job,"busy":self._busy()}
+            busy=self._busy()
+        if job is not None and job["operation"]=="ocr_pdf_preview" and job["phase"]=="completed":
+            result=job["result"]
+            try:
+                current=self._repository(binding).selected_ocr_page(
+                    job["collection"],job["sha256"],job["page"],
+                    result["prior_text_sha256"],job["revision"])
+                if (current.original_sha!=result["original_page_sha"]
+                        or current.page_count!=job["page_count"]):
+                    raise ValueError("KNOWLEDGE_PAGE_CHANGED")
+            except (ValueError,PermissionError,KnowledgeStorageError):
+                # A stale or no-longer-admitted receipt cannot survive polling.
+                with self._lock:
+                    if self._binding is binding and self._job is not None and self._job["job_id"]==job["job_id"]:
+                        self._job.pop("result",None)
+                        self._job.update(phase="cancelled",error=None)
+                        self._cancel.set()
+                job.pop("result",None)
+                job.update(phase="cancelled",error=None)
+        return {"job":job,"busy":busy}
 
     def revoke(self,binding=None):
         with self._lock:
@@ -228,7 +264,7 @@ class KnowledgeOwner:
                 self._cancel.set()
                 self._job["phase"]="cancelling"
                 return {"cancelled":True}
-            if self._job["operation"]=="ocr_preview" and self._job["phase"]=="completed":
+            if self._job["operation"] in ("ocr_preview","ocr_pdf_preview") and self._job["phase"]=="completed":
                 self._job.pop("result",None)
                 self._job.update(phase="cancelled",error=None)
                 self._cancel.set()
@@ -296,6 +332,93 @@ class KnowledgeOwner:
                 # Short recheck; parser/inference is always outside both locks.
                 if not self.ocr_admitted(current):
                     raise PermissionError("KNOWLEDGE_OCR_DENIED")
+                with self._lock:
+                    if (current is not self._binding or self._job is None
+                            or self._job["job_id"]!=ident or cancel.is_set()):
+                        raise PermissionError("KNOWLEDGE_OCR_DENIED")
+                    self._job.update(phase="completed",error=None,result=result)
+            self._session.run_current_binding_write(binding,publish)
+            return
+        except PermissionError:
+            phase,error="cancelled",None
+        except Exception:
+            phase,error="failed","KNOWLEDGE_OCR_REJECTED"
+        with self._lock:
+            if self._binding is binding and self._job is not None and self._job["job_id"]==ident:
+                if cancel.is_set():phase,error="cancelled",None
+                self._job.update(phase=phase,error=error)
+
+    @property
+    def pdf_ocr_configured(self):
+        # No route or installed-product admission until native raster qualifies.
+        return self.ocr_configured and self._raster_bridge is not None
+
+    def pdf_ocr_admitted(self,binding):
+        return self.pdf_ocr_configured and self.ocr_admitted(binding)
+
+    def _selected_ocr_page(self,binding,fields):
+        return self._repository(binding).selected_ocr_page(
+            key(fields["collection"]),fields["sha256"],fields["page"],
+            fields["expected_sha256"],fields["expected_revision"])
+
+    # @dev-id NOVA10-OCR-PDF-OWNER-001
+    # @contract Only stored source/page at an explicit revision; preview, no write.
+    def start_pdf_ocr_preview(self,binding,fields):
+        if not self.pdf_ocr_admitted(binding):
+            raise PermissionError("KNOWLEDGE_OCR_DENIED")
+        if (type(fields) is not dict or set(fields)!=
+                {"collection","sha256","page","expected_sha256","expected_revision","confirm"}
+                or fields["confirm"] is not True):
+            raise ValueError("KNOWLEDGE_OCR_FIELDS")
+        with self._lock:
+            if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
+        selected=self._selected_ocr_page(binding,fields)
+        selection,_=request_frame(selected.source,selected.source_sha256,selected.page)
+        with self._lock:
+            if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
+            cancel=Event();ident=uuid4().hex
+            self._cancel=cancel;self._binding=binding
+            self._job={"job_id":ident,"collection":selected.collection,"sha256":selected.source_sha256,
+                       "page":selected.page,"page_count":selected.page_count,"revision":selected.revision,
+                       "phase":"running","error":None,"operation":"ocr_pdf_preview"}
+            self._thread=Thread(target=self._run_pdf_ocr_preview,
+                args=(binding,ident,selected,selection,dict(fields),cancel),daemon=True,
+                name="nova10-knowledge-pdf-ocr")
+            try:self._thread.start()
+            except RuntimeError:
+                self._job.update(phase="failed",error="KNOWLEDGE_WORKER_UNAVAILABLE")
+                raise PdfBridgeError("KNOWLEDGE_WORKER_UNAVAILABLE") from None
+            return dict(self._job)
+
+    def _run_pdf_ocr_preview(self,binding,ident,selected,selection,fields,cancel):
+        def allowed():
+            if cancel.is_set():return False
+            try:
+                return (self._session.run_current_binding_write(binding,self.pdf_ocr_admitted)
+                        and not cancel.is_set())
+            except (PermissionError,KnowledgeStorageError):
+                return False
+        def current_page(current):
+            if not self.pdf_ocr_admitted(current) or cancel.is_set():
+                raise PermissionError("KNOWLEDGE_OCR_DENIED")
+            # No transaction spans rendering or recognition. Exact original
+            # source and page/correction token are checked again at publication.
+            if self._selected_ocr_page(current,fields)!=selected:
+                raise PermissionError("KNOWLEDGE_OCR_PAGE_CHANGED")
+        try:
+            self._session.run_current_binding_write(binding,current_page)
+            header,png=self._raster_bridge.rasterize(selected.source,selection,cancel,allowed)
+            ready=verify_ready(selection,header)
+            if ready.page_count!=selected.page_count:
+                raise ValueError("KNOWLEDGE_OCR_PAGE_COUNT")
+            verify_raster(ready,png)
+            if not allowed():raise PermissionError("KNOWLEDGE_OCR_DENIED")
+            wire=self._ocr_bridge.recognize(png,cancel,allowed)
+            result=verify_raster_preview(ready,png,wire,self._ocr_engine_sha,self._renderer_sha)
+            result.update(original_page_sha=selected.original_sha,text_revision=selected.revision,
+                          prior_text_sha256=selected.text_sha)
+            def publish(current):
+                current_page(current)
                 with self._lock:
                     if (current is not self._binding or self._job is None
                             or self._job["job_id"]!=ident or cancel.is_set()):

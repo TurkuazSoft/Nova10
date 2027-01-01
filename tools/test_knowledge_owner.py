@@ -6,12 +6,15 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import struct
+import zlib
 import unittest
 
 from repositories.sqlite_knowledge import SQLiteKnowledge
 from services.knowledge_owner import KnowledgeOwner
 from services.web_workspace_session import WorkspaceSession,SESSION_SECONDS
-from tools.test_pdf_document_contract import SOURCE,fixture
+from tools.test_pdf_document_contract import SOURCE,SHA,fixture
+from services.ocr_raster_contract import READY
 
 from unittest.mock import Mock,patch
 
@@ -230,6 +233,147 @@ class OcrPreviewContract(unittest.TestCase):
             self.assertFalse(controller.knowledge_upload_admitted(h,origin,KNOWLEDGE_OCR_PREVIEW_PATH))
             self.assertEqual(controller.handle("POST",KNOWLEDGE_OCR_PREVIEW_PATH,h,b"{}",origin=origin).status,403)
 
+
+def selected_fixture_png():
+    def chunk(kind,data):
+        body=kind+data
+        return struct.pack(">I",len(data))+body+struct.pack(">I",zlib.crc32(body))
+    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,2,0,0,0))
+            +chunk(b"IDAT",zlib.compress(b"\x00\xff\xff\xff"))+chunk(b"IEND",b""))
+
+
+SELECTED_PNG=selected_fixture_png()
+SELECTED_SHA=digest(SELECTED_PNG)
+
+
+class SelectedOcrBridge(FixedOcrBridge):
+    def recognize(self,source,cancel,allowed):
+        if source!=SELECTED_PNG or not allowed():
+            raise ValueError("FIXTURE_OCR_BINDING")
+        self.calls+=1;self.entered.set()
+        if not self.release.wait(5):raise RuntimeError("fixture stalled")
+        self.allowed_after=allowed()
+        return json.dumps({"schema":"nova10.ocr-preview.v1","source_sha256":SELECTED_SHA,
+                           "width":1,"height":1,"engine_sha256":self.engine_sha256,
+                           "text":TEXT},ensure_ascii=False).encode()
+
+
+class SelectedRasterBridge:
+    """Fixed test transport; deliberately uncooperative after cancellation."""
+    renderer_sha256="b"*64
+    def __init__(self):
+        self.entered=threading.Event()
+        self.release=threading.Event()
+        self.calls=0
+        self.page_count=3
+        self.png=SELECTED_PNG
+        self.release.set()
+
+    def rasterize(self,source,selection,cancel,allowed):
+        if not (source==SOURCE and selection.source_sha256==SHA and selection.page==3 and allowed()):
+            raise ValueError("FIXTURE_RASTER_BINDING")
+        self.calls+=1
+        self.entered.set()
+        if not self.release.wait(5):raise RuntimeError("fixture stalled")
+        header=READY.pack(b"N10P1",bytes.fromhex(SHA),3,self.page_count,1,1,200,
+                          len(SELECTED_PNG),bytes.fromhex(SELECTED_SHA))
+        return header,self.png
+
+
+class SelectedPdfOcrOwnerTests(unittest.TestCase):
+    def setUp(self):
+        # Real disposable SQLite data for selection/revision tests, scoped
+        # PostgreSQL admission mocked only here. Native and PG gates separate.
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.repo=SQLiteKnowledge(Path(tmp.name)/"fixture.db");self.repo.initialize()
+        self.collection="a"*32
+        self.repo.create_collection(self.collection,"Scan")
+        self.repo.add_document(self.collection,"scan.pdf",SOURCE,json.dumps(fixture()).encode())
+        self.before=self.repo.export_document(self.collection,SHA)
+        page=self.repo.preview_page(self.collection,SHA,3)
+        self.fields={"collection":self.collection,"sha256":SHA,"page":3,
+                     "expected_sha256":page["text_sha"],"expected_revision":0,"confirm":True}
+        self.admission=FixtureAdmission();self.admission.observe("owner")
+        self.store=PostgreSQLKnowledgeStore(Mock(),self.admission,role="nova10_knowledge")
+        check=patch.object(self.store,"check_binding",side_effect=lambda b:bool(self.admission.current_owner(b)))
+        bind=patch.object(self.store,"bind",side_effect=lambda b:self.repo if self.admission.current_owner(b) else None)
+        check.start();bind.start();self.addCleanup(check.stop);self.addCleanup(bind.stop)
+        self.session=WorkspaceSession();self.session.start()
+        self.token,self.proof=self.session.login(self.session.issue(bind=self.admission.bind))
+        self.raster=SelectedRasterBridge();self.ocr=SelectedOcrBridge();self.ocr.arm()
+        self.owner=KnowledgeOwner(self.store,Mock(),self.session,ocr_bridge=self.ocr,raster_bridge=self.raster)
+        self.addCleanup(self.finish)
+
+    def write(self,fn):
+        return self.session.run_bound_write(self.token,self.proof,fn)
+
+    def start(self):
+        return self.write(lambda b:self.owner.start_pdf_ocr_preview(b,self.fields))
+
+    def status(self):
+        return self.write(self.owner.status)["job"]
+
+    def finish(self):
+        self.raster.release.set();self.ocr.release.set()
+        if self.owner._thread is not None:self.owner._thread.join(6)
+
+    def test_selected_page_provenance_no_source_or_write(self):
+        job=self.start();self.finish()
+        result=self.status()["result"]
+        self.assertEqual(job["operation"],"ocr_pdf_preview")
+        self.assertEqual((result["source_sha256"],result["page"],result["page_count"]),(SHA,3,3))
+        self.assertEqual(result["raster"]["sha256"],SELECTED_SHA)
+        self.assertEqual(result["raster"]["renderer_sha256"],self.raster.renderer_sha256)
+        self.assertEqual(result["text"],TEXT)
+        self.assertEqual(result["text_revision"],0)
+        self.assertFalse(result["verified"] or result["persisted"])
+        self.assertNotIn("source",result)
+        self.assertEqual(self.repo.export_document(self.collection,SHA),self.before)
+        self.write(lambda b:self.owner.cancel(b,job["job_id"]))
+        self.assertNotIn("result",self.status())
+
+    def test_wrong_count_or_png_never_reaches_ocr(self):
+        self.raster.page_count=2
+        self.start();self.finish();self.assertEqual(self.status()["phase"],"failed")
+        self.raster.page_count=3;self.raster.png=SELECTED_PNG+b"x"
+        self.start();self.finish();self.assertEqual(self.status()["phase"],"failed")
+        self.assertEqual(self.ocr.calls,0)
+
+    def test_correction_during_render_or_after_completion_withholds_preview(self):
+        self.raster.release.clear();self.start()
+        self.assertTrue(self.raster.entered.wait(2))
+        corrected=self.write(lambda b:self.owner.correct_page(b,{"collection":self.collection,
+            "sha256":SHA,"page":3,"text":"OEM 123456789","expected_sha256":self.fields["expected_sha256"],"confirm":True}))
+        self.finish()
+        self.assertEqual(self.status()["phase"],"cancelled")
+        self.assertEqual(self.ocr.calls,0)
+        self.fields.update(expected_sha256=corrected["text_sha"],expected_revision=1)
+        self.start();self.finish()
+        self.assertEqual(self.status()["result"]["text_revision"],1)
+        self.repo.correct_page(self.collection,SHA,3,"OEM 987654321",corrected["text_sha"])
+        self.assertEqual(self.status()["phase"],"cancelled")
+        self.assertNotIn("result",self.status())
+
+    def test_revoke_mid_ocr_never_publishes(self):
+        self.ocr.arm(blocked=True);self.start()
+        self.assertTrue(self.ocr.entered.wait(2))
+        self.admission.observe("other-owner")
+        self.finish()
+        with self.assertRaises(PermissionError):self.status()
+        self.assertIsNone(self.owner._job)
+        self.assertEqual(self.repo.export_document(self.collection,SHA),self.before)
+
+    def test_exact_fields_native_scope_and_text_page(self):
+        for update in ({"confirm":False},{"page":True},{"expected_revision":False},
+                       {"expected_sha256":"0"*64},{"page":1},{"path":"not-allowed"}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                self.write(lambda b:self.owner.start_pdf_ocr_preview(b,{**self.fields,**update}))
+        self.assertEqual(self.raster.calls,0)
+        without=KnowledgeOwner(self.store,Mock(),self.session,ocr_bridge=self.ocr)
+        with self.assertRaises(PermissionError):
+            self.write(lambda b:without.start_pdf_ocr_preview(b,self.fields))
+        with self.assertRaises(ValueError):
+            KnowledgeOwner(self.store,Mock(),self.session,raster_bridge=self.raster)
 
 if __name__=="__main__":
     unittest.main()

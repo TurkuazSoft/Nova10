@@ -1133,3 +1133,48 @@ with exact 129-file pin on Linux, fixed fixture reproduced via the exact
 pypdf 7.4.2 wheel; Windows-target Rust check and Clippy (after fixing the
 format-collect lint with bounded direct hex encoding) passed. Actual
 native Windows execution remains NOT_RUN until the exact candidate CI.
+
+### Stored scan page, owner-bound preview service
+
+The existing SQLite/PostgreSQL knowledge operation now selects one stored
+PDF scan page and the caller's explicit expected text hash and revision,
+inside its existing read-only transaction. No full-document backup export,
+new table, file path or user-supplied renderer. Source bytes are verified
+against their SHA, the original text layer must be empty, and the source
+page count and immutable correction lineage are verified. A previously
+corrected scan may be previewed, never overwritten. PostgreSQL uses the
+same owner-bound FORCE RLS store, not the ordinary paired workspace.
+
+The existing KnowledgeOwner shared job now has a distinct
+`ocr_pdf_preview` operation for a trusted renderer plus trusted OCR
+bridge, with explicit confirmation, same session capability, bounded
+source/request, independently verified header and PNG, selected page and
+page count, pinned renderer and engine, original-page digest and revision.
+Rendering and recognition run outside the repository and session locks.
+Recheck the selected immutable snapshot before native processing and
+publication; correction, cancellation, stale owner or logout suppresses
+the result, including stale completed results on next poll. The result
+is an unverified ephemeral preview, not an automatic OEM correction,
+new index entry or upload. No new HTTP route, capability advertisement,
+runtime acquisition or browser button in this service slice; these require
+the exact selected-page native gate and actual product owner/browser tests.
+
+The fixed owner-service fixture intentionally returns even after
+cancellation to exercise the publication guard. Initial synthetic test
+used the previous grayscale PNG; the independent RGB gate correctly
+rejected it. The corrected fixture uses a normalized one-pixel RGB PNG
+with an exact digest, without changing either renderer or OCR gate.
+The existing real PostgreSQL fixture also checks selected-page parity,
+text/changed revision denial, other-owner and stale binding refusal.
+
+Developer acceptance: 72 focused Python/registry/package tests pass.
+Real rootless PostgreSQL 17.12 (Debian signed package metadata and pinned
+libpq/Psycopg 3.3.11) exercised the new read and the actual existing
+owner service with fixed synthetic transport in the same enrolled session,
+including the exact unchanged document backup and completed-preview discard.
+Eight original PG groups pass, including the additional
+`selected_pdf_owner_repository_scope=PASS` receipt field. Linux receipt
+SHA-256 `75ddb3b10bbf268104ea636c94923fad130d00434268c80b5b0bf7ba4234b53b`.
+This is real PostgreSQL but synthetic raster/OCR, not native product or
+physical Windows acceptance. Native selected raster and actual owner
+transport/HTTP/browser remain separate required gates.
