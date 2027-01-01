@@ -48,6 +48,26 @@ class FixedLinuxOcr:
                            "height":850,"engine_sha256":LINUX_ENGINE_SHA,"text":text}).encode()
 
 
+def start_blocked_via_browser(page,button,origin,bridge):
+    """Keep the synchronous Playwright dispatcher alive until the intercepted
+    upload reaches the server. A raw Event.wait directly after click can starve
+    the route callback and therefore prevent the worker from entering at all.
+    """
+    with page.expect_response(lambda response:
+            response.url==origin+"/api/knowledge/ocr/preview"
+            and response.request.method=="POST",timeout=5000) as pending:
+        button.click(timeout=4000)
+    response=pending.value
+    require(response.status==202,"PG_OCR_BROWSER_CANCEL_START")
+    body=response.json()
+    require(type(body) is dict and body.get("ok") is True
+            and body.get("operation")=="ocr_preview" and body.get("sha256")==SOURCE_SHA
+            and body.get("phase")=="running"
+            and isinstance(body.get("job_id"),str) and len(body["job_id"])==32,
+            "PG_OCR_BROWSER_CANCEL_START")
+    require(not bridge.release.is_set(),"PG_OCR_BROWSER_CANCEL_START")
+
+
 def cancel_via_browser(page,button,origin,bridge):
     """A click schedules Fetch; wait for server acknowledgement before
     releasing the blocked fixture. A rejected response cannot release it.
@@ -155,11 +175,13 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     panel.get_by_role("button",name="OCR önizlemesini kaldır",exact=True).click()
                     expect(panel.locator("pre")).to_have_count(0)
                     expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
-                    phase="PG_OCR_BROWSER_CANCEL"
+                    phase="PG_OCR_BROWSER_CANCEL_SELECT"
                     select(panel)
                     bridge.arm(blocked=True)
-                    panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
-                    require(bridge.entered.wait(3),"OCR_BROWSER_ENTERED")
+                    phase="PG_OCR_BROWSER_CANCEL_START"
+                    start_blocked_via_browser(page,panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True),origin,bridge)
+                    phase="PG_OCR_BROWSER_CANCEL_ENTERED"
+                    require(bridge.entered.wait(3),phase)
                     phase="PG_OCR_BROWSER_CANCEL_ACK"
                     cancel_via_browser(page,panel.get_by_role("button",name="OCR'yi iptal et",exact=True),origin,bridge)
                     phase="PG_OCR_BROWSER_CANCEL_REAP"
