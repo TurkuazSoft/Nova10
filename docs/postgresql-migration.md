@@ -1370,3 +1370,21 @@ portable Python driver acquisition/loading, native foreground initialization
 and admission, product chat/model selection/knowledge controller wiring,
 restore grant and real data migration remain separate gates. SQLite
 remains unchanged and no real user data is opened or migrated.
+
+
+### Windows abort evidence follow-up
+
+Foundation 53110553544 at 77fc1b7 failed native Windows PostgreSQL after
+loader and restricted-read PASS, with `PG_QA_JOB_ABORT_LISTENER` at
+PG_CTL_START. The old test used that same code for two distinct assertions
+(actual TCP refusal and subsequent table snapshot); the log does not prove
+which failed or an actual orphan. Keep the original native job drain and no
+port reuse requirement. The new bounded verifier explicitly binds the
+outbound probe to a distinct source port, rejects any accepted connection,
+requires a genuine Winsock 10061 refusal, and remeasures both exclusive
+bind and exact TCP rows after the probe closes. Unexplained bind failure,
+non-loopback/live rows and timeout are not accepted. Fixed diagnostic
+classes distinguish connect timeout/error/acceptance, source exhaustion and
+post-refusal state. This is an evidence-quality and race correction, not
+a claim that the failed runner had TIME_WAIT or a self-connect. Native
+Windows revalidation is required.

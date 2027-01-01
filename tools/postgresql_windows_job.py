@@ -115,6 +115,74 @@ def _tcp_table(*, all_states=False):
     require(False, "PG_JOB_TCP_TABLE")
 
 
+
+def _exclusive_bind_error(port):
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        try:
+            probe.bind(("127.0.0.1",port))
+        except OSError as exc:
+            return exc.winerror or exc.errno or 1
+    return 0
+
+
+def _independent_refusal_probe(port, timeout):
+    """Use a distinct explicit source port; never connect a socket to itself."""
+    for _ in range(8):
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+            probe.bind(("127.0.0.1",0))
+            if probe.getsockname()[1]==port:
+                continue
+            probe.settimeout(timeout)
+            return probe.connect_ex(("127.0.0.1",port))
+    return None
+
+
+def verify_aborted_port(port):
+    """Native test evidence after the owned Job has drained, not port reuse.
+
+    An old two-stage test classified the bind snapshot before a separate
+    one-shot TCP probe, conflating the two later failure gates. Recheck the
+    strict state in one bounded interval with an independent source socket,
+    and require actual refusal plus a fresh exclusive-bind/table snapshot.
+    Never accept a connection, a timeout, unexplained bind or live row as
+    proof. Diagnostics expose fixed error classes, not addresses or PIDs.
+    """
+    require(os.name=="nt" and type(port) is int and 1024<=port<=65535,
+            "PG_JOB_WINDOWS_REQUIRED")
+    deadline=time.monotonic()+8
+    reason="PG_QA_JOB_ABORT_BIND_UNEXPLAINED"
+    while time.monotonic()<deadline:
+        bind_error=_exclusive_bind_error(port)
+        state=closed_port_state(_tcp_table(all_states=True),port,bind_error=bind_error)
+        if state not in ("FREE","TIME_WAIT_NOT_REUSABLE"):
+            reason="PG_QA_JOB_ABORT_"+state
+        else:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                break
+            result=_independent_refusal_probe(port,min(1.0,remaining))
+            if result==0:
+                require(False,"PG_QA_JOB_ABORT_CONNECT_ACCEPTED")
+            if result==10061:
+                # Fresh independently measured state after the probe closes,
+                # not a fabricated bind_error=0. TIME_WAIT never means reusable.
+                post_bind=_exclusive_bind_error(port)
+                after=closed_port_state(_tcp_table(all_states=True),port,bind_error=post_bind)
+                if after in ("FREE","TIME_WAIT_NOT_REUSABLE"):
+                    return after
+                reason="PG_QA_JOB_ABORT_POST_"+after
+            elif result is None:
+                reason="PG_QA_JOB_ABORT_PROBE_SOURCE"
+            elif result==10060:
+                reason="PG_QA_JOB_ABORT_CONNECT_TIMEOUT"
+            else:
+                reason="PG_QA_JOB_ABORT_CONNECT_ERROR"
+        time.sleep(min(.1,max(0,deadline-time.monotonic())))
+    require(False,reason)
+
+
 def _native_kernel():
     k = _kernel()
     size = c.c_size_t

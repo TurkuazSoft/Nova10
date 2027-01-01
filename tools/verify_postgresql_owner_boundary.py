@@ -543,35 +543,10 @@ RESET ROLE;
                 abort_job.assert_running()
             finally:
                 abort_job.abort()
-            # pg_ctl's readiness TCP connection can leave Windows TIME_WAIT
-            # after every Job process is drained. Do not confuse an exclusive
-            # bind refusal with an orphan listener or change socket options.
-            # Only a proven loopback TIME_WAIT row explains a bind error.
-            from tools.postgresql_windows_job import _tcp_table, closed_port_state
-            import time
-            deadline=time.monotonic()+5
-            while True:
-                bind_error=0
-                with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
-                    probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
-                    try:
-                        probe.bind(("127.0.0.1",abort_port))
-                    except OSError as exc:
-                        bind_error=exc.winerror or exc.errno or 1
-                abort_port_state=closed_port_state(_tcp_table(all_states=True),abort_port,
-                                                   bind_error=bind_error)
-                if abort_port_state=="FREE" or time.monotonic()>=deadline:
-                    break
-                time.sleep(.1)
-            require(abort_port_state in {"FREE","TIME_WAIT_NOT_REUSABLE"},
-                    "PG_QA_JOB_ABORT_"+abort_port_state)
-            # No live loopback endpoint may accept a connection after abort.
-            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
-                probe.settimeout(2)
-                require(probe.connect_ex(("127.0.0.1",abort_port))==10061,
-                        "PG_QA_JOB_ABORT_LISTENER")
-            require(closed_port_state(_tcp_table(all_states=True),abort_port,
-                        bind_error=0)=="FREE","PG_QA_JOB_ABORT_LISTENER")
+            # The owned Job is drained. Require an independent actual refusal
+            # and a fresh exact TCP table/exclusive-bind classification.
+            from tools.postgresql_windows_job import verify_aborted_port
+            abort_port_state=verify_aborted_port(abort_port)
             # No stale PID deletion, no restart/recovery of this crash fixture.
             job_abnormal="PASS"
     mark_phase("COMPLETE")

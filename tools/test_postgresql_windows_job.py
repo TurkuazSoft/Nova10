@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 from tools.portable_postgresql import PortablePostgreSQLError
-from tools.postgresql_windows_job import WindowsPostgresJob, parse_postmaster, matching_listener, closed_port_state, _Accounting
+from tools.postgresql_windows_job import WindowsPostgresJob, parse_postmaster, matching_listener, closed_port_state, verify_aborted_port, _independent_refusal_probe, _Accounting
 
 
 class NativeJobContractTests(unittest.TestCase):
@@ -60,6 +60,52 @@ class NativeJobContractTests(unittest.TestCase):
                          "BIND_UNEXPLAINED")
         with self.assertRaises(PortablePostgreSQLError):
             closed_port_state(b"bad",self.port,bind_error=0)
+
+    def test_aborted_port_requires_explicit_refusal_and_fresh_measured_state(self):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        loopback=self.row[1]
+        residue=(11,loopback,self.row[2],loopback,socket.htons(12345),0)
+        def exercise(states,binds,connects):
+            with ExitStack() as stack:
+                prefix="tools.postgresql_windows_job."
+                stack.enter_context(patch(prefix+"os",SimpleNamespace(name="nt")))
+                stack.enter_context(patch(prefix+"_tcp_table",side_effect=states))
+                stack.enter_context(patch(prefix+"_exclusive_bind_error",side_effect=binds))
+                stack.enter_context(patch(prefix+"_independent_refusal_probe",side_effect=connects))
+                # Deterministic bounded deadline; no platform socket calls.
+                stack.enter_context(patch(prefix+"time.monotonic",side_effect=range(20)))
+                stack.enter_context(patch(prefix+"time.sleep"))
+                return verify_aborted_port(self.port)
+        self.assertEqual(exercise([self.table(),self.table()],[0,0],[10061]),"FREE")
+        self.assertEqual(exercise([self.table(residue),self.table(residue)],[10048,10048],[10061]),
+                         "TIME_WAIT_NOT_REUSABLE")
+        # A transient bad post-probe snapshot must be rechecked, not waived.
+        self.assertEqual(exercise([self.table(),self.table(self.row),self.table(),self.table()],
+                                  [0,0,0,0],[10061,10061]),"FREE")
+        with self.assertRaisesRegex(PortablePostgreSQLError,"PG_QA_JOB_ABORT_CONNECT_ACCEPTED"):
+            exercise([self.table()],[0],[0])
+        # Timeout does not demonstrate refusal: only a later 10061 may pass.
+        self.assertEqual(exercise([self.table(),self.table(),self.table()],[0,0,0],[10060,10061]),"FREE")
+        for result,code in ((10060,"CONNECT_TIMEOUT"),(10049,"CONNECT_ERROR"),(None,"PROBE_SOURCE")):
+            with self.assertRaisesRegex(PortablePostgreSQLError,"PG_QA_JOB_ABORT_"+code):
+                exercise([self.table()]*3,[0]*3,[result]*3)
+
+    def test_independent_probe_never_connects_to_its_own_source_port(self):
+        first,second=Mock(),Mock()
+        first.getsockname.return_value=("127.0.0.1",self.port)
+        second.getsockname.return_value=("127.0.0.1",self.port+1)
+        second.connect_ex.return_value=10061
+        contexts=[Mock(),Mock()]
+        for ctx,probe in zip(contexts,(first,second)):
+            ctx.__enter__=Mock(return_value=probe)
+            ctx.__exit__=Mock(return_value=False)
+        with patch("tools.postgresql_windows_job.socket.socket",side_effect=contexts), \
+                patch("tools.postgresql_windows_job.socket.SO_EXCLUSIVEADDRUSE",0x4,create=True):
+            self.assertEqual(_independent_refusal_probe(self.port,1.0),10061)
+        first.connect_ex.assert_not_called()
+        second.bind.assert_called_once_with(("127.0.0.1",0))
+        second.connect_ex.assert_called_once_with(("127.0.0.1",self.port))
 
     def test_non_windows_refuses_before_native(self):
         if os.name!="nt":
