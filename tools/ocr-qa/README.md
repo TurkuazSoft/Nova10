@@ -83,3 +83,20 @@ removed. The receipt records native_result_gate_cancel, cancel_job_exit,
 no_image_after_cancel and post-render-pre-publication scope. This is a
 fixed real renderer cancellation after rendering, not proof of stopping
 mid-render, product owner revocation or arbitrary user files.
+
+## Separate portable engine QA archive
+
+The fixed Windows candidate also constructs a deterministic
+`ocr-runtime-qa.zip` (not installed and not a distribution package)
+after the existing native proofs. It contains the exact static engine,
+two pinned language models, original notices from all ten pinned
+target dependency packages, the exact upstream tessdata Apache license,
+the build package status and source/tree-bound canonical manifest.
+It independently reopens and verifies every archive member, then runs
+the existing actual AppContainer fixed PNG proof from the extracted
+engine and language-data bytes. The updated QA artifact contains this
+archive and the receipt's independent digest. No automatic download
+or extraction in the application, no arbitrary images, and no new
+admin capability. This is the separate engine payload required for
+later native host/installation admission; PDFium raster packaging,
+license/security closure, owner authorization and user OCR remain separate.

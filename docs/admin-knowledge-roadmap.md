@@ -816,3 +816,14 @@ tokenları, ayrı scroll ve native klavye focus sınırı. Sunucu/rol
 kapıları aynen kalır. Paired masaüstü web-admin değildir. Gerçek Chromium
 fixture testi manuel ve masaüstü otomatik handoff ile PASS; gerçek
 Windows kullanıcı makinesi ve son Studio/kaynak paneli kabulü bekliyor.
+
+### Portable OCR motoru — ayri dogrulanabilir aday
+
+Sabit Windows Tesseract motoru ve TR/EN modelleri onceki native
+kontrollerden sonra ayri QA ZIP olarak paketlenir; on sabit statik
+bagimlilik copyright dosyasi, resmi tessdata Apache lisansi, paket
+durumu, kaynak commit/tree ve her dosyanin hash'i dahildir. Arsiv
+tekrar acilarak butunluk ve gercek native sabit PNG kabulü yeniden
+kontrol edilir. Bu paket otomatik kurulum, kullanici OCR izni veya
+dagitim onayi degildir. Renderer runtime, native genel byte host,
+gercek owner ve admin belge ayarlari sonraki asamalardir.

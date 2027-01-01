@@ -259,6 +259,31 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
              "native_png_cancel_receipt":cancel_receipt,
              "native_cancel_revoke":"NOT_RUN",
              "product_authority":False,"release_authorized":False}
+    if windows:
+        # Build and reopen the actual pinned OCR runtime, then execute the
+        # existing isolated native proof from its verified extracted bytes.
+        # This is an independent QA payload, not an installed product.
+        from tools import build_ocr_runtime as runtime
+        from tools.windows_qa_package import obtain_inputs
+        with tempfile.TemporaryDirectory(prefix="nova10-ocr-package-") as td:
+            stage = Path(td).resolve()
+            license_file = obtain_inputs({"license": runtime.LICENSE_INPUT}, stage/"inputs")["license"]
+            installed = vcpkg_root.parent/"installed"
+            archive = output.parent/"ocr-runtime-qa.zip"
+            r = runtime.build(exe, tessdata, installed/"x64-windows-static/share",
+                              installed/"vcpkg/status", license_file, archive, head, tree, engine_sha)
+            _, payload = runtime.verify_archive(archive, r["archive_sha256"], head, tree, engine_sha)
+            extracted = stage/"runtime"
+            extracted.mkdir()
+            for name, data in payload.items():
+                target = extracted/name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as f:
+                    f.write(data)
+            native_png_custody(extracted/"tesseract.exe", extracted/"tessdata", engine_sha)
+            need(sha(archive)==r["archive_sha256"], "QA_OCR_RUNTIME_ARCHIVE_CHANGED")
+            receipt["portable_engine_candidate"] = {**r, "native_reopened_png":"PASS",
+                "distribution_ready":False, "product_authority":False}
     with output.open("x",encoding="utf-8",newline="\n") as f:
         json.dump(receipt,f,sort_keys=True,ensure_ascii=False,indent=2)
     print("QA_OCR_FIXED_IMAGE_AND_RASTER_PASS",receipt["platform"])
