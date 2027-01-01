@@ -227,6 +227,14 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
         self.assertEqual(json.loads(response.body),{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
         restore.apply.assert_called_once_with(None,None,b"{}",None,confirm=True)
 
+    def test_closed_vocabulary_winsock_status_only(self):
+        self.assertEqual(safe_child_codes(
+            "RuntimeError: PG_QA_JOB_ABORT_CONNECT_ERROR,PG_DIAG_WSA_10013"),
+            ("PG_QA_JOB_ABORT_CONNECT_ERROR","PG_DIAG_WSA_10013"))
+        self.assertEqual(safe_child_codes(
+            "RuntimeError: PG_QA_JOB_ABORT_CONNECT_ERROR,PG_DIAG_WSA_54321"),
+            ("PG_QA_JOB_ABORT_CONNECT_ERROR",))
+
     def test_reject_non_fixed_command(self):
         with self.assertRaises(ValueError):
             failure_codes("arbitrary", 1, "", "")

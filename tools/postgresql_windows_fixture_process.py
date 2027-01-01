@@ -19,7 +19,7 @@ from tools.portable_ollama_process import _kernel, _ExtendedLimits, _Startup, _P
 PHASES = frozenset({"POSTGRES_VERSION","INITDB_SHOW","INITDB_INIT","PG_CTL_START",
                     "PG_CTL_STOP","PSQL","PYTHON_DRIVER","WORKSPACE_STAGE",
                     "OWNER_ADMISSION","PREFERENCES_PARITY","PG_DUMP","PG_RESTORE",
-                    "DUMP_RESTORE_VERIFY","COMPLETE"})
+                    "DUMP_RESTORE_VERIFY","TCP_PROBE_CONTROL","TCP_PROBE_ABORT","COMPLETE"})
 
 
 class _Accounting(c.Structure):

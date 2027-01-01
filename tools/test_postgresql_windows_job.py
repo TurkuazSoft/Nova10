@@ -74,7 +74,7 @@ class NativeJobContractTests(unittest.TestCase):
                 stack.enter_context(patch(prefix+"_exclusive_bind_error",side_effect=binds))
                 stack.enter_context(patch(prefix+"_independent_refusal_probe",side_effect=connects))
                 # Deterministic bounded deadline; no platform socket calls.
-                stack.enter_context(patch(prefix+"time.monotonic",side_effect=range(20)))
+                stack.enter_context(patch(prefix+"time.monotonic",side_effect=range(0,80,2)))
                 stack.enter_context(patch(prefix+"time.sleep"))
                 return verify_aborted_port(self.port)
         self.assertEqual(exercise([self.table(),self.table()],[0,0],[10061]),"FREE")
@@ -106,6 +106,30 @@ class NativeJobContractTests(unittest.TestCase):
         first.connect_ex.assert_not_called()
         second.bind.assert_called_once_with(("127.0.0.1",0))
         second.connect_ex.assert_called_once_with(("127.0.0.1",self.port))
+        second.setblocking.assert_called_once_with(False)
+
+    def test_nonblocking_windows_probe_waits_for_actual_so_error(self):
+        # Windows select exceptional readiness is where failed async connect
+        # is reported. CPython timed connect_ex may return 10035 on timeout.
+        for writable, exceptional, so_error, expected in (
+            (False,True,10061,10061),(True,False,0,0),
+            (False,False,0,10060),(False,True,0,10022),
+            (False,True,10013,10013),(True,False,10054,10054)):
+            ctx,probe=Mock(),Mock()
+            ctx.__enter__=Mock(return_value=probe);ctx.__exit__=Mock(return_value=False)
+            probe.getsockname.return_value=("127.0.0.1",self.port+1)
+            probe.connect_ex.return_value=10035
+            probe.getsockopt.return_value=so_error
+            with patch("tools.postgresql_windows_job.socket.socket",return_value=ctx), \
+                 patch("tools.postgresql_windows_job.socket.SO_EXCLUSIVEADDRUSE",4,create=True), \
+                 patch("tools.postgresql_windows_job.select.select",return_value=(
+                     [],[probe] if writable else [],[probe] if exceptional else [])) as select_call:
+                self.assertEqual(_independent_refusal_probe(self.port,8.0),expected)
+                select_call.assert_called_once_with([], [probe], [probe], 8.0)
+                if writable or exceptional:
+                    probe.getsockopt.assert_called_once_with(socket.SOL_SOCKET,socket.SO_ERROR)
+                else:
+                    probe.getsockopt.assert_not_called()
 
     def test_non_windows_refuses_before_native(self):
         if os.name!="nt":

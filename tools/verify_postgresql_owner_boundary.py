@@ -141,6 +141,12 @@ def main():
             with (Path.cwd() / "native-phase.txt").open("a",encoding="ascii") as f:
                 f.write(label + "\n")
 
+    refusal_probe_control="NOT_RUN"
+    if windows:
+        from tools.postgresql_windows_job import verify_refusal_probe_control
+        mark_phase("TCP_PROBE_CONTROL")
+        refusal_probe_control=verify_refusal_probe_control()
+
     def call(args, *, environment=env, sql=None):
         argv=[str(binary / (args[0] + ".exe" if windows else args[0])), *args[1:]]
         if not windows:
@@ -546,6 +552,7 @@ RESET ROLE;
             # The owned Job is drained. Require an independent actual refusal
             # and a fresh exact TCP table/exclusive-bind classification.
             from tools.postgresql_windows_job import verify_aborted_port
+            mark_phase("TCP_PROBE_ABORT")
             abort_port_state=verify_aborted_port(abort_port)
             # No stale PID deletion, no restart/recovery of this crash fixture.
             job_abnormal="PASS"
@@ -561,6 +568,7 @@ RESET ROLE;
                       "native_managed_job_port_refusal":job_negative,
                       "native_managed_job_abnormal_cleanup":job_abnormal,
                       "native_managed_job_abort_port_state":abort_port_state,
+                      "native_refusal_probe_control":refusal_probe_control,
                       "native_managed_job_held_root_leases":job_leases,
                       "product_identity_schema_fixture":product_identity,
                       "product_data_schema_fixture":product_identity,

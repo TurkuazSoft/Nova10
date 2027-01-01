@@ -201,6 +201,7 @@ def main():
                 and receipt["native_managed_job_port_refusal"]=="PASS"
                 and receipt["native_managed_job_abnormal_cleanup"]=="PASS"
                 and receipt["native_managed_job_abort_port_state"] in {"FREE","TIME_WAIT_NOT_REUSABLE"}
+                and receipt["native_refusal_probe_control"]=="PASS"
                 and receipt["native_managed_job_held_root_leases"]=="PASS"
                 and receipt["product_identity_schema_fixture"]=="PASS"
                 and receipt["product_data_schema_fixture"]=="PASS"

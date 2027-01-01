@@ -1388,3 +1388,24 @@ classes distinguish connect timeout/error/acceptance, source exhaustion and
 post-refusal state. This is an evidence-quality and race correction, not
 a claim that the failed runner had TIME_WAIT or a self-connect. Native
 Windows revalidation is required.
+
+### Explicit Windows TCP completion preflight
+
+Foundation 53111140498 (1c8d711) failed specifically with
+`PG_QA_JOB_ABORT_CONNECT_ERROR` (not an observed accepted connection).
+CPython 3.14.11 socketmodule.c defines SOCK_TIMEOUT_ERR as WSAEWOULDBLOCK
+on Windows, so the previous timed connect_ex could misclassify a local
+timeout as an unknown error. The log did not retain the actual status;
+this is a verified harness defect, not a proven explanation of that run.
+It also repeatedly cancelled probes after one second, which can preempt
+real TCP refusal. Use explicit nonblocking connect plus Winsock select
+write/exception readiness and SO_ERROR, allowing up to eight uninterrupted
+seconds per attempt within a bounded sixteen-second interval. Only a real
+10061 refusal plus a fresh exact exclusive bind and TCP table may pass.
+Before any database action, a private synthetic bound/non-listening socket
+must refuse and an actual listening socket must accept. Distinct phases
+and a closed vocabulary of Winsock statuses distinguish probe failure from
+database lifecycle. All actual Job custody and existing gates remain.
+References:
+https://github.com/python/cpython/blob/v3.14.11/Modules/socketmodule.c
+https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-select

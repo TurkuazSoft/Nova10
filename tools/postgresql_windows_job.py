@@ -16,6 +16,7 @@ from ctypes import wintypes as w
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import select
 import socket
 import struct
 import subprocess
@@ -134,9 +135,57 @@ def _independent_refusal_probe(port, timeout):
             probe.bind(("127.0.0.1",0))
             if probe.getsockname()[1]==port:
                 continue
-            probe.settimeout(timeout)
-            return probe.connect_ex(("127.0.0.1",port))
+            # On Windows CPython's timed connect_ex uses WSAEWOULDBLOCK
+            # for both its local timeout and the initial nonblocking result.
+            # Explicit Winsock readiness and SO_ERROR distinguish completion.
+            probe.setblocking(False)
+            result=probe.connect_ex(("127.0.0.1",port))
+            if result!=10035:
+                return result
+            _,writable,exceptional=select.select([], [probe], [probe], timeout)
+            if not writable and not exceptional:
+                return 10060
+            result=probe.getsockopt(socket.SOL_SOCKET,socket.SO_ERROR)
+            # A zero error with only an exceptional notification is not
+            # positive evidence of an accepted connection or refusal.
+            if result==0 and not writable:
+                return 10022
+            return result
     return None
+
+
+def verify_refusal_probe_control():
+    """Native synthetic positive/negative control, before any database work."""
+    require(os.name=="nt","PG_JOB_WINDOWS_REQUIRED")
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as target:
+        target.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        target.bind(("127.0.0.1",0))
+        port=target.getsockname()[1]
+        # Our own bound, non-listening socket prevents other clients from
+        # taking the destination; require an actual Windows refusal.
+        result=_independent_refusal_probe(port,8.0)
+        require(result==10061,_refusal_error("PG_QA_JOB_PROBE_CONTROL_REFUSAL",result))
+        target.listen(1)
+        result=_independent_refusal_probe(port,8.0)
+        require(result==0,_refusal_error("PG_QA_JOB_PROBE_CONTROL_ACCEPT",result))
+        target.settimeout(2.0)
+        connection,_=target.accept()
+        with connection:
+            pass
+    return "PASS"
+
+
+# Only fixed Winsock status values from this controlled socket operation;
+# no addresses, exception text, system state or generic integers leave QA.
+_REFUSAL_STATUS_CODES=frozenset({0,10004,10013,10022,10024,10035,10036,10037,
+    10038,10045,10048,10049,10050,10051,10052,10053,10054,10055,10056,
+    10057,10058,10060,10061,10064,10065,10091,10092,10093})
+
+
+def _refusal_error(reason,result):
+    if type(result) is int and result in _REFUSAL_STATUS_CODES:
+        return f"{reason},PG_DIAG_WSA_{result}"
+    return reason
 
 
 def verify_aborted_port(port):
@@ -151,7 +200,7 @@ def verify_aborted_port(port):
     """
     require(os.name=="nt" and type(port) is int and 1024<=port<=65535,
             "PG_JOB_WINDOWS_REQUIRED")
-    deadline=time.monotonic()+8
+    deadline=time.monotonic()+16
     reason="PG_QA_JOB_ABORT_BIND_UNEXPLAINED"
     while time.monotonic()<deadline:
         bind_error=_exclusive_bind_error(port)
@@ -162,7 +211,9 @@ def verify_aborted_port(port):
             remaining=deadline-time.monotonic()
             if remaining<=0:
                 break
-            result=_independent_refusal_probe(port,min(1.0,remaining))
+            # Do not repeatedly cancel a valid Windows connect before
+            # the TCP stack has time to finish its refusal handshake.
+            result=_independent_refusal_probe(port,min(8.0,remaining))
             if result==0:
                 require(False,"PG_QA_JOB_ABORT_CONNECT_ACCEPTED")
             if result==10061:
@@ -176,9 +227,9 @@ def verify_aborted_port(port):
             elif result is None:
                 reason="PG_QA_JOB_ABORT_PROBE_SOURCE"
             elif result==10060:
-                reason="PG_QA_JOB_ABORT_CONNECT_TIMEOUT"
+                reason=_refusal_error("PG_QA_JOB_ABORT_CONNECT_TIMEOUT",result)
             else:
-                reason="PG_QA_JOB_ABORT_CONNECT_ERROR"
+                reason=_refusal_error("PG_QA_JOB_ABORT_CONNECT_ERROR",result)
         time.sleep(min(.1,max(0,deadline-time.monotonic())))
     require(False,reason)
 
