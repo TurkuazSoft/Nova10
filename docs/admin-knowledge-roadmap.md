@@ -804,3 +804,15 @@ loopback HTTP (socket abort, no late result), reissue resets
 configuration, clock rollback cancels, and existing provider paths
 remain unchanged. Live Ollama provider authentication, native owner
 SearXNG admission and external daemon search remain NOT_RUN.
+
+### Yönetim Merkezi modal devamlılığı (1 Ocak 2027)
+
+Ayrı yeni panel veya API yok: mevcut AdminPanel, native HTML modal
+içinde açılır. Ana sohbet bileşeni, taslak ve yerel durum unmount olmaz;
+Escape veya kapat ile geldiği ekrana döner. Kullanıcı Ayarları'ndaki
+model bağlantısı yönetim modalına açılıp geri dönebilir; model etkinleştirme
+yine kişisel ayarlarda. Masaüstü geniş modal, mobil tam ekran; mevcut tema
+tokenları, ayrı scroll ve native klavye focus sınırı. Sunucu/rol
+kapıları aynen kalır. Paired masaüstü web-admin değildir. Gerçek Chromium
+fixture testi manuel ve masaüstü otomatik handoff ile PASS; gerçek
+Windows kullanıcı makinesi ve son Studio/kaynak paneli kabulü bekliyor.

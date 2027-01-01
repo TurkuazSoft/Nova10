@@ -22,10 +22,10 @@ type Account = {
 };
 
 export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab, onTab,
-  onClose, onOpenSelection, modelBusy }: {
+  onClose, onOpenSelection, modelBusy, returnToChat }: {
   csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[];
   tab: ManagementTab; onTab: (tab:ManagementTab)=>void;
-  onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean;
+  onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean; returnToChat:boolean;
 }) {
   const tabs=managementTabs(canAdmin,permissions);
   const active=tabs.some(item=>item.id===tab)?tab:"overview";
@@ -118,7 +118,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab
     <header className="nova-settings-header">
       <div className="settings-heading-brand"><span className="ow-brand-symbol" aria-hidden="true"><img src="/assets/nova10.svg" alt="" /></span>
         <div><h1>Yönetim Merkezi</h1><span>Nova10 · Sistem yönetimi</span></div></div>
-      <button type="button" className="settings-back" onClick={onClose}>← Sohbete dön</button>
+      <button type="button" className="settings-back" onClick={onClose}>{returnToChat?"← Sohbete dön":"← Önceki ekrana dön"}</button>
     </header>
     <div className="nova-settings-layout">
       <nav className="nova-settings-nav" aria-label="Yönetim bölümleri">

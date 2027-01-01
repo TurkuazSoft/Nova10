@@ -1392,3 +1392,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* Canonical Nova10 identity. The icon is local; existing theme tokens remain. */
 .ow-brand-symbol img,.ow-message-avatar img{display:block;width:100%;height:100%;object-fit:contain;border-radius:inherit}
 .nova-login-mark{width:36px;height:36px;vertical-align:middle;object-fit:contain}
+
+/* Management Center: a modal, not a second page or permission boundary. */
+.nova-management-dialog{
+  margin:auto;padding:0;width:min(1320px,calc(100vw - 48px));
+  height:min(900px,calc(100dvh - 48px));max-width:none;max-height:none;
+  overflow:hidden;border:1px solid var(--nova-border-strong);border-radius:16px;
+  background:var(--nova-main);color:var(--nova-text);
+}
+.nova-management-dialog[open]{display:flex;flex-direction:column}
+.nova-management-dialog::backdrop{background:var(--nova-overlay);backdrop-filter:blur(3px)}
+.nova-management-dialog>.nova-admin-page{width:100%;height:100%;min-width:0}
+@media(max-width:780px){
+  .nova-management-dialog{
+    width:100vw;height:100dvh;margin:0;border:0;border-radius:0;
+  }
+  .nova-management-dialog .settings-back{white-space:normal;flex-shrink:1;min-width:0}
+}

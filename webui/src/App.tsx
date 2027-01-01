@@ -32,6 +32,7 @@ import { SkillsPanel } from "./SkillsPanel";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
+import { ManagementDialog } from "./ManagementDialog";
 import { BilgeTasks } from "./BilgeTasks";
 import { managementAllowed } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
@@ -318,9 +319,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const canManage = managementAllowed(canAdmin,permissions);
   const bilgeGranted = permissions.includes("bilge.tasks");
   const [managementTab,setManagementTab]=useState<ManagementTab>("overview");
+  const [managementOpen,setManagementOpen]=useState(false);
   useEffect(() => {
-    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Admin Paneli" && !canManage) || (section === "Bilge Görevleri" && !bilgeGranted)) setSection("Sohbet");
-  }, [section, memoryGranted, settingsGranted,canManage,bilgeGranted]);
+    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Bilge Görevleri" && !bilgeGranted)) setSection("Sohbet");
+  }, [section, memoryGranted, settingsGranted,bilgeGranted]);
+  useEffect(()=>{ if(!canManage) setManagementOpen(false); },[canManage]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -1124,16 +1127,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     canOpenModelCenter={permissions.includes("models.select")}
     permissions={permissions}
     onModelActivated={()=>setReloadModels(old=>old+1)}
-    onOpenModelCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setSection("Admin Paneli");}}}
-    onOpenModelEngine={()=>{if(canManage&&permissions.includes("models.portable")){setManagementTab("engine");setSection("Admin Paneli");}}}
+    onOpenModelCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setManagementOpen(true);}}}
+    onOpenModelEngine={()=>{if(canManage&&permissions.includes("models.portable")){setManagementTab("engine");setManagementOpen(true);}}}
     reasonSupported={reasonSupported} workSupported={workSupported}
     onRetryModels={() => setReloadModels((old) => old + 1)}
     onSend={(files,notes,generation,knowledge) => { void sendMessage(undefined,files,notes,generation,knowledge); }}
   />;
 
   return (
-    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" || section === "Admin Paneli" ? " ow-settings-open" : ""}`}>
-      <ChatSidebar section={section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
+    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
+      <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
         collapsed={sidebarCollapsed} mobileOpen={mobileSidebarOpen}
@@ -1161,7 +1164,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           const required: Record<Section, string> = {"Sohbet":"chat.use","Projeler":"projects.view","Hafıza":"memory.view",
             "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview","Bilge Görevleri":"bilge.tasks",
             "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
-          if (next === "Admin Paneli") { if (canManage) {setManagementTab("overview");setSection(next);} }
+          if (next === "Admin Paneli") { if (canManage) {setManagementTab("overview");setManagementOpen(true);} }
           else if (permissions.includes(required[next])) setSection(next);
         }}
         onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
@@ -1343,30 +1346,26 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
               else setSidebarNotice("Görev sohbeti bulunamadı.");
             }).catch(()=>setSidebarNotice("Görev sohbeti okunamadı."));}} />
         ) : section === "Bilge Görevleri" ? (
-          bilgeGranted ? <BilgeTasks key={csrf} csrf={csrf} onModels={canManage&&permissions.includes("models.providers")?()=>{setManagementTab("providers");setSection("Admin Paneli");}:undefined}/> : <div role="alert">Bilge görevi erişimi yok.</div>
+          bilgeGranted ? <BilgeTasks key={csrf} csrf={csrf} onModels={canManage&&permissions.includes("models.providers")?()=>{setManagementTab("providers");setManagementOpen(true);}:undefined}/> : <div role="alert">Bilge görevi erişimi yok.</div>
         ) : section === "Ayarlar" ? (
           <SettingsCenter tab={settingsTab} onTab={setSettingsTab}
             onClose={() => {setMobileSidebarOpen(false); setSection("Sohbet");}}
             appearance={appearance}
-            username={username} csrf={csrf} onOpenEngine={()=>{if(canManage){setManagementTab("engine");setSection("Admin Paneli");}}}
-            onOpenCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setSection("Admin Paneli");}}} preferences={preferences}
+            username={username} csrf={csrf} onOpenEngine={()=>{if(canManage){setManagementTab("engine");setManagementOpen(true);}}}
+            onOpenCatalog={()=>{if(canManage){setManagementTab(canAdmin?"models":"catalog");setManagementOpen(true);}}} preferences={preferences}
             available={preferencesReady} models={models} reasonSupported={reasonSupported} workSupported={workSupported} permissions={permissions}
             modelBusy={sending} onModelActivated={() => setReloadModels((old) => old + 1)}
             conversations={conversations.length}
             onSave={savePreferences}
             onRefreshPermissions={onRefreshPermissions} onBackupRestored={()=>setWorkspaceEpoch(n=>n+1)} onPasswordChanged={onReauthRequired} />
-        ) : section === "Admin Paneli" ? (
-          canManage
-            ? <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} tab={managementTab}
-                onTab={setManagementTab} onClose={()=>{setMobileSidebarOpen(false);setSection("Sohbet");}} modelBusy={sending}
-                onOpenSelection={()=>{if(settingsGranted){setSettingsTab("Genel");setSection("Ayarlar");}}}
-                onModelsInstalled={() => setReloadModels((old) => old + 1)} />
-            : <div className="empty-page" role="alert">
-                <h2>Yönetici erişimi reddedildi</h2>
-                <p>Bu oturum için gerekli yönetim yetkisi verilmemiş.</p>
-              </div>
         ) : null}
       </main>
+      {managementOpen&&canManage&&<ManagementDialog onDismiss={()=>setManagementOpen(false)}>
+        <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} tab={managementTab}
+          onTab={setManagementTab} onClose={()=>setManagementOpen(false)} returnToChat={section==="Sohbet"} modelBusy={sending}
+          onOpenSelection={()=>{if(settingsGranted){setManagementOpen(false);setSettingsTab("Genel");setSection("Ayarlar");}}}
+          onModelsInstalled={() => setReloadModels((old) => old + 1)} />
+      </ManagementDialog>}
       {projectCreateOpen && <ProjectCreateDialog onClose={() => setProjectCreateOpen(false)}
         onCreate={submitProject} />}
       {projectDialog && <ProjectActionDialog key={projectDialog.project.id + projectDialog.action}
