@@ -202,6 +202,7 @@ def main():
                 and receipt["native_managed_job_abnormal_cleanup"]=="PASS"
                 and receipt["native_managed_job_held_root_leases"]=="PASS"
                 and receipt["product_identity_schema_fixture"]=="PASS"
+                and receipt["product_data_schema_fixture"]=="PASS"
                 and len(receipt["checks"]) == 8 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")

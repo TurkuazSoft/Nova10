@@ -5,7 +5,7 @@
 import secrets
 
 from repositories.postgresql_owner_enrollment import PostgreSQLWorkspaceEnrollmentReader
-from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES, provision_identity
+from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES, provision_identity, enroll_new_owner
 
 
 def exercise_product_identity(*, port, bootstrap_role, bootstrap_password):
@@ -72,6 +72,68 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password):
                 denied(data,"SELECT * FROM system.workspace_owner_enrollments")
                 denied(data,"CREATE TABLE data.nope(id int)")
                 denied(data,"SET ROLE nova10_owner")
+        from services.project_memory_session import WindowsAccountObservation
+        from services.workspace_owner_admission import WorkspaceOwnerAdmission
+        from services.web_workspace_session import WorkspaceSession
+        from repositories.postgresql_workspace_preferences import (
+            PostgreSQLWorkspacePreferences, SETTINGS_TABLE, PROJECT_TABLE, FIXTURE_RESULT_TABLE)
+        from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore, TABLES
+        a=WindowsAccountObservation("a"*64,(1,2),1)
+        b=WindowsAccountObservation("b"*64,(3,4),2)
+        owner_a=enroll_new_owner(admin,a,"Fixture A",fixture=True)
+        refused(lambda:enroll_new_owner(admin,a,"Duplicate",fixture=True))
+        # Force a late guard failure; no partially created account remains.
+        admin.execute(f"ALTER TABLE {TABLES[0]} ADD CONSTRAINT qa_no_new_guard CHECK(owner_id='{owner_a}')")
+        refused(lambda:enroll_new_owner(admin,b,"Rollback",fixture=True))
+        admin.execute(f"ALTER TABLE {TABLES[0]} DROP CONSTRAINT qa_no_new_guard")
+        require(admin.execute("SELECT count(*) FROM system.accounts").fetchone()==(1,)
+                and admin.execute(f"SELECT count(*) FROM {SETTINGS_TABLE}").fetchone()==(1,),
+                "PG_QA_PRODUCT_ENROLLMENT_ROLLBACK")
+        owner_b=enroll_new_owner(admin,b,"Fixture B",fixture=True)
+        require(owner_a!=owner_b,"PG_QA_PRODUCT_OWNER_COLLISION")
+        with connect("nova10_workspace_auth") as auth, connect("nova10_data") as data, \
+                connect("nova10_knowledge") as knowledge, connect("nova10_restore") as restore:
+            denied(data,f"SELECT * FROM {TABLES[0]}")
+            denied(knowledge,f"SELECT * FROM {PROJECT_TABLE}")
+            denied(restore,f"SELECT * FROM {PROJECT_TABLE}")
+            denied(restore,f"SELECT * FROM {TABLES[0]}")
+            denied(data,f"INSERT INTO {FIXTURE_RESULT_TABLE}(owner_id,request_id) VALUES (NULL,'x')")
+            require(data.execute(f"SELECT count(*) FROM {PROJECT_TABLE}").fetchone()==(0,),
+                    "PG_QA_PRODUCT_RLS_EMPTY")
+            obs=a
+            admission=WorkspaceOwnerAdmission(PostgreSQLWorkspaceEnrollmentReader(auth),observe=lambda:obs)
+            session=WorkspaceSession();session.start()
+            repo=PostgreSQLWorkspacePreferences(data,admission)
+            store=PostgreSQLKnowledgeStore(knowledge,admission,role="nova10_knowledge")
+            def bind():
+                return session.login(session.issue(bind=admission.bind))
+            def read(token,proof,fn):
+                return session.run_bound(token,proof,fn)
+            def write(token,proof,fn):
+                return session.run_bound_write(token,proof,fn)
+            ta,pa=bind()
+            project={"id":"a"*32,"name":"A - Türkçe","updated_at":"now"}
+            write(ta,pa,lambda x:repo.create_project(x,project))
+            write(ta,pa,lambda x:store.bind(x).create_collection("b"*32,"A knowledge"))
+            obs=b
+            refused(lambda:read(ta,pa,repo.list_projects))
+            tb,pb=bind()
+            require(read(tb,pb,repo.list_projects)==[]
+                    and read(tb,pb,lambda x:store.bind(x).list_collections())==(),
+                    "PG_QA_PRODUCT_SCOPE_EMPTY")
+            write(tb,pb,lambda x:repo.create_project(x,{**project,"name":"B - Türkçe"}))
+            write(tb,pb,lambda x:store.bind(x).create_collection("b"*32,"B knowledge"))
+            require(read(tb,pb,repo.list_projects)[0]["name"]=="B - Türkçe",
+                    "PG_QA_PRODUCT_DATA_B")
+            obs=a
+            ta,pa=bind()
+            require(read(ta,pa,repo.list_projects)[0]["name"]=="A - Türkçe",
+                    "PG_QA_PRODUCT_DATA_A")
+            require(read(ta,pa,lambda x:store.bind(x).list_collections())[0]["label"]=="A knowledge",
+                    "PG_QA_PRODUCT_KNOWLEDGE_A")
+            require(data.execute(f"SELECT count(*) FROM {PROJECT_TABLE}").fetchone()==(0,)
+                    and knowledge.execute(f"SELECT count(*) FROM {TABLES[0]}").fetchone()==(0,),
+                    "PG_QA_PRODUCT_RLS_RESET")
         # All distinct credentials work only for their exact role.
         try:
             psycopg.connect(**params,user="nova10_system",password=passwords["nova10_workspace_auth"]).close()

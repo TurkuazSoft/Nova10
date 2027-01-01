@@ -10,6 +10,8 @@ No account, user enrollment, default cutover or live database modification.
 import re
 
 from repositories.postgresql_owner_enrollment import create_enrollment_schema
+from repositories.postgresql_workspace_schema import create_workspace_schema
+from repositories.postgresql_knowledge import create_knowledge_schema
 
 DATABASE = "nova10"
 OWNER = "nova10_owner"
@@ -38,14 +40,14 @@ def provision_identity(admin, passwords, *, fixture=False):
              and all(type(p) is str and re.fullmatch(r"[0-9a-f]{64}",p)
                      for p in passwords.values())
              and len(set(passwords.values())) == len(LOGIN_ROLES))
-    _require(not admin.closed and admin.autocommit and
+    _require(not admin.closed and admin.info.host == "127.0.0.1" and admin.autocommit and
              admin.info.transaction_status == TransactionStatus.IDLE)
     bootstrap = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     row = admin.execute("""SELECT current_database(),current_user,session_user,rolsuper,
-        pg_get_userbyid(datdba)
+        pg_get_userbyid(datdba),pg_catalog.host(inet_server_addr())
         FROM pg_catalog.pg_roles,pg_catalog.pg_database
         WHERE rolname=current_user AND datname=current_database()""").fetchone()
-    _require(row == (DATABASE, bootstrap, bootstrap, True, bootstrap))
+    _require(row == (DATABASE, bootstrap, bootstrap, True, bootstrap, "127.0.0.1"))
     try:
         with admin.transaction():
             # Serialize all trusted initializers; never use IF NOT EXISTS or
@@ -83,9 +85,13 @@ def provision_identity(admin, passwords, *, fixture=False):
             admin.execute("GRANT SELECT ON system.accounts,system.settings TO nova10_system")
             admin.execute("RESET ROLE")
             create_enrollment_schema(admin)
+            admin.execute("RESET ROLE")
+            create_workspace_schema(admin)
+            admin.execute("RESET ROLE")
+            create_knowledge_schema(admin)
+            admin.execute("RESET ROLE")
             # Verify zero inherited privilege memberships or elevated role
-            # attributes before committing. Data/knowledge/restore receive
-            # no schema/data permissions until their exact DDL is installed.
+            # attributes before committing. Restore still has no schema grant.
             rows=admin.execute("""SELECT rolname,rolcanlogin,rolinherit,rolsuper,
                rolcreaterole,rolcreatedb,rolreplication,rolbypassrls
                FROM pg_catalog.pg_roles WHERE rolname=ANY(%s) ORDER BY rolname""",
@@ -99,3 +105,43 @@ def provision_identity(admin, passwords, *, fixture=False):
         # PostgreSQL errors can include SQL/role verifiers. Roll back via
         # transaction context and expose only a bounded error code.
         raise PermissionError(REFUSED) from None
+
+
+def enroll_new_owner(admin, observation, label, *, fixture=False):
+    """Create only a new owner and required guards in one transaction.
+
+    Host-only repository operation: callers must separately prove native
+    identity and explicit enrollment approval. An observation is not by
+    itself approval or human presence. No HTTP/CLI entry point calls this.
+    """
+    from uuid import uuid4
+    from psycopg.pq import TransactionStatus
+    from services.project_memory_session import WindowsAccountObservation
+    from repositories.postgresql_workspace_preferences import SETTINGS_TABLE
+    from repositories.postgresql_knowledge import TABLES as KNOWLEDGE_TABLES
+
+    _require(type(fixture) is bool and isinstance(observation,WindowsAccountObservation)
+             and type(label) is str and label==label.strip()
+             and 1<=len(label)<=64 and len(label.encode("utf-8"))<=256
+             and not any(ord(ch)<32 or ord(ch)==127 for ch in label))
+    _require(not admin.closed and admin.info.host=="127.0.0.1" and admin.autocommit
+             and admin.info.transaction_status==TransactionStatus.IDLE)
+    bootstrap="nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
+    _require(admin.execute("""SELECT current_database(),current_user,session_user,
+        rolsuper,pg_catalog.host(inet_server_addr())
+        FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
+        ==(DATABASE,bootstrap,bootstrap,True,"127.0.0.1"))
+    owner=str(uuid4())
+    try:
+        with admin.transaction():
+            # The unique SID and owner keys also fence concurrent enrollment.
+            # No existing row or revision is updated implicitly.
+            admin.execute("INSERT INTO system.accounts(id,label) VALUES (%s,%s)",(owner,label))
+            admin.execute("""INSERT INTO system.workspace_owner_enrollments
+                (owner_id,sid_sha256,revision,active) VALUES (%s,%s,1,true)""",
+                (owner,observation.sid_sha256))
+            admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1)",(owner,))
+            admin.execute(f"INSERT INTO {KNOWLEDGE_TABLES[0]}(owner_id) VALUES (%s)",(owner,))
+    except Exception:
+        raise PermissionError(REFUSED) from None
+    return owner

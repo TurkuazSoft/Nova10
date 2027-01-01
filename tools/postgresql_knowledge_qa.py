@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import secrets
 
-from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore, SCHEMA_STATEMENTS, TABLES
+from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore, create_knowledge_schema, TABLES
 from repositories.sqlite_knowledge import SQLiteKnowledge
 from tools.test_pdf_document_contract import SOURCE, SHA, fixture
 from tools.postgresql_workspace_preferences_qa import require
@@ -24,14 +24,7 @@ def exercise_knowledge(*, admin, params, admission, session, pair, set_observati
     import psycopg
     password=secrets.token_hex(32)
     admin.execute(f"CREATE ROLE {ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD '{password}'")
-    with admin.transaction():
-        admin.execute("SET LOCAL ROLE nova10_qa_owner")
-        for statement in SCHEMA_STATEMENTS:
-            admin.execute(statement)
-        admin.execute(f"GRANT USAGE ON SCHEMA data TO {ROLE}")
-        admin.execute(f"GRANT SELECT,UPDATE(owner_id) ON {TABLES[0]} TO {ROLE}")
-        for table in TABLES[1:]:
-            admin.execute(f"GRANT SELECT,INSERT ON {table} TO {ROLE}")
+    create_knowledge_schema(admin, qa=True)
     admin.execute(f"INSERT INTO {TABLES[0]}(owner_id) VALUES (%s),(%s)",(owner_a,owner_b))
     native=json.dumps(fixture()).encode()
 

@@ -1262,3 +1262,26 @@ empty database and exercises actual credentials, no implicit enrollment,
 cross-role denial and duplicate/contaminated initialization refusal.
 Production role password vault, final owner enrollment and full data
 schema/product wiring are still required; no live database changes.
+
+### Shared product workspace and knowledge schema candidate
+
+The existing validated workspace tables, constraints, RLS and fork function
+are now defined in `repositories/postgresql_workspace_schema.py` rather
+than the QA harness. The same DDL executes for fixed product and QA roles;
+the QA rows remain in the harness. The knowledge schema similarly shares
+one fixed provisioning function. Both are installed as part of the single
+empty product identity transaction, with separate workspace and knowledge
+login grants. The restore login still cannot access either schema.
+Historical fixture receipt rows are never seeded in the product path.
+Trusted bootstrap-only new-owner enrollment creates the account, SID
+enrollment, default workspace settings and knowledge guard atomically;
+duplicate SID or last guard failure rolls back, never replaces existing
+accounts. Local Windows account observation is not approval by itself,
+and no startup or HTTP entry point invokes enrollment.
+
+The disposable actual PostgreSQL 17.12 fixture exercises two synthetic
+owners with identical project and collection IDs through the actual
+product-named workspace/knowledge roles and adapters, cross-role denial,
+RLS context reset and durable admission. Native Windows verification,
+role-password custody and actual product native authorization remain
+required. No existing user database was changed.

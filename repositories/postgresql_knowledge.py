@@ -68,6 +68,22 @@ SCHEMA_STATEMENTS = (
 ))
 
 
+def create_knowledge_schema(admin, *, qa=False):
+    """Fixed new schema; owner guard rows require separate trusted enrollment."""
+    if type(qa) is not bool:
+        raise PermissionError("PG_KNOWLEDGE_SCHEMA_REFUSED")
+    owner, role = (("nova10_qa_owner", "nova10_qa_knowledge") if qa
+                   else ("nova10_owner", "nova10_knowledge"))
+    with admin.transaction():
+        admin.execute(f"SET LOCAL ROLE {owner}")
+        for statement in SCHEMA_STATEMENTS:
+            admin.execute(statement)
+        admin.execute(f"GRANT USAGE ON SCHEMA data TO {role}")
+        admin.execute(f"GRANT SELECT,UPDATE(owner_id) ON {TABLES[0]} TO {role}")
+        for table in TABLES[1:]:
+            admin.execute(f"GRANT SELECT,INSERT ON {table} TO {role}")
+
+
 class PostgreSQLKnowledgeStore:
     def __init__(self, connection, admission, *, role):
         if type(role) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,62}", role) is None:

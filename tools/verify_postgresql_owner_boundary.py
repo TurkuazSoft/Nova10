@@ -546,7 +546,8 @@ RESET ROLE;
                       "native_managed_job_port_refusal":job_negative,
                       "native_managed_job_abnormal_cleanup":job_abnormal,
                       "native_managed_job_held_root_leases":job_leases,
-                      "product_identity_schema_fixture":product_identity}, ensure_ascii=False))
+                      "product_identity_schema_fixture":product_identity,
+                      "product_data_schema_fixture":product_identity}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
