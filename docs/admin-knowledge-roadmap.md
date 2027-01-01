@@ -827,3 +827,34 @@ tekrar acilarak butunluk ve gercek native sabit PNG kabulü yeniden
 kontrol edilir. Bu paket otomatik kurulum, kullanici OCR izni veya
 dagitim onayi degildir. Renderer runtime, native genel byte host,
 gercek owner ve admin belge ayarlari sonraki asamalardir.
+
+### Separate portable PDF raster runtime candidate
+
+The fixed native renderer's tested CPython 3.14.11 embeddable archive
+and pypdfium2 5.16.1 Windows x64 wheel are acquired using the existing
+exact published size/SHA gates (no global installation). Their expanded
+runtime, isolated `python314._pth` and unchanged fixed raster guest
+contain 128 files, including 38 upstream license paths and one empty
+Python module. The canonical full name/size/SHA inventory is pinned to
+`844bc5d7b2eb7839dc646fd609544368a5655309bfa494233772adc189c35d1a`.
+The official PDFium DLL hash remains unchanged.
+
+The developer-only `ocr-raster-runtime-qa.zip` is independent of the
+static Tesseract archive. It contains the full runtime and source/tree
+manifest, rejects unknown or modified bytes even with a recomputed
+outer SHA, enforces safe archive paths and extracts only into a new
+directory. The exact native fixed PDF -> isolated raster -> isolated
+OCR and result-gate cancellation now use the reopened runtime, rather
+than treating the original download staging tree as a distributable
+runtime. The OCR evidence artifact includes this additional inner ZIP;
+the existing test and security gates are unchanged. Native Windows
+acceptance requires the exact candidate receipt, not the inventory
+test alone. This remains QA-only, without installed-runtime authority,
+arbitrary document access, owner authorization, production licensing
+closure or release. A product host and user-selected document
+admission must follow; do not expose an enabled OCR control yet.
+
+Developer proof: downloaded both published archives, verified their
+exact size and SHA, packed and independently reopened all 128
+files without byte differences in an isolated Linux workspace.
+Windows execution of the reopened archive is not yet verified.

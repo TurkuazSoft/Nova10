@@ -99,7 +99,7 @@ def accept_native_raster_receipt(result):
          "QA_OCR_NATIVE_RASTER_RECEIPT")
 
 
-def native_raster_custody(exe, tessdata, engine_sha):
+def native_raster_custody(exe, tessdata, engine_sha, archive, source, tree):
     """Stage exact portable CPython and PDFium; launch two separate native guests."""
     from PIL import Image
     from tools.windows_qa_package import (pinned_inputs, obtain_inputs,
@@ -122,6 +122,15 @@ def native_raster_custody(exe, tessdata, engine_sha):
         # Isolated portable interpreter; no global site, PATH or installed
         # Pillow dependency in the renderer guest.
         (runtime / "python314._pth").write_bytes(b"python314.zip\n.\n")
+        # Reopen the portable renderer from the exact, independently pinned
+        # archive into a second fresh stage. Native QA consumes this stage,
+        # not the original download/extraction tree.
+        from tools import build_ocr_runtime_raster as packaged
+        package_receipt = packaged.build(runtime, archive, source, tree)
+        parent = parent / "reopened"
+        parent.mkdir()
+        runtime = parent / "runtime"
+        packaged.extract_verified(archive, package_receipt["archive_sha256"], source, tree, runtime)
         with (parent / "fixture.pdf").open("xb") as f:
             f.write((FIXTURES / "synthetic-tr-en.pdf").read_bytes())
         lines = []
@@ -169,6 +178,10 @@ def native_raster_custody(exe, tessdata, engine_sha):
                    "runtime_files": len(lines), "separate_native_ocr": "PASS",
                    "native_result_gate_cancel": "PASS", "cancel_job_exit": 79,
                    "no_image_after_cancel": "PASS", "cancel_scope": "post-render-pre-publication"}
+        need(sha(archive) == package_receipt["archive_sha256"], "QA_RASTER_ARCHIVE_CHANGED")
+        receipt["portable_renderer_candidate"] = {
+            **package_receipt, "native_reopened_raster": "PASS",
+            "distribution_ready": False, "product_authority": False}
         print("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS")
         return receipt
 
@@ -242,7 +255,8 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
     cancel_receipt = None
     if windows:
         native_png_custody(exe,tessdata,engine_sha)
-        raster_receipt = native_raster_custody(exe,tessdata,engine_sha)
+        raster_receipt = native_raster_custody(
+            exe,tessdata,engine_sha,output.parent/"ocr-raster-runtime-qa.zip",head,tree)
         cancel_receipt = native_png_cancel(exe,tessdata,engine_sha)
         need(sha(exe)==engine_sha,"QA_OCR_ENGINE_CHANGED")
     receipt={"schema":"nova10.ocr-fixed-qa.v1","platform":"windows-x64" if windows else "linux-dev",
