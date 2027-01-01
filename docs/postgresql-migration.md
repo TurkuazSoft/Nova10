@@ -1142,3 +1142,45 @@ credential roles, identity binding and real-user cutover remain separate.
 References: Microsoft Win32
 [CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 and [CryptUnprotectData](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata).
+
+### Windows owned portable database lifecycle (host candidate)
+
+The fixed host helper `WindowsPostgresJob` verifies the immutable portable
+runtime, protected stopped-cluster marker and private-root prerequisites.
+A dedicated unnamed kill-on-close Job is attached to the fixed `pg_ctl`
+process at creation (Windows 10 / Server 2016 attribute list); the initial
+thread remains suspended until explicit membership succeeds. Child postmaster
+and descendants inherit the Job with no breakaway. No shell, ambient PG
+environment, service installation or existing server takeover. PostgreSQL
+17.12 pg_ctl uses CreateProcessAsUser with STARTF_USESTDHANDLES; the native
+launcher passes only two explicit private file-backed stdio handles through
+the handle-list attribute, never ambient handles or pipes. Runtime is
+reverified before the fixed stop. Before use
+and before a fixed fast stop, the retained original postmaster process handle
+must be live and a member of the Job, image must match the pinned runtime,
+bounded pidfile must match PGDATA/port/ready metadata, and the native IPv4
+listener table must identify the same loopback PID. The host never signals a
+PID from an untrusted file alone. These checks rely on the host's private
+root/lease with no concurrent same-account writer between checks and pg_ctl.
+Failed startup or failed stop only terminates this Job, drains its processes,
+waits for the retained handle and preserves stale metadata for explicit
+recovery (no stale pidfile deletion/reinitialization). Unexpected interruption
+inside OS APIs is not claimed to have formal transactional semantics.
+
+The native Windows synthetic fixture requires graceful owned stop, new Job
+restart of the exact same cluster with role/data/system identifier preserved,
+occupied loopback refusal with an independent listener still serving, and
+abnormal cleanup of a different disposable cluster/port. A new internal port
+is permitted on restart; no external listener is displaced. The Linux fixture
+retains its prior independent native process path. Windows native results
+are pending; this host boundary is not authorization for real owner data,
+nor a replacement for native application admission/ACL/lease, Rust authority
+integration, provisioned role credential custody, system/identity composition
+or default PostgreSQL cutover.
+
+References: Microsoft [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects),
+[UpdateProcThreadAttribute](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
+[IsProcessInJob](https://learn.microsoft.com/en-us/windows/win32/api/jobapi/nf-jobapi-isprocessinjob),
+[GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable),
+[PostgreSQL 17.12 pg_ctl source](https://github.com/postgres/postgres/blob/REL_17_12/src/bin/pg_ctl/pg_ctl.c),
+and PostgreSQL [pg_ctl](https://www.postgresql.org/docs/17/app-pg-ctl.html).

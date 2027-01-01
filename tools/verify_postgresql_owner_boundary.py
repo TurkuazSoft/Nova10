@@ -270,8 +270,36 @@ def main():
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         env.update(PGPORT=str(port), PGUSER=roles["bootstrap"], PGPASSWORD=passwords["bootstrap"])
+        owned_job=None
+        job_custody="NOT_RUN"
+        job_negative="NOT_RUN"
+        if windows:
+            from tools.postgresql_windows_job import WindowsPostgresJob
+            # An occupied loopback port must fail before any pg_ctl start.
+            # Exact private fixture only, no process/port takeover.
+            with socket.socket() as occupied:
+                occupied.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+                occupied.bind(("127.0.0.1",0))
+                occupied.listen(1)
+                busy_port=occupied.getsockname()[1]
+                try:
+                    WindowsPostgresJob(base/"app-root",prepared,busy_port)
+                except PortablePostgreSQLError as exc:
+                    require(str(exc)=="PG_JOB_PORT_BUSY","PG_QA_JOB_PORT_NEGATIVE")
+                else:
+                    raise RuntimeError("PG_QA_JOB_PORT_NEGATIVE")
+                prepared.verify_stopped()
+                with socket.create_connection(("127.0.0.1",busy_port),timeout=3):
+                    conn,_=occupied.accept()
+                    conn.close()
+            job_negative="PASS"
         try:
-            run(prepared.start_args(port,windows=windows))
+            if windows:
+                mark_phase("PG_CTL_START")
+                owned_job=WindowsPostgresJob(base/"app-root",prepared,port)
+                owned_job.assert_running()
+            else:
+                run(prepared.start_args(port,windows=windows))
             system_identifier = db("SELECT system_identifier FROM pg_control_system();", database="postgres")
             require(system_identifier.returncode==0 and system_identifier.stdout.strip().isdigit(),
                     "PG_QA_CLUSTER_IDENTITY")
@@ -431,14 +459,30 @@ RESET ROLE;
             checks["consistent_system_data_dump_restore"] = "PASS"
             # Real stopped/restarted same cluster, not a fresh fixture or
             # simulated repository restart. Existing roles/data remain.
-            run(["pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop"])
+            if windows:
+                mark_phase("PG_CTL_STOP")
+                owned_job.stop()
+                owned_job=None
+            else:
+                run(["pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop"])
             prepared=open_prepared_cluster(root)
             if windows:
                 recovered=prepared.read_bootstrap()
                 require(recovered==passwords["bootstrap"], "PG_QA_VAULT_RESTART")
                 passwords["bootstrap"]=recovered
                 env["PGPASSWORD"]=recovered
-            run(prepared.start_args(port,windows=windows))
+                # Internal loopback port may change on restart; never seize a
+                # foreign listener or mistake TCP TIME_WAIT for data loss.
+                with socket.socket() as next_socket:
+                    next_socket.bind(("127.0.0.1",0))
+                    port=next_socket.getsockname()[1]
+                env["PGPORT"]=str(port)
+            if windows:
+                mark_phase("PG_CTL_START")
+                owned_job=WindowsPostgresJob(base/"app-root",prepared,port)
+                owned_job.assert_running()
+            else:
+                run(prepared.start_args(port,windows=windows))
             expect("SELECT system_identifier FROM pg_control_system();",
                    system_identifier.stdout.strip(),database="postgres")
             require(export(A)==saved_a and export(B)==saved_b, "PG_QA_CLUSTER_RESTART_DATA")
@@ -446,11 +490,36 @@ RESET ROLE;
             expect("SELECT count(*) FROM data.messages;", "0", "data")
             cluster_restart="PASS"
         finally:
-            # This is the newly-created fixture only. A failed start can leave
-            # a live postmaster, so clean up whenever its own pidfile exists.
-            if (root / "db" / "postmaster.pid").is_file():
+            if windows:
+                # Windows never falls back to an unowned pg_ctl/PID stop.
+                if owned_job is not None:
+                    mark_phase("PG_CTL_STOP")
+                    owned_job.stop()
+                    job_custody="PASS"
+            elif (root / "db" / "postmaster.pid").is_file():
                 run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
+        job_abnormal="NOT_RUN"
+        if windows:
+            # A different disposable cluster tests force-close semantics. No
+            # real data, existing users or normal-restart evidence modified.
+            from tools.portable_ollama_process import loopback_port_free
+            abnormal_root=base/"job-abort-fixture"
+            abnormal_root.mkdir()
+            abnormal=prepare_fresh_cluster(abnormal_root,share,bootstrap_role=roles["bootstrap"],
+                    password=secrets.token_hex(32),windows=True,run_init=fixed_init,protect_bootstrap=True)
+            with socket.socket() as fresh:
+                fresh.bind(("127.0.0.1",0))
+                abort_port=fresh.getsockname()[1]
+            mark_phase("PG_CTL_START")
+            abort_job=WindowsPostgresJob(base/"app-root",abnormal,abort_port)
+            try:
+                abort_job.assert_running()
+            finally:
+                abort_job.abort()
+            require(loopback_port_free(abort_port),"PG_QA_JOB_ABORT_PORT")
+            # No stale PID deletion, no restart/recovery of this crash fixture.
+            job_abnormal="PASS"
     mark_phase("COMPLETE")
     print(json.dumps({"schema": "nova10.postgresql-owner-boundary.qa.v1", "postgres": version,
                       "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
@@ -458,7 +527,10 @@ RESET ROLE;
                       "separate_pgdata_provision":"PASS","native_same_cluster_restart":cluster_restart,
                       "native_loopback_scram_only":"PASS",
                       "native_bootstrap_vault_roundtrip":vault_roundtrip,
-                      "native_bootstrap_vault_negative":vault_negative}, ensure_ascii=False))
+                      "native_bootstrap_vault_negative":vault_negative,
+                      "native_managed_job_lifecycle":job_custody,
+                      "native_managed_job_port_refusal":job_negative,
+                      "native_managed_job_abnormal_cleanup":job_abnormal}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
