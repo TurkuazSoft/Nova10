@@ -31,7 +31,7 @@ async function errorMessage(res:Response):Promise<string>{
   return "Yedek işlemi başarısız oldu. Dosya biçimini ve yerel oturumu kontrol et.";
 }
 
-export function WorkspaceBackup({csrf,onRestored,modelBusy}:{csrf:string;onRestored:()=>void;modelBusy:boolean}){
+export function WorkspaceBackup({csrf,onRestored,modelBusy,restoreEnabled=true}:{csrf:string;onRestored:()=>void;modelBusy:boolean;restoreEnabled?:boolean}){
   const [file,setFile]=useState<File|null>(null);
   const [preview,setPreview]=useState<Preview|null>(null);
   const [busy,setBusy]=useState(false);
@@ -53,7 +53,7 @@ export function WorkspaceBackup({csrf,onRestored,modelBusy}:{csrf:string;onResto
     setPreview(parsePreview(await res.json()));
   };
   return <section className="settings-card nova-backup" aria-label="Çalışma alanı yedeği">
-    <h3>Yedekleme ve geri yükleme</h3>
+    <h3>{restoreEnabled ? "Yedekleme ve geri yükleme" : "Yedeği indir"}</h3>
     <p>Projeler, sohbetler, çalışma taslakları, yerel tercihler ve proje dosyası kopyaları dahil. Model ağırlıkları, hesap kimlik bilgileri, erişim izinleri ve ayrı hafıza kayıtları dahil değil. Sohbetlere yazılan hassas bilgiler yedekte bulunabilir. Yedek şifrelenmez; güvenli bir yerde sakla.</p>
     <button className="nova-settings-primary" type="button" disabled={busy||modelBusy} onClick={()=>void run(async()=>{
       const res=await fetch("/api/workspace/backup/export",{credentials:"same-origin",cache:"no-store",headers});
@@ -65,7 +65,7 @@ export function WorkspaceBackup({csrf,onRestored,modelBusy}:{csrf:string;onResto
       document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
       setNotice("Yedek indirildi.");
     })}>Yedeği indir</button>
-    <p>Geri yükleme yalnız boş çalışma alanına yapılır. Mevcut projeler, sohbetler veya farklı kayıtlı ayarlar üzerine yazılmaz.</p>
+    {restoreEnabled && <><p>Geri yükleme yalnız boş çalışma alanına yapılır. Mevcut projeler, sohbetler veya farklı kayıtlı ayarlar üzerine yazılmaz.</p>
     <label>Nova10 yedek dosyası <input key={selection} aria-label="Nova10 yedek dosyası" type="file" accept=".json,application/json"
       disabled={busy} onChange={e=>{setFile(e.currentTarget.files?.[0]??null);setPreview(null);setError("");setNotice("");}}/></label>
     <button type="button" className="nova-settings-primary" disabled={!file||busy||modelBusy} onClick={()=>void run(inspect)}>Yedeği doğrula</button>
@@ -88,6 +88,7 @@ export function WorkspaceBackup({csrf,onRestored,modelBusy}:{csrf:string;onResto
         })}>Geri yüklemeyi onayla</button>}
       <button type="button" disabled={busy} onClick={()=>setPreview(null)}>Vazgeç</button>
     </div>}
+    </>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;

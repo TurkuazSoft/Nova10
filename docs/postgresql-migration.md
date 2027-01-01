@@ -1500,3 +1500,26 @@ yolu ile; paket QA gerçek EXE'de redirected stdin ile hiçbir runtime
 veya kullanıcı verisi yazmadan ret ile kabul eder. Kullanıcının fiziksel
 Windows hesabı, çevrimiçi ilk indirme ve normal PG workspace startup
 henüz doğrulanmış değildir. Native kanıt beklemede.
+
+### Ayrı PostgreSQL çalışma alanı (ilk data-only ürün adayı)
+
+`nova10.exe --postgresql-workspace` yalnız önceden kurulmuş ayrı korumalı
+cluster ve mevcut aktif Windows hesap kaydıyla çalışır. Yeni veritabanı
+yaratmaz, indirme, otomatik kayıt veya SQLite geçişi yapmaz. Exact
+runtime/driver, durmuş cluster, vault, beş rol ve kayıt guard kontrolü
+sonrasında mevcut owner-bound PostgreSQL controller ve mevcut loopback
+HTTP transport açılır. Native control plane yoktur. Konsol onayından
+sonra tek kullanımlık mevcut browser fragment handoff normal WebUI'ye
+geçer; kod loga yazılmaz. Enter/Ctrl+C ile oturum durur, DB bağlantıları
+kapanır ve native Job sonlanır.
+
+Ayrı deneme alanında projeler, not/dosya, sohbet geçmişi, kişisel ayarlar
+ve dışa aktarma mevcut gerçek PostgreSQL repository yollarını kullanır.
+Sohbet modeli/inference, bilgi tabanı/OCR, geri yükleme ve yönetim
+henüz bağlı değildir; UI bunları etkinmiş gibi göstermez, data-only
+etiketi ve yalnız yedek indirme sunar. Varsayılan SQLite korunur.
+Durum bildirimi de geçerli CSRF ve aynı durable native account binding
+gerektirir. Kullanıcı değişince önceki oturum API ve readiness reddedilir.
+Native QA mevcut fixture üzerinde gerçek HTTP/PG scope, veri, yedek ve
+yetki kaybı kanıtı; paket QA gerçek EXE noninteractive refusal kontrolü.
+Fiziksel kullanıcı konsolu ve gerçek browser kabulü halen NOT_RUN.

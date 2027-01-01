@@ -9,9 +9,10 @@ never fall through to an unrelated SQLite database. General product startup,
 capability advertisement and restore stay disabled until their own gates.
 """
 import re
+import json
 
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, denied)
+    WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, ME, _read_cookie, _json, denied)
 from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
 
@@ -50,16 +51,44 @@ def route_mode(method, path):
 class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
-                 local_chat=None, backup=None):
+                 local_chat=None, backup=None, local_admission=None):
         super().__init__(session, {} if assets is None else assets,
-                         local_chat=local_chat)
+                         local_chat=local_chat, desktop_handoff=local_admission is not None)
+        if local_admission is not None and (local_chat is not None or backup is None):
+            raise ValueError("PG_LOCAL_WORKSPACE_SCOPE")
         self._repository = repository
         self._driver_error = driver_error
         self._pg_backup = backup
+        self._local_admission = local_admission
+
+    def handle(self, method, path, headers, body, *, origin):
+        response=super().handle(method,path,headers,body,origin=origin)
+        if self._local_admission is None or method!="GET" or path!=ME or body or response.status!=200:
+            return response
+        status=json.loads(response.body)
+        if status.get("authenticated") is not True:
+            return response
+        token=_read_cookie(headers.get("Cookie"))
+        proof=headers.get(CSRF_HEADER)
+        try:
+            # Report readiness only under the same durable owner binding as
+            # every subsequent data request. No model/admin/restore permission.
+            self.session.run_bound(token,proof,self._local_admission.current_owner)
+            status.update(workspace_ready=True,permissions=[
+                "chat.use","projects.view","settings.personal","files.preview",
+                "workspace.backup.export","postgresql.data_only"])
+            return _json(200,status)
+        except PermissionError:
+            return denied()
+        except self._driver_error:
+            return denied(503)
 
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if self._local_admission is not None and (method,path)==("GET","/api/models"):
+                self.session.run_bound(token,proof,self._local_admission.current_owner)
+                return denied(404)
             if (method, path) == ("GET", "/api/workspace/backup/export") and not body:
                 if self._pg_backup is None:
                     return denied()

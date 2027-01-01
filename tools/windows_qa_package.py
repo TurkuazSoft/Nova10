@@ -710,6 +710,13 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
              and not (pg_local/DATA_NAME).exists() and not (extracted/"runtime/postgresql").exists(),
              "QA_PG_SETUP_NONINTERACTIVE")
         self.receipt["native_postgresql_setup_noninteractive"]="PASS"
+        denied_workspace=subprocess.run([str(nova),"--postgresql-workspace"],cwd=extracted,
+            env=dict(smoke_env,LOCALAPPDATA=str(pg_local)),stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30,check=False)
+        need(denied_workspace.returncode==1 and b"PG_LOCAL_WORKSPACE_REFUSED" in denied_workspace.stdout
+             and not (pg_local/DATA_NAME).exists() and not (extracted/"runtime/postgresql").exists(),
+             "QA_PG_WORKSPACE_NONINTERACTIVE")
+        self.receipt["native_postgresql_workspace_noninteractive"]="PASS"
         self.finish_stage()
         self.stage="native-controlled-execution-fixture"
         # The runner's Python is deliberately dependency-free; use the exact

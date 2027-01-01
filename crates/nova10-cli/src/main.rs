@@ -18,7 +18,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       Windows portable QA: nova10.exe (tray), nova10.exe --console (diagnostic), nova10.exe --memory (optional local memory), nova10.exe --postgresql-setup (isolated setup only)\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
+const HELP: &str = "NOVA10\nUsage: nova10 [--help | --version]\n       Windows portable QA: nova10.exe (tray), nova10.exe --console (diagnostic), nova10.exe --memory (optional local memory), nova10.exe --postgresql-setup (isolated setup), nova10.exe --postgresql-workspace (isolated data workspace)\n       nova10 run --app-root PATH --python PATH [--once]\n       nova10 check-config --app-root PATH --python PATH\n       nova10 <status|health|resources|drivers|driver-providers|workers|scheduler|goals|completions|actions|assignments|plugins> --app-root PATH --python PATH\n       nova10 <driver|driver-provider|worker|scheduler-request|goal|goal-plan|goal-actions|goal-milestones|goal-completion|action|milestone|milestone-verifications|assignment|plugin|plugin-capabilities|action-authority> ID --app-root PATH --python PATH";
 
 fn invalid_arguments() -> ExitCode {
     eprintln!("{HELP}");
@@ -256,7 +256,12 @@ fn dispatch_detail(
 // @contract No arguments in a packaged default Windows build use the same
 // canonical observation lifecycle; never infer a Python executable from PATH.
 #[cfg(all(windows, not(feature = "experimental-auth")))]
-fn portable_desktop(tray: bool, memory: bool, postgresql_setup: bool) -> ExitCode {
+fn portable_desktop(
+    tray: bool,
+    memory: bool,
+    postgresql_setup: bool,
+    postgresql_workspace: bool,
+) -> ExitCode {
     use std::io::{self, IsTerminal};
     let status = (|| {
         let exe = env::current_exe().ok()?.canonicalize().ok()?;
@@ -277,7 +282,9 @@ fn portable_desktop(tray: bool, memory: bool, postgresql_setup: bool) -> ExitCod
             );
             return Some(ExitCode::from(2));
         }
-        let mode = if postgresql_setup {
+        let mode = if postgresql_workspace {
+            "--portable-postgresql-workspace"
+        } else if postgresql_setup {
             "--portable-postgresql-setup"
         } else if memory {
             "--portable-memory"
@@ -393,13 +400,15 @@ fn main() -> ExitCode {
         #[cfg(all(feature = "coding-wasi-app-qa", any(windows, target_os = "linux")))]
         [arg] if arg == "--coding-run-stdio-qa" => coding_stdio::run(),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [] => portable_desktop(true, false, false),
+        [] => portable_desktop(true, false, false, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [arg] if arg == "--console" => portable_desktop(false, false, false),
+        [arg] if arg == "--console" => portable_desktop(false, false, false, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [arg] if arg == "--memory" => portable_desktop(false, true, false),
+        [arg] if arg == "--memory" => portable_desktop(false, true, false, false),
         #[cfg(all(windows, not(feature = "experimental-auth")))]
-        [arg] if arg == "--postgresql-setup" => portable_desktop(false, false, true),
+        [arg] if arg == "--postgresql-setup" => portable_desktop(false, false, true, false),
+        #[cfg(all(windows, not(feature = "experimental-auth")))]
+        [arg] if arg == "--postgresql-workspace" => portable_desktop(false, false, false, true),
         #[cfg(not(all(windows, not(feature = "experimental-auth"))))]
         [] => {
             println!("{HELP}");

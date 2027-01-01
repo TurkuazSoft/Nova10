@@ -1,0 +1,89 @@
+# Dosya Yolu: REPO_ROOT/tools/postgresql_local_workspace.py
+# Amac: Kurulu ayri PostgreSQL kullanici alanini kanonik Windows girisinden ac.
+# Modul - Python Host | BURAK DEV STANDARD
+"""Explicit owner-local candidate; no SQLite fallback, setup, migration or admin."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import sys
+
+from services.control_plane_contracts import ControlPlaneRenderedResponse
+from services.project_memory_session import WindowsAccountObservation
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.portable_postgresql import directory, require
+from tools.portable_postgresql_driver import load_windows_driver
+from tools.postgresql_cluster_layout import open_prepared_cluster
+from tools.postgresql_local_setup import DATA_NAME, _confirm, _owned_setup_job, _ensure_owner
+from tools.postgresql_windows_private_root import private_root_lease
+from tools.postgresql_workspace_host import open_owned_vault_workspace
+from tools.portable_qa import configure_portable_environment, open_local_handoff
+from tools.webui_assets import load_webui_assets
+from tools.windows_memory_account import read_windows_account
+
+REFUSED = "PG_LOCAL_WORKSPACE_REFUSED"
+
+
+class _NoControlPlane:
+    """No observation/runtime controller in this isolated data-only process."""
+    def handle(self, request):
+        return self.render_error(status_code=401, error_code="CONTROL_PLANE_UNAUTHORIZED",
+                                 request_id=request.request_id)
+
+    def render_error(self, *, status_code, error_code, request_id):
+        return ControlPlaneRenderedResponse(status_code, {"ok":False,"error":error_code}, request_id)
+
+
+@contextmanager
+def workspace_listener(host, assets):
+    """Actual existing HTTP transport with no native/admin control plane."""
+    controller=host.controller(assets, local_data_only=True)
+    server=ControlPlaneHttpServer(_NoControlPlane(),"127.0.0.1",0,5,16384,
+                                  web_workspace=controller)
+    try:
+        address,port=server.start()
+        require(address=="127.0.0.1" and 0<port<=65535, REFUSED)
+        yield f"http://{address}:{port}/"
+    finally:
+        server.stop()
+
+
+def run_local_workspace(*, source, output):
+    """Open only a previously provisioned enrolled Windows account.
+
+    Model inference, document parsing, restore and administration remain
+    unavailable in this candidate. Local pairing is consumed by the existing
+    browser handoff, never printed to logs or returned in the CLI result.
+    """
+    require(os.name=="nt" and source.isatty() and output.isatty()
+            and sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment, REFUSED)
+    before=read_windows_account()
+    require(isinstance(before,WindowsAccountObservation),REFUSED)
+    app_root=Path(__file__).resolve().parents[2]
+    state=configure_portable_environment(dict(os.environ),app_root=app_root)
+    root=state.parent/DATA_NAME
+    directory(root)
+    assets=load_webui_assets(app_root/"app"/"webui"/"dist")
+    if not _confirm(source,output,"Ayrı PostgreSQL deneme çalışma alanı açılacak. "
+                    "Sohbet geçmişi, projeler, ayarlar ve yedek indirme kullanılabilir; "
+                    "model, OCR, geri yükleme ve yönetim henüz kapalı."):
+        return "cancelled"
+    require(read_windows_account()==before,REFUSED)
+    # Only verified existing engine and driver; never fetch from this command.
+    load_windows_driver(app_root)
+    with private_root_lease(root):
+        prepared=open_prepared_cluster(root)
+    with _owned_setup_job(app_root,prepared,observe_now=read_windows_account,
+                          before=before) as (job,password):
+        require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
+                              before=before,approve=lambda:False)=="existing",REFUSED)
+        with open_owned_vault_workspace(job,prepared,password,expected_observation=before) as host:
+            with workspace_listener(host,assets) as url:
+                code=host.issue_local_pairing(source=source,output=output)
+                require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
+                code=None
+                print("PostgreSQL deneme alanı açık. Kapatmak için Enter'a bas.",file=output,flush=True)
+                try:
+                    source.readline(16)
+                except KeyboardInterrupt:
+                    pass
+    return "closed"

@@ -556,6 +556,7 @@ RESET ROLE;
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
         native_setup_reopen="NOT_RUN"
         native_setup_enrollment="NOT_RUN"
+        native_local_workspace="NOT_RUN"
         if windows:
             from services.project_memory_session import WindowsAccountObservation
             from tools.postgresql_local_setup import _owned_setup_job, _ensure_owner
@@ -571,6 +572,8 @@ RESET ROLE;
                                      observe_now=lambda:native_obs,before=native_obs,
                                      approve=unexpected_approval,fixture=True)=="existing",
                         "PG_QA_SETUP_EXISTING")
+                from tools.postgresql_local_workspace_qa import verify_local_workspace
+                native_local_workspace=verify_local_workspace(setup_job,prepared,setup_password)
             require(open_prepared_cluster(root)==prepared,"PG_QA_SETUP_EXISTING")
             native_setup_reopen="PASS"
         job_abnormal="NOT_RUN"
@@ -663,6 +666,7 @@ RESET ROLE;
                       "native_fresh_database_refusal":fresh_database_refusal,
                       "native_setup_reopen":native_setup_reopen,
                       "native_setup_enrollment":native_setup_enrollment,
+                      "native_local_workspace":native_local_workspace,
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

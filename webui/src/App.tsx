@@ -316,6 +316,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const appearanceReturnFocus = useRef<HTMLButtonElement | null>(null);
   const [section, setSection] = useState<Section>("Sohbet");
+  const pgDataOnly = permissions.includes("postgresql.data_only");
   const memoryGranted = permissions.includes("memory.view");
   const settingsGranted = permissions.includes("settings.personal");
   const canManage = managementAllowed(canAdmin,permissions);
@@ -845,6 +846,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   }, [sending]);
 
   const sendMessage = async (projectStart?: { projectId: string; question: string; messageMode: ConversationMode }, selectedFiles: Resource[] = [], selectedNotes: NoteMeta[] = [], generation?: GenerationOptions, knowledge?: KnowledgeSelection) => {
+    if (pgDataOnly) return false;
     const question = (projectStart?.question ?? draft).trim();
     const sendMode = projectStart?.messageMode ?? mode;
     const localClock=selectedModel!=="FIXTURE - AI modeli değil" && isLocalClock(question,sendMode) && !knowledge && !selectedFiles.length && !selectedNotes.length && !generation;
@@ -1114,7 +1116,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
     setMessages([]);
 
   };
-  const renderComposer = (landing = false) => <Composer key={activeConversationId+":"+activeProjectId+":"+mode+":"+selectedModel+":"+workspaceEpoch}
+  const renderComposer = (landing = false) => pgDataOnly ? <p className="composer-caption" role="status">PostgreSQL deneme alanında model çalıştırma henüz kapalı. Mevcut sohbetler ve projeler kullanılabilir.</p> : <Composer key={activeConversationId+":"+activeProjectId+":"+mode+":"+selectedModel+":"+workspaceEpoch}
     projectId={activeProjectId} filesEnabled={permissions.includes("files.preview")} researchEnabled={permissions.includes("research.configure")}
     landing={landing}
     csrf={csrf}
@@ -1178,7 +1180,8 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         requestAnimationFrame(() => appearanceReturnFocus.current?.focus());
       }}/>}
       <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
-        {section === "Sohbet" && messages.length === 0 && (
+        {pgDataOnly && <p className="composer-caption" role="status">Ayrı PostgreSQL deneme alanı · Mevcut SQLite verilerine dokunulmaz. Model, OCR, geri yükleme ve yönetim kapalı.</p>}
+        {section === "Sohbet" && messages.length === 0 && !pgDataOnly && (
           <div className="nova-home-modes" role="group" aria-label="Sohbet veya çalışma">
             <button type="button" className={mode === "Work" ? "" : "active"}
               aria-pressed={mode !== "Work"} disabled={sending}
@@ -1328,7 +1331,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             onCreate={() => setProjectCreateOpen(true)} onSelect={selectProject}
             onNewChat={newProjectConversation}
             onSubmitPrompt={(id, question, messageMode) => {
-              if (sending || (!isLocalClock(question,messageMode) && (!chatReady || !selectedModel)) || !canSendMode(messageMode, reasonSupported, workSupported) || !fitsChatMessage(question)) return false;
+              if (pgDataOnly || sending || (!isLocalClock(question,messageMode) && (!chatReady || !selectedModel)) || !canSendMode(messageMode, reasonSupported, workSupported) || !fitsChatMessage(question)) return false;
               void sendMessage({ projectId: id, question, messageMode });
               return true;
             }}

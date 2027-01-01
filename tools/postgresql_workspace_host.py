@@ -110,18 +110,20 @@ class PostgreSQLWorkspaceHost:
         self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
         self._controller = None
 
-    def controller(self, assets, *, provider=None):
+    def controller(self, assets, *, provider=None, local_data_only=False):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
         from services.web_workspace_chat import WorkspaceLocalChat
         with self._lock:
-            _require(not self._closed and self._controller is None)
+            _require(not self._closed and self._controller is None
+                     and type(local_data_only) is bool and not (local_data_only and provider is not None))
             self._custody()
             chat = None if provider is None else WorkspaceLocalChat(None,provider,job_port=self.chat_jobs)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
-                local_chat=chat,backup=self.backup)
+                local_chat=chat,backup=self.backup,
+                local_admission=self.admission if local_data_only else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -193,7 +195,7 @@ def _open_workspace_roles(port, credential, *, observe, custody):
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -208,14 +210,15 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     _require(prepared.bootstrap_role == expected)
     if fixture:
-        _require(callable(observe))
+        _require(callable(observe) and expected_observation is None)
     else:
         # Product observation cannot come from a request or arbitrary
         # callback. Recheck the same native account for the lifetime.
         from tools.windows_memory_account import read_windows_account
         _require(observe is None)
         original = read_windows_account()
-        _require(isinstance(original,WindowsAccountObservation))
+        _require(isinstance(original,WindowsAccountObservation)
+                 and (expected_observation is None or original==expected_observation))
         def observe():
             now = read_windows_account()
             return now if now == original else None

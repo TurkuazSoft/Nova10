@@ -220,6 +220,11 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
 
     host_graph=exercise_workspace_host(port=port,passwords=passwords,observe_a=a,observe_b=b,
         job=job,prepared=prepared,bootstrap_password=bootstrap_password)
+    if not protected:
+        from tools.postgresql_local_workspace_qa import verify_local_workspace
+        require(verify_local_workspace(None,None,None,linux_port=port,
+                                      linux_credentials=passwords.__getitem__)=="PASS",
+                "PG_QA_LOCAL_WORKSPACE_SCOPE")
     return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
 
 
