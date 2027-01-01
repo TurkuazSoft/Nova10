@@ -55,6 +55,27 @@ def native_png_custody(exe, tessdata, engine_sha):
     print("QA_OCR_NATIVE_FIXED_PNG_CUSTODY_PASS")
 
 
+def native_verified_host(exe, tessdata, engine_sha):
+    """Exercise the reusable (not product-admitted) Rust native byte host."""
+    env = dict(os.environ, NOVA10_OCR_NATIVE_QA="verified-host-only",
+               NOVA10_OCR_QA_ENGINE=str(exe), NOVA10_OCR_QA_MODELS=str(tessdata),
+               NOVA10_OCR_QA_ENGINE_SHA256=engine_sha)
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "-p", "nova10-runtime", "--features",
+         "ocr-native-qa", "--test", "ocr_native_host", "verified_png_host_source_binding",
+         "--", "--ignored", "--exact", "--nocapture"],
+        cwd=FIXTURES.parent.parent, env=env, timeout=900, check=False, capture_output=True)
+    if result.returncode != 0:
+        print(result.stdout.decode("utf-8", errors="replace")[-12000:])
+        print(result.stderr.decode("utf-8", errors="replace")[-12000:])
+        raise RuntimeError("QA_OCR_VERIFIED_HOST_FAILED")
+    need(b"QA_OCR_VERIFIED_PNG_HOST_PASS" in result.stdout.splitlines()
+         and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;", result.stdout) is not None,
+         "QA_OCR_VERIFIED_HOST_RECEIPT")
+    return {"status":"PASS", "source_binding":"PASS", "second_valid_png":"PASS",
+            "pre_cancel":"PASS", "exact_tr_en_oem":"PASS", "product_authority":False}
+
+
 def native_png_cancel(exe, tessdata, engine_sha):
     """Prove real owned OCR termination and a clean fresh-job restart."""
     env = dict(os.environ, NOVA10_OCR_NATIVE_QA="fixed-png-cancel",
@@ -295,6 +316,8 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
                 with target.open("xb") as f:
                     f.write(data)
             native_png_custody(extracted/"tesseract.exe", extracted/"tessdata", engine_sha)
+            receipt["native_verified_host"] = native_verified_host(
+                extracted/"tesseract.exe", extracted/"tessdata", engine_sha)
             need(sha(archive)==r["archive_sha256"], "QA_OCR_RUNTIME_ARCHIVE_CHANGED")
             receipt["portable_engine_candidate"] = {**r, "native_reopened_png":"PASS",
                 "distribution_ready":False, "product_authority":False}

@@ -15,6 +15,8 @@ pub mod diagnostic_policy;
 pub mod identity;
 pub mod memory_authority;
 pub mod observed_child;
+#[cfg(feature = "ocr-native-qa")]
+pub mod ocr_native;
 #[cfg(feature = "pdf-native-qa")]
 pub mod pdf_native;
 pub mod pipe_observer;

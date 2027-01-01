@@ -858,3 +858,44 @@ Developer proof: downloaded both published archives, verified their
 exact size and SHA, packed and independently reopened all 128
 files without byte differences in an isolated Linux workspace.
 Windows execution of the reopened archive is not yet verified.
+
+### Verified native PNG byte host candidate
+
+The next OCR slice replaces the fixed-fixture-only admission limitation at
+the native boundary, without adding a second product entry point. A
+feature-gated Rust host owns the independently pinned engine and exact
+TR/EN language bytes; it never reopens installation paths during a job.
+The source digest must match the trusted admission record. Only bounded
+normalized noninterlaced 8-bit grayscale/RGB PNG with valid chunk CRCs,
+1–4096 pixel sides, 4 million pixels, 8 MiB and restricted chunks is
+admitted. No compressed metadata, new path, network, user-selected
+command, JPEG, or arbitrary PDF renderer admission is included.
+
+The existing AppContainer/Job custody pattern stages a private immutable
+copy with a single active process, 256 MiB memory, fixed stdin/stdout,
+25-second execution deadline and bounded UTF-8 result. Cancellation is
+checked before staging, around process launch, while waiting and before
+return; a result is unverified OCR text, not a verified OEM correction.
+Native custody failure never grants a fallback to another executable.
+The existing fixed active-process and raster result-gate tests remain.
+
+New CI acceptance executes the reusable host on the independently reopened
+engine archive, both the original synthetic PNG and a second valid PNG
+with identical pixels but a different exact IDAT layout/digest. Both
+must recognize the fixed TR/EN/OEM text, and mismatched source or
+pre-cancel must be refused. The new receipt is separate from fixed QA.
+No product installation, native owner authorization, document route,
+UI toggle, real user material or release admission is enabled. Next:
+trusted owner-bound selected-document admission and result provenance;
+a PDF renderer must be admitted separately. Physical Windows user
+acceptance is not inferred from CI.
+
+Developer checks before native Windows CI: Rust 1.85.1 exact official
+component hashes, 67 runtime library tests PASS, Windows MSVC target
+typecheck and Linux/Windows-target Clippy PASS; 51 focused Python
+harness/archive/registry/package tests PASS. Both distinct PNGs processed
+by real Linux Tesseract 5.5.0 with the same pinned eng/tur models,
+20060/20072 bytes, both exact recognition, equal result SHA256
+`94f5fc5b21f72e74482bef3b879dce7953022635552f2b736292e410adbd470f`.
+This is not native Windows host execution. The prior fixed evidence
+stays mandatory; the actual host receipt is pending.
