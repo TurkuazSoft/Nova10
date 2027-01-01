@@ -234,14 +234,32 @@ def main():
         root = Path(tmp)
         from tools.postgresql_cluster_layout import (prepare_fresh_cluster, open_prepared_cluster, BOOTSTRAP_VAULT, PortablePostgreSQLError)
         def fixed_init(args, target):
-            if windows:
-                # Same native restricted-token --show preflight and job custody.
-                run([*args, "--show"], phase="show")
-                require(not target.exists(), "PG_QA_SHOW_WROTE_DATA")
             run(args, phase="init")
-        prepared = prepare_fresh_cluster(root, share, bootstrap_role=roles["bootstrap"],
-                                         password=passwords["bootstrap"], windows=windows,
-                                         run_init=fixed_init, protect_bootstrap=windows)
+        native_fresh_init="NOT_RUN"
+        native_fresh_init_refusal="NOT_RUN"
+        if windows:
+            from tools.postgresql_windows_provision import prepare_owned_windows_cluster
+            mark_phase("INITDB_INIT")
+            prepared=prepare_owned_windows_cluster(base/"app-root",root,
+                        password=passwords["bootstrap"],fixture=True)
+            native_fresh_init="PASS"
+            # A second call cannot reinitialize or overwrite the owned cluster.
+            original=(prepared.pgdata/BOOTSTRAP_VAULT).read_bytes()
+            try:
+                prepare_owned_windows_cluster(base/"app-root",root,
+                            password=secrets.token_hex(32),fixture=True)
+            except PortablePostgreSQLError as exc:
+                require(str(exc)=="PG_LAYOUT_EXISTING","PG_QA_INIT_EXISTING_REFUSAL")
+            else:
+                raise RuntimeError("PG_QA_INIT_EXISTING_REFUSAL")
+            require(open_prepared_cluster(root)==prepared and
+                    (prepared.pgdata/BOOTSTRAP_VAULT).read_bytes()==original,
+                    "PG_QA_INIT_EXISTING_REFUSAL")
+            native_fresh_init_refusal="PASS"
+        else:
+            prepared = prepare_fresh_cluster(root, share, bootstrap_role=roles["bootstrap"],
+                                             password=passwords["bootstrap"], windows=False,
+                                             run_init=fixed_init, protect_bootstrap=False)
         require(not any(root.glob(".cluster-stage-*")), "PG_QA_CLUSTER_STAGE_CLEANUP")
         vault_roundtrip="NOT_RUN"
         vault_negative="NOT_RUN"
@@ -537,6 +555,8 @@ RESET ROLE;
                 run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
         job_abnormal="NOT_RUN"
+        fresh_database="NOT_RUN"
+        fresh_database_refusal="NOT_RUN"
         abort_port_state="NOT_RUN"
         if windows:
             # A different disposable cluster tests force-close semantics. No
@@ -544,8 +564,10 @@ RESET ROLE;
             from tools.portable_ollama_process import loopback_port_free
             from tools.postgresql_windows_private_root import create_private_directory
             abnormal_root=create_private_directory(base,"job-abort-fixture")
-            abnormal=prepare_fresh_cluster(abnormal_root,share,bootstrap_role=roles["bootstrap"],
-                    password=secrets.token_hex(32),windows=True,run_init=fixed_init,protect_bootstrap=True)
+            mark_phase("INITDB_INIT")
+            abnormal_password=secrets.token_hex(32)
+            abnormal=prepare_owned_windows_cluster(base/"app-root",abnormal_root,
+                    password=abnormal_password,fixture=True)
             with socket.socket() as fresh:
                 fresh.bind(("127.0.0.1",0))
                 abort_port=fresh.getsockname()[1]
@@ -553,6 +575,24 @@ RESET ROLE;
             abort_job=WindowsPostgresJob(base/"app-root",abnormal,abort_port)
             try:
                 abort_job.assert_running()
+                from tools.postgresql_windows_provision import initialize_owned_database
+                from tools.postgresql_workspace_host import _connect_fixed
+                from tools.postgresql_role_vault import cluster_system_id
+                system_id=initialize_owned_database(abort_job,abnormal,abnormal_password,fixture=True)
+                fresh_database="PASS"
+                try:
+                    initialize_owned_database(abort_job,abnormal,abnormal_password,fixture=True)
+                except PortablePostgreSQLError as exc:
+                    require(str(exc)=="PG_INIT_DATABASE_REFUSED","PG_QA_INIT_DATABASE_REFUSAL")
+                else:
+                    raise RuntimeError("PG_QA_INIT_DATABASE_REFUSAL")
+                with _connect_fixed(abort_port,roles["bootstrap"],abnormal_password,
+                                    lambda:abort_job.assert_workspace_target(abnormal)) as admin:
+                    require(cluster_system_id(admin)==system_id and
+                            admin.execute("SELECT count(*) FROM system.accounts").fetchone()==(0,) and
+                            admin.execute("SELECT count(*) FROM system.role_vault").fetchone()==(5,),
+                            "PG_QA_INIT_DATABASE_REFUSAL")
+                fresh_database_refusal="PASS"
             finally:
                 abort_job.abort()
             # The owned Job is drained. Require an independent actual refusal
@@ -581,6 +621,10 @@ RESET ROLE;
                       "product_workspace_host_fixture":product_workspace_host,
                       "product_workspace_host_restart":product_workspace_host_restart,
                       "native_driver_load_from_wheel":native_driver_load,
+                      "native_fresh_init":native_fresh_init,
+                      "native_fresh_init_refusal":native_fresh_init_refusal,
+                      "native_fresh_database":fresh_database,
+                      "native_fresh_database_refusal":fresh_database_refusal,
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

@@ -19,6 +19,12 @@ class WorkspaceHostContracts(unittest.TestCase):
         with patch.dict("os.environ",{"PGSERVICE":"foreign"}), self.assertRaises(PermissionError):
             _connect_fixed(5432,"nova10_data","a"*64,Mock())
 
+    def test_maintenance_database_only_for_fixed_bootstrap(self):
+        for role,database in (("nova10_data","postgres"),("nova10_restore","postgres"),
+                              ("nova10_bootstrap","template1"),("nova10_qa_bootstrap","foreign")):
+            with self.subTest(role=role,database=database),self.assertRaises(PermissionError):
+                _connect_fixed(5432,role,"a"*64,Mock(),database=database)
+
     def test_partial_login_closes_owned_connection_and_never_returns_graph(self):
         first=Mock()
         with patch("tools.postgresql_workspace_host._connect_fixed",side_effect=[first,PermissionError()]) as connect:

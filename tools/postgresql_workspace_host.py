@@ -34,10 +34,11 @@ def _require(condition):
         raise PermissionError(DENIED)
 
 
-def _connect_fixed(port, role, password, custody):
+def _connect_fixed(port, role, password, custody, *, database=DATABASE):
     """Exact loopback, SCRAM, known role; no ambient libpq config or passwords."""
     _require(type(port) is int and 1024 <= port <= 65535
              and role in (*LOGIN_ROLES, *BOOTSTRAP_ROLES)
+             and (database==DATABASE or database=="postgres" and role in BOOTSTRAP_ROLES)
              and type(password) is str and re.fullmatch(r"[0-9a-f]{64}", password)
              and not any(key.upper().startswith("PG") for key in os.environ))
     import psycopg
@@ -47,7 +48,7 @@ def _connect_fixed(port, role, password, custody):
     try:
         custody()
         connection = psycopg.connect(
-            host="127.0.0.1", hostaddr="127.0.0.1", port=port, dbname=DATABASE,
+            host="127.0.0.1", hostaddr="127.0.0.1", port=port, dbname=database,
             user=role, password=password, sslmode="disable", gssencmode="disable",
             require_auth="scram-sha-256", connect_timeout=3, autocommit=True,
             client_encoding="UTF8", options="-c search_path=pg_catalog -c statement_timeout=10000",
@@ -59,7 +60,7 @@ def _connect_fixed(port, role, password, custody):
             host(inet_server_addr()),inet_server_port(),rolcanlogin,rolsuper,rolinherit,
             rolcreaterole,rolcreatedb,rolreplication,rolbypassrls
             FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
-        _require(row[:7] == (DATABASE,role,role,"127.0.0.1",port,True,expected_super))
+        _require(row[:7] == (database,role,role,"127.0.0.1",port,True,expected_super))
         if not expected_super:
             _require(row[7:] == (False,False,False,False,False))
             _require(connection.execute("""SELECT count(*) FROM pg_catalog.pg_auth_members m

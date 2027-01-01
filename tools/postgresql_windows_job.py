@@ -269,6 +269,69 @@ def _fixed_environment(binary, root):
             "TEMP":str(root),"TMP":str(root),"LC_ALL":"C","PGCLIENTENCODING":"UTF8"}
 
 
+def _member(k,job,handle):
+    value=w.BOOL()
+    return bool(k.IsProcessInJob(handle,job,c.byref(value)) and value.value)
+
+
+def _run_owned_command(k,job,binary,root,environment,args):
+    """Internal fixed PostgreSQL child launch. Callers validate exact argv."""
+    require(args[0] in ("pg_ctl","initdb"),"PG_JOB_COMMAND")
+    import msvcrt
+    exe=binary/(args[0]+".exe")
+    plain(exe)
+    # PostgreSQL's Windows restricted-token child uses STARTF_USESTDHANDLES.
+    # Supply exactly two valid private file handles (never pipe EOF or
+    # arbitrary ambient stdio). The Job handle itself is non-inheritable.
+    with tempfile.TemporaryFile(dir=root) as inp, tempfile.TemporaryFile(dir=root) as out:
+        handles=(w.HANDLE*2)(msvcrt.get_osfhandle(inp.fileno()),msvcrt.get_osfhandle(out.fileno()))
+        size=c.c_size_t()
+        k.InitializeProcThreadAttributeList(None,2,0,c.byref(size))
+        require(0<size.value<=65536,"PG_JOB_ATTRIBUTES")
+        storage=c.create_string_buffer(size.value)
+        require(k.InitializeProcThreadAttributeList(storage,2,0,c.byref(size)),"PG_JOB_ATTRIBUTES")
+        pi=_ProcessInfo()
+        try:
+            jobs=(w.HANDLE*1)(job)
+            # Windows 10/Server 2016+: assignment during process creation,
+            # membership checked while the initial thread is suspended.
+            require(k.UpdateProcThreadAttribute(storage,0,0x0002000D,jobs,c.sizeof(jobs),None,None),
+                    "PG_JOB_ATTRIBUTE_BIND")
+            startup=_StartupEx()
+            startup.startup.cb=c.sizeof(startup)
+            startup.attributes=c.cast(storage,c.c_void_p)
+            startup.startup.dwFlags=0x100 # STARTF_USESTDHANDLES
+            startup.startup.hStdInput=handles[0]
+            startup.startup.hStdOutput=handles[1]
+            startup.startup.hStdError=handles[1]
+            cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(exe),*args[1:]]))
+            block=c.create_unicode_buffer("\0".join(f"{key}={value}" for key,value in
+                     sorted(environment.items(),key=lambda item:item[0].casefold()))+"\0\0")
+            try:
+                for handle in handles:os.set_handle_inheritable(handle,True)
+                require(k.UpdateProcThreadAttribute(storage,0,0x00020002,handles,c.sizeof(handles),None,None),
+                        "PG_JOB_STDIO_BIND")
+                require(k.CreateProcessW(str(exe),cmd,None,None,True,
+                        0x00080000|0x00000004|0x00000400|0x08000000,block,str(binary),
+                        c.cast(c.byref(startup),c.POINTER(_Startup)),c.byref(pi)),"PG_JOB_CTL_START")
+            finally:
+                for handle in handles:os.set_handle_inheritable(handle,False)
+            if not _member(k,job,pi.hProcess):
+                # Only the original newly created suspended handle is used.
+                require(k.TerminateProcess(pi.hProcess,1) and
+                        k.WaitForSingleObject(pi.hProcess,10000)==0,"PG_JOB_CTL_UNBOUND_CLEANUP")
+                require(False,"PG_JOB_CTL_MEMBERSHIP")
+            require(k.ResumeThread(pi.hThread)!=0xFFFFFFFF,"PG_JOB_CTL_RESUME")
+            require(k.WaitForSingleObject(pi.hProcess,70000)==0,"PG_JOB_CTL_TIMEOUT")
+            code=w.DWORD()
+            require(k.GetExitCodeProcess(pi.hProcess,c.byref(code)) and code.value==0,
+                    "PG_JOB_CTL_EXIT")
+        finally:
+            if pi.hThread:k.CloseHandle(pi.hThread)
+            if pi.hProcess:k.CloseHandle(pi.hProcess)
+            k.DeleteProcThreadAttributeList(storage)
+
+
 class WindowsPostgresJob:
     """Retain the dedicated Job and original postmaster handle through stop."""
 
@@ -315,66 +378,12 @@ class WindowsPostgresJob:
             raise
 
     def _member(self, handle):
-        value=w.BOOL()
-        return bool(self._k.IsProcessInJob(handle,self._job,c.byref(value)) and value.value)
+        return _member(self._k,self._job,handle)
 
     def _ctl(self, args):
         # Call sites are fixed start_args and verified graceful stop.
         require(tuple(args) in (self._start_args,self._stop_args),"PG_JOB_COMMAND")
-        import msvcrt
-        k=self._k
-        exe=self._binary/"pg_ctl.exe"
-        plain(exe)
-        # PostgreSQL's Windows restricted-token child uses STARTF_USESTDHANDLES.
-        # Supply exactly two valid private file handles (never pipe EOF or
-        # arbitrary ambient stdio). The Job handle itself is non-inheritable.
-        with tempfile.TemporaryFile(dir=self._prepared.root) as inp, tempfile.TemporaryFile(dir=self._prepared.root) as out:
-            handles=(w.HANDLE*2)(msvcrt.get_osfhandle(inp.fileno()),msvcrt.get_osfhandle(out.fileno()))
-            size=c.c_size_t()
-            k.InitializeProcThreadAttributeList(None,2,0,c.byref(size))
-            require(0<size.value<=65536,"PG_JOB_ATTRIBUTES")
-            storage=c.create_string_buffer(size.value)
-            require(k.InitializeProcThreadAttributeList(storage,2,0,c.byref(size)),"PG_JOB_ATTRIBUTES")
-            pi=_ProcessInfo()
-            try:
-                jobs=(w.HANDLE*1)(self._job)
-                # Windows 10/Server 2016+: assignment during process creation,
-                # membership checked while the initial thread is suspended.
-                require(k.UpdateProcThreadAttribute(storage,0,0x0002000D,jobs,c.sizeof(jobs),None,None),
-                        "PG_JOB_ATTRIBUTE_BIND")
-                startup=_StartupEx()
-                startup.startup.cb=c.sizeof(startup)
-                startup.attributes=c.cast(storage,c.c_void_p)
-                startup.startup.dwFlags=0x100 # STARTF_USESTDHANDLES
-                startup.startup.hStdInput=handles[0]
-                startup.startup.hStdOutput=handles[1]
-                startup.startup.hStdError=handles[1]
-                cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(exe),*args[1:]]))
-                block=c.create_unicode_buffer("\0".join(f"{key}={value}" for key,value in
-                         sorted(self._env.items(),key=lambda item:item[0].casefold()))+"\0\0")
-                try:
-                    for handle in handles:os.set_handle_inheritable(handle,True)
-                    require(k.UpdateProcThreadAttribute(storage,0,0x00020002,handles,c.sizeof(handles),None,None),
-                            "PG_JOB_STDIO_BIND")
-                    require(k.CreateProcessW(str(exe),cmd,None,None,True,
-                            0x00080000|0x00000004|0x00000400|0x08000000,block,str(self._binary),
-                            c.cast(c.byref(startup),c.POINTER(_Startup)),c.byref(pi)),"PG_JOB_CTL_START")
-                finally:
-                    for handle in handles:os.set_handle_inheritable(handle,False)
-                if not self._member(pi.hProcess):
-                    # Only the original newly created suspended handle is used.
-                    require(k.TerminateProcess(pi.hProcess,1) and
-                            k.WaitForSingleObject(pi.hProcess,10000)==0,"PG_JOB_CTL_UNBOUND_CLEANUP")
-                    require(False,"PG_JOB_CTL_MEMBERSHIP")
-                require(k.ResumeThread(pi.hThread)!=0xFFFFFFFF,"PG_JOB_CTL_RESUME")
-                require(k.WaitForSingleObject(pi.hProcess,70000)==0,"PG_JOB_CTL_TIMEOUT")
-                code=w.DWORD()
-                require(k.GetExitCodeProcess(pi.hProcess,c.byref(code)) and code.value==0,
-                        "PG_JOB_CTL_EXIT")
-            finally:
-                if pi.hThread:k.CloseHandle(pi.hThread)
-                if pi.hProcess:k.CloseHandle(pi.hProcess)
-                k.DeleteProcThreadAttributeList(storage)
+        _run_owned_command(self._k,self._job,self._binary,self._prepared.root,self._env,args)
 
     def _read_pid(self):
         directory(self._prepared.pgdata)
