@@ -56,21 +56,45 @@ def parse_postmaster(raw, pgdata, port):
     return pid
 
 
-def matching_listener(raw, port, pid):
-    """Exact IPv4 OWNER_PID_LISTENER snapshot. No network connection."""
+def port_rows(raw, port):
+    """Bounded OWNER_PID IPv4 snapshot; retain all rows for exact local port."""
     require(type(raw) is bytes and 4 <= len(raw) <= 16*1024*1024,
             "PG_JOB_TCP_TABLE")
     count, = struct.unpack_from("<I", raw)
     require(len(raw) == 4 + 24*count, "PG_JOB_TCP_TABLE")
-    selected = []
-    for state, address, local_port, _, _, owner in struct.iter_unpack("<6I", raw[4:]):
-        if socket.ntohs(local_port & 0xFFFF) == port:
-            selected.append((state, address, owner))
+    return [(state,address,remote,owner)
+            for state,address,local_port,remote,_,owner in struct.iter_unpack("<6I",raw[4:])
+            if socket.ntohs(local_port & 0xFFFF)==port]
+
+
+def matching_listener(raw, port, pid):
+    """Exact IPv4 OWNER_PID_LISTENER snapshot. No network connection."""
     loopback = int.from_bytes(socket.inet_aton("127.0.0.1"), "little")
-    return selected == [(2, loopback, pid)]
+    return [(state,address,owner) for state,address,_,owner in port_rows(raw,port)]==[(2,loopback,pid)]
 
 
-def _tcp_table():
+def closed_port_state(raw,port,*,bind_error):
+    """Separate live socket absence from TCP's residual TIME_WAIT state.
+
+    Never waive an active or non-loopback row, inaccessible TCP table, or
+    unexplained exclusive bind error. TIME_WAIT is not a reusable port.
+    The native abort already proved every owned process was drained.
+    """
+    require(type(bind_error) is int and 0<=bind_error<=0xFFFFFFFF,"PG_JOB_TCP_TABLE")
+    rows=port_rows(raw,port)
+    loopback=int.from_bytes(socket.inet_aton("127.0.0.1"),"little")
+    if any(state!=11 or address!=loopback or remote!=loopback
+           for state,address,remote,_ in rows):
+        return "LIVE_OR_UNKNOWN"
+    if bind_error==0:
+        return "FREE"
+    if bind_error in (10013,10048) and rows:
+        return "TIME_WAIT_NOT_REUSABLE"
+    return "BIND_UNEXPLAINED"
+
+
+def _tcp_table(*, all_states=False):
+    require(type(all_states) is bool,"PG_JOB_TCP_TABLE")
     api = c.WinDLL("iphlpapi.dll", winmode=0x800)
     call = api.GetExtendedTcpTable
     call.argtypes = [c.c_void_p, c.POINTER(w.DWORD), w.BOOL, w.ULONG, c.c_int, w.ULONG]
@@ -80,7 +104,7 @@ def _tcp_table():
         require(size.value <= 16*1024*1024, "PG_JOB_TCP_TABLE")
         buf = c.create_string_buffer(size.value) if size.value else None
         capacity = size.value
-        code = call(buf, c.byref(size), False, 2, 3, 0) # AF_INET, OWNER_PID_LISTENER
+        code = call(buf, c.byref(size), False, 2, 5 if all_states else 3, 0) # AF_INET, OWNER_PID_ALL/LISTENER
         if code == 0:
             require(buf is not None and size.value <= capacity and capacity >= 4, "PG_JOB_TCP_TABLE")
             count, = struct.unpack_from("<I", buf.raw)

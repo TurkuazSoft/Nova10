@@ -1311,3 +1311,22 @@ accepted until exact native CI, and no product entry point invokes it.
 Trusted native owner authorization, secure application composition and
 migration remain separate. DPAPI is not protection against an arbitrary
 hostile process running as the same OS user.
+
+#### Windows abnormal cleanup: listener vs exclusive port reuse
+
+The native Windows candidate reached the abnormal Job cleanup but failed
+the final immediate exclusive bind probe (`PG_QA_JOB_ABORT_PORT`, after
+the owned Job was terminated and drained). The failed run did not capture
+the TCP connection states, so the cause is not presented as proven.
+Microsoft documents that an exclusive Winsock address may remain
+unavailable after the listener closes while accepted connections complete
+their TCP lifecycle ([SO_EXCLUSIVEADDRUSE](https://learn.microsoft.com/en-us/windows/win32/winsock/so-exclusiveaddruse)).
+The QA now separately checks the real IPv4 owner-PID ALL table using
+[GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable),
+bounded exclusive bind probes, and actual loopback connection refusal.
+An explained loopback-only TIME_WAIT state is recorded explicitly as
+`TIME_WAIT_NOT_REUSABLE`, not as a free port; any live connection/listener,
+non-loopback row, unexplained bind error or accepted connection fails.
+Native Job termination/drain and retained process handle checks are
+unchanged. Startup always requires a genuinely free port; no SO_REUSEADDR,
+port seizure, PID kill, or stale PID cleanup is added.

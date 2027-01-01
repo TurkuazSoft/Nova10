@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 from tools.portable_postgresql import PortablePostgreSQLError
-from tools.postgresql_windows_job import WindowsPostgresJob, parse_postmaster, matching_listener, _Accounting
+from tools.postgresql_windows_job import WindowsPostgresJob, parse_postmaster, matching_listener, closed_port_state, _Accounting
 
 
 class NativeJobContractTests(unittest.TestCase):
@@ -40,6 +40,26 @@ class NativeJobContractTests(unittest.TestCase):
         self.assertTrue(matching_listener(self.table(self.row,(2,0,socket.htons(12345),0,0,987)),self.port,1234))
         with self.assertRaises(PortablePostgreSQLError):
             matching_listener(self.table(self.row)[:-1],self.port,1234)
+
+    def test_abort_distinguishes_exact_time_wait_and_live_endpoint(self):
+        self.assertEqual(closed_port_state(self.table(),self.port,bind_error=0),"FREE")
+        # Winsock may deny exclusive bind while a previous accepted TCP
+        # connection is in TIME_WAIT. Neither state is a live listener.
+        loopback=self.row[1]
+        residue=(11,loopback,self.row[2],loopback,socket.htons(12345),0)
+        for code in (10013,10048):
+            self.assertEqual(closed_port_state(self.table(residue),self.port,bind_error=code),
+                             "TIME_WAIT_NOT_REUSABLE")
+            self.assertEqual(closed_port_state(self.table(),self.port,bind_error=code),
+                             "BIND_UNEXPLAINED")
+        for row in (self.row,(5,loopback,self.row[2],loopback,0,1234),
+                    (11,loopback,self.row[2],0,0,0),(11,0,self.row[2],loopback,0,0)):
+            self.assertEqual(closed_port_state(self.table(residue,row),self.port,bind_error=10048),
+                             "LIVE_OR_UNKNOWN")
+        self.assertEqual(closed_port_state(self.table(residue),self.port,bind_error=10049),
+                         "BIND_UNEXPLAINED")
+        with self.assertRaises(PortablePostgreSQLError):
+            closed_port_state(b"bad",self.port,bind_error=0)
 
     def test_non_windows_refuses_before_native(self):
         if os.name!="nt":

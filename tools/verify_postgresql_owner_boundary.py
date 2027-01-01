@@ -520,6 +520,7 @@ RESET ROLE;
                 run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
         job_abnormal="NOT_RUN"
+        abort_port_state="NOT_RUN"
         if windows:
             # A different disposable cluster tests force-close semantics. No
             # real data, existing users or normal-restart evidence modified.
@@ -537,7 +538,35 @@ RESET ROLE;
                 abort_job.assert_running()
             finally:
                 abort_job.abort()
-            require(loopback_port_free(abort_port),"PG_QA_JOB_ABORT_PORT")
+            # pg_ctl's readiness TCP connection can leave Windows TIME_WAIT
+            # after every Job process is drained. Do not confuse an exclusive
+            # bind refusal with an orphan listener or change socket options.
+            # Only a proven loopback TIME_WAIT row explains a bind error.
+            from tools.postgresql_windows_job import _tcp_table, closed_port_state
+            import time
+            deadline=time.monotonic()+5
+            while True:
+                bind_error=0
+                with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+                    probe.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+                    try:
+                        probe.bind(("127.0.0.1",abort_port))
+                    except OSError as exc:
+                        bind_error=exc.winerror or exc.errno or 1
+                abort_port_state=closed_port_state(_tcp_table(all_states=True),abort_port,
+                                                   bind_error=bind_error)
+                if abort_port_state=="FREE" or time.monotonic()>=deadline:
+                    break
+                time.sleep(.1)
+            require(abort_port_state in {"FREE","TIME_WAIT_NOT_REUSABLE"},
+                    "PG_QA_JOB_ABORT_"+abort_port_state)
+            # No live loopback endpoint may accept a connection after abort.
+            with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:
+                probe.settimeout(2)
+                require(probe.connect_ex(("127.0.0.1",abort_port))==10061,
+                        "PG_QA_JOB_ABORT_LISTENER")
+            require(closed_port_state(_tcp_table(all_states=True),abort_port,
+                        bind_error=0)=="FREE","PG_QA_JOB_ABORT_LISTENER")
             # No stale PID deletion, no restart/recovery of this crash fixture.
             job_abnormal="PASS"
     mark_phase("COMPLETE")
@@ -551,6 +580,7 @@ RESET ROLE;
                       "native_managed_job_lifecycle":job_custody,
                       "native_managed_job_port_refusal":job_negative,
                       "native_managed_job_abnormal_cleanup":job_abnormal,
+                      "native_managed_job_abort_port_state":abort_port_state,
                       "native_managed_job_held_root_leases":job_leases,
                       "product_identity_schema_fixture":product_identity,
                       "product_data_schema_fixture":product_identity,
