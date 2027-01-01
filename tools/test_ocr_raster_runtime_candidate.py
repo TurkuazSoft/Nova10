@@ -3,6 +3,7 @@
 # Modul - Python Test | BURAK DEV STANDARD
 """Synthetic tests; real locked archive and Windows execution are separate."""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,19 @@ import zipfile
 
 from tools import build_ocr_runtime_raster as runtime
 from tools.windows_qa_package import PackageError
+
+
+class RasterGuestCheckoutPin(unittest.TestCase):
+    def test_exact_guest_with_windows_autocrlf(self):
+        root = Path(__file__).resolve().parent.parent
+        guest = "tools/ocr-qa/fixed_raster_guest.py"
+        expected = "94cedfdaab38fd7aa66e99af5dbb8c4e7013f64534ec47a29740ae40c81846e8"
+        self.assertEqual(runtime.digest((root / guest).read_bytes()), expected)
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "-c", "core.autocrlf=true", "checkout-index",
+                            "--prefix=" + Path(td).resolve().as_posix() + "/", "--", guest],
+                           cwd=root, check=True, capture_output=True, timeout=10)
+            self.assertEqual(runtime.digest((Path(td) / guest).read_bytes()), expected)
 
 
 class RasterRuntimeCandidate(unittest.TestCase):

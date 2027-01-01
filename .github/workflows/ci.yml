@@ -437,6 +437,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $guestHash = (Get-FileHash -LiteralPath 'tools/ocr-qa/fixed_raster_guest.py' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($guestHash -ne '94cedfdaab38fd7aa66e99af5dbb8c4e7013f64534ec47a29740ae40c81846e8') { throw 'QA_OCR_RASTER_GUEST_CHECKOUT_PIN' }
           $base = Join-Path $env:RUNNER_TEMP "n10-ocr-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           if (Test-Path -LiteralPath $base) { throw 'QA_OCR_TEMP_EXISTS' }
           New-Item -ItemType Directory -Path $base | Out-Null
