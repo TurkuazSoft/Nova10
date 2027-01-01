@@ -108,6 +108,11 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
                         set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
                         obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,data_role=data_role,
                         set_final_observation_loss=set_final_observation_loss)
+                from tools.postgresql_knowledge_qa import exercise_knowledge
+                prefs.update(exercise_knowledge(admin=admin,params=params,admission=admission,session=session,pair=pair,
+                    set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
+                    obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,
+                    set_final_observation_loss=set_final_observation_loss))
                 token,proof=pair()
                 require(ask(token,proof)==a,"PG_OWNER_PREF_BIND")
             def denied(operation):

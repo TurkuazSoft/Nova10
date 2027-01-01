@@ -1,0 +1,165 @@
+# Dosya Yolu: REPO_ROOT/tools/postgresql_knowledge_qa.py
+# Amac: Gercek PostgreSQL ile owner-scope bilgi tabani adapter kabul testi.
+# Modul - Python QA | BURAK DEV STANDARD
+"""Disposable existing PostgreSQL CI, synthetic parser receipt only."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import secrets
+
+from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore, SCHEMA_STATEMENTS, TABLES
+from repositories.sqlite_knowledge import SQLiteKnowledge
+from tools.test_pdf_document_contract import SOURCE, SHA, fixture
+from tools.postgresql_workspace_preferences_qa import require
+
+ROLE = "nova10_qa_knowledge"
+A = "a" * 32
+B = "b" * 32
+C = "c" * 32
+D = "d" * 32
+
+
+def exercise_knowledge(*, admin, params, admission, session, pair, set_observation,
+                       obs_a, obs_b, owner_a, owner_b, set_final_observation_loss):
+    import psycopg
+    password=secrets.token_hex(32)
+    admin.execute(f"CREATE ROLE {ROLE} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD '{password}'")
+    with admin.transaction():
+        admin.execute("SET LOCAL ROLE nova10_qa_owner")
+        for statement in SCHEMA_STATEMENTS:
+            admin.execute(statement)
+        admin.execute(f"GRANT USAGE ON SCHEMA data TO {ROLE}")
+        admin.execute(f"GRANT SELECT,UPDATE(owner_id) ON {TABLES[0]} TO {ROLE}")
+        for table in TABLES[1:]:
+            admin.execute(f"GRANT SELECT,INSERT ON {table} TO {ROLE}")
+    admin.execute(f"INSERT INTO {TABLES[0]}(owner_id) VALUES (%s),(%s)",(owner_a,owner_b))
+    native=json.dumps(fixture()).encode()
+
+    with TemporaryDirectory(prefix="nova10-pg-knowledge-") as temp, \
+            psycopg.connect(**params,user=ROLE,password=password) as conn:
+        store=PostgreSQLKnowledgeStore(conn,admission,role=ROLE)
+        sqlite=SQLiteKnowledge(Path(temp)/"knowledge.db")
+        sqlite.initialize()
+        set_observation(obs_a)
+        token,proof=pair()
+        def call(method,*args,write=False):
+            run=session.run_bound_write if write else session.run_bound
+            return run(token,proof,lambda binding:getattr(store.bind(binding),method)(*args))
+        def compare(method,*args,write=False):
+            got=call(method,*args,write=write)
+            expected=getattr(sqlite,method)(*args)
+            require(got==expected,"PG_KNOWLEDGE_PARITY_"+method.upper())
+            return got
+        def denied(operation, kind=PermissionError, code=None):
+            try:
+                operation()
+            except kind as exc:
+                if code is not None:
+                    require(code in str(exc),"PG_KNOWLEDGE_ERROR_CODE")
+            else:
+                raise RuntimeError("PG_KNOWLEDGE_UNEXPECTED_SUCCESS")
+
+        compare("create_collection",A,"Türkçe Parçalar",write=True)
+        compare("create_collection",B,"Diğer",write=True)
+        compare("list_collections")
+        compare("add_document",A,"catalog.pdf",SOURCE,native,write=True)
+        compare("add_document",A,"duplicate.pdf",SOURCE,native,write=True)
+        compare("list_documents",A)
+        compare("list_documents",B)
+        hit=compare("search",A,"9807289880")[0]
+        compare("preview_page",A,SHA,1)
+        compare("correct_page",A,SHA,1,"OEM 123456789 Türkçe",hit["text_sha"],write=True)
+        page=compare("preview_page",A,SHA,1)
+        compare("correct_page",A,SHA,1,"OEM 987654321",page["text_sha"],write=True)
+        backup=compare("export_document",A,SHA)
+        require(owner_a.encode() not in backup and A.encode() not in backup,"PG_KNOWLEDGE_BACKUP_SCOPE")
+        compare("restore_document",B,backup,native,write=True)
+        require(compare("export_document",B,SHA)==backup,"PG_KNOWLEDGE_RESTORE_DIGEST")
+        denied(lambda:call("restore_document",B,backup,native,write=True),ValueError,"ALREADY_EXISTS")
+        denied(lambda:call("correct_page",A,SHA,1,"stale",hit["text_sha"],write=True),ValueError,"PAGE_CHANGED")
+        compare("create_collection",C,"Yalnız A",write=True)
+
+        old_binding=session.run_bound(token,proof,lambda binding:binding)
+        set_observation(obs_b)
+        denied(lambda:call("list_collections"))
+        token,proof=pair()
+        require(call("list_collections")==(),"PG_KNOWLEDGE_B_EMPTY")
+        denied(lambda:call("preview_page",C,SHA,1),ValueError,"COLLECTION_MISSING")
+        call("create_collection",A,"B farklı",write=True)
+        call("add_document",A,"b.pdf",SOURCE,native,write=True)
+        require(call("search",A,"9807289880")[0]["name"]=="b.pdf","PG_KNOWLEDGE_B_SCOPE")
+        require(call("search",A,"987654321")==(),"PG_KNOWLEDGE_B_NO_A_REVISION")
+        denied(lambda:store.bind(old_binding).list_collections())
+        b_backup=call("export_document",A,SHA)
+        set_observation(obs_a)
+        token,proof=pair()
+        require(call("export_document",A,SHA)==backup,"PG_KNOWLEDGE_A_UNCHANGED")
+        require(call("search",A,"987654321")[0]["revision"]==2,"PG_KNOWLEDGE_A_REVISION")
+
+        # A failed final native observation after the actual SQL INSERT must
+        # roll back the entire restore, including pages and revision chain.
+        call("create_collection",D,"Rollback",write=True)
+        set_final_observation_loss(3)
+        try:
+            denied(lambda:call("restore_document",D,backup,native,write=True))
+        finally:
+            set_final_observation_loss(None)
+        require(call("list_documents",D)==(),"PG_KNOWLEDGE_RESTORE_ROLLBACK")
+        require(call("export_document",A,SHA)==backup,"PG_KNOWLEDGE_SOURCE_UNCHANGED")
+        require(call("restore_document",D,backup,native,write=True)["revisions"]==2,"PG_KNOWLEDGE_RETRY")
+        require(call("export_document",D,SHA)==backup,"PG_KNOWLEDGE_RETRY_EXACT")
+
+        # Two physical connections: the same owner's per-owner writer
+        # guard is locked, but another owner's guard remains independent.
+        with psycopg.connect(**params,user=ROLE,password=password) as competing:
+            def verify_writer(binding):
+                with store.transaction(binding,write=True):
+                    try:
+                        with competing.transaction():
+                            competing.execute("SET LOCAL lock_timeout='150ms'")
+                            competing.execute("SELECT set_config('nova10.owner_id',%s,true)",(owner_a,))
+                            competing.execute(f"SELECT owner_id FROM {TABLES[0]} FOR UPDATE")
+                    except psycopg.errors.LockNotAvailable:
+                        pass
+                    else:
+                        raise RuntimeError("PG_KNOWLEDGE_WRITER_NOT_LOCKED")
+                    with competing.transaction():
+                        competing.execute("SET LOCAL lock_timeout='150ms'")
+                        competing.execute("SELECT set_config('nova10.owner_id',%s,true)",(owner_b,))
+                        require(competing.execute(f"SELECT owner_id::text FROM {TABLES[0]} FOR UPDATE").fetchone()==(owner_b,),
+                                "PG_KNOWLEDGE_SEPARATE_WRITER")
+            session.run_bound_write(token,proof,verify_writer)
+
+        # The dedicated role cannot read system data, write originals or
+        # assume the table-owner role; absence of owner context reads no rows.
+        for table in TABLES:
+            require(conn.execute(f"SELECT count(*) FROM {table}").fetchone()==(0,),"PG_KNOWLEDGE_UNSCOPED")
+        for query in ("SELECT * FROM system.accounts", "SET ROLE nova10_qa_owner",
+                      f"UPDATE {TABLES[2]} SET name='tamper'", f"DELETE FROM {TABLES[4]}",
+                      f"ALTER TABLE {TABLES[1]} DISABLE ROW LEVEL SECURITY"):
+            denied(lambda:conn.execute(query),psycopg.errors.InsufficientPrivilege)
+        with conn.transaction():
+            conn.execute("SELECT set_config('nova10.owner_id',%s,true)",(owner_a,))
+            denied(lambda:conn.execute(f"INSERT INTO {TABLES[1]}(owner_id,id,label) VALUES (%s,%s,%s)",
+                                       (owner_b,B,"forged")),psycopg.errors.InsufficientPrivilege)
+            # Transaction abort is expected, context manager rolls back.
+        set_observation(obs_b)
+        token,proof=pair()
+        require(call("export_document",A,SHA)==b_backup,"PG_KNOWLEDGE_B_UNCHANGED")
+        set_observation(obs_a)
+        token,proof=pair()
+
+    # Reopen actual connection, same enrollment, identical persisted bytes.
+    with psycopg.connect(**params,user=ROLE,password=password) as reopened:
+        store=PostgreSQLKnowledgeStore(reopened,admission,role=ROLE)
+        require(session.run_bound(token,proof,lambda binding:store.bind(binding).export_document(A,SHA))==backup,
+                "PG_KNOWLEDGE_REOPEN")
+        # A pre-existing session-level owner context poisons the connection.
+        reopened.execute("SELECT set_config('nova10.owner_id',%s,false)",(owner_b,))
+        denied(lambda:session.run_bound(token,proof,lambda binding:store.bind(binding).list_collections()),
+               RuntimeError,"CONTEXT_STALE")
+        require(reopened.closed,"PG_KNOWLEDGE_POISON_CLOSED")
+    return {"knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
+            "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
+            "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
+            "knowledge_owner_writer_lock":"PASS"}

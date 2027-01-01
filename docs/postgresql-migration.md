@@ -990,3 +990,42 @@ qualified by this test. No live user DB changes. Linux actual PostgreSQL
 17.12: all eight real fixture groups and all seven chat receipt keys
 PASS (three method-route pairs, parity/scope/replay/cancel/revoke/stop-restart).
 Native Windows CI for the new candidate remains required.
+
+### Independent document/knowledge adapter (no cutover)
+
+The existing SQLite knowledge store is a separate database from chat
+and workspace data. A separate PostgreSQL adapter now reuses the same
+document validation, immutable source and revision chains, byte limits,
+OEM exact search and logical document export/restore operations. The
+shared statements use fixed dialect tokens and bound values, including
+UTF-8 byte length and deterministic binary collation. Existing SQLite
+schema and paths are unchanged.
+
+Five PostgreSQL data tables (owner guard, collections, documents, pages,
+page revisions) use forced RLS and composite owner keys/FKs. The dedicated
+knowledge connection cannot access the system account table or modify
+source bytes/saved revisions; the test role gets SELECT/INSERT on the
+four immutable data tables and locks only its pre-enrolled owner guard.
+Owner scope derives from the existing trusted native enrollment/session
+binding, not a request field. Transactions verify connection role,
+RLS/table ownership, empty context, owner admission at final commit and
+per-owner serialization; reads are repeatable read. A role credential is
+not a multi-tenant public API: it stays within the trusted host, with
+no direct SQL access exposed. Schema installation and guard enrollment
+are explicit administrative provisioning; no automatic install or
+legacy-data migration is performed.
+
+Native Linux PG17.12 and isolated Psycopg 3.3.11 test the exact same
+document operations against independent SQLite data: collection/list,
+source-byte dedup, metadata, selected page, exact OEM, revision and
+immutable export, fresh-receipt restore, stale revision, no overwrite,
+two owners with identical IDs but different edits, rollback on final
+owner loss and exact reconnect, unscoped and cross-owner SQL denial,
+different-owner writer independence and same-owner lock. First actual
+run exposed PostgreSQL duplicate implicit aggregate column labels
+(coalesce); explicit unique count/byte/page aliases correct the shared
+query without changing SQLite output. The parser receipt is synthetic;
+native end-to-end application PDF acceptance is separately tracked.
+Windows CI, owner-authenticated KnowledgeOwner integration, real
+portable DB provisioning, whole-account backup and migration remain
+open. No product backend switch, live database access or release.
