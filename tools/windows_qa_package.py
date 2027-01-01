@@ -923,6 +923,8 @@ except RuntimeError as exc:
                 self.receipt["native_postgresql_actual_knowledge"]="PASS"
                 need(b"QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS" in result,"QA_PG_ACTUAL_WORKSPACE_RESTORE")
                 self.receipt["native_postgresql_actual_restore"]="PASS"
+                need(b"QA_PG_ACTUAL_SELECTED_CONTEXT_PASS" in result,"QA_PG_ACTUAL_SELECTED_CONTEXT")
+                self.receipt["native_postgresql_actual_context"]="PASS"
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

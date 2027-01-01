@@ -195,7 +195,7 @@ class WorkspaceLocalChat:
         has_knowledge="knowledge_selection" in fields
         if (has_knowledge and (knowledge_source is None or not callable(knowledge_guard))) or (not has_knowledge and (knowledge_source is not None or knowledge_guard is not None)):
             raise PermissionError("KNOWLEDGE_CONTEXT_DENIED")
-        if self._job_port is not None and (binding is None or has_knowledge or fields.get("model")==LOCAL_CONTEXT_MODEL):
+        if self._job_port is not None and (binding is None or (has_knowledge and not self.selectable) or fields.get("model")==LOCAL_CONTEXT_MODEL):
             raise PermissionError("CHAT_PORT_CANDIDATE_SCOPE")
         citation=make_citation(fields["knowledge_selection"],knowledge_source) if has_knowledge else None
         with self._lock:
@@ -283,8 +283,15 @@ class WorkspaceLocalChat:
                         if self._stopped:
                             self._job_port.fail_bound(current,reservation,"JOB_INTERRUPTED",request_id=request_id)
                         else:
-                            self._job_port.finish_bound(current,reservation,answer,_now(),completion_status=completion_status)
-                self._job_port.run_current(reservation,finish_bound)
+                            self._job_port.finish_bound(current,reservation,answer,_now(),
+                                knowledge_citation=citation,completion_status=completion_status)
+                # The trusted knowledge guard owns the SAME session lock.
+                # Do not re-enter run_current (non-reentrant session lock).
+                # finish_bound independently verifies the exact job fence.
+                if knowledge_guard is not None:
+                    knowledge_guard(lambda:finish_bound(binding))
+                else:
+                    self._job_port.run_current(reservation,finish_bound)
             elif knowledge_guard is not None:knowledge_guard(finish)
             else:finish()
         except KnowledgeContextChanged:

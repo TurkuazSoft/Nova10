@@ -13,12 +13,12 @@ def need(ok,code):
         raise RuntimeError(code)
 
 
-def verify_native_knowledge(url,h,source,request):
+def verify_native_knowledge(url,h,source,request,*,lookup_enabled=False):
     need(len(source)==615 and hashlib.sha256(source).hexdigest()==SOURCE_SHA,
          "QA_PG_KNOWLEDGE_FIXTURE")
     me,_=request(url,"GET","/api/auth/me",200,headers=h)
     need("knowledge.manage" in me["permissions"] and
-         "knowledge.lookup" not in me["permissions"] and "admin.panel.view" not in me["permissions"],
+         ("knowledge.lookup" in me["permissions"])==lookup_enabled and "admin.panel.view" not in me["permissions"],
          "QA_PG_KNOWLEDGE_SCOPE")
     def call(path,body=None,expected=200):
         return request(url,"GET" if body is None else "POST","/api/knowledge/"+path,expected,body,h)[0]
@@ -68,7 +68,7 @@ def verify_native_knowledge(url,h,source,request):
     done()
     need(export(target)==backup and export(ident)==backup,"QA_PG_KNOWLEDGE_RESTORE")
     request(url,"POST","/api/knowledge/backup/restore",400,backup,restore_headers)
-    call("lookup/grant",{"collection":ident,"confirm":True},403)
+    if not lookup_enabled:call("lookup/grant",{"collection":ident,"confirm":True},403)
     return ident,target,backup
 
 
@@ -109,4 +109,25 @@ def verify_scoped_knowledge_linux(port,passwords):
             stored,_=request(url,"POST","/api/knowledge/backup/export",200,
                              {"collection":target,"sha256":SOURCE_SHA,"confirm":True},h,raw=True)
             need(stored==backup,"QA_PG_KNOWLEDGE_SYNTHETIC_SCOPE")
+    # Separate combined product scope. The first fixture above still proves
+    # PDF-only cannot grant model access.
+    from services.portable_ollama_runtime import PortableOllamaRuntime
+    from services.web_workspace_ollama import LocalOllamaProvider
+    from tools.test_workspace_local_chat import synthetic_server
+    from tools.postgresql_local_context_qa import verify_context
+    current[0]=before
+    with synthetic_server() as (fake,synthetic_port), _open_workspace_roles(
+            port,passwords.__getitem__,observe=lambda:current[0],custody=lambda:None) as host:
+        runtime=PortableOllamaRuntime(Path.cwd())
+        def factory(model=None,*,port=11434,guard=None,expected_digest=None):
+            need(port==11434 and callable(guard),"QA_PG_CONTEXT_PROVIDER_SCOPE")
+            return LocalOllamaProvider(model,port=synthetic_port,guard=guard,expected_digest=expected_digest)
+        with patch.object(bridge,"status",return_value=True),patch.object(bridge,"extract",side_effect=extract), \
+                patch.object(runtime,"require_ready",return_value=None), \
+                patch("services.web_workspace_chat.LocalOllamaProvider",side_effect=factory), \
+                workspace_listener(host,{},pdf_bridge=bridge,portable_runtime=runtime) as url:
+            h=login(url,host)
+            request(url,"POST","/api/models/local/list",200,{},h)
+            request(url,"POST","/api/models/local/activate",200,{"model":fake.model,"confirm":True},h)
+            verify_context(url,h,collection,fake.model,fake=fake)
     return "PASS"

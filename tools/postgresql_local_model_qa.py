@@ -146,7 +146,10 @@ def main():
                 rows,counts,_=parse_bundle(saved)
                 need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
                 print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
-                collection,target,document_backup=verify_native_knowledge(url,h,source,request)
+                collection,target,document_backup=verify_native_knowledge(url,h,source,request,lookup_enabled=True)
+                from tools.postgresql_local_context_qa import verify_context
+                context_cid,context_messages=verify_context(url,h,collection,MODEL)
+                saved,_=request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)
                 # Durable native observation change removes readiness, model
                 # inventory and read access without mutating the other owner.
                 current[0]=WindowsAccountObservation("b"*64,(3,4),2)
@@ -165,6 +168,8 @@ def main():
                 h=login(url,host)
                 data,_=request(url,"GET","/api/conversations/"+cid,200,headers=h)
                 need(data["messages"]==messages,"QA_PG_MODEL_RESTART")
+                context,_=request(url,"GET","/api/conversations/"+context_cid,200,headers=h)
+                need(context["messages"]==context_messages,"QA_PG_CONTEXT_RESTART")
                 for ident in (collection,target):
                     stored,_=request(url,"POST","/api/knowledge/backup/export",200,
                                       {"collection":ident,"sha256":SOURCE_SHA,"confirm":True},h,raw=True)
@@ -196,6 +201,7 @@ def main():
     print("QA_PG_ACTUAL_LOCAL_MODEL_PASS",flush=True)
     print("QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS",flush=True)
     print("QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS",flush=True)
+    print("QA_PG_ACTUAL_SELECTED_CONTEXT_PASS",flush=True)
 
 def verify_selectable_model_linux(port,passwords):
     """Real PostgreSQL + explicitly synthetic HTTP on a disposable Linux fixture."""

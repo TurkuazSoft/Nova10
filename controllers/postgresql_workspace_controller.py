@@ -101,10 +101,14 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _knowledge_storage_available(self):
         return self._local_admission is not None and self._knowledge is not None
 
+    def _knowledge_lookup_available(self):
+        return (self._knowledge_storage_available() and self._portable is not None
+                and self._local_chat is not None and self._local_chat.selectable)
+
     def _route_knowledge(self,method,path,headers,body,binding):
-        # PDF management is enabled; selected model context needs a separate
-        # PG citation/commit gate. Do not expose an unimplemented grant.
-        if path.startswith("/api/knowledge/lookup"):
+        # Lookup and one-turn context require BOTH independently admitted
+        # portable capabilities; a PDF-only owner remains management-only.
+        if path.startswith("/api/knowledge/lookup") and not self._knowledge_lookup_available():
             return denied()
         return super()._route_knowledge(method,path,headers,body,binding)
 
@@ -131,7 +135,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
-                *(["knowledge.manage"] if knowledge_ready else [])])
+                *(["knowledge.manage"] if knowledge_ready else []),
+                *(["knowledge.lookup"] if knowledge_ready and self._knowledge_lookup_available() else [])])
             return _json(200,status)
         except PermissionError:
             return denied()

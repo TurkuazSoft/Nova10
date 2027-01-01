@@ -1599,3 +1599,26 @@ verileri otomatik değişmez. Native Windows birleşik paket QA aynı gerçek
 model+PDF fixture'da ikinci sentetik owner ile exact geri yükleme/replay,
 ilk owner kaydı korunması ve restart sonrası export doğrular. Fiziksel
 kullanıcı ve production migration ayrı kapılardır.
+
+### PostgreSQL seçili PDF/OEM model bağlamı (aday)
+
+Yalnız ayrı yerel PostgreSQL oturumunda hem portable model hem doğrulanmış
+native PDF yetkileri açılmışsa mevcut bilgi tabanı lookup sekmesi görünür.
+PDF-only oturum önceki yönetim kapsamını korur; genel yönetici veya harici
+model yetkisi verilmez. Kullanıcı tek koleksiyon için geçici izin açar,
+birebir OEM sonucunun sayfa/revizyon/SHA/offset metadata'sını seçer.
+Metin tarayıcıdan kabul edilmez; server kaynağı tekrar çözer. Model sadece
+tek mesaj için bounded alıntıyı görür, Work veya seçili dosya/not ile
+birleşmez. Model öncesi ve terminal PG job commit'inden hemen önce aynı
+oturum, grant epoch, kaynak sayfa ve revizyon doğrulanır. Kısa final
+işlemi mevcut session kilidi altında, native exclusive cluster custody
+ve PG durable owner kontrolü ile; fenced reservation yeniden doğrulanır.
+Model çalışırken kilit tutulmaz. İzin kaldırma veya düzeltme sırası
+değişirse cevap kaydedilmez. Tarihsel citation, gerçek kayıtla aynı
+transaction; grant, epoch veya alıntı kalıcı kayda dahil edilmez.
+Bu özellik otomatik RAG, OCR, internet veya başka kullanıcı kaynağı değildir.
+
+Gerçek Linux PG ve sentetik model/PDF HTTP fixture'ı; gerçek Windows
+birleşik paket fixture'ında native PDF -> local model codeword -> citation
+-> history/backup/restart kabul kapısı ayrı. Fiziksel kullanıcı testi,
+production migration ve release yetkisi yoktur.
