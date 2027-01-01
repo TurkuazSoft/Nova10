@@ -38,6 +38,82 @@ class WindowsQAPackageTests(unittest.TestCase):
         self.assertEqual(variant_model_failure({"status":"failed","error":"private customer text"}),
                          "QA_DESKTOP_VARIANT_MODEL_FAILED_UNKNOWN")
 
+    def test_failure_location_does_not_expose_exception_text_or_paths(self):
+        from tools.windows_qa_package import sanitized_failure_location
+        namespace={}
+        exec(compile("def probe():\n    raise OSError(10060, 'secret /private/location')",
+                     "/private/verify_windows_console_session.py","exec"),namespace)
+        try:
+            namespace["probe"]()
+        except OSError as exc:
+            result=sanitized_failure_location(exc)
+        self.assertEqual(result,{"frames":[{"file":"verify_windows_console_session.py","line":2}],"errno":10060})
+        self.assertNotIn("private",json.dumps(result))
+
+    def test_variant_qa_http_phase_budget_and_single_mutation(self):
+        from tools.verify_windows_console_session import variant_qa_request, VARIANT_QA_BUDGETS
+        from unittest.mock import Mock
+        import http.client
+        for phase,budget in VARIANT_QA_BUDGETS.items():
+            for exc,suffix in ((TimeoutError("private"),"HTTP_TIMEOUT"),
+                               (OSError("private"),"HTTP_TRANSPORT"),
+                               (http.client.RemoteDisconnected("private"),"HTTP_TRANSPORT"),
+                               (RuntimeError("private"),"HTTP_STATUS")):
+                fake=Mock(side_effect=exc)
+                with self.assertRaisesRegex(RuntimeError,"^QA_DESKTOP_VARIANT_"+phase+"_"+suffix+"$"):
+                    variant_qa_request(fake,phase,"POST","/fixture",202,{}, {})
+                fake.assert_called_once_with("POST","/fixture",202,{}, {},timeout=budget)
+        fake=Mock()
+        with self.assertRaisesRegex(ValueError,"^QA_DESKTOP_VARIANT_PHASE$"):
+            variant_qa_request(fake,"unexpected","POST","/fixture",202)
+        fake.assert_not_called()
+        self.assertEqual(VARIANT_QA_BUDGETS["CHAT_ADMIT"],20)
+        self.assertEqual(VARIANT_QA_BUDGETS["CHAT_STATUS"],10)
+
+    def test_variant_qa_actual_slow_loopback_response(self):
+        # Deterministic narrowly owned HTTP fixture. The old default four
+        # seconds is too short when the runner's local HTTP reply takes 4.2s.
+        # Use two independent read transactions, never retry a mutation.
+        import http.client
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest.mock import patch
+        from tools.verify_windows_portable_desktop import request
+        from tools.verify_windows_console_session import variant_qa_request
+        calls=[]
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                time.sleep(4.2)
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                except OSError:
+                    pass
+            def log_message(self,*args):
+                pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        native=http.client.HTTPConnection
+        def owned_connection(host,port,timeout):
+            self.assertEqual(host,"127.0.0.1")
+            return native("127.0.0.1",server.server_port,timeout=timeout)
+        try:
+            with patch("tools.verify_windows_portable_desktop.http.client.HTTPConnection",side_effect=owned_connection):
+                with self.assertRaises(TimeoutError):
+                    request("GET","/old",200)
+                result,_=variant_qa_request(request,"HISTORY","GET","/separate",200)
+                self.assertEqual(result,{"ok":True})
+            self.assertEqual(calls,["/old","/separate"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
+
     def test_reason_pull_qa_deadlines_no_mutation_retry(self):
         from tools.verify_windows_console_session import begin_reason_pull, reason_pull_status
         from unittest.mock import Mock

@@ -26,6 +26,35 @@ def variant_model_failure(status):
     code = status.get("error") if isinstance(status,dict) else None
     return "QA_DESKTOP_VARIANT_MODEL_FAILED_" + (code if isinstance(code,str) and code in VARIANT_FAILURE_CODES else "UNKNOWN")
 
+# Native model variant acceptance runs after the real project-profile reply.
+# Use operation-specific bounded client waits, as in the Reason QA. A single
+# timed-out mutation is still a failed gate, never retried or inferred PASS.
+VARIANT_QA_BUDGETS = {
+    "PROFILE_HISTORY": 10, "TAG": 10, "SOURCE": 10,
+    "FORK": 10, "EDIT": 10, "REGENERATE": 10, "COPY": 10,
+    "STALE_DENY": 10, "CHAT_ADMIT": 20, "CHAT_STATUS": 10,
+    "HISTORY": 10, "SOURCE_PRESERVED": 10,
+}
+
+
+def variant_qa_request(request, phase, method, path, status, body=None, headers=None):
+    import http.client
+    if phase not in VARIANT_QA_BUDGETS:
+        raise ValueError("QA_DESKTOP_VARIANT_PHASE")
+    try:
+        result = request(method, path, status, body, headers,
+                         timeout=VARIANT_QA_BUDGETS[phase])
+    except TimeoutError:
+        raise RuntimeError("QA_DESKTOP_VARIANT_"+phase+"_HTTP_TIMEOUT") from None
+    except (OSError, http.client.HTTPException):
+        raise RuntimeError("QA_DESKTOP_VARIANT_"+phase+"_HTTP_TRANSPORT") from None
+    except RuntimeError:
+        raise RuntimeError("QA_DESKTOP_VARIANT_"+phase+"_HTTP_STATUS") from None
+    if phase != "CHAT_STATUS":
+        print("QA_DESKTOP_VARIANT_PHASE_PASS", phase, flush=True)
+    return result
+
+
 def begin_reason_pull(request, model, headers):
     """One explicit admission; QA waits for all bounded owned-engine probes."""
     try:
@@ -979,7 +1008,7 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 profile_match=bool(re.search(r"\baqua\b",profile_answer.get("answer",""),re.IGNORECASE))
                 print("QA_DESKTOP_PROJECT_PROFILE_RESULT",json.dumps({"provider":profile_provider,"token_match":profile_match}),flush=True)
                 require(profile_provider and profile_match,"QA_DESKTOP_PROJECT_PROFILE_ACTUAL_RESPONSE")
-                profile_saved,_=request("GET","/api/conversations/"+profile_cid,200,headers=headers)
+                profile_saved,_=variant_qa_request(request,"PROFILE_HISTORY","GET","/api/conversations/"+profile_cid,200,headers=headers)
                 require([m["role"] for m in profile_saved["messages"]]==["user","assistant"]
                         and profile_saved["messages"][0]["content"]==profile_question
                         and profile_saved["messages"][1]["content"]==profile_answer["answer"],
@@ -987,30 +1016,30 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 model_result["project_profile"]={"actual_model_response":"PASS","verified_model_hint":"PASS","system_not_persisted":"PASS"}
                 # Durable variants: copied history is lineage data, never a
                 # second job receipt or automatic model invocation.
-                request("PATCH","/api/conversations/"+profile_cid,200,{"tags":["QA","Variant"]},headers)
-                original,_=request("GET","/api/conversations/"+profile_cid,200,headers=headers)
+                variant_qa_request(request,"TAG","PATCH","/api/conversations/"+profile_cid,200,{"tags":["QA","Variant"]},headers)
+                original,_=variant_qa_request(request,"SOURCE","GET","/api/conversations/"+profile_cid,200,headers=headers)
                 variants={}
                 for kind,index in (("fork",1),("edit",0),("regenerate",0)):
-                    result,_=request("POST","/api/conversations/continue",201,
+                    result,_=variant_qa_request(request,kind.upper(),"POST","/api/conversations/continue",201,
                         {"source_id":profile_cid,"kind":kind,"index":index,"expected_count":2},headers)
                     record=result["conversation"]
                     require(record["fork_source_id"]==profile_cid and record["fork_kind"]==kind
                             and record["project_id"]==profile_pid and record["tags"]==["QA","Variant"],
                             "QA_DESKTOP_VARIANT_LINEAGE")
-                    branch,_=request("GET","/api/conversations/"+record["id"],200,headers=headers)
+                    branch,_=variant_qa_request(request,"COPY","GET","/api/conversations/"+record["id"],200,headers=headers)
                     expected=original["messages"] if kind=="fork" else []
                     require(branch["messages"]==expected and result["draft"]==("" if kind=="fork" else profile_question),
                             "QA_DESKTOP_VARIANT_COPY")
                     variants[kind]=record["id"]
-                request("POST","/api/conversations/continue",409,
+                variant_qa_request(request,"STALE_DENY","POST","/api/conversations/continue",409,
                     {"source_id":profile_cid,"kind":"edit","index":0,"expected_count":4},headers)
                 variant_rid=uuid.uuid4().hex
                 variant_question="Reply with the single word GREEN."
-                request("POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":variants["regenerate"],
+                variant_qa_request(request,"CHAT_ADMIT","POST","/api/chat",202,{"model":reasoning.id,"mode":"Ask","conversation_id":variants["regenerate"],
                     "request_id":variant_rid,"messages":[{"role":"user","content":variant_question}]},headers)
                 deadline=time.monotonic()+95
                 while time.monotonic()<deadline:
-                    variant_answer,_=request("GET","/api/chat/"+variant_rid,200,headers=headers)
+                    variant_answer,_=variant_qa_request(request,"CHAT_STATUS","GET","/api/chat/"+variant_rid,200,headers=headers)
                     if variant_answer["status"]=="completed":break
                     if variant_answer["status"]=="failed":
                         raise RuntimeError(variant_model_failure(variant_answer))
@@ -1018,14 +1047,15 @@ def verify_native_desktop(exe, cwd, env, *, prepare_engine=False, reuse_engine=F
                 else: raise RuntimeError("QA_DESKTOP_VARIANT_MODEL_TIMEOUT")
                 require(variant_answer.get("provider")=="ollama-local" and bool(variant_answer.get("answer","").strip()),
                         "QA_DESKTOP_VARIANT_REAL_MODEL")
-                variant_saved,_=request("GET","/api/conversations/"+variants["regenerate"],200,headers=headers)
+                variant_saved,_=variant_qa_request(request,"HISTORY","GET","/api/conversations/"+variants["regenerate"],200,headers=headers)
                 require(len(variant_saved["messages"])==2 and variant_saved["messages"][0]["content"]==variant_question
                         and variant_saved["messages"][1]["content"]==variant_answer["answer"],
                         "QA_DESKTOP_VARIANT_PERSISTENCE")
-                again,_=request("GET","/api/conversations/"+profile_cid,200,headers=headers)
+                again,_=variant_qa_request(request,"SOURCE_PRESERVED","GET","/api/conversations/"+profile_cid,200,headers=headers)
                 require(again==original,"QA_DESKTOP_VARIANT_SOURCE_PRESERVED")
                 model_result["conversation_variants"]={"lineage":"PASS","source_preserved":"PASS","tags":"PASS",
                     "explicit_actual_model":"PASS","draft_only_before_send":"PASS"}
+                print("QA_DESKTOP_VARIANT_REAL_MODEL_AND_LINEAGE_PASS",flush=True)
                 # Actual model reads an explicitly chosen synthetic text copy
                 # in a new project. The question and summary do not contain token.
                 file_project,_=request("POST","/api/projects",201,{"name":"QA attachment project"},headers)

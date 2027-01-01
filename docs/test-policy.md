@@ -159,3 +159,22 @@ test IDs, sanitized output and any first failed substage. The original
 memory receipt remains independently required. Historical PASS is not
 reused for a changed source. Final native Windows and real model are
 not inferred from browser automation.
+
+### 2027-01-01 native Windows model QA failure checkpoint
+
+Exact candidate `f99816b30726906e6d642a43fe33a539072c1ac5`,
+Foundation 53139223607, job 164552924753: 5/6 jobs passed; failed
+`native-windows-model-acquisition` (exit 1, OSError/QA_UNCLASSIFIED).
+Last observed product check: actual project-profile answer and token
+both true; next variant/model/file stages not individually logged.
+No package or selected PostgreSQL context acceptance. Exact underlying
+socket/error line could not be determined from the sanitized old receipt.
+The fixed loopback regression reproduces a bounded 4.2s response being
+refused by the generic 4s QA client deadline; it is a demonstrated
+failure mode, not proof the hosted error was that timeout. Variant QA
+now has stage-specific bounded timeouts consistent with prior Reason
+QA and sanitized per-phase transport/status labels. Mutating requests
+are never replayed; model, lineage, persistence and source-preservation
+assertions remain unchanged. If failure recurs, the receipt records
+only allowlisted file/line and numeric errno/winerror, no raw exception
+or absolute path. Re-run only the corrected exact candidate.

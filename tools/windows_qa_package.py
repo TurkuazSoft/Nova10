@@ -79,6 +79,25 @@ def digest(path: Path):
     return h.hexdigest()
 
 
+def sanitized_failure_location(exc):
+    """Fixed QA diagnostic: never include exception text, absolute paths or locals."""
+    import traceback
+    allowed = {"windows_qa_package.py", "verify_windows_console_session.py",
+               "verify_windows_portable_desktop.py", "postgresql_local_model_qa.py",
+               "postgresql_local_context_qa.py", "postgresql_local_knowledge_qa.py"}
+    frames = []
+    for item in traceback.extract_tb(exc.__traceback__):
+        name = Path(item.filename).name
+        if name in allowed and type(item.lineno) is int and 0 < item.lineno < 100000:
+            frames.append({"file": name, "line": item.lineno})
+    result = {"frames": frames[-8:]}
+    for field in ("errno", "winerror"):
+        value = getattr(exc, field, None)
+        if type(value) is int and 0 <= value <= 65535:
+            result[field] = value
+    return result
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -1095,8 +1114,9 @@ def main():
     except Exception as exc:
         b.receipt.update(status="FAIL" if b.stage!="preflight" else "NOT_RUN",
                          first_failed_stage=b.stage,error_code=str(exc) if isinstance(exc,PackageError) else "QA_UNCLASSIFIED",
-                         error_class=type(exc).__name__)
+                         error_class=type(exc).__name__,failure_location=sanitized_failure_location(exc))
         print("QA NOT COMPLETE:",b.stage,b.receipt["error_code"],type(exc).__name__,flush=True)
+        print("QA_FAILURE_LOCATION",json.dumps(b.receipt["failure_location"],sort_keys=True),flush=True)
     finally:
         b.receipt.update(finished_utc=now(),exit_code=code)
         with (b.out/"qa-receipt.json").open("x",encoding="utf-8") as f:
