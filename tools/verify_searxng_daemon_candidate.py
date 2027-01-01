@@ -126,7 +126,7 @@ class PairedClient(unittest.TestCase):
         return status, json.loads(raw)
 
 
-def verify(upstream, receipt):
+def verify(upstream, receipt, *, owner_fixture=None):
     need(sys.platform == "linux" and platform.machine() == "x86_64"
          and sys.version_info[:2] == (3, 12)
          and sys.prefix != sys.base_prefix, "QA_SEARXNG_ISOLATED_PYTHON")
@@ -211,6 +211,11 @@ def verify(upstream, receipt):
                      client.call("POST", "/api/research/configure", configure)[0] == 403,
                      "QA_SEARXNG_WITHDRAW")
                 need(proc.poll() is None, "QA_SEARXNG_UNEXPECTED_STOP")
+                # Optional developer-only real PG fixture, while the exact
+                # inherited listener/child and offline DB remain in custody.
+                if owner_fixture is not None:
+                    need(owner_fixture(port) is True,"QA_SEARXNG_PG_OWNER")
+                    need(proc.poll() is None and sha(db)==before,"QA_SEARXNG_PG_CUSTODY")
             finally:
                 if service is not None:
                     service.withdraw_local_provider()
@@ -245,7 +250,7 @@ def verify(upstream, receipt):
                     "only_offline_sqlite_engine": "PASS",
                     "explicit_selection_and_csrf": "PASS", "no_persistence": "PASS",
                     "withdraw_and_stop": "PASS", "qa_only": True,
-                    "external_search": "NOT_RUN", "startup_network_attempts": "BLOCKED", "native_owner": "NOT_RUN",
+                    "external_search": "NOT_RUN", "startup_network_attempts": "BLOCKED", "native_owner": "PG_DURABLE_FIXTURE_PASS" if owner_fixture is not None else "NOT_RUN",
                     "windows_portable": "NOT_RUN", "product_authority": False,
                     "release_authorized": False}
     with receipt.open("x", encoding="utf-8") as f:

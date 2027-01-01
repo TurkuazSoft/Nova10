@@ -109,3 +109,27 @@ The upstream application is AGPL-3.0-or-later; this QA is not a bundled
 distribution. Before any packaging, review licenses/notices, runtime
 integrity and product authority. No live provider search, Windows
 service or native owner credential admission was tested.
+
+
+## PostgreSQL native owner admission candidate
+
+The same existing research service and HTTP routes support an explicitly
+pre-admitted, local-only instance in the PG owner controller. Construction
+without durable owner admission is rejected; the host owns the exact numeric
+loopback port and the browser cannot select a URL, port, cloud/API key or
+privilege. Status and configuration check native observation and enrollment;
+a bounded request rechecks owner before provider I/O, at a polling interval
+while blocked and before returning results. Loss revokes only that binding,
+aborts the owned socket and never discloses a stale result or changes the
+next owner's configuration. Existing paired SQLite/Ollama flow is unchanged.
+No model calls, persistent setting, backup data or automatic external search.
+
+The existing PG owner fixture exercises actual HTTP and DB with an isolated
+local HTTP provider, exact Turkish query bytes and no header/extra context,
+native observation change, durable enrollment revoke, logout and withdrawal,
+A/B backup equality. The developer-only upstream verifier can also call a
+fixed PG fixture while retaining the verified offline daemon listener
+(`owner_fixture` callback, explicitly set `NOVA10_SEARXNG_PG_QA_PORT` only for
+the rootless synthetic PG harness). This is not product configuration.
+Product host opt-in, management settings and real native UI, external
+engines, physical PC, portable Windows daemon custody remain separate gates.

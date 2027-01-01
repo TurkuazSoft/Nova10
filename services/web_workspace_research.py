@@ -83,8 +83,9 @@ def parse_results(data):
 
 class _Search:
     """One ephemeral request, never an authority token or a persisted job."""
-    def __init__(self, binding, epoch, timeout, *, session_deadline=None):
+    def __init__(self, binding, epoch, timeout, *, session_deadline=None, owner_guard=None):
         self.binding, self.epoch = binding, epoch
+        self.owner_guard = owner_guard
         deadline = monotonic() + timeout
         self.session_limited = session_deadline is not None and session_deadline <= deadline
         self.deadline = session_deadline if self.session_limited else deadline
@@ -97,7 +98,9 @@ class _Search:
     def remaining(self):
         return max(0, self.deadline - monotonic())
 
-    def check(self):
+    def check(self, *, check_owner=True):
+        if check_owner and self.owner_guard is not None:
+            self.owner_guard(self.binding)
         if self.cancelled.is_set():
             raise PermissionError("RESEARCH_NOT_CONFIGURED")
         if not self.remaining():
@@ -181,12 +184,15 @@ def _live_search(key, query, job=None):
 
 class WorkspaceResearch:
     """Short authenticated admission and disclosure; no network under session lock."""
-    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS, admitted_local_port=None):
+    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS, admitted_local_port=None, local_only=False):
         # Only trusted host construction may supply a pre-admitted local
         # provider. HTTP fields cannot select a port or enable this option.
         if admitted_local_port is not None:
             from services.searxng_loopback_candidate import validate_port
             admitted_local_port = validate_port(admitted_local_port)
+        if type(local_only) is not bool or local_only and (admitted_local_port is None or transport is not None):
+            raise ValueError("RESEARCH_CONFIGURATION_INVALID")
+        self._local_only = local_only
         self._local_port = admitted_local_port
         self._provider = None
         self._transport=transport  # two-argument synthetic transport contract
@@ -201,6 +207,18 @@ class WorkspaceResearch:
         self._epoch=object()
         if self._job is not None:
             self._job.cancel()
+
+    @property
+    def local_only(self):
+        return self._local_only
+
+    def revoke_binding(self,binding):
+        """Do not clear a newer owner's configuration on a stale request."""
+        with self._lock:
+            if binding is None or self._binding is not binding:
+                return
+            self._invalidate()
+            self._binding=self._key=self._provider=None
 
     def revoke(self):
         with self._lock:
@@ -219,8 +237,10 @@ class WorkspaceResearch:
 
     def _status(self,binding):
         configured=(binding is not None and self._binding is binding and self._provider is not None)
-        state={"provider":self._provider if configured else "ollama-web-search","configured":configured}
-        if self._local_port is not None:
+        state={"provider":self._provider if configured else ("searxng-local" if self._local_only else "ollama-web-search"),"configured":configured}
+        if self._local_only:
+            state["available_providers"]=["searxng-local"] if self._local_port is not None else []
+        elif self._local_port is not None:
             state["available_providers"]=["ollama-web-search","searxng-local"]
         return state
 
@@ -231,7 +251,7 @@ class WorkspaceResearch:
     def configure(self,binding,fields):
         if binding is None or type(fields) is not dict or fields.get("confirm") is not True:
             raise ValueError("RESEARCH_CONFIGURATION_INVALID")
-        if set(fields)=={"api_key","confirm"}:
+        if set(fields)=={"api_key","confirm"} and not self._local_only:
             provider="ollama-web-search"
             key=fields["api_key"]
             if type(key) is not str or not re.fullmatch(r"[!-~]{16,512}",key):
@@ -250,7 +270,9 @@ class WorkspaceResearch:
             self._key=key
             return self._status(binding)
 
-    def admit(self,binding,fields,*,session_deadline=None):
+    def admit(self,binding,fields,*,session_deadline=None,owner_guard=None):
+        if self._local_only and owner_guard is None:
+            raise PermissionError("RESEARCH_NOT_CONFIGURED")
         with self._lock:
             if binding is None or self._binding is not binding or self._provider is None:
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
@@ -267,8 +289,10 @@ class WorkspaceResearch:
                 raise ResearchError("RESEARCH_BUSY")
             if self._job is not None and not self._job.cancelled.is_set():
                 raise ResearchError("RESEARCH_BUSY")
-            job=_Search(binding,self._epoch,self._timeout,session_deadline=session_deadline)
-            job.check()
+            job=_Search(binding,self._epoch,self._timeout,session_deadline=session_deadline,owner_guard=owner_guard)
+            # Admission already ran under the session lock; the guard runs
+            # only on the worker / waiter outside this lock.
+            job.check(check_owner=False)
             self._job=job
             self._worker=Thread(target=self._run,args=(job,provider,key,port,query),
                                 daemon=True,name="nova10-research")
@@ -312,6 +336,12 @@ class WorkspaceResearch:
     def wait(self,job):
         # Do not wait under the session lock. Revocation wakes even a blocked DNS
         # or provider call. It cannot subsequently disclose a result.
+        if job.owner_guard is not None:
+            while not job.done.wait(min(0.1,job.remaining())):
+                if not job.remaining():
+                    break
+                job.owner_guard(job.binding)
+            job.owner_guard(job.binding)
         if not job.done.wait(job.remaining()) or (job.session_limited and not job.remaining()):
             job.cancel()
             if job.session_limited:

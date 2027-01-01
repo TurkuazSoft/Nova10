@@ -85,6 +85,22 @@ class SearxngWorkspaceTests(unittest.TestCase):
             {"Cookie":self.cookie,"X-Nova10-CSRF":self.proof,"Origin":self.origin})
         return code, json.loads(payload)
 
+    def test_local_only_constructor_and_missing_owner_guard(self):
+        with self.assertRaises(ValueError):WorkspaceResearch(local_only=True)
+        with self.assertRaises(ValueError):WorkspaceResearch(self.transport,admitted_local_port=1234,local_only=True)
+        candidate=WorkspaceResearch(admitted_local_port=1234,local_only=True)
+        old,new=object(),object()
+        self.assertEqual(candidate.status(old)["available_providers"],["searxng-local"])
+        with self.assertRaises(ValueError):candidate.configure(old,{"api_key":KEY,"confirm":True})
+        candidate.configure(old,SELECT)
+        with self.assertRaises(PermissionError):candidate.admit(old,SEARCH)
+        candidate.configure(new,SELECT)
+        candidate.revoke_binding(old)
+        self.assertTrue(candidate.status(new)["configured"])
+        candidate.withdraw_local_provider()
+        self.assertEqual(candidate.status(new)["available_providers"],[])
+        self.assertFalse(candidate.status(new)["configured"])
+
     def test_host_admitted_choice_exact_query_and_no_persistence(self):
         baseline = self.repo.backup_snapshot()
         state = self.call("GET", "status")[1]

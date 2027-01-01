@@ -19,6 +19,7 @@ from repositories.workspace_repository import WorkspaceConflict
 from services.knowledge_owner import KnowledgeOwner
 from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
+from services.web_workspace_research import WorkspaceResearch
 
 
 def route_mode(method, path):
@@ -56,7 +57,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None,restore=None):
+                 knowledge_owner=None,restore=None,research_access=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -69,6 +70,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._local_admission = local_admission
         self._restore=restore
         self._pull_binding=None
+        if research_access is not None:
+            if (local_admission is None or type(research_access) is not WorkspaceResearch
+                    or not research_access.local_only):
+                raise ValueError("PG_LOCAL_RESEARCH_SCOPE")
+            self._research=research_access
         if local_admission is not None and portable_runtime is not None and local_chat is not None and local_chat.selectable:
             from services.local_model_acquisition import LocalModelAcquisition
             self._acquire=LocalModelAcquisition(portable_runtime)
@@ -84,6 +90,20 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                     or not knowledge_owner.scoped_for(session,local_admission)):
                 raise ValueError("PG_LOCAL_KNOWLEDGE_SCOPE")
             self._knowledge=knowledge_owner
+
+    def _research_owner(self,binding):
+        try:
+            return self._local_admission.current_owner(binding)
+        except (PermissionError,self._driver_error):
+            if self._research is not None:self._research.revoke_binding(binding)
+            raise
+
+    def _research_worker_guard(self,binding):
+        try:
+            self.session.run_current_binding_write(binding,self._research_owner)
+        except (PermissionError,self._driver_error):
+            self._research.revoke_binding(binding)
+            raise PermissionError("RESEARCH_NOT_CONFIGURED") from None
 
     def _backup_upload_available(self):
         return self._local_admission is not None and self._restore is not None
@@ -134,7 +154,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             # Report readiness only under the same durable owner binding as
             # every subsequent data request. No model/admin/restore permission.
             def scoped(binding):
-                self._local_admission.current_owner(binding)
+                self._research_owner(binding)
                 ready=self._knowledge is not None and self._knowledge.admitted(binding)
                 return ready,ready and self._ocr_available()
             knowledge_ready,ocr_ready=self.session.run_bound(token,proof,scoped)
@@ -144,6 +164,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
                 *(["models.acquire","models.catalog_pull_only"] if self._acquire is not None else []),
+                *(["research.configure"] if self._research is not None else []),
                 *(["knowledge.manage"] if knowledge_ready else []),
                 *(["knowledge.ocr.preview"] if ocr_ready else []),
                 *(["knowledge.lookup"] if knowledge_ready and self._knowledge_lookup_available() else [])])
@@ -156,6 +177,29 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
+                if self._research is None or self._local_admission is None:return denied()
+                if method=="POST" and path=="/api/research/search":
+                    fields=self._body(headers,body)
+                    def admit(binding,deadline):
+                        self._research_owner(binding)
+                        return self._research.admit(binding,fields,session_deadline=deadline,
+                            owner_guard=self._research_worker_guard)
+                    job=self.session.run_bound_timed(token,proof,admit,on_reject=lambda job:job.cancel())
+                    self._research.wait(job)
+                    def finish(binding):
+                        self._research_owner(binding)
+                        value=self._research.finish(binding,job)
+                        self._research_owner(binding)
+                        return _json(200,{"ok":True,**value})
+                    return self.session.run_bound(token,proof,finish)
+                def scoped(binding):
+                    self._research_owner(binding)
+                    value=self._route_data(method,path,headers,body,binding)
+                    self._research_owner(binding)
+                    return value
+                # An ephemeral configuration is not a committed write.
+                return self.session.run_bound(token,proof,scoped)
             if method=="POST" and path in BACKUP_UPLOAD_PATHS and self._restore is not None:
                 if headers.get("Content-Type")!="application/json":
                     return denied(400)

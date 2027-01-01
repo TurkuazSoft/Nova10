@@ -106,6 +106,13 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
                     set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
                     obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,
                     set_final_observation_loss=set_final_observation_loss))
+                from tools.postgresql_research_qa import exercise_research
+                def set_b_research_active(active):
+                    admin.execute("UPDATE system.workspace_owner_enrollments SET active=%s,revision=revision+1 WHERE owner_id=%s",
+                                  (active,owner_b))
+                prefs.update(exercise_research(data,admission,set_observation,
+                    WindowsAccountObservation(SID_A,(1,2),1),WindowsAccountObservation(SID_B,(3,4),2),
+                    set_b_research_active,psycopg.Error))
                 token,proof=pair()
                 require(ask(token,proof)==a,"PG_OWNER_PREF_BIND")
             def denied(operation):
