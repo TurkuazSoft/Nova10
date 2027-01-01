@@ -318,6 +318,12 @@ def verify(exe,tessdata,output,*,windows,expected_source=None,vcpkg_root=None):
             native_png_custody(extracted/"tesseract.exe", extracted/"tessdata", engine_sha)
             receipt["native_verified_host"] = native_verified_host(
                 extracted/"tesseract.exe", extracted/"tessdata", engine_sha)
+            from tools.verify_ocr_selected_raster_windows import native_selected_raster
+            raster_archive=output.parent/"ocr-raster-runtime-qa.zip"
+            raster_sha=raster_receipt["portable_renderer_candidate"]["archive_sha256"]
+            receipt["native_selected_pdf_raster_receipt"]=native_selected_raster(
+                extracted/"tesseract.exe",extracted/"tessdata",engine_sha,raster_archive,raster_sha,head,tree)
+            receipt["native_selected_pdf_raster"]="PASS"
             need(sha(archive)==r["archive_sha256"], "QA_OCR_RUNTIME_ARCHIVE_CHANGED")
             receipt["portable_engine_candidate"] = {**r, "native_reopened_png":"PASS",
                 "distribution_ready":False, "product_authority":False}

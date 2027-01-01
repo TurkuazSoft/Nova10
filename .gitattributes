@@ -20,3 +20,4 @@ tools/searxng-qa/windows-version-frozen.py text eol=lf
 tools/searxng-qa/windows_eventloop_guest.py text eol=lf
 tools/verify_searxng_windows_exemption.py text eol=lf
 tools/ocr-qa/selected_raster_guest.py text eol=lf
+tools/ocr-qa/synthetic-selected-pages.pdf binary

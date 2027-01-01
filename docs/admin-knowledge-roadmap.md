@@ -1099,3 +1099,37 @@ route and Yönetim Merkezi selected-PDF preview; verify that the prior text
 reader and owner/session/backup isolation remain unchanged. No normal
 startup or product authority is granted by the Linux proof. Original-source
 and human-revision provenance plus explicit persistence remain separate.
+
+### Selected-page native Windows custody gate (candidate)
+
+The existing accepted 128-file Windows raster archive is reopened into a
+fresh private stage, leaving the fixed guest/archive unmodified. Only the
+exact selected-page guest is added (129 files, sorted TSV SHA-256
+`d585e9883c47935a106fd1c7e8e8a64d2a9cd94a959fb27f377329778552fedd`).
+The fixed three-page synthetic PDF fixture is 18,579 bytes, exact SHA
+`e2520f9420388b8edd30ea550c334d76a05a029467cfd21621e244e6689b6fc8`.
+The source/guest bytes and all underlying runtime bytes are independently
+verified before any process starts. The original archive SHA must remain
+unchanged. No global Python, external paths from a request or network
+capability. Fresh read-only AppContainer and one-process 256 MiB
+kill-on-close Job for each fixed render. Exact executable identity,
+bounded stdin writer, fixed 91-byte READY frame, deadline and output caps;
+the host waits for a live complete header with no image, then terminates
+the first process with exit 79 before release. The second fresh process
+must emit the same header and release exactly the digest-matched RGB
+image after G. Text page and out-of-range page both fail without image bytes.
+The successful PNG alone enters the existing independently verified native
+OCR byte host and fresh stage, using accepted engine/language bytes, and
+must return the three exact synthetic TR/EN/OEM lines. The receipt records
+the original source/page, derived PNG SHA, renderer, engine and raw text
+SHA; remains unverified, not persisted and not granted product authority.
+The existing OCR Windows job and five artifact-member gate remain; its
+receipt now adds a separate selected-page native field. A strict metadata
+validator rejects missing/crossed provenance, false pass labels and
+unexpected text hashes. No actual owner revocation or product route yet.
+
+Developer evidence: accepted Windows archive input reopened and staged
+with exact 129-file pin on Linux, fixed fixture reproduced via the exact
+pypdf 7.4.2 wheel; Windows-target Rust check and Clippy (after fixing the
+format-collect lint with bounded direct hex encoding) passed. Actual
+native Windows execution remains NOT_RUN until the exact candidate CI.

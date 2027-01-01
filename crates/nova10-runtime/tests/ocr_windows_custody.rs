@@ -593,3 +593,9 @@ fn run_native_raster(parent: &Path, cancel_sha: Option<&str>) -> Option<Vec<u8>>
     assert_eq!(&png[24..29], &[8, 2, 0, 0, 0]);
     Some(png)
 }
+
+// Separate selected-page fixed native candidate; old fixed guest/archive
+// and existing default custody tests remain unchanged.
+#[cfg(feature = "ocr-native-qa")]
+#[path = "fixtures/ocr_selected_raster.rs"]
+mod ocr_selected_raster;
