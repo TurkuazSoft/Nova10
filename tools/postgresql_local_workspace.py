@@ -34,9 +34,10 @@ class _NoControlPlane:
 
 
 @contextmanager
-def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None):
+def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None, ocr_bridge=None):
     """Actual existing HTTP transport with no native/admin control plane."""
-    controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime,pdf_bridge=pdf_bridge)
+    controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime,
+                               pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge)
     server=ControlPlaneHttpServer(_NoControlPlane(),"127.0.0.1",0,5,16384,
                                   web_workspace=controller)
     try:
@@ -47,12 +48,30 @@ def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None):
         server.stop()
 
 
+def select_installed_ocr(*, app_root, pdf_bridge, before, source, output):
+    """Existing owner setup only; no package or engine installation."""
+    if pdf_bridge is None:
+        return None
+    require(read_windows_account()==before,REFUSED)
+    from services.ocr_native_bridge import InstalledOcrCandidate
+    candidate=InstalledOcrCandidate(app_root)
+    if not candidate.status():
+        return None
+    selected=_confirm(source,output,
+        "Bu oturumda seçtiğin PNG için yerel OCR önizlemesini açmak ister misin? "
+        "Türkçe ve İngilizce metin geçici ve doğrulanmamış olur; belgeye, sohbete "
+        "veya veri tabanına otomatik kaydedilmez. Yeni motor indirilmez.")
+    require(read_windows_account()==before,REFUSED)
+    return candidate if selected else None
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
     Optional owned portable models require explicit preparation and selection.
     Optional native PDF management is separate from model inference.
-    General restore, OCR and system administration remain unavailable. Local pairing is consumed by the existing
+    Restore and PNG OCR require separate explicit owner approval and verified installed runtime.
+    System administration remains unavailable. Local pairing is consumed by the existing
     browser handoff, never printed to logs or returned in the CLI result.
     """
     require(os.name=="nt" and source.isatty() and output.isatty()
@@ -66,7 +85,7 @@ def run_local_workspace(*, source, output):
     assets=load_webui_assets(app_root/"app"/"webui"/"dist")
     if not _confirm(source,output,"Ayrı PostgreSQL deneme çalışma alanı açılacak. "
                     "Sohbet geçmişi, projeler, ayarlar ve yedek indirme kullanılabilir; "
-                    "Yerel motor ve PDF bilgi tabanı ayrı izinlerle açılabilir. OCR ve sistem yönetimi kapalı; çalışma alanı geri yükleme ayrı onay gerektirir."):
+                    "Yerel motor, PDF bilgi tabanı ve kurulu PNG OCR ayrı izinlerle açılabilir. Sistem yönetimi kapalı; çalışma alanı geri yükleme ayrı onay gerektirir."):
         return "cancelled"
     require(read_windows_account()==before,REFUSED)
     enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini ve kataloğunu açmak ister misin? "
@@ -77,8 +96,10 @@ def run_local_workspace(*, source, output):
     candidate=InstalledPdfCandidate(app_root)
     if candidate.status():
         if _confirm(source,output,"Bu oturumda yerel PDF bilgi tabanı yönetimini açmak ister misin? "
-                    "Belgeler yalnız kendi PostgreSQL alanında saklanır; OCR kapalı; model bağlamı yalnız ayrıca model izni varsa seçilebilir."):
+                    "Belgeler yalnız kendi PostgreSQL alanında saklanır; PDF OCR yapılmaz; model bağlamı yalnız ayrıca model izni varsa seçilebilir."):
             pdf_bridge=candidate
+    require(read_windows_account()==before,REFUSED)
+    ocr_bridge=select_installed_ocr(app_root=app_root,pdf_bridge=pdf_bridge,before=before,source=source,output=output)
     require(read_windows_account()==before,REFUSED)
     enable_restore=_confirm(source,output,"Bu oturumda kendi çalışma alanı yedeğini geri yüklemeyi açmak ister misin? "
         "Yalnız boş çalışma alanında doğrulanmış yedek kullanılabilir; gerekli ayrı restore rolü izinleri etkinleştirilir.")
@@ -94,7 +115,7 @@ def run_local_workspace(*, source, output):
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
-            with workspace_listener(host,assets,portable_runtime=runtime,pdf_bridge=pdf_bridge) as url:
+            with workspace_listener(host,assets,portable_runtime=runtime,pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge) as url:
                 code=host.issue_local_pairing(source=source,output=output)
                 require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
                 code=None

@@ -3,6 +3,7 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Disposable existing PostgreSQL CI, synthetic parser receipt only."""
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import secrets
@@ -19,7 +20,7 @@ C = "c" * 32
 D = "d" * 32
 
 
-def exercise_knowledge(*, admin, params, admission, session, pair, set_observation,
+def exercise_knowledge(*, admin, params, data, admission, session, pair, set_observation,
                        obs_a, obs_b, owner_a, owner_b, set_final_observation_loss):
     import psycopg
     password=secrets.token_hex(32)
@@ -153,6 +154,21 @@ def exercise_knowledge(*, admin, params, admission, session, pair, set_observati
             http_connection.execute("SELECT set_config('nova10.owner_id',%s,false)",(owner_b,))
         http_receipt=verify_knowledge_http(PostgreSQLKnowledgeStore(http_connection,admission,role=ROLE),
             admission,set_observation,obs_a,obs_b,A,C,backup,b_backup,set_b_active,poison_connection)
+    # Explicit developer browser run, never an ordinary setup/CI startup.
+    # Real PG data/knowledge ports, fixed public PNG and real pinned Linux OCR.
+    if os.environ.get("NOVA10_OCR_BROWSER_QA"):
+        from tools.verify_postgresql_ocr_browser import verify_ocr_browser
+        with psycopg.connect(**params,user=ROLE,password=password) as browser_connection:
+            http_receipt.update(verify_ocr_browser(
+                PostgreSQLKnowledgeStore(browser_connection,admission,role=ROLE),data,admission,
+                set_observation,obs_a,obs_b,Path(os.environ["NOVA10_OCR_BROWSER_QA"]),
+                Path(os.environ["NOVA10_OCR_BROWSER_TESSDATA"])))
+        set_observation(obs_b)
+        token,proof=pair()
+        with psycopg.connect(**params,user=ROLE,password=password) as b_check:
+            b_store=PostgreSQLKnowledgeStore(b_check,admission,role=ROLE)
+            require(session.run_bound(token,proof,lambda b:b_store.bind(b).export_document(A,SHA))==b_backup,
+                    "PG_OCR_BROWSER_B_UNCHANGED")
     set_observation(obs_a)
     token,proof=pair()
 

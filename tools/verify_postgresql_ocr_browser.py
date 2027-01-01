@@ -1,0 +1,133 @@
+# Dosya Yolu: REPO_ROOT/tools/verify_postgresql_ocr_browser.py
+# Amac: Gercek PG owner ve React ekraninda secili PNG OCR kabul.
+# Modul - Python QA
+# Version: 0.1.0
+# Aciklama: Sabit sentetik PNG, Linux motor ve browser; Windows native ayri.
+# Bagimli Oldugu Katman: Test | WebUI | PostgreSQL
+"""Developer-only browser qualification, never an alternate product endpoint."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
+from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
+from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
+from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBackupPort
+from services.knowledge_owner import KnowledgeOwner
+from services.web_workspace_session import WorkspaceSession
+from tools.control_plane_http_server import ControlPlaneHttpServer
+from tools.verify_postgresql_ocr_preview import SOURCE_SHA, PNG, FixedOcrBridge, require
+from tools.verify_ocr_candidate import MODELS, REQUIRED_TEXT
+from tools.webui_assets import load_webui_assets
+
+ROOT=Path(__file__).resolve().parents[1]
+LINUX_ENGINE_SHA="74b76a5b994adcc18be362bf64ed5118082b2401d5d9a35242e92fc4c62e2b4b"
+
+
+class FixedLinuxOcr:
+    """Pinned developer-only system engine, fixed public fixture, no user upload."""
+    engine_sha256=LINUX_ENGINE_SHA
+    def __init__(self,tessdata):
+        self.tessdata=tessdata.resolve(strict=True)
+        self.engine=Path("/usr/bin/tesseract").resolve(strict=True)
+        require(os.name=="posix" and hashlib.sha256(self.engine.read_bytes()).hexdigest()==LINUX_ENGINE_SHA,
+                "OCR_BROWSER_ENGINE_PIN")
+        for name,pin in MODELS.items():
+            require(hashlib.sha256((self.tessdata/name).read_bytes()).hexdigest()==pin,"OCR_BROWSER_LANGUAGE_PIN")
+    def recognize(self,source,cancel,allowed):
+        require(source==PNG and not cancel.is_set() and allowed(),"OCR_BROWSER_ENGINE_ADMISSION")
+        process=subprocess.run([str(self.engine),"stdin","stdout","--tessdata-dir",str(self.tessdata),
+                                "-l","tur+eng","--psm","6"],input=source,capture_output=True,
+                               timeout=30,check=True)
+        text=process.stdout.decode("utf-8")
+        require(all(line in text for line in REQUIRED_TEXT) and allowed() and not cancel.is_set(),
+                "OCR_BROWSER_ENGINE_TEXT")
+        return json.dumps({"schema":"nova10.ocr-preview.v1","source_sha256":SOURCE_SHA,"width":2000,
+                           "height":850,"engine_sha256":LINUX_ENGINE_SHA,"text":text}).encode()
+
+
+def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, chromium, tessdata):
+    import psycopg
+    from playwright.sync_api import sync_playwright,expect
+    require(os.name=="posix" and os.geteuid()!=0,"OCR_BROWSER_LINUX_ONLY")
+    native_ocr=FixedLinuxOcr(tessdata)
+    session=WorkspaceSession()
+    repository=PostgreSQLWorkspacePreferences(data,admission)
+    backup=PostgreSQLWorkspaceBackupPort(session,repository)
+    bridge=FixedOcrBridge(native_ocr)
+    owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=bridge)
+    controller=PostgreSQLWorkspaceController(session,repository,psycopg.Error,
+        assets=load_webui_assets(ROOT/"webui/dist"),backup=backup,local_admission=admission,knowledge_owner=owner)
+    native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+    server=ControlPlaneHttpServer(native,"127.0.0.1",0,5,16384,web_workspace=controller)
+    host,port=server.start();origin=f"http://{host}:{port}"
+    try:
+        with sync_playwright() as driver:
+            browser=driver.chromium.launch(executable_path=str(chromium.resolve(strict=True)),headless=True)
+            def pair(obs):
+                set_observation(obs)
+                code=session.issue(bind=admission.bind)
+                context=browser.new_context(viewport={"width":1280,"height":900})
+                context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                page=context.new_page()
+                page.set_default_timeout(15000)
+                page.goto(origin+"/#nova10-pair="+code,wait_until="domcontentloaded")
+                expect(page.locator(".app-shell")).to_be_visible()
+                require("#nova10-pair" not in page.url,"OCR_BROWSER_HANDOFF")
+                page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+                nav=page.get_by_role("navigation",name="Yönetim bölümleri")
+                expect(nav.get_by_text("Kullanıcılar",exact=True)).to_have_count(0)
+                nav.get_by_text("Bilgi Tabanı",exact=True).click()
+                panel=page.get_by_label("Yerel OCR önizleme",exact=True)
+                expect(panel).to_be_visible()
+                expect(panel.get_by_label("OCR için PNG")).to_be_enabled()
+                return context,page,panel
+            def select(panel):
+                panel.get_by_label("OCR için PNG").set_input_files({"name":"fixture.png","mimeType":"image/png","buffer":PNG})
+                expect(panel.get_by_text("Kaynak SHA-256: "+SOURCE_SHA,exact=True)).to_be_visible()
+            try:
+                context,page,panel=pair(obs_a)
+                try:
+                    select(panel)
+                    require(bridge.calls==0,"OCR_BROWSER_EXPLICIT")
+                    bridge.arm()
+                    panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
+                    expect(panel.get_by_text("Geçici OCR önizlemesi",exact=True)).to_be_visible(timeout=35000)
+                    for line in REQUIRED_TEXT:
+                        expect(panel.locator("pre")).to_contain_text(line)
+                    expect(panel.get_by_text("Doğrulanmamış metin · Güven puanı bilinmiyor · Kaydedilmedi",exact=True)).to_be_visible()
+                    require(bridge.actual_calls==1,"OCR_BROWSER_NATIVE_COUNT")
+                    panel.get_by_text("OCR kaynak ve motor bilgisi",exact=True).click()
+                    expect(panel.get_by_text(LINUX_ENGINE_SHA,exact=True)).to_be_visible()
+                    page.set_viewport_size({"width":390,"height":844})
+                    require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"OCR_BROWSER_MOBILE")
+                    panel.get_by_role("button",name="OCR önizlemesini kaldır",exact=True).click()
+                    expect(panel.locator("pre")).to_have_count(0)
+                    expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
+                    select(panel)
+                    bridge.arm(blocked=True)
+                    panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
+                    require(bridge.entered.wait(3),"OCR_BROWSER_ENTERED")
+                    panel.get_by_role("button",name="OCR'yi iptal et",exact=True).click()
+                    bridge.release.set()
+                    expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
+                    require(bridge.allowed_after is False and bridge.actual_calls==1,"OCR_BROWSER_CANCEL")
+                    select(panel);bridge.arm()
+                    panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
+                    expect(panel.locator("pre")).to_contain_text(REQUIRED_TEXT[0],timeout=35000)
+                    set_observation(obs_b)
+                    expect(panel.locator("pre")).to_have_count(0,timeout=10000)
+                    set_observation(obs_a)
+                    expect(panel.locator("pre")).to_have_count(0)
+                finally:context.close()
+                context,page,panel=pair(obs_b)
+                try:
+                    expect(panel.locator("pre")).to_have_count(0)
+                    require(bridge.actual_calls==2 and bridge.calls==3,"OCR_BROWSER_OWNER_COUNTS")
+                finally:context.close()
+            finally:browser.close()
+        return {"knowledge_ocr_browser_linux_fixture":"PASS"}
+    finally:
+        bridge.release.set();server.stop();set_observation(obs_a)

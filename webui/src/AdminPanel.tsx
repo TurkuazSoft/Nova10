@@ -140,7 +140,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab
       {active==="catalog"&&permissions.includes("models.acquire")&&!canAdmin&&<ModelDownloads csrf={csrf} onInstalled={onModelsInstalled} allowImport={!permissions.includes("models.catalog_pull_only")}
         onOpenEngine={permissions.includes("models.portable")?()=>onTab("engine"):undefined} onOpenSelection={onOpenSelection}/>}
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
-      {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")}/>}
+      {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")}/>}
       {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}
       {active === "users" && canAdmin && <div className="nova-settings-panel">
         <h3>Kullanıcılar, gruplar ve etkin izinler</h3>

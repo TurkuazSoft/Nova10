@@ -981,3 +981,46 @@ before expiry a replacement requires independent accepted native evidence
 and a reviewed pin update. No download or replacement on normal app
 startup. Physical user PC, full product UI, JPEG/PDF raster admission,
 result persistence and production distribution remain NOT_RUN.
+
+### Selected PNG owner preview in the existing management screen (candidate)
+
+**GOAL:** one explicitly selected PNG in Yönetim Merkezi → Bilgi Tabanı,
+not a separate admin panel or alternative application entry. The existing
+canonical PostgreSQL local workspace may offer a separate OCR opt-in
+only if the owner already accepted the PDF capability and the installed
+native OCR candidate reports the exact pinned runtime status. It
+rechecks the same native account and the host independently verifies
+the runtime again. No automatic download, installation or enablement,
+no ordinary user/admin privilege elevation, and no automatic model
+context or PDF revision. Normal packages without the native OCR feature
+and runtime cannot advertise the capability.
+
+The UI uses the same existing job endpoint for PDF ingest/restore and
+OCR preview, preserves PDF handling, and only renders the PNG section
+when the server advertises `knowledge.ocr.preview`. It checks header,
+size, pixels, source SHA at selection/admission, validates the completed
+receipt and text digest, marks the text unverified, confidence unknown
+and not saved, and polls under the same owner scope while the preview
+is displayed. Explicit cancel/discard and observed scope loss remove
+the text. PNG must be normalized 8-bit RGB/gray, noninterlaced; JPEG,
+PDF raster page selection, confidence evaluation, result confirmation
+and persistence are not yet enabled.
+
+**Evidence:** locked WebUI build and 61 Node contract tests (three new
+job/receipt/header cases); 65 focused Python tests including explicit
+owner opt-in and existing PDF/knowledge regressions. The actual
+developer-only PostgreSQL/Chromium/real fixed Linux Tesseract fixture
+is registered and opt-in via `NOVA10_OCR_BROWSER_QA` and
+`NOVA10_OCR_BROWSER_TESSDATA` on the existing owner-bound PostgreSQL
+QA. It requires the signed local chromium binary, two hash-pinned
+traineddata files and the exact local Tesseract binary hash. Browser
+start in the current cloud sandbox was blocked before the first page
+(AF_UNIX socket returns EPERM even in the separate permitted capability probe;
+isolated PostgreSQL AF_INET works).
+The independent rootless PostgreSQL 17.12 regression passed (eight
+groups, 15 knowledge controls, 30+3+3 HTTP routes); the fixed Linux OCR
+engine separately produced the exact Turkish/English/OEM text. Neither
+is a browser acceptance. Do not report browser PASS or bypass sandbox constraints. Native
+Windows owner bridge and browser execution remain separate gates; no
+product distribution or physical PC acceptance claimed. Test only;
+system/user data separation and existing package/CI gates preserved.
