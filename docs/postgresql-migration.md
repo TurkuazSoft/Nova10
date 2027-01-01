@@ -1075,3 +1075,21 @@ değiştirilmiş/izinsiz dosya reddi. SQLite veya kullanıcı DB'ye dokunmaz.
 PGDATA ayrı kalır; initdb/owned process lifecycle, kimlik ve ürün yönetim
 merkezi izni bu aşamada etkinleşmez. Windows native QA mevcut fixture'ı
 bu aynı uygulama içi motor yolundan çalıştırır; CI kanıtı bekleniyor.
+
+### Portable runtime Windows native ACL regression (1 Ocak 2027)
+
+FF9720 native Windows Foundation 53079218964, PostgreSQL job 164364717769:
+verified DLL hashes and normal initdb --version PASS, restricted token
+read/execute Win32 5 for payload, cluster target Win32 2; actual initdb
+restricted re-exec failed C0000135 in INITDB_SHOW, no receipt. New
+runtime hierarchy invalidated the old relative parent calculation.
+Python 3.14 Windows mkdir(0700) used by tempfile also installs a
+special DACL instead of inheriting the direct runner user SID grant.
+Use a unique child at the owned app root with normal inherited Windows
+ACL (POSIX 0700); no broad grant, recursive ACL mutation, elevated
+process or weakened restricted token. Resolve cluster as the exact
+fixture sibling of app-root before impersonation. Unknown roots and
+old offset rejected; failed restricted precondition prevents starting
+an inaccessible DB. Full native init/driver/role/HTTP and artifact
+gates unchanged. Focused local regression PASS; exact new Windows
+native result still required.

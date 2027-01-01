@@ -146,6 +146,9 @@ def main():
         loader = json.loads(diagnostic.stdout)
         validate_loader_receipt(loader)
         print("PG_LOADER_DIAGNOSTIC " + json.dumps(loader, sort_keys=True), flush=True)
+        # Fail before starting a known-inaccessible native stage. This is a
+        # precondition, not a replacement for the full native acceptance.
+        require(loader["restricted_read"]["status"]=="PASS","PG_QA_LOADER_RESTRICTED_ACCESS")
         # Diagnostics are not proof of the native fixture; retain the full gate.
         from tools.postgresql_windows_fixture_process import invoke_fixed_fixture, safe_last_phase
         (base / "native-stdio").mkdir()

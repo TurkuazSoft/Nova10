@@ -2,6 +2,7 @@
 # Amac: Pinli Windows PostgreSQL motorunu yalniz Nova10 runtime dizinine kur.
 # Modul - Python Tool | BURAK DEV STANDARD
 """Host-only immutable staging; no DB creation, migration, account or HTTP authority."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from threading import Event
@@ -10,10 +11,10 @@ import json
 import os
 import shutil
 import stat
-import tempfile
 import time
 import urllib.request
 from urllib.parse import urlsplit
+import uuid
 import zipfile
 
 from tools.runtime_instance_lock import hold_runtime_instance, RuntimeInstanceBusyError
@@ -69,6 +70,29 @@ def plain(path):
 def directory(path):
     plain(path)
     require(path.is_dir() and path.resolve(strict=True) == path, "POSTGRESQL_PATH_INVALID")
+
+
+@contextmanager
+def owned_stage(base, prefix):
+    """Create exactly one temporary child under an already trusted root.
+
+    CPython 3.13+ on Windows gives mkdir(mode=0700) an explicit private
+    DACL; tempfile.mkdtemp uses that mode. That can drop the inherited
+    direct user SID required by PostgreSQL's deny-only admin token.
+    The Windows host must already own and protect base. Preserve its ACL
+    by using normal inherited mkdir, not chmod, recursive ACL repair or
+    a broad grant. POSIX stages remain mode 0700.
+    """
+    directory(base)
+    require(prefix in {".prepare-", ".cluster-stage-"}, "POSTGRESQL_STAGE_PREFIX")
+    stage=base/(prefix+uuid.uuid4().hex)
+    stage.mkdir(mode=0o777 if os.name=="nt" else 0o700)
+    try:
+        directory(stage)
+        yield stage
+    finally:
+        directory(stage)
+        shutil.rmtree(stage)
 
 
 def digest(path, cancel):
@@ -276,8 +300,7 @@ class PortablePostgreSQLInstaller:
                 require(archive is not None or allow_download is True,"POSTGRESQL_ACQUISITION_REQUIRED")
                 require(shutil.disk_usage(self.base).free>=3*1024**3,"POSTGRESQL_DISK_SPACE")
                 # No clean-up of prior or unknown folders; only our own temp.
-                with tempfile.TemporaryDirectory(prefix=".prepare-",dir=self.base) as tmp:
-                    tmp=Path(tmp)
+                with owned_stage(self.base,".prepare-") as tmp:
                     if archive is None:
                         archive=tmp/"pg.zip"
                         fetch_official(archive,cancel)

@@ -54,6 +54,26 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate_loader_receipt(changed)
 
+    def test_fixed_loader_sibling_cluster_not_legacy_parent_offset(self):
+        import tempfile
+        from pathlib import Path
+        from tools.postgresql_windows_loader_probe import fixed_loader_targets
+        from tools.portable_postgresql import PortablePostgreSQLInstaller
+        with tempfile.TemporaryDirectory() as t:
+            base=Path(t).resolve()
+            binary=PortablePostgreSQLInstaller(base/"app-root").install_dir/"pgsql"/"bin"
+            binary.mkdir(parents=True)
+            (binary.parent/"share").mkdir()
+            cluster=base/"cluster-fixture";cluster.mkdir()
+            targets=fixed_loader_targets(base,binary,cluster)
+            self.assertEqual(targets["cluster"],cluster)
+            self.assertEqual(targets["bin"],binary)
+            old=binary.parents[2]/"cluster-fixture";old.mkdir()
+            with self.assertRaisesRegex(RuntimeError,"PG_QA_LOADER_SCOPE"):
+                fixed_loader_targets(base,binary,old)
+            with self.assertRaisesRegex(RuntimeError,"PG_QA_LOADER_SCOPE"):
+                fixed_loader_targets(base,base/"wrong"/"bin",cluster)
+
     def test_acl_grant_only_owned_empty_root(self):
         import tempfile
         from pathlib import Path

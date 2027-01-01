@@ -16,6 +16,7 @@ import sys
 
 from tools.verify_postgresql_windows_qa import BIN_DLLS, PINS, digest
 from tools.postgresql_qa_diagnostics import failure_codes
+from tools.portable_postgresql import PortablePostgreSQLInstaller, directory
 
 DLL_PINS = {
     "icudt67.dll": "0131d84f480878fe09204e60184ebbcfe49755d24cd8f8bba0f869f59a8f2660",
@@ -84,7 +85,20 @@ class SID_AND_ATTRIBUTES(c.Structure):
     _fields_ = [("Sid", c.c_void_p), ("Attributes", w.DWORD)]
 
 
-def restricted_read_probe(binary):
+def fixed_loader_targets(base, binary, cluster):
+    """The cluster is a sibling of app-root, not derived by legacy offsets."""
+    base,binary,cluster=Path(base),Path(binary),Path(cluster)
+    directory(base)
+    expected=PortablePostgreSQLInstaller(base/"app-root").install_dir/"pgsql"/"bin"
+    if binary!=expected or cluster!=base/"cluster-fixture":
+        raise RuntimeError("PG_QA_LOADER_SCOPE")
+    for path in (binary,binary.parent/"share",cluster):
+        directory(path)
+    return {"bin":binary,"share":binary.parent/"share","cluster":cluster,
+            **{n:binary/n for n in sorted(BIN_DLLS | set(PINS))}}
+
+
+def restricted_read_probe(targets):
     # Mirrors PG17 CreateRestrictedToken(DISABLE_MAX_PRIVILEGE), with only
     # Administrators and Power Users deny-only, for read/execute access checks.
     # No process is launched under this token; impersonate only on this
@@ -125,9 +139,6 @@ def restricted_read_probe(binary):
         if not a.ImpersonateLoggedOnUser(reduced):
             return {"status": "NOT_RUN", "stage": "restricted_impersonation", "winerror": c.get_last_error()}
         impersonated = True
-        targets = {"bin": binary, "share": binary.parent / "share",
-                   "cluster": binary.parents[2] / "cluster-fixture",
-                   **{n: binary / n for n in sorted(BIN_DLLS | set(PINS))}}
         for label, path in targets.items():
             flags = 0x02000000 if label in {"bin", "share", "cluster"} else 0x80
             desired = FILE_READ_EXECUTE | (6 if label == "cluster" else 0)
@@ -155,6 +166,8 @@ def main():
         or os.environ.get("GITHUB_REPOSITORY") != "TurkuazSoft/Nova10" or len(sys.argv) != 2):
         raise RuntimeError("PG_QA_LOADER_SCOPE")
     binary = Path(sys.argv[1]).resolve(strict=True)
+    targets=fixed_loader_targets(Path.cwd().resolve(strict=True),binary,
+                                Path(os.environ["NOVA10_PG_FIXTURE_ROOT"]))
     # Exact CI-only stage, no arbitrary library paths. The caller verified the
     # archive's complete inventory; re-check executable hashes in this child.
     if binary.name != "bin" or binary.parent.name != "pgsql" or any(
@@ -168,7 +181,7 @@ def main():
                       "codes": list(failure_codes("initdb", version.returncode, version.stdout,
                                                    version.stderr, "version")) if version.returncode else []}
     private, system = check_windows_loader(binary)
-    access = restricted_read_probe(binary)
+    access = restricted_read_probe(targets)
     print(json.dumps({"schema": "nova10.pg-windows-loader.v1", "initdb_version": version_result,
                       "private_dlls": private, "system_only_dlls": system, "restricted_read": access},
                      sort_keys=True))

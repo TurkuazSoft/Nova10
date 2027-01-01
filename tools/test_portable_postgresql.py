@@ -20,6 +20,23 @@ class PortablePostgreSQLTests(unittest.TestCase):
         self.app.mkdir()
         self.ins=pg.PortablePostgreSQLInstaller(self.app)
 
+    def test_stage_cleanup_unique_and_keeps_existing(self):
+        previous=self.app/".prepare-existing"
+        previous.mkdir();(previous/"keep").write_bytes(b"existing")
+        with pg.owned_stage(self.app,".prepare-") as stage:
+            self.assertEqual(stage.parent,self.app)
+            self.assertNotEqual(stage,previous)
+            (stage/"temporary").write_bytes(b"test")
+        self.assertFalse(stage.exists())
+        self.assertEqual((previous/"keep").read_bytes(),b"existing")
+        with self.assertRaisesRegex(pg.PortablePostgreSQLError,"STAGE_PREFIX"):
+            with pg.owned_stage(self.app,"other-"):
+                pass
+        with self.assertRaisesRegex(RuntimeError,"fixture"):
+            with pg.owned_stage(self.app,".prepare-") as failed:
+                raise RuntimeError("fixture")
+        self.assertFalse(failed.exists())
+
     def test_no_implicit_download(self):
         with patch.object(pg,"fetch_official") as fetch:
             with self.assertRaisesRegex(pg.PortablePostgreSQLError,"ACQUISITION_REQUIRED"):
