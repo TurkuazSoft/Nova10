@@ -48,6 +48,24 @@ class FixedLinuxOcr:
                            "height":850,"engine_sha256":LINUX_ENGINE_SHA,"text":text}).encode()
 
 
+def cancel_via_browser(page,button,origin,bridge):
+    """A click schedules Fetch; wait for server acknowledgement before
+    releasing the blocked fixture. A rejected response cannot release it.
+    No production cancellation behavior or browser sandbox setting changes.
+    """
+    with page.expect_response(lambda response:
+            response.url==origin+"/api/knowledge/cancel"
+            and response.request.method=="POST",timeout=5000) as pending:
+        button.click(timeout=4000)
+    response=pending.value
+    require(response.status==200,"PG_OCR_BROWSER_CANCEL_ACK")
+    body=response.json()
+    require(type(body) is dict and body.get("ok") is True and body.get("cancelled") is True,
+            "PG_OCR_BROWSER_CANCEL_ACK")
+    require(bridge.allowed_after is None and not bridge.release.is_set(),"PG_OCR_BROWSER_CANCEL_ACK")
+    bridge.release.set()
+
+
 def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, chromium, tessdata=None):
     """Fixed owner fixture, actual native OCR on Windows; pinned Linux remains optional."""
     import psycopg
@@ -73,7 +91,7 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
     session=WorkspaceSession()
     repository=PostgreSQLWorkspacePreferences(data,admission)
     backup=PostgreSQLWorkspaceBackupPort(session,repository)
-    bridge=FixedOcrBridge(native_ocr)
+    bridge=FixedOcrBridge(native_ocr,stall_seconds=15)
     owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=bridge)
     controller=PostgreSQLWorkspaceController(session,repository,psycopg.Error,
         assets=load_webui_assets(ROOT/"webui/dist"),backup=backup,local_admission=admission,knowledge_owner=owner)
@@ -142,12 +160,16 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     bridge.arm(blocked=True)
                     panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
                     require(bridge.entered.wait(3),"OCR_BROWSER_ENTERED")
-                    panel.get_by_role("button",name="OCR'yi iptal et",exact=True).click()
-                    bridge.release.set()
+                    phase="PG_OCR_BROWSER_CANCEL_ACK"
+                    cancel_via_browser(page,panel.get_by_role("button",name="OCR'yi iptal et",exact=True),origin,bridge)
+                    phase="PG_OCR_BROWSER_CANCEL_REAP"
                     owner._thread.join(8)
-                    require(not owner._thread.is_alive(),"PG_OCR_BROWSER_CANCEL")
+                    require(not owner._thread.is_alive(),"PG_OCR_BROWSER_CANCEL_REAP")
+                    phase="PG_OCR_BROWSER_CANCEL_NO_NATIVE"
+                    require(bridge.allowed_after is False and bridge.actual_calls==1,"PG_OCR_BROWSER_CANCEL_NO_NATIVE")
+                    phase="PG_OCR_BROWSER_CANCEL_RENDER"
                     expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
-                    require(bridge.allowed_after is False and bridge.actual_calls==1,"OCR_BROWSER_CANCEL")
+                    expect(panel.locator("pre")).to_have_count(0)
                     phase="PG_OCR_BROWSER_REVOKE"
                     select(panel);bridge.arm()
                     panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()

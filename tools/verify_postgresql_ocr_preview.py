@@ -34,7 +34,9 @@ def require(ok,code):
 class FixedOcrBridge:
     """Fixed synthetic race fixture, optionally calling exact native transport for admitted bytes."""
     engine_sha256="a"*64
-    def __init__(self,native=None):
+    def __init__(self,native=None,*,stall_seconds=5):
+        require(type(stall_seconds) is int and 1<=stall_seconds<=15,"PG_OCR_STALL_BOUND")
+        self.stall_seconds=stall_seconds
         self.native=native
         self.actual_calls=0
         if native is not None:self.engine_sha256=native.engine_sha256
@@ -52,7 +54,7 @@ class FixedOcrBridge:
     def recognize(self,source,cancel,allowed):
         require(source==PNG and allowed(),"PG_OCR_INITIAL_ADMISSION")
         self.calls+=1;self.entered.set()
-        require(self.release.wait(5),"PG_OCR_STALL")
+        require(self.release.wait(self.stall_seconds),"PG_OCR_STALL")
         self.allowed_after=allowed()
         if self.native is not None and self.allowed_after:
             # Actual native Windows bridge on every still-admitted invocation.
