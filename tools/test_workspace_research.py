@@ -156,6 +156,46 @@ class ResearchAccessTests(unittest.TestCase):
         self.cookie=self.login()
         self.assertFalse(self.call("GET","status")[1]["configured"])
 
+    def test_session_expiry_prevents_late_connect_from_sending_key_or_query(self):
+        self.service._transport=None
+        self.service._timeout=8
+        # Genuine session uses its default real monotonic clock, shortened
+        # only for this owned, isolated HTTP test.
+        with patch("services.web_workspace_session.SESSION_SECONDS", 1.8):
+            self.origin,self.code=self.server.issue_workspace_pairing()
+            self.origin=self.origin.rstrip("/")
+            self.cookie=self.login()
+        self.assertEqual(self.call("POST","configure",{"api_key":KEY,"confirm":True})[0],200)
+        entered,release=Event(),Event()
+        with patch("services.web_workspace_research.http.client.HTTPSConnection") as connection:
+            client=connection.return_value
+            def connect():
+                entered.set()
+                if not release.wait(6):
+                    raise AssertionError("fixture connect was not released")
+            client.connect.side_effect=connect
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future=executor.submit(self.call,"POST","search",{"query":QUERY,"confirm":True})
+                try:
+                    self.assertTrue(entered.wait(1))
+                    code,payload=future.result(timeout=4)
+                    self.assertEqual(code,403)
+                    self.assertNotIn("results",payload)
+                    self.assertNotIn(KEY,json.dumps(payload))
+                    self.assertTrue(self.service._job.cancelled.is_set())
+                    self.assertIsNone(self.service._key)
+                    self.assertFalse(release.is_set())
+                    self.assertEqual(self.call("GET","status")[0],403)
+                finally:
+                    release.set()
+                    self.service._worker.join(2)
+            client.request.assert_not_called()
+            client.close.assert_called_once()
+        self.origin,self.code=self.server.issue_workspace_pairing()
+        self.origin=self.origin.rstrip("/")
+        self.cookie=self.login()
+        self.assertFalse(self.call("GET","status")[1]["configured"])
+
     def test_deadline_includes_connect_and_quarantines_worker(self):
         self.service._transport=None
         self.service._timeout=1.0

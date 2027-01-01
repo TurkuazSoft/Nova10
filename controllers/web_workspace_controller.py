@@ -354,7 +354,8 @@ class WebWorkspaceController:
                 return denied()
             fields=self._body(headers,body)
             proof=headers.get(CSRF_HEADER)
-            job=self.session.run_bound(token,proof,lambda binding:self._research.admit(binding,fields))
+            job=self.session.run_bound_timed(token,proof,lambda binding,deadline:
+                self._research.admit(binding,fields,session_deadline=deadline),on_reject=lambda job:job.cancel())
             self._research.wait(job)
             return self.session.run_bound(token,proof,lambda binding:
                 _json(200,{"ok":True,**self._research.finish(binding,job)}))

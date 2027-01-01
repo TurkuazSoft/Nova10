@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs
 
 from controllers.web_workspace_controller import WebWorkspaceController
@@ -156,6 +156,29 @@ class SearxngWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.call("POST","search",SEARCH)[1]["provider"],"ollama-web-search")
         self.transport.assert_called_once_with(KEY,QUERY)
         self.assertEqual(len(self.requests),1)
+
+    def test_session_expiry_aborts_actual_loopback_and_denies_late_result(self):
+        with patch("services.web_workspace_session.SESSION_SECONDS", 1.8):
+            self.origin,self.code=self.server.issue_workspace_pairing()
+            self.origin=self.origin.rstrip("/")
+            self.cookie=self.login()
+        self.assertEqual(self.call("POST","configure",SELECT)[0],200)
+        self.block=True
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(self.call,"POST","search",SEARCH)
+            try:
+                self.assertTrue(self.entered.wait(1))
+                code,result=future.result(timeout=4)
+                self.assertEqual(code,403)
+                self.assertNotIn("results",result)
+                self.assertTrue(self.service._job.cancelled.is_set())
+                self.service._worker.join(2)
+                self.assertFalse(self.service._worker.is_alive())
+                self.assertFalse(self.release.is_set())
+            finally:
+                self.release.set()
+        self.assertEqual(len(self.requests),1)
+        self.assertEqual(self.call("POST","search",SEARCH)[0],403)
 
     def test_logout_revokes_inflight_request(self):
         def logout():

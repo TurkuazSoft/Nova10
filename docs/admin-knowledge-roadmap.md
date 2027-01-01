@@ -783,3 +783,24 @@ Windows-MSVC cross-target Rust typecheck. Windows native chain
 execution is still NOT_RUN until the exact CI receipt is downloaded
 and verified. Cancellation, revocation, source provenance, portable
 product integration and UI remain open.
+
+### Web research — natural session expiry
+
+The existing paired workspace prevented expired-session disclosure but
+could still continue an already admitted provider request until its
+independent eight-second deadline. A slow TLS connection could complete
+after the session expired, sending the key and query before the final
+session check. The existing authenticated lock now supplies a conservative
+server-only monotonic deadline to asynchronous research admission; no
+request parameter can extend it. The shorter provider/session deadline
+wins, an outstanding request is cancelled and a late connection cannot
+send. Clock failure during admission cancels the admitted job. Final
+session/epoch checks remain mandatory; an already transmitted query
+cannot be recalled. No permission or admin role is added.
+
+Regression: actual paired HTTP with shortened real session expiry,
+synthetic blocked TLS connect (no key/query sent) and actual delayed
+loopback HTTP (socket abort, no late result), reissue resets
+configuration, clock rollback cancels, and existing provider paths
+remain unchanged. Live Ollama provider authentication, native owner
+SearXNG admission and external daemon search remain NOT_RUN.

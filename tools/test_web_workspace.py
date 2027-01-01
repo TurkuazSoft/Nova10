@@ -51,6 +51,20 @@ class SessionTests(unittest.TestCase):
             self.session.run_bound(token, proof, read)
         self.assertIsNone(self.session.current_binding())
 
+    def test_timed_admission_rejects_and_cancels_on_clock_failure(self):
+        token, proof = self.session.login(self.session.issue())
+        admitted = object()
+        rejected = Mock()
+        def admit(binding, deadline):
+            self.assertIsNotNone(binding)
+            self.assertGreater(deadline,0)
+            self.now -= 1
+            return admitted
+        with self.assertRaises(PermissionError):
+            self.session.run_bound_timed(token,proof,admit,on_reject=rejected)
+        rejected.assert_called_once_with(admitted)
+        self.assertIsNone(self.session.current_binding())
+
     def test_single_use_and_revocation(self):
         code = self.session.issue()
         token, proof = self.session.login(code)

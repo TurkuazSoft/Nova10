@@ -147,6 +147,26 @@ class WorkspaceSession:
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return result
 
+    def run_bound_timed(self, token, proof, operation, *, on_reject):
+        """Admit bounded asynchronous I/O with a conservative monotonic deadline.
+
+        The deadline is server-only, never supplied by the browser. The
+        operation admits work but must not block under this lock. Final
+        disclosure still requires run_bound, including a fresh expiry check.
+        """
+        with self._lock:
+            sampled = time.monotonic()
+            now = self._now()
+            if not self._active(token, now) or not _matches(proof, self._csrf):
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            deadline = sampled + (self._session_until - now)
+            result = operation(self._binding, deadline)
+            if not self._active(token, self._now()) or not _matches(proof, self._csrf):
+                # Admission raced with expiry or a failed clock check.
+                on_reject(result)
+                raise PermissionError("WEB_WORKSPACE_DENIED")
+            return result
+
     def run_bound_write(self, token, proof, operation):
         """Serialize admission with logout; a committed write must not be reported as denied."""
         with self._lock:

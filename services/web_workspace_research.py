@@ -83,9 +83,11 @@ def parse_results(data):
 
 class _Search:
     """One ephemeral request, never an authority token or a persisted job."""
-    def __init__(self, binding, epoch, timeout):
+    def __init__(self, binding, epoch, timeout, *, session_deadline=None):
         self.binding, self.epoch = binding, epoch
-        self.deadline = monotonic() + timeout
+        deadline = monotonic() + timeout
+        self.session_limited = session_deadline is not None and session_deadline <= deadline
+        self.deadline = session_deadline if self.session_limited else deadline
         self.done = Event()
         self.cancelled = Event()
         self._lock = Lock()
@@ -99,6 +101,8 @@ class _Search:
         if self.cancelled.is_set():
             raise PermissionError("RESEARCH_NOT_CONFIGURED")
         if not self.remaining():
+            if self.session_limited:
+                raise PermissionError("RESEARCH_NOT_CONFIGURED")
             raise ResearchError("RESEARCH_TIMEOUT")
 
     def bind_abort(self, abort):
@@ -246,7 +250,7 @@ class WorkspaceResearch:
             self._key=key
             return self._status(binding)
 
-    def admit(self,binding,fields):
+    def admit(self,binding,fields,*,session_deadline=None):
         with self._lock:
             if binding is None or self._binding is not binding or self._provider is None:
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
@@ -263,7 +267,8 @@ class WorkspaceResearch:
                 raise ResearchError("RESEARCH_BUSY")
             if self._job is not None and not self._job.cancelled.is_set():
                 raise ResearchError("RESEARCH_BUSY")
-            job=_Search(binding,self._epoch,self._timeout)
+            job=_Search(binding,self._epoch,self._timeout,session_deadline=session_deadline)
+            job.check()
             self._job=job
             self._worker=Thread(target=self._run,args=(job,provider,key,port,query),
                                 daemon=True,name="nova10-research")
@@ -307,8 +312,16 @@ class WorkspaceResearch:
     def wait(self,job):
         # Do not wait under the session lock. Revocation wakes even a blocked DNS
         # or provider call. It cannot subsequently disclose a result.
-        if not job.done.wait(job.remaining()):
+        if not job.done.wait(job.remaining()) or (job.session_limited and not job.remaining()):
             job.cancel()
+            if job.session_limited:
+                # Clear only this expired configuration, not a replacement
+                # session that may have won the concurrent admission race.
+                with self._lock:
+                    if self._job is job and self._binding is job.binding and self._epoch is job.epoch:
+                        self._invalidate()
+                        self._binding=self._key=self._provider=None
+                raise PermissionError("RESEARCH_NOT_CONFIGURED")
             raise ResearchError("RESEARCH_TIMEOUT")
 
     def finish(self,binding,job):
