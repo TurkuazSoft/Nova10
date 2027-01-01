@@ -260,7 +260,7 @@ def main():
                 "knowledge_http_parity":"PASS","knowledge_http_scope":"PASS",
                 "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
                 "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
-                "knowledge_http_storage_failure":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
+                "knowledge_http_storage_failure":"PASS","knowledge_ocr_preview_http_synthetic":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
         receipt.update(native_private_root_acl="PASS",native_private_root_negative="PASS",
                        native_private_root_lease="PASS",
                        source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,

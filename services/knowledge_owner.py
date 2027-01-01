@@ -18,16 +18,26 @@ from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore,Knowledge
 from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
+from services.ocr_preview_contract import verify_png, verify_preview, SHA as OCR_SHA
 from services.knowledge_chat_context import validate_selection,resolve_reference,KnowledgeContextChanged
 
 
 class KnowledgeOwner:
-    def __init__(self,repository,bridge,session):
+    def __init__(self,repository,bridge,session,*,ocr_bridge=None):
         self._repo=repository
         # An explicit trusted composition may supply a scoped PostgreSQL
         # store. No browser field or ordinary pairing selects the backend.
         self._scoped=isinstance(repository,PostgreSQLKnowledgeStore)
         self._bridge=bridge
+        # Trusted composition only, never a browser-selected engine/path.
+        # An ordinary paired SQLite workspace cannot acquire OCR authority.
+        self._ocr_bridge=ocr_bridge
+        self._ocr_engine_sha=None
+        if ocr_bridge is not None:
+            pin=getattr(ocr_bridge,"engine_sha256",None)
+            if not self._scoped or type(pin) is not str or not OCR_SHA.fullmatch(pin):
+                raise ValueError("KNOWLEDGE_OCR_SCOPE")
+            self._ocr_engine_sha=pin
         self._session=session
         self._lock=Lock()
         self._binding=self._job=self._thread=None
@@ -48,7 +58,18 @@ class KnowledgeOwner:
             self._bound(binding)
             return True
         except (PermissionError,KnowledgeStorageError):
+            self._discard_ocr(binding)
             return False
+
+    def _discard_ocr(self,binding):
+        # Once an actual scope failure is observed, a later recovered
+        # observation must never revive an already completed OCR preview.
+        if self._ocr_bridge is not None:
+            with self._lock:
+                if (self._binding is binding and self._job is not None
+                        and self._job["operation"]=="ocr_preview"):
+                    self._cancel.set()
+                    self._binding=self._job=None
 
     def _repository(self,binding):
         return self._repo.bind(binding) if self._scoped else self._repo
@@ -175,7 +196,10 @@ class KnowledgeOwner:
         return self._launch(binding,collection,payload["name"],source,recorded.sha256,backup)
 
     def status(self,binding):
-        self._bound(binding)
+        try:self._bound(binding)
+        except (PermissionError,KnowledgeStorageError):
+            self._discard_ocr(binding)
+            raise
         with self._lock:
             # No old session's document name, digest or receipt is disclosed.
             job=deepcopy(self._job) if self._binding is binding and self._job is not None else None
@@ -204,6 +228,11 @@ class KnowledgeOwner:
                 self._cancel.set()
                 self._job["phase"]="cancelling"
                 return {"cancelled":True}
+            if self._job["operation"]=="ocr_preview" and self._job["phase"]=="completed":
+                self._job.pop("result",None)
+                self._job.update(phase="cancelled",error=None)
+                self._cancel.set()
+                return {"cancelled":True}
             return {"cancelled":self._job["phase"] in ("cancelling","cancelled")}
 
     def start(self,binding,fields,source):
@@ -220,6 +249,68 @@ class KnowledgeOwner:
         if not any(row["id"]==collection for row in self._repository(binding).list_collections()):
             raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
         return self._launch(binding,collection,name,source,sha,None)
+
+    @property
+    def ocr_configured(self):
+        return self._ocr_bridge is not None and self._scoped
+
+    def ocr_admitted(self,binding):
+        """No product capability without a trusted native bridge and durable owner."""
+        return self.ocr_configured and self.admitted(binding)
+
+    # @dev-id NOVA10-OCR-OWNER-001
+    # @contract Preview only, shared job/session scope; no DB, model, or network write.
+    def start_ocr_preview(self,binding,fields,source):
+        if not self.ocr_admitted(binding):
+            raise PermissionError("KNOWLEDGE_OCR_DENIED")
+        if type(fields) is not dict or set(fields)!={"source_sha256","confirm"} or fields["confirm"] is not True:
+            raise ValueError("KNOWLEDGE_OCR_FIELDS")
+        selected=verify_png(source,fields["source_sha256"])
+        with self._lock:
+            if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
+            cancel=Event();ident=uuid4().hex
+            self._cancel=cancel;self._binding=binding
+            self._job={"job_id":ident,"sha256":selected.sha256,"phase":"running",
+                       "error":None,"operation":"ocr_preview"}
+            self._thread=Thread(target=self._run_ocr_preview,
+                args=(binding,ident,source,selected,cancel),daemon=True,name="nova10-knowledge-ocr")
+            try:self._thread.start()
+            except RuntimeError:
+                self._job.update(phase="failed",error="KNOWLEDGE_WORKER_UNAVAILABLE")
+                raise PdfBridgeError("KNOWLEDGE_WORKER_UNAVAILABLE") from None
+            return dict(self._job)
+
+    def _run_ocr_preview(self,binding,ident,source,selected,cancel):
+        def allowed():
+            if cancel.is_set():return False
+            try:
+                return (self._session.run_current_binding_write(binding,self.ocr_admitted)
+                        and not cancel.is_set())
+            except (PermissionError,KnowledgeStorageError):
+                return False
+        try:
+            if not allowed():raise PermissionError("KNOWLEDGE_OCR_DENIED")
+            wire=self._ocr_bridge.recognize(source,cancel,allowed)
+            result=verify_preview(selected,wire,self._ocr_engine_sha)
+            def publish(current):
+                # Short recheck; parser/inference is always outside both locks.
+                if not self.ocr_admitted(current):
+                    raise PermissionError("KNOWLEDGE_OCR_DENIED")
+                with self._lock:
+                    if (current is not self._binding or self._job is None
+                            or self._job["job_id"]!=ident or cancel.is_set()):
+                        raise PermissionError("KNOWLEDGE_OCR_DENIED")
+                    self._job.update(phase="completed",error=None,result=result)
+            self._session.run_current_binding_write(binding,publish)
+            return
+        except PermissionError:
+            phase,error="cancelled",None
+        except Exception:
+            phase,error="failed","KNOWLEDGE_OCR_REJECTED"
+        with self._lock:
+            if self._binding is binding and self._job is not None and self._job["job_id"]==ident:
+                if cancel.is_set():phase,error="cancelled",None
+                self._job.update(phase=phase,error=error)
 
     def _launch(self,binding,collection,name,source,sha,backup):
         with self._lock:

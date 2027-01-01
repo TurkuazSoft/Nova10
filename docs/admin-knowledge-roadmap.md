@@ -899,3 +899,50 @@ by real Linux Tesseract 5.5.0 with the same pinned eng/tur models,
 `94f5fc5b21f72e74482bef3b879dce7953022635552f2b736292e410adbd470f`.
 This is not native Windows host execution. The prior fixed evidence
 stays mandatory; the actual host receipt is pending.
+
+### Owner-bound selected PNG OCR preview (local candidate)
+
+The existing KnowledgeOwner and PostgreSQL workspace controller now
+accept a bounded selected PNG preview only when a trusted composition
+supplies an independently pinned OCR bridge and the durable native
+owner's current enrolled session is valid. Normal pairing, SQLite,
+ordinary PostgreSQL setup, and the current product startup still do not
+grant OCR. Before reading a large body the current owner, origin and
+CSRF are checked; the same owner check gates the start, ongoing
+admission and publication. The route accepts only explicit confirmation,
+canonical base64, SHA-256 matching the selected bytes, and the narrow
+normalized PNG contract (dimensions, pixels, chunk structure and CRC).
+It offers no path, URL, executable, model, database write or new admin
+authority. The existing shared knowledge worker slot/cancel/status
+routes are reused; explicit cancel also discards a completed preview.
+An observed native scope failure removes the preview even if the same
+observation is later restored. Logout, expiry, re-pair and late worker
+results cannot reveal old text.
+
+The receipt must match independently configured engine hash, source
+digest and dimensions, exact schema and bounded safe UTF-8; it labels
+the result as unverified, not persisted, confidence unknown, local TR/EN
+Tesseract preview. It carries the source, engine and text hashes and
+page 1, never overwrites original PDF text, inserts catalog corrections,
+or silently indexes a user's document. No visible control or package
+installation is enabled until the approved Windows native bridge is
+composed and verified through this route. PDF raster and JPEG
+normalization plus explicit result persistence and revision provenance
+remain subsequent gates.
+
+Tests: 84 focused Python tests PASS including real loopback HTTP on
+the existing PG controller, prebody rejection, valid exact provenance,
+wrong receipt, native observation loss and recovery, cancel, expiry and
+logout. Actual rootless signed Debian PG 17.12 (Psycopg 3.3.11, exact
+wheel and libpq hashes) exercised both enrolled owners, the new route
+with fixed synthetic worker, no changed A/B backups, all previous
+14 knowledge checks and 30+3+3 routes. Additional developer-only
+isolated real Linux Tesseract 5.5.0 and exact public fixed PNG/model
+pins exercised the same real PostgreSQL HTTP route three times;
+both successful previews returned the exact TR/EN/OEM text and an
+intentionally altered receipt was denied. The common text hash is
+`94f5fc5b21f72e74482bef3b879dce7953022635552f2b736292e410adbd470f`.
+No native Windows OCR product proof, physical user PC test, real
+customer data, DB migration or release approval. Hosted PG candidate
+requires the additional `knowledge_ocr_preview_http_synthetic=PASS`
+receipt field; previous gates remain unchanged.

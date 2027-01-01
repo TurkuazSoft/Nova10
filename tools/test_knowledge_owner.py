@@ -13,6 +13,16 @@ from services.knowledge_owner import KnowledgeOwner
 from services.web_workspace_session import WorkspaceSession,SESSION_SECONDS
 from tools.test_pdf_document_contract import SOURCE,fixture
 
+from unittest.mock import Mock,patch
+
+from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
+from controllers.web_workspace_controller import KNOWLEDGE_OCR_PREVIEW_PATH
+from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore
+from services.ocr_preview_contract import verify_png, verify_preview, OcrPreviewError, digest
+from tools.verify_postgresql_ocr_preview import PNG,SOURCE_SHA,TEXT,FixedOcrBridge,verify_ocr_preview_http
+
+
+
 
 class FixtureBridge:
     def __init__(self,block=False):
@@ -121,6 +131,104 @@ class KnowledgeOwnerTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError,"BUSY"):
             self.write(lambda b:self.owner.start(b,self.fields,SOURCE))
         self.assertEqual(self.bridge.calls,1)
+
+
+class FixtureAdmission:
+    """No database in this unit fixture; signed PG runner uses real enrollment."""
+    def __init__(self):
+        self.obs=self.expected=self.binding=None
+        self.active=True;self.revision=0;self.expected_revision=None
+    def observe(self,obs):self.obs=obs
+    def set_b_active(self,active):self.active=active;self.revision+=1
+    def bind(self,binding):
+        self.binding=binding;self.expected=self.obs;self.expected_revision=self.revision
+    def current_owner(self,binding):
+        if (binding is not self.binding or self.expected != self.obs or not self.active
+                or self.expected_revision!=self.revision):
+            raise PermissionError("FIXTURE_SCOPE")
+        return self.obs
+
+
+class OcrPreviewContract(unittest.TestCase):
+    def test_input_and_exact_receipt(self):
+        selected=verify_png(PNG,SOURCE_SHA)
+        self.assertEqual((selected.width,selected.height),(2000,850))
+        valid={"schema":"nova10.ocr-preview.v1","source_sha256":SOURCE_SHA,
+               "width":2000,"height":850,"engine_sha256":"a"*64,"text":TEXT}
+        def verify(fields):
+            return verify_preview(selected,json.dumps(fields,ensure_ascii=False).encode(),"a"*64)
+        result=verify(valid)
+        self.assertEqual(result["text_sha256"],digest(TEXT.encode()))
+        self.assertEqual(result["text"],TEXT)
+        self.assertFalse(result["verified"]);self.assertFalse(result["persisted"])
+        for bad in ({"source_sha256":"b"*64},{"engine_sha256":"b"*64},{"width":True},
+                    {"height":849},{"text":"\0"},{"text":"x"*8193},{"verified":True},
+                    {"text":"\ud800"}):
+            # ensure_ascii=True represents isolated surrogate safely on the wire.
+            with self.assertRaises(OcrPreviewError):
+                verify_preview(selected,json.dumps({**valid,**bad}).encode(),"a"*64)
+        with self.assertRaises(OcrPreviewError):
+            verify_preview(selected,b'{"schema":"a","schema":"b"}',"a"*64)
+        for source in (PNG+b"X",PNG[:-1],PNG[:30]+b"\x00"+PNG[31:]):
+            with self.assertRaises(OcrPreviewError):verify_png(source,digest(source))
+        with self.assertRaises(OcrPreviewError):verify_png(PNG,"f"*64)
+
+    def test_no_ordinary_sqlite_or_untrusted_bridge(self):
+        session=WorkspaceSession()
+        with self.assertRaises(ValueError):
+            KnowledgeOwner(Mock(),Mock(),session,ocr_bridge=FixedOcrBridge())
+        admission=FixtureAdmission()
+        store=PostgreSQLKnowledgeStore(Mock(),admission,role="nova10_knowledge")
+        with self.assertRaises(ValueError):
+            KnowledgeOwner(store,Mock(),session,ocr_bridge=Mock(engine_sha256="not a pin"))
+
+    def test_actual_pg_controller_http_fixture(self):
+        admission=FixtureAdmission()
+        store=PostgreSQLKnowledgeStore(Mock(),admission,role="nova10_knowledge")
+        with patch.object(store,"check_binding",side_effect=lambda b:bool(admission.current_owner(b))):
+            result=verify_ocr_preview_http(store,admission,admission.observe,"owner-a","owner-b",admission.set_b_active)
+        self.assertEqual(result,{"knowledge_ocr_preview_http_synthetic":"PASS"})
+
+    def test_natural_expiry_withholds_late_preview(self):
+        admission=FixtureAdmission();admission.observe("owner")
+        store=PostgreSQLKnowledgeStore(Mock(),admission,role="nova10_knowledge")
+        clock=[0.0];session=WorkspaceSession(clock=lambda:clock[0]);session.start()
+        token,proof=session.login(session.issue(bind=admission.bind))
+        bridge=FixedOcrBridge();bridge.arm(blocked=True)
+        owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=bridge)
+        with patch.object(store,"check_binding",side_effect=lambda b:bool(admission.current_owner(b))):
+            try:
+                session.run_bound_write(token,proof,lambda b:owner.start_ocr_preview(b,
+                    {"source_sha256":SOURCE_SHA,"confirm":True},PNG))
+                self.assertTrue(bridge.entered.wait(2))
+                clock[0]=SESSION_SECONDS+1
+                bridge.release.set();owner._thread.join(6)
+                self.assertFalse(owner._thread.is_alive())
+                self.assertFalse(bridge.allowed_after)
+                with self.assertRaises(PermissionError):
+                    session.run_bound(token,proof,owner.status)
+                new_token,new_proof=session.login(session.issue(bind=admission.bind))
+                self.assertIsNone(session.run_bound(new_token,new_proof,owner.status)["job"])
+                self.assertNotIn("result",owner._job)
+            finally:
+                bridge.release.set();owner.stop()
+
+    def test_unconfigured_bridge_denied_prebody_and_direct(self):
+        admission=FixtureAdmission();admission.observe("owner")
+        store=PostgreSQLKnowledgeStore(Mock(),admission,role="nova10_knowledge")
+        session=WorkspaceSession();session.start()
+        token,proof=session.login(session.issue(bind=admission.bind))
+        owner=KnowledgeOwner(store,Mock(),session)
+        controller=PostgreSQLWorkspaceController(session,Mock(),RuntimeError,backup=Mock(),
+                                                  local_admission=admission,knowledge_owner=owner)
+        origin="http://127.0.0.1:12345"
+        h={"Origin":origin,"Host":"127.0.0.1:12345","Cookie":"nova10_workspace_session="+token,
+           "X-Nova10-CSRF":proof,"Content-Type":"application/json"}
+        with patch.object(store,"check_binding",return_value=True):
+            me=json.loads(controller.handle("GET","/api/auth/me",h,b"",origin=origin).body)
+            self.assertNotIn("knowledge.ocr.preview",me["permissions"])
+            self.assertFalse(controller.knowledge_upload_admitted(h,origin,KNOWLEDGE_OCR_PREVIEW_PATH))
+            self.assertEqual(controller.handle("POST",KNOWLEDGE_OCR_PREVIEW_PATH,h,b"{}",origin=origin).status,403)
 
 
 if __name__=="__main__":

@@ -250,6 +250,19 @@ def verify_knowledge_http(store, admission, set_observation, obs_a, obs_b,
             require(docs(h,logout_target)==[] and call(h,"GET","/api/knowledge/status")["job"] is None,"PG_KNOW_HTTP_LOGOUT_ROLLBACK")
             require(bridge.calls==6,"PG_KNOW_HTTP_WORKER_COUNT")
 
+            # Reuse the real native PG enrollment and product controller;
+            # fixed OCR bridge is separate from actual Windows host evidence.
+            from tools.verify_postgresql_ocr_preview import verify_ocr_preview_http
+            ocr_receipt=verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_active)
+            set_observation(obs_a)
+            h=login(admission.bind)
+            require(export(h,a)==backup_a and docs(h,logout_target)==[],"PG_OCR_NO_DB_WRITE")
+            set_observation(obs_b)
+            h=login(admission.bind)
+            require(export(h,b_target)==b_http_backup,"PG_OCR_B_NO_DB_WRITE")
+            set_observation(obs_a)
+            h=login(admission.bind)
+
             # A poisoned data connection must fail closed as a sanitized 503
             # rather than a traceback, and lose its visible capability.
             poison_connection()
@@ -264,4 +277,4 @@ def verify_knowledge_http(store, admission, set_observation, obs_a, obs_b,
     return {"knowledge_http_parity":"PASS","knowledge_http_scope":"PASS",
             "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
             "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
-            "knowledge_http_storage_failure":"PASS"}
+            "knowledge_http_storage_failure":"PASS",**ocr_receipt}

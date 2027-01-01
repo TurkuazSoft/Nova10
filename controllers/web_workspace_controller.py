@@ -21,6 +21,7 @@ from services.web_workspace_tasks import controlled_execution_preview
 from services.workspace_task_report import plan_report,trace_report
 from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.pdf_document_contract import MAX_PDF_BYTES
+from services.ocr_preview_contract import MAX_PNG_BYTES
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import MAX_BACKUP_BYTES
 from repositories.postgresql_knowledge import KnowledgeStorageError
@@ -38,21 +39,25 @@ MAX_BODY = 16384
 BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/restore")
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
+KNOWLEDGE_OCR_PREVIEW_PATH = "/api/knowledge/ocr/preview"
 KNOWLEDGE_RESTORE_PATH = "/api/knowledge/backup/restore"
 KNOWLEDGE_EXPORT_PATH = "/api/knowledge/backup/export"
 KNOWLEDGE_BACKUP_HEADERS = ("X-Nova10-Knowledge-Collection","X-Nova10-Knowledge-SHA256","X-Nova10-Knowledge-Confirm")
 
 KNOWLEDGE_UPLOAD_MAX = 4*((MAX_PDF_BYTES+2)//3)+4096
+KNOWLEDGE_OCR_UPLOAD_MAX = 4*((MAX_PNG_BYTES+2)//3)+4096
 KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
                         "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH,
                         "/api/knowledge/lookup/status","/api/knowledge/lookup")
-KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,
+KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,
                          "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH,
                          "/api/knowledge/lookup/grant")
 
 def workspace_body_limit(method, path):
     if method=="POST" and path==KNOWLEDGE_RESTORE_PATH:
         return MAX_BACKUP_BYTES
+    if method=="POST" and path==KNOWLEDGE_OCR_PREVIEW_PATH:
+        return KNOWLEDGE_OCR_UPLOAD_MAX
     if method=="POST" and path==KNOWLEDGE_UPLOAD_PATH:
         return KNOWLEDGE_UPLOAD_MAX
     if method=="POST" and path=="/api/knowledge/correct":
@@ -189,6 +194,17 @@ class WebWorkspaceController:
     def _knowledge_storage_available(self):
         return self._data is not None
 
+    def _ocr_available(self):
+        # Only separately composed native PostgreSQL owner may override.
+        return False
+
+    def _ocr_admitted(self,token,proof):
+        if not self._ocr_available() or self._knowledge is None:return False
+        try:
+            return self.session.run_bound(token,proof,self._knowledge.ocr_admitted)
+        except (PermissionError,KnowledgeStorageError):
+            return False
+
     def knowledge_upload_admitted(self,headers,origin,path=KNOWLEDGE_UPLOAD_PATH):
         # Admission before large reads. Restore is a raw fixed-size byte
         # envelope with exact metadata (no double JSON/base64 wrapping).
@@ -198,6 +214,9 @@ class WebWorkspaceController:
                     or not re.fullmatch(r"[a-f0-9]{64}",headers.get(KNOWLEDGE_BACKUP_HEADERS[1],""))
                     or headers.get(KNOWLEDGE_BACKUP_HEADERS[2])!="yes"):
                 return False
+        elif path==KNOWLEDGE_OCR_PREVIEW_PATH:
+            if headers.get("Content-Type")!="application/json" or not self._ocr_available():
+                return False
         elif path!=KNOWLEDGE_UPLOAD_PATH or headers.get("Content-Type")!="application/json":
             return False
         return (self._knowledge is not None and self._knowledge_storage_available() and origin is not None
@@ -205,7 +224,8 @@ class WebWorkspaceController:
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
                 and "Authorization" not in headers
-                and self._knowledge_admitted(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER)))
+                and (self._ocr_admitted if path==KNOWLEDGE_OCR_PREVIEW_PATH else self._knowledge_admitted)(
+                    _read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER)))
 
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
@@ -408,6 +428,19 @@ class WebWorkspaceController:
             fields={"collection":headers.get(KNOWLEDGE_BACKUP_HEADERS[0]),
                     "backup_sha256":headers.get(KNOWLEDGE_BACKUP_HEADERS[1]),"confirm":True}
             return _json(202,{"ok":True,**owner.start_restore(binding,fields,body)})
+        if path==KNOWLEDGE_OCR_PREVIEW_PATH:
+            if not self._ocr_available() or not owner.ocr_admitted(binding):
+                return denied()
+            fields=self._body(headers,body)
+            if set(fields)!={"source_sha256","confirm","data_base64"} or fields["confirm"] is not True:
+                return denied(400)
+            encoded=fields.pop("data_base64")
+            if type(encoded) is not str or not encoded.isascii() or len(encoded)>4*((MAX_PNG_BYTES+2)//3):
+                return denied(400)
+            source=base64.b64decode(encoded,validate=True)
+            if len(source)>MAX_PNG_BYTES or base64.b64encode(source).decode("ascii")!=encoded:
+                return denied(400)
+            return _json(202,{"ok":True,**owner.start_ocr_preview(binding,fields,source)})
         fields=self._body(headers,body)
         if path=="/api/knowledge/lookup/grant":
             return _json(200,{"ok":True,**owner.set_lookup_grant(binding,fields)})
