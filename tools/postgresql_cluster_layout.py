@@ -155,13 +155,27 @@ def prepare_fresh_cluster(root, share, *, bootstrap_role, password, windows, run
 
     run_init is supplied by the trusted host's fixed native process custody,
     not arguments from WebUI or a generic command executor. The Windows
-    ACL of the supplied root must already be enforced by the native owner.
-    This candidate does not itself grant or verify Windows account authority.
+    managed Windows path now verifies protected owner-only ACL by native
+    handle and acquires exclusive root lease before creating any stage.
+    The trusted ancestor and native application owner are still prerequisites.
     A managed Windows cluster uses protect_bootstrap=True. The existing
     unprotected layout remains for isolated fixtures/legacy inspection.
     """
     root=Path(root).absolute()
     share=Path(share).absolute()
+    require(type(windows) is bool and windows==(os.name=="nt"),"PG_LAYOUT_PLATFORM")
+    require(type(protect_bootstrap) is bool and (not protect_bootstrap or windows),
+            "PG_LAYOUT_VAULT_PLATFORM")
+    if protect_bootstrap:
+        from tools.postgresql_windows_private_root import private_root_lease
+        with private_root_lease(root):
+            return _prepare_cluster(root,share,bootstrap_role=bootstrap_role,password=password,
+                                    windows=windows,run_init=run_init,protect_bootstrap=True)
+    return _prepare_cluster(root,share,bootstrap_role=bootstrap_role,password=password,
+                            windows=windows,run_init=run_init,protect_bootstrap=False)
+
+
+def _prepare_cluster(root,share,*,bootstrap_role,password,windows,run_init,protect_bootstrap):
     directory(root)
     directory(share)
     require(root!=share and root not in share.parents and share not in root.parents,
@@ -177,7 +191,10 @@ def prepare_fresh_cluster(root, share, *, bootstrap_role, password, windows, run
             "PG_LAYOUT_VAULT_PLATFORM")
     pgdata=root/"db"
     plain(pgdata)
-    require(not pgdata.exists() and not any(root.iterdir()),"PG_LAYOUT_EXISTING")
+    # Only the protected Windows lease's own empty lock metadata is allowed.
+    from tools.runtime_instance_lock import LOCK_FILE_NAME
+    expected={LOCK_FILE_NAME} if protect_bootstrap else set()
+    require(not pgdata.exists() and {x.name for x in root.iterdir()}==expected,"PG_LAYOUT_EXISTING")
     cluster_id=str(uuid.uuid4())
     credential=None
     with owned_stage(root,".cluster-stage-") as stage:

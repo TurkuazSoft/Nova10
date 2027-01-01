@@ -10,6 +10,7 @@ No service/registry, elevation, arbitrary command, external PID termination,
 or real product startup authority. A failed stop never signals a replacement
 PID: only this instance's own Job may be force-closed as abnormal cleanup.
 """
+from contextlib import ExitStack
 import ctypes as c
 from ctypes import wintypes as w
 import os
@@ -136,25 +137,28 @@ class WindowsPostgresJob:
         self._pid=None
         self._prepared=prepared
         self.port=port
-        # Existing private roots/host lease are prerequisites. Re-verify
-        # immutable runtime and stopped metadata before creating any process.
+        from tools.postgresql_windows_private_root import private_root_lease
+        self._leases=ExitStack()
         self._installer=PortablePostgreSQLInstaller(app_root)
-        installed=self._installer.verify()
-        self._binary=installed.binary_dir
-        require(open_prepared_cluster(prepared.root)==prepared and
-                prepared.read_bootstrap(), "PG_JOB_CLUSTER")
-        require(prepared.root != installed.root and
-                prepared.root not in installed.root.parents and
-                installed.root not in prepared.root.parents, "PG_JOB_CLUSTER")
-        require(loopback_port_free(port),"PG_JOB_PORT_BUSY")
-        self._start_args=tuple(prepared.start_args(port,windows=True))
-        self._stop_args=("pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop")
-        self._env=_fixed_environment(self._binary,prepared.root)
-        self._k=_native_kernel()
-        k=self._k
-        self._job=k.CreateJobObjectW(None,None)
-        require(bool(self._job),"PG_JOB_CREATE")
         try:
+            # Lock order is immutable runtime then isolated data root.
+            base=self._installer.base
+            require(prepared.root != base and prepared.root not in base.parents and
+                    base not in prepared.root.parents,"PG_JOB_CLUSTER")
+            self._leases.enter_context(private_root_lease(base))
+            self._leases.enter_context(private_root_lease(prepared.root))
+            installed=self._installer.verify()
+            self._binary=installed.binary_dir
+            require(open_prepared_cluster(prepared.root)==prepared and
+                    prepared.read_bootstrap(), "PG_JOB_CLUSTER")
+            require(loopback_port_free(port),"PG_JOB_PORT_BUSY")
+            self._start_args=tuple(prepared.start_args(port,windows=True))
+            self._stop_args=("pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop")
+            self._env=_fixed_environment(self._binary,prepared.root)
+            self._k=_native_kernel()
+            k=self._k
+            self._job=k.CreateJobObjectW(None,None)
+            require(bool(self._job),"PG_JOB_CREATE")
             limits=_ExtendedLimits()
             limits.BasicLimitInformation.LimitFlags=0x2000 # KILL_ON_JOB_CLOSE, no breakaway
             require(k.SetInformationJobObject(self._job,9,c.byref(limits),c.sizeof(limits)),"PG_JOB_LIMITS")
@@ -268,6 +272,7 @@ class WindowsPostgresJob:
         if self._job:
             self._k.CloseHandle(self._job)
             self._job=None
+        self._leases.close()
 
     def stop(self):
         require(bool(self._job),"PG_JOB_NOT_RUNNING")
@@ -286,7 +291,9 @@ class WindowsPostgresJob:
 
     def abort(self):
         """Abnormal cleanup of our job only; never removes a pidfile."""
-        if not self._job:return
+        if not self._job:
+            self._release()
+            return
         try:
             if self._active():
                 require(self._k.TerminateJobObject(self._job,1),"PG_JOB_TERMINATE")

@@ -51,6 +51,7 @@ class NativeJobContractTests(unittest.TestCase):
     def test_failed_stop_aborts_only_own_job(self):
         job=WindowsPostgresJob.__new__(WindowsPostgresJob)
         job._job=10;job._postmaster=20
+        job._leases=Mock()
         job._k=Mock();job._k.TerminateJobObject.return_value=True
         job._k.WaitForSingleObject.return_value=0
         job._active=Mock(side_effect=[1,0])

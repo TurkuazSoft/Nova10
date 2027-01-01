@@ -1136,7 +1136,7 @@ Windows native fixture requires actual DPAPI roundtrip, cross-cluster/role and
 truncated/tampered ciphertext rejection, use of the reopened password for
 actual SCRAM authentication, and same-cluster restart with preserved data.
 Linux retains the independent fixture without pretending to run DPAPI.
-Native evidence pending for this candidate. Product supervisor ownership,
+Native Windows DPAPI roundtrip/negative and reopened SCRAM verification passed job in Foundation 53091379703 (artifact 18381992922); full Foundation acceptance still pending at the time of this entry. Product supervisor ownership,
 credential roles, identity binding and real-user cutover remain separate.
 
 References: Microsoft Win32
@@ -1184,3 +1184,45 @@ References: Microsoft [Job Objects](https://learn.microsoft.com/en-us/windows/wi
 [GetExtendedTcpTable](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable),
 [PostgreSQL 17.12 pg_ctl source](https://github.com/postgres/postgres/blob/REL_17_12/src/bin/pg_ctl/pg_ctl.c),
 and PostgreSQL [pg_ctl](https://www.postgresql.org/docs/17/app-pg-ctl.html).
+
+### Protected Windows roots and exclusive host leases (native candidate)
+
+New local-drive application-owned PostgreSQL runtime and cluster roots are
+created as direct children using a native security descriptor with the current
+TokenUser explicitly recorded as owner and exactly two protected inheritable
+full-access allow ACEs (current user and SYSTEM). No broad group, elevation,
+recursive ACL change, or mutation of an existing unprotected root. Existing
+roots are opened with native READ_CONTROL/attributes and reparse-point
+awareness; the actual handle is checked for directory type, owner, protected
+DACL and exact two allow ACEs, then held without delete sharing. Creation
+fails closed if the filesystem cannot preserve this descriptor. Ancestors
+must already belong to the trusted application host; same-account hostile
+writers and privileged administrators/SYSTEM are not a separate security
+boundary, and this root check is not a comprehensive per-file ACL audit for
+arbitrarily modified existing descendants.
+
+Protected Windows initialization takes the cluster's exclusive existing
+runtime-instance byte lock before entering initdb staging. Its empty lock file
+is management metadata, not a database or credential. The exact runtime
+installation root uses the same lease and refuses replacement. The fixed
+Windows PostgreSQL Job obtains both native root handles and OS locks in stable
+runtime-then-cluster order before startup/credential lookup; retains both
+through stop/drain or abnormal Job cleanup. No second engine/process starts
+while the lease is held. Root handles prevent ordinary rename/delete while
+held, not a claim that every ancestor path manipulation is impossible.
+A failed native ownership check never repairs existing ACLs or resets DBs.
+
+Actual Windows QA now requires native protected ACL creation, unchanged
+unprotected-root refusal, held-directory rename and competing-lease denial,
+the job's two leases retained during actual DB ownership, and all previous
+restricted-token read, DPAPI, native Job lifecycle, SCRAM and DB/HTTP gates.
+Linux remains independently tested. Windows results for this candidate are
+pending. Native Windows application / Rust authority integration, real
+operator identity, remaining database roles and safe actual user-data
+migration are still separate gates. No production configuration or default
+storage is switched by these helpers.
+
+References: [CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createdirectoryw),
+[CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
+[GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo),
+[Security descriptor control](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control).

@@ -202,7 +202,7 @@ def main():
     version = run(["postgres", "--version"])
     if windows:
         # The wrapper owns and deletes this exact empty fresh fixture. It
-        # inherits the direct current-user ACL repaired on the disposable root.
+        # has a new protected current-user/SYSTEM-only native directory ACL.
         cluster = Path(os.environ["NOVA10_PG_FIXTURE_ROOT"]).resolve(strict=True)
         base = Path.cwd().resolve(strict=True)
         from tools.windows_qa_package import plain
@@ -273,6 +273,7 @@ def main():
         owned_job=None
         job_custody="NOT_RUN"
         job_negative="NOT_RUN"
+        job_leases="NOT_RUN"
         if windows:
             from tools.postgresql_windows_job import WindowsPostgresJob
             # An occupied loopback port must fail before any pg_ctl start.
@@ -298,6 +299,14 @@ def main():
                 mark_phase("PG_CTL_START")
                 owned_job=WindowsPostgresJob(base/"app-root",prepared,port)
                 owned_job.assert_running()
+                from tools.postgresql_windows_private_root import private_root_lease
+                for leased in (prepared.root,base/"app-root"/"runtime"/"postgresql"):
+                    try:
+                        with private_root_lease(leased):
+                            raise RuntimeError("PG_QA_JOB_ROOT_LEASE_ACCEPTED")
+                    except PortablePostgreSQLError as exc:
+                        require(str(exc)=="PG_ROOT_LEASE_BUSY","PG_QA_JOB_ROOT_LEASE_REASON")
+                job_leases="PASS"
             else:
                 run(prepared.start_args(port,windows=windows))
             system_identifier = db("SELECT system_identifier FROM pg_control_system();", database="postgres")
@@ -504,8 +513,8 @@ RESET ROLE;
             # A different disposable cluster tests force-close semantics. No
             # real data, existing users or normal-restart evidence modified.
             from tools.portable_ollama_process import loopback_port_free
-            abnormal_root=base/"job-abort-fixture"
-            abnormal_root.mkdir()
+            from tools.postgresql_windows_private_root import create_private_directory
+            abnormal_root=create_private_directory(base,"job-abort-fixture")
             abnormal=prepare_fresh_cluster(abnormal_root,share,bootstrap_role=roles["bootstrap"],
                     password=secrets.token_hex(32),windows=True,run_init=fixed_init,protect_bootstrap=True)
             with socket.socket() as fresh:
@@ -530,7 +539,8 @@ RESET ROLE;
                       "native_bootstrap_vault_negative":vault_negative,
                       "native_managed_job_lifecycle":job_custody,
                       "native_managed_job_port_refusal":job_negative,
-                      "native_managed_job_abnormal_cleanup":job_abnormal}, ensure_ascii=False))
+                      "native_managed_job_abnormal_cleanup":job_abnormal,
+                      "native_managed_job_held_root_leases":job_leases}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

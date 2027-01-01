@@ -248,14 +248,31 @@ class PortablePostgreSQLInstaller:
 
     def _base(self):
         directory(self.app_root)
-        for path in (self.base.parent,self.base):
-            plain(path)
-            path.mkdir(exist_ok=True)
-            directory(path)
+        parent=self.base.parent
+        plain(parent)
+        parent.mkdir(exist_ok=True)
+        directory(parent)
+        plain(self.base)
+        if os.name=="nt":
+            from tools.postgresql_windows_private_root import create_private_directory, PrivateDirectory
+            if not self.base.exists():
+                create_private_directory(parent,"postgresql")
+            with PrivateDirectory(self.base):
+                pass
+        else:
+            self.base.mkdir(exist_ok=True)
+            directory(self.base)
 
     def verify(self, cancel=None):
         cancel=cancel or Event()
         check_cancel(cancel)
+        if os.name=="nt":
+            from tools.postgresql_windows_private_root import PrivateDirectory
+            with PrivateDirectory(self.base):
+                return self._verify_inventory(cancel)
+        return self._verify_inventory(cancel)
+
+    def _verify_inventory(self,cancel):
         directory(self.app_root)
         directory(self.base.parent)
         directory(self.base)
@@ -292,7 +309,12 @@ class PortablePostgreSQLInstaller:
         try:
             self._base()
             plain(self.base/"runtime.lock")
-            with hold_runtime_instance(self.base):
+            if os.name=="nt":
+                from tools.postgresql_windows_private_root import private_root_lease
+                lease=private_root_lease(self.base)
+            else:
+                lease=hold_runtime_instance(self.base)
+            with lease:
                 check_cancel(cancel)
                 plain(self.install_dir)
                 if self.install_dir.exists():
@@ -334,5 +356,9 @@ class PortablePostgreSQLInstaller:
                 return self.verify(cancel)
         except RuntimeInstanceBusyError:
             raise PortablePostgreSQLError("POSTGRESQL_PREPARE_BUSY") from None
+        except PortablePostgreSQLError as exc:
+            if str(exc)=="PG_ROOT_LEASE_BUSY":
+                raise PortablePostgreSQLError("POSTGRESQL_PREPARE_BUSY") from None
+            raise
         except (OSError,ValueError,zipfile.BadZipFile):
             raise PortablePostgreSQLError("POSTGRESQL_PREPARE_IO") from None

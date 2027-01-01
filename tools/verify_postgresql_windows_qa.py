@@ -97,8 +97,37 @@ def main():
         # Create the exact empty cluster workspace under the inherited direct
         # SID grant before starting the embedded interpreter; no global temp
         # staging under a different ACL.
-        cluster = base / "cluster-fixture"
-        cluster.mkdir()
+        from tools.postgresql_windows_private_root import (create_private_directory,
+            PrivateDirectory, private_root_lease)
+        cluster=create_private_directory(base,"cluster-fixture")
+        # Native ACL proof on a different empty, disposable probe. Existing
+        # unprotected root is refused without modifying sentinel or ACL.
+        unprotected=base/"unprotected-pg-test"
+        unprotected.mkdir()
+        sentinel=unprotected/"keep.txt"
+        sentinel.write_bytes(b"preserve")
+        try:
+            with PrivateDirectory(unprotected):
+                raise RuntimeError("PG_QA_ROOT_UNPROTECTED_ACCEPTED")
+        except PortablePostgreSQLError as exc:
+            require(str(exc) in {"PG_ROOT_OWNER","PG_ROOT_DACL_PROTECTED","PG_ROOT_DACL_EXACT"},
+                    "PG_QA_ROOT_UNPROTECTED_REASON")
+        require(sentinel.read_bytes()==b"preserve","PG_QA_ROOT_UNPROTECTED_MUTATION")
+        protected_probe=create_private_directory(base,"cluster")
+        with private_root_lease(protected_probe):
+            try:
+                with private_root_lease(protected_probe):
+                    raise RuntimeError("PG_QA_ROOT_LEASE_ACCEPTED")
+            except PortablePostgreSQLError as exc:
+                require(str(exc)=="PG_ROOT_LEASE_BUSY","PG_QA_ROOT_LEASE_REASON")
+            try:
+                protected_probe.rename(base/"unexpected-pg-rename")
+            except OSError:
+                pass
+            else:
+                (base/"unexpected-pg-rename").rename(protected_probe)
+                raise RuntimeError("PG_QA_ROOT_RENAME_ACCEPTED")
+        require(protected_probe.is_dir(),"PG_QA_ROOT_RENAME_MUTATION")
         require(shutil.disk_usage(base).free >= 3 * 1024**3, "PG_QA_DISK")
         archive = base / "pg.zip"
         fetch(PG_URL, PG_SHA, ARCHIVE_SIZE, archive)
@@ -171,6 +200,7 @@ def main():
                 and receipt["native_managed_job_lifecycle"]=="PASS"
                 and receipt["native_managed_job_port_refusal"]=="PASS"
                 and receipt["native_managed_job_abnormal_cleanup"]=="PASS"
+                and receipt["native_managed_job_held_root_leases"]=="PASS"
                 and len(receipt["checks"]) == 8 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
@@ -198,7 +228,9 @@ def main():
                 "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
                 "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
                 "knowledge_http_storage_failure":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
-        receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
+        receipt.update(native_private_root_acl="PASS",native_private_root_negative="PASS",
+                       native_private_root_lease="PASS",
+                       source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=installed.inventory_sha256,
                        inventory_count=installed.file_count, portable_runtime_install="PASS", portable_runtime_reuse="PASS", portable_runtime_tamper_refused="PASS", driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,
                        native_user_identity="NOT_RUN", release_authorized=False,

@@ -2,6 +2,7 @@
 # Amac: Portable PostgreSQL yerel payload guvenligi ve yeniden kullanimi.
 # Modul - Python Test | BURAK DEV STANDARD
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,8 @@ class PortablePostgreSQLTests(unittest.TestCase):
         inventory={k:hashlib.sha256(v).hexdigest() for k,v in files.items()}
         with patch.multiple(pg,INVENTORY_COUNT=1,INVENTORY_SHA=pg.inventory_digest(inventory),
                            PINS={},BIN_DLLS=set(),NOTICES=set()):
+            if os.name=="nt":
+                self.ins._base()
             self.ins.install_dir.mkdir(parents=True)
             import json
             marker={"version":pg.VERSION,"archive_sha256":pg.PG_SHA,"inventory_sha256":pg.INVENTORY_SHA,"count":1}
