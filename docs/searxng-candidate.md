@@ -68,3 +68,44 @@ from signed Debian security packages in an isolated test directory, no system
 installation. First npm attempt lacked a writable cache; clean isolated cache
 and unchanged lock resolved it. Real SearXNG upstream and product admin still
 NOT_RUN.
+
+
+## Real upstream process, offline qualification (Linux QA only)
+
+SearXNG upstream [66aa12c6](https://github.com/searxng/searxng/tree/66aa12c6f5fa1a76d4be1918c6c1cd296f18a749)
+(tree dd5eea632f112f250b2e82284df7390cc594a857) is unmodified.
+The Linux x64 Python 3.12 QA environment uses the 35 hash-locked wheels
+in `tools/searxng-qa/requirements-linux-py312.lock`. A separate, explicit
+developer-only harness launches the actual upstream WSGI application
+using a host-owned inherited IPv4 loopback listener, only the upstream
+read-only SQLite engine and synthetic two-row database. It exercises
+the real Nova10 paired HTTP search without storing the query or
+result, refuses client port/admin input and missing CSRF, and stops
+the owned child after withdrawing the provider.
+
+Important qualification finding: even when all plugins are disabled,
+the upstream initialization attempts to fetch ClearURL tracker rules.
+An offline-engine setting alone is therefore not an offline security
+boundary. The QA guest loads a Linux seccomp filter before upstream
+import, denying new socket and connect syscalls (also io_uring_setup);
+actual IPv4/IPv6 socket and connect probes fail with EPERM. The fresh
+cache startup reports the blocked ClearURL retrieval. Werkzeug requires
+a temporary socket when adopting an inherited descriptor, so only the
+empty listener adoption occurs before filtering. No SearXNG code is
+modified. QA authority is not production admin, Windows portable
+service management, full process isolation, or live provider approval.
+
+Reproduce in a clean sibling workspace, no global install:
+
+```sh
+git clone https://github.com/searxng/searxng.git searxng-upstream
+git -C searxng-upstream checkout --detach 66aa12c6f5fa1a76d4be1918c6c1cd296f18a749
+uv venv .searxng-qa-venv --python 3.12
+uv pip sync --python .searxng-qa-venv/bin/python --require-hashes tools/searxng-qa/requirements-linux-py312.lock
+.searxng-qa-venv/bin/python -m tools.verify_searxng_daemon_candidate --upstream searxng-upstream --receipt searxng-qa-receipt.json
+```
+
+The upstream application is AGPL-3.0-or-later; this QA is not a bundled
+distribution. Before any packaging, review licenses/notices, runtime
+integrity and product authority. No live provider search, Windows
+service or native owner credential admission was tested.
