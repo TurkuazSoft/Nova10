@@ -204,6 +204,8 @@ def main():
                 and receipt["native_managed_job_held_root_leases"]=="PASS"
                 and receipt["product_identity_schema_fixture"]=="PASS"
                 and receipt["product_data_schema_fixture"]=="PASS"
+                and receipt["product_workspace_host_fixture"]=="PASS"
+                and receipt["product_workspace_host_restart"]=="PASS"
                 and receipt["native_product_role_vault_roundtrip"]=="PASS"
                 and receipt["native_product_role_vault_negative"]=="PASS"
                 and receipt["native_product_role_vault_restart"]=="PASS"

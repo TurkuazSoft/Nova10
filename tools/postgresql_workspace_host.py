@@ -1,0 +1,238 @@
+# Dosya Yolu: REPO_ROOT/tools/postgresql_workspace_host.py
+# Amac: Yerel PostgreSQL job gözetiminde sabit rol ve kullanıcı servis bileşimi.
+# Modul - Python Host | BURAK DEV STANDARD
+"""Host-owned connection and repository composition, not an HTTP authority.
+
+The native supervisor must admit the exact prepared cluster. A separately
+approved native owner must issue a binding; a web operator cannot select
+PostgreSQL, enroll an owner, request a password or open a connection. The
+bootstrap connection is closed before the workspace is returned.
+"""
+from contextlib import ExitStack, contextmanager
+import os
+import re
+from threading import Lock
+
+from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES
+from repositories.postgresql_owner_enrollment import PostgreSQLWorkspaceEnrollmentReader
+from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
+from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBackupPort
+from repositories.postgresql_workspace_chat_port import PostgreSQLChatJobPort
+from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore
+from services.project_memory_session import WindowsAccountObservation
+from services.workspace_owner_admission import WorkspaceOwnerAdmission
+from services.web_workspace_session import WorkspaceSession
+from tools.postgresql_role_vault import read_role_password
+
+DENIED = "PG_WORKSPACE_HOST_REFUSED"
+WORKSPACE_ROLES = ("nova10_workspace_auth", "nova10_data", "nova10_knowledge")
+BOOTSTRAP_ROLES = ("nova10_bootstrap", "nova10_qa_bootstrap")
+
+
+def _require(condition):
+    if not condition:
+        raise PermissionError(DENIED)
+
+
+def _connect_fixed(port, role, password, custody):
+    """Exact loopback, SCRAM, known role; no ambient libpq config or passwords."""
+    _require(type(port) is int and 1024 <= port <= 65535
+             and role in (*LOGIN_ROLES, *BOOTSTRAP_ROLES)
+             and type(password) is str and re.fullmatch(r"[0-9a-f]{64}", password)
+             and not any(key.upper().startswith("PG") for key in os.environ))
+    import psycopg
+    from psycopg.pq import TransactionStatus
+
+    connection = None
+    try:
+        custody()
+        connection = psycopg.connect(
+            host="127.0.0.1", hostaddr="127.0.0.1", port=port, dbname=DATABASE,
+            user=role, password=password, sslmode="disable", gssencmode="disable",
+            require_auth="scram-sha-256", connect_timeout=3, autocommit=True,
+            client_encoding="UTF8", options="-c search_path=pg_catalog -c statement_timeout=10000",
+            application_name="Nova10Workspace")
+        custody()
+        _require(connection.info.transaction_status == TransactionStatus.IDLE)
+        expected_super = role in BOOTSTRAP_ROLES
+        row = connection.execute("""SELECT current_database(),current_user,session_user,
+            host(inet_server_addr()),inet_server_port(),rolcanlogin,rolsuper,rolinherit,
+            rolcreaterole,rolcreatedb,rolreplication,rolbypassrls
+            FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
+        _require(row[:7] == (DATABASE,role,role,"127.0.0.1",port,True,expected_super))
+        if not expected_super:
+            _require(row[7:] == (False,False,False,False,False))
+            _require(connection.execute("""SELECT count(*) FROM pg_catalog.pg_auth_members m
+                JOIN pg_catalog.pg_roles r ON r.oid=m.member OR r.oid=m.roleid
+                WHERE r.rolname=current_user""").fetchone() == (0,))
+        _require(connection.execute("SELECT NULLIF(current_setting('nova10.owner_id',true),'')").fetchone() == (None,))
+        custody()
+        return connection
+    except BaseException as exc:
+        if connection is not None:
+            connection.close()
+        if not isinstance(exc,Exception):
+            raise
+        # libpq diagnostics can contain sensitive parameters/paths.
+        raise PermissionError(DENIED) from None
+
+
+class PostgreSQLWorkspaceHost:
+    """For the trusted foreground composition only, with no raw SQL surface.
+
+    Uses one existing WorkspaceSession and separate auth/data/knowledge
+    connections. Jobs and export share the same owner and transaction fences.
+    Restore, admin/system writes and native identity enrollment are not
+    exposed. Neither a successful role login nor construction starts a
+    session or issues a code.
+    """
+    def __init__(self, auth, data, knowledge, *, observe, custody):
+        self._resources = (auth,data,knowledge)
+        self._custody = custody
+        self._observe = observe
+        self._closed = False
+        self._lock = Lock()
+        self.session = WorkspaceSession()
+        def current():
+            if self._closed:
+                return None
+            try:
+                self._custody()
+            except Exception:
+                return None
+            return self._observe()
+        self._reader = PostgreSQLWorkspaceEnrollmentReader(auth)
+        self.admission = WorkspaceOwnerAdmission(self._reader, observe=current)
+        self.repository = PostgreSQLWorkspacePreferences(data,self.admission)
+        self.knowledge = PostgreSQLKnowledgeStore(knowledge,self.admission,role="nova10_knowledge")
+        self.chat_jobs = PostgreSQLChatJobPort(self.session,self.repository)
+        self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
+        self._controller = None
+
+    def controller(self, assets, *, provider=None):
+        """Share the native-tested product dispatcher; no SQLite fallback."""
+        import psycopg
+        from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
+        from services.web_workspace_chat import WorkspaceLocalChat
+        with self._lock:
+            _require(not self._closed and self._controller is None)
+            self._custody()
+            chat = None if provider is None else WorkspaceLocalChat(None,provider,job_port=self.chat_jobs)
+            self._controller = PostgreSQLWorkspaceController(
+                self.session,self.repository,psycopg.Error,assets=assets,
+                local_chat=chat,backup=self.backup)
+            return self._controller
+
+    def issue_local_pairing(self, *, source, output):
+        """Foreground console confirmation, separate from ordinary web pairing."""
+        _require(source.isatty() and output.isatty())
+        def approve():
+            print("NOVA10 — PostgreSQL kullanıcı alanı",file=output)
+            print("Yalnızca kayıtlı yerel Windows hesabının sohbet, proje ve "
+                  "belgeleri açılır. Sistem ayarları veya yönetici yetkisi verilmez.",
+                  file=output)
+            print("Bu oturumu açmak için EVET yaz: ",end="",file=output,flush=True)
+            return source.readline(16) in ("EVET\n","EVET\r\n")
+        return self._issue_pairing(approve=approve)
+
+    def _issue_pairing(self, *, approve):
+        """Trusted local confirmation; approval is not derived from pairing."""
+        with self._lock:
+            _require(not self._closed)
+            self._custody()
+            before = self._observe()
+            _require(isinstance(before,WindowsAccountObservation))
+            enrollment = self._reader.lookup(before.sid_sha256)
+            _require(enrollment is not None and enrollment.active
+                     and enrollment.sid_sha256 == before.sid_sha256)
+            _require(approve() is True and self._observe() == before)
+            self._custody()
+            def bind(binding):
+                self.admission.bind(binding)
+                if self._observe() != before or self._reader.lookup(before.sid_sha256) != enrollment:
+                    self.admission.revoke(binding)
+                    raise PermissionError(DENIED)
+            return self.session.issue(bind=bind)
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                # Invalidate the session before draining workers. They cannot
+                # commit after the session stop. Never access a different DB.
+                self.session.stop()
+                self.admission.revoke()
+                if self._controller is not None:
+                    self._controller.stop_chat()
+            finally:
+                with ExitStack() as cleanup:
+                    for connection in self._resources:
+                        cleanup.callback(connection.close)
+
+
+@contextmanager
+def _open_workspace_roles(port, credential, *, observe, custody):
+    """Shared fixed factory; credential callback stays with the trusted host."""
+    with ExitStack() as stack:
+        connections=[]
+        for role in WORKSPACE_ROLES:
+            connection = _connect_fixed(port,role,credential(role),custody)
+            stack.callback(connection.close)
+            connections.append(connection)
+        workspace = PostgreSQLWorkspaceHost(*connections,observe=observe,custody=custody)
+        # On partial opening every connection was registered. On successful
+        # opening let the host own the connections through its shutdown.
+        stack.pop_all()
+        try:
+            yield workspace
+        finally:
+            workspace.close()
+
+
+@contextmanager
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False):
+    """Open the exact native owned Windows cluster, not a remote DB.
+
+    Existing native cluster and separate role vault only. The caller retains
+    the job and has to stop it after closing the workspace. The fixture branch
+    accepts only the distinct QA bootstrap layout, never a product cluster.
+    No product startup is enabled here.
+    """
+    from tools.postgresql_windows_job import WindowsPostgresJob
+    from tools.postgresql_cluster_layout import PreparedCluster
+    _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
+             and type(fixture) is bool and os.name=="nt")
+    expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
+    _require(prepared.bootstrap_role == expected)
+    if fixture:
+        _require(callable(observe))
+    else:
+        # Product observation cannot come from a request or arbitrary
+        # callback. Recheck the same native account for the lifetime.
+        from tools.windows_memory_account import read_windows_account
+        _require(observe is None)
+        original = read_windows_account()
+        _require(isinstance(original,WindowsAccountObservation))
+        def observe():
+            now = read_windows_account()
+            return now if now == original else None
+
+    def custody():
+        job.assert_workspace_target(prepared)
+
+    credentials = {}
+    with _connect_fixed(job.port,expected,bootstrap_password,custody) as admin:
+        for role in WORKSPACE_ROLES:
+            credentials[role] = read_role_password(admin,prepared.cluster_id,role,fixture=fixture)
+    bootstrap_password = None
+    # Bootstrap is closed before the normal login and no plaintext is held
+    # in the returned graph. Python strings cannot promise zeroization.
+    def credential(role):
+        return credentials.pop(role)
+    try:
+        with _open_workspace_roles(job.port,credential,observe=observe,custody=custody) as workspace:
+            yield workspace
+    finally:
+        credentials.clear()

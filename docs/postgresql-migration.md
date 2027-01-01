@@ -1330,3 +1330,43 @@ non-loopback row, unexplained bind error or accepted connection fails.
 Native Job termination/drain and retained process handle checks are
 unchanged. Startup always requires a genuinely free port; no SO_REUSEADDR,
 port seizure, PID kill, or stale PID cleanup is added.
+
+### Native-scope workspace host and shared HTTP dispatcher
+
+The scoped settings/projects/history/files/notes/prompt/tasks and chat
+dispatch used by the native PostgreSQL QA has moved to
+`controllers/postgresql_workspace_controller.py`. It reuses the canonical
+controller's validation/projection, the existing session lock and the
+durable enrollment check. Unsupported routes are denied, never redirected
+to an unrelated SQLite store. The host-composed controller also supports
+owner-only backup export; restore is still unavailable in the product.
+
+`tools/postgresql_workspace_host.py` composes the existing enrollment,
+workspace, chat-job, knowledge and export repositories with separate
+auth/data/knowledge connections. The Windows host must retain the native
+job for the exact prepared cluster. The three fixed role credentials are
+unsealed with a short-lived bootstrap login that is closed before the
+normal logins. Loopback address and port, server identity, SCRAM, idle
+transaction state, restricted role attributes, membership and empty owner
+context are checked; inherited PG environment configuration is refused.
+Partial connection failure closes acquired connections. The approved
+foreground local terminal can issue a pairing only for an existing active
+enrollment; the current native account is rechecked before binding and
+before repository operations. This is not a browser or system-admin grant.
+Shutdown stops the session and controller workers before closing the
+private connections; the owning supervisor then stops the job.
+
+The same real HTTP dispatcher is exercised by the existing native parity
+suite (30 data, three backup and three chat routes, with the separate QA
+restore role). The product-named role fixture now also opens the actual
+workspace host and checks two synthetic owners, owner-specific reads and
+writes, export, denied unbound/stale-owner/unsupported requests, and
+connection cleanup. Windows checks opening from the protected vault through
+the retained native job and reopening after the same cluster restarts.
+The Linux native fixture uses ephemeral synthetic credentials only.
+
+The host graph is not yet selected by normal `nova10` startup. The fixed
+portable Python driver acquisition/loading, native foreground initialization
+and admission, product chat/model selection/knowledge controller wiring,
+restore grant and real data migration remain separate gates. SQLite
+remains unchanged and no real user data is opened or migrated.

@@ -5,71 +5,22 @@
 import base64
 import http.client
 import json
-import re
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from controllers.web_workspace_controller import (WebWorkspaceController, WorkspaceResponse,
     CSRF_HEADER, BACKUP_RECEIPT_HEADER, BACKUP_UPLOAD_PATHS, denied, _json)
-from repositories.postgresql_workspace_data_port import run_data_request
 from repositories.workspace_repository import WorkspaceConflict
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_session import WorkspaceSession
 from tools.control_plane_http_server import ControlPlaneHttpServer
 
 
-def route_mode(method, path):
-    # None is denied, not a fallback. The existing controller owns validation
-    # and result projection; this table only scopes the admitted operation.
-    if method == "GET" and path in ("/api/settings", "/api/projects",
-                                     "/api/conversations", "/api/prompt-templates", "/api/tasks"):
-        return False
-    if (method,path) == ("POST","/api/conversations/search"):
-        return False
-    if (method, path) in (("PATCH", "/api/settings"), ("POST", "/api/projects"),
-                          ("POST", "/api/projects/delete"), ("POST", "/api/conversations"),
-                          ("POST", "/api/conversations/delete"), ("POST", "/api/conversations/continue"),
-                          ("POST", "/api/prompt-templates")):
-        return True
-    if method == "PATCH" and re.fullmatch(r"/api/(?:projects|conversations|prompt-templates)/[A-Za-z0-9_-]{32}", path):
-        return True
-    if method == "GET" and re.fullmatch(r"/api/(?:conversations|tasks)/[A-Za-z0-9_-]{32}(?:/export)?", path):
-        return False
-    if method == "POST" and re.fullmatch(r"/api/prompt-templates/[A-Za-z0-9_-]{32}/delete", path):
-        return True
-    match = re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/(notes|files)(?:/([A-Za-z0-9_-]{32})(/delete)?)?", path)
-    if match:
-        kind,key,remove=match.groups()
-        if method=="GET" and not remove:
-            return False
-        if method=="POST" and (key is None or remove):
-            return True
-        if method=="PATCH" and kind=="notes" and key and not remove:
-            return True
-    return None
-
-
-class PreferencesHttpCandidate(WebWorkspaceController):
-    def __init__(self, session, repository, driver_error):
-        # No full data capability advertised in /api/auth/me. No alternate
-        # product entry point, local model, backup or generic method endpoint.
-        super().__init__(session, {})
-        self._repository = repository
-        self._driver_error = driver_error
-
-    def _dispatch_workspace_data(self, method, path, headers, body, token):
-        mode = route_mode(method, path)
-        if mode is None:
-            return denied(403 if method == "GET" else 404)
-        try:
-            # Unlike the default branch, run_data_request takes the one
-            # session lock. The scoped service never escapes this callback.
-            return run_data_request(self.session, self._repository, token, headers.get(CSRF_HEADER),
-                lambda port: self._route_data(method, path, headers, body, scoped_data=WorkspaceData(port)),
-                write=mode)
-        except self._driver_error:
-            return denied(503)
+# The actual product dispatch is exercised in this native QA, rather than
+# reimplementing the scope in a fixture-only controller.
+from controllers.postgresql_workspace_controller import (
+    PostgreSQLWorkspaceController as PreferencesHttpCandidate, route_mode)
 
 
 class BackupHttpCandidate(PreferencesHttpCandidate):

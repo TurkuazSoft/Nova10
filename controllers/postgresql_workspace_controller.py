@@ -1,0 +1,84 @@
+# Dosya Yolu: REPO_ROOT/controllers/postgresql_workspace_controller.py
+# Amac: Native onaylı PostgreSQL kullanıcı alanı için gerçek HTTP dispatch katmanı.
+# Modul - Python Controller | BURAK DEV STANDARD
+"""Explicit host-composed dispatch. No automatic backend selection or grant.
+
+The same validation and projections as SQLite are reused under the existing
+session and durable enrollment locks. Unsupported routes are denied; they
+never fall through to an unrelated SQLite database. General product startup,
+capability advertisement and restore stay disabled until their own gates.
+"""
+import re
+
+from controllers.web_workspace_controller import (
+    WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, denied)
+from repositories.postgresql_workspace_data_port import run_data_request
+from services.web_workspace_data import WorkspaceData
+
+
+def route_mode(method, path):
+    # None is denied, not a fallback. The existing controller owns validation
+    # and result projection; this table only scopes the admitted operation.
+    if method == "GET" and path in ("/api/settings", "/api/projects",
+                                     "/api/conversations", "/api/prompt-templates", "/api/tasks"):
+        return False
+    if (method,path) == ("POST","/api/conversations/search"):
+        return False
+    if (method, path) in (("PATCH", "/api/settings"), ("POST", "/api/projects"),
+                          ("POST", "/api/projects/delete"), ("POST", "/api/conversations"),
+                          ("POST", "/api/conversations/delete"), ("POST", "/api/conversations/continue"),
+                          ("POST", "/api/prompt-templates")):
+        return True
+    if method == "PATCH" and re.fullmatch(r"/api/(?:projects|conversations|prompt-templates)/[A-Za-z0-9_-]{32}", path):
+        return True
+    if method == "GET" and re.fullmatch(r"/api/(?:conversations|tasks)/[A-Za-z0-9_-]{32}(?:/export)?", path):
+        return False
+    if method == "POST" and re.fullmatch(r"/api/prompt-templates/[A-Za-z0-9_-]{32}/delete", path):
+        return True
+    match = re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/(notes|files)(?:/([A-Za-z0-9_-]{32})(/delete)?)?", path)
+    if match:
+        kind,key,remove=match.groups()
+        if method=="GET" and not remove:
+            return False
+        if method=="POST" and (key is None or remove):
+            return True
+        if method=="PATCH" and kind=="notes" and key and not remove:
+            return True
+    return None
+
+
+class PostgreSQLWorkspaceController(WebWorkspaceController):
+    """Trusted composition only; a PostgreSQL connection is not a grant."""
+    def __init__(self, session, repository, driver_error, *, assets=None,
+                 local_chat=None, backup=None):
+        super().__init__(session, {} if assets is None else assets,
+                         local_chat=local_chat)
+        self._repository = repository
+        self._driver_error = driver_error
+        self._pg_backup = backup
+
+    def _dispatch_workspace_data(self, method, path, headers, body, token):
+        proof = headers.get(CSRF_HEADER)
+        try:
+            if (method, path) == ("GET", "/api/workspace/backup/export") and not body:
+                if self._pg_backup is None:
+                    return denied()
+                return WorkspaceResponse(200, "application/json; charset=utf-8",
+                                         self._pg_backup.export(token, proof))
+            if ((method,path)==("POST","/api/chat") or
+                    method=="GET" and re.fullmatch(r"/api/chat/[A-Za-z0-9_-]{32}",path) or
+                    method=="POST" and re.fullmatch(r"/api/chat/[A-Za-z0-9_-]{32}/cancel",path)):
+                if self._local_chat is None:
+                    return denied()
+                run = self.session.run_bound if method=="GET" else self.session.run_bound_write
+                return run(token, proof,
+                           lambda binding: self._route_data(method,path,headers,body,binding))
+            mode = route_mode(method, path)
+            if mode is None:
+                return denied(403 if method=="GET" else 404)
+            return run_data_request(self.session, self._repository, token, proof,
+                lambda port: self._route_data(method, path, headers, body,
+                                             scoped_data=WorkspaceData(port)),
+                write=mode)
+        except self._driver_error:
+            return denied(503)

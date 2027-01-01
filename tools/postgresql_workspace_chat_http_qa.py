@@ -3,7 +3,6 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Fixed synthetic local provider, no production activation or native identity claim."""
 import json
-import re
 import time
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -22,21 +21,7 @@ from tools.test_workspace_local_chat import synthetic_server
 
 class ChatHttpCandidate(PreferencesHttpCandidate):
     def __init__(self, session, repository, driver_error, chat):
-        super().__init__(session,repository,driver_error)
-        # Deliberately no data readiness or capability advertisement.
-        self._chat=self._local_chat=chat
-
-    def _dispatch_workspace_data(self,method,path,headers,body,token):
-        if ((method,path)==("POST","/api/chat") or
-                method=="GET" and re.fullmatch(r"/api/chat/[A-Za-z0-9_-]{32}",path) or
-                method=="POST" and re.fullmatch(r"/api/chat/[A-Za-z0-9_-]{32}/cancel",path)):
-            try:
-                run=self.session.run_bound if method=="GET" else self.session.run_bound_write
-                return run(token,headers.get(CSRF_HEADER),
-                           lambda binding:self._route_data(method,path,headers,body,binding))
-            except self._driver_error:
-                return denied(503)
-        return super()._dispatch_workspace_data(method,path,headers,body,token)
+        super().__init__(session,repository,driver_error,local_chat=chat)
 
 
 def verify_chat_http(repository,admission,session,references,set_observation,obs_a,obs_b,driver_error):

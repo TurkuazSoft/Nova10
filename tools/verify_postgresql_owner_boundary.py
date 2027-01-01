@@ -130,6 +130,8 @@ def main():
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
     product_identity="NOT_RUN"
+    product_workspace_host="NOT_RUN"
+    product_workspace_host_restart="NOT_RUN"
     role_vault_roundtrip=role_vault_negative=role_vault_restart="NOT_RUN"
 
     def mark_phase(label):
@@ -394,9 +396,10 @@ RESET ROLE;
                 if ns.preferences_parity:
                     checks["workspace_preferences_parity"]=prefs
                 from postgresql_product_identity_qa import exercise_product_identity
-                role_vault_roundtrip,role_vault_negative=exercise_product_identity(
+                role_vault_roundtrip,role_vault_negative,product_workspace_host=exercise_product_identity(
                     port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
-                    cluster_id=prepared.cluster_id if windows else None)
+                    cluster_id=prepared.cluster_id if windows else None,
+                    job=owned_job if windows else None,prepared=prepared)
                 product_identity="PASS"
                 checks["durable_native_owner_admission"] = "PASS"
             else:
@@ -505,9 +508,11 @@ RESET ROLE;
             expect("SELECT count(*) FROM system.settings;", "1", "system")
             expect("SELECT count(*) FROM data.messages;", "0", "data")
             if windows and ns.owner_admission:
-                from postgresql_product_identity_qa import verify_product_role_vault_restart
+                from postgresql_product_identity_qa import verify_product_role_vault_restart, verify_workspace_host_restart
                 role_vault_restart=verify_product_role_vault_restart(port=port,bootstrap_role=roles["bootstrap"],
                     bootstrap_password=passwords["bootstrap"],cluster_id=prepared.cluster_id)
+                product_workspace_host_restart=verify_workspace_host_restart(job=owned_job,prepared=prepared,
+                    bootstrap_password=passwords["bootstrap"])
             cluster_restart="PASS"
         finally:
             if windows:
@@ -584,6 +589,8 @@ RESET ROLE;
                       "native_managed_job_held_root_leases":job_leases,
                       "product_identity_schema_fixture":product_identity,
                       "product_data_schema_fixture":product_identity,
+                      "product_workspace_host_fixture":product_workspace_host,
+                      "product_workspace_host_restart":product_workspace_host_restart,
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

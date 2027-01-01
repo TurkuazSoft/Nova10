@@ -10,7 +10,7 @@ from repositories.postgresql_owner_enrollment import PostgreSQLWorkspaceEnrollme
 from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES, provision_identity, enroll_new_owner
 
 
-def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, cluster_id=None):
+def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, cluster_id=None, job=None, prepared=None):
     import psycopg
     from postgresql_driver_qa import require
     params=dict(host="127.0.0.1", port=port, dbname=DATABASE,
@@ -204,7 +204,9 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
             raise RuntimeError("PG_QA_PRODUCT_WRONG_PASSWORD")
 
 
-    return ("PASS","PASS") if protected else ("NOT_RUN","NOT_RUN")
+    host_graph=exercise_workspace_host(port=port,passwords=passwords,observe_a=a,observe_b=b,
+        job=job,prepared=prepared,bootstrap_password=bootstrap_password)
+    return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
 
 
 def verify_product_role_vault_restart(*, port, bootstrap_role, bootstrap_password, cluster_id):
@@ -222,4 +224,104 @@ def verify_product_role_vault_restart(*, port, bootstrap_role, bootstrap_passwor
                 if role=="nova10_system":
                     require(login.execute("SELECT count(*) FROM system.accounts").fetchone()==(2,),
                             "PG_QA_ROLE_VAULT_RESTART_DATA")
+    return "PASS"
+
+
+def exercise_workspace_host(*, port, passwords, observe_a, observe_b, job, prepared,
+                            bootstrap_password):
+    """Actual composed HTTP controller, backup and owner switching on same DB."""
+    import json
+    from controllers.web_workspace_controller import CSRF_HEADER
+    from services.workspace_backup import parse_bundle
+    from tools.postgresql_workspace_host import _open_workspace_roles, open_owned_vault_workspace
+    from tools.postgresql_workspace_http_qa import _server
+    from postgresql_driver_qa import require
+
+    observation = observe_a
+
+    def observe():
+        return observation
+
+    if job is None:
+        context = _open_workspace_roles(port,passwords.__getitem__,observe=observe,custody=lambda:None)
+    else:
+        context = open_owned_vault_workspace(job,prepared,bootstrap_password,
+                                            observe=observe,fixture=True)
+    with context as host:
+        controller=host.controller({})
+        with _server(controller) as request:
+            def refusal(action):
+                try:
+                    action()
+                except PermissionError:
+                    return
+                raise RuntimeError("PG_QA_WORKSPACE_HOST_ADMISSION")
+            def login():
+                code=host._issue_pairing(approve=lambda:True)
+                status,headers,raw=request("POST","/api/auth/login",{"code":code})
+                require(status==200,"PG_QA_WORKSPACE_HOST_LOGIN")
+                return {"Cookie":headers["Set-Cookie"].split(";",1)[0],
+                        CSRF_HEADER:json.loads(raw)["csrf"]}
+            refusal(lambda:host._issue_pairing(approve=lambda:False))
+            require(request("GET","/api/projects")[0]==403,"PG_QA_WORKSPACE_HOST_UNBOUND")
+            h=login()
+            def projects(headers):
+                status,_,raw=request("GET","/api/projects",headers=headers)
+                return status,json.loads(raw)
+            status,result=projects(h)
+            require(status==200 and result["projects"][0]["name"]=="A - Türkçe",
+                    "PG_QA_WORKSPACE_HOST_A")
+            status,_,raw=request("GET","/api/workspace/backup/export",headers=h)
+            require(status==200,"PG_QA_WORKSPACE_HOST_EXPORT")
+            rows,counts,sha=parse_bundle(raw)
+            require(counts["projects"]==1 and rows["projects"][0]["name"]=="A - Türkçe"
+                    and set(rows)==set(counts),"PG_QA_WORKSPACE_HOST_EXPORT_SCOPE")
+            require(request("GET","/api/workspace/backup/export",
+                        headers={**h,CSRF_HEADER:"bad"})[0]==403,"PG_QA_WORKSPACE_HOST_EXPORT_DENIED")
+            # Not a write/restore or system-settings surface.
+            require(request("POST","/api/workspace/backup/restore",raw,headers=h)[0] in (403,404)
+                    and request("GET","/api/system/settings",headers=h)[0] in (403,404),
+                    "PG_QA_WORKSPACE_HOST_ROUTE_DENIED")
+            observation=observe_b
+            require(projects(h)[0]==403,"PG_QA_WORKSPACE_HOST_CHANGED_OWNER")
+            hb=login()
+            status,result=projects(hb)
+            require(status==200 and result["projects"][0]["name"]=="B - Türkçe",
+                    "PG_QA_WORKSPACE_HOST_B")
+            # One actual write with the shared product dispatcher.
+            status,_,_=request("PATCH","/api/settings",{"display_name":"B çalışma alanı"},headers=hb)
+            require(status==200,"PG_QA_WORKSPACE_HOST_WRITE")
+            observation=observe_a
+            ha=login()
+            status,_,raw=request("GET","/api/settings",headers=ha)
+            require(status==200 and json.loads(raw)["settings"]["display_name"]!="B çalışma alanı",
+                    "PG_QA_WORKSPACE_HOST_WRITE_SCOPE")
+        refusal(lambda:host._issue_pairing(approve=lambda:True))
+    require(all(c.closed for c in host._resources),"PG_QA_WORKSPACE_HOST_CLOSE")
+    return "PASS"
+
+
+def verify_workspace_host_restart(*, job, prepared, bootstrap_password):
+    """Reopen actual owned cluster and existing workspace without bootstrap role leakage."""
+    import json
+    from services.project_memory_session import WindowsAccountObservation
+    from controllers.web_workspace_controller import CSRF_HEADER
+    from tools.postgresql_workspace_host import open_owned_vault_workspace
+    from tools.postgresql_workspace_http_qa import _server
+    from postgresql_driver_qa import require
+    b=WindowsAccountObservation("b"*64,(3,4),2)
+    with open_owned_vault_workspace(job,prepared,bootstrap_password,
+                                    observe=lambda:b,fixture=True) as host:
+        with _server(host.controller({})) as request:
+            status,headers,raw=request("POST","/api/auth/login",{
+                "code":host._issue_pairing(approve=lambda:True)})
+            require(status==200,"PG_QA_WORKSPACE_HOST_RESTART")
+            h={"Cookie":headers["Set-Cookie"].split(";",1)[0],
+               CSRF_HEADER:json.loads(raw)["csrf"]}
+            status,_,raw=request("GET","/api/settings",headers=h)
+            require(status==200 and json.loads(raw)["settings"]["display_name"]=="B çalışma alanı",
+                    "PG_QA_WORKSPACE_HOST_RESTART")
+            status,_,raw=request("GET","/api/projects",headers=h)
+            require(status==200 and json.loads(raw)["projects"][0]["name"]=="B - Türkçe",
+                    "PG_QA_WORKSPACE_HOST_RESTART")
     return "PASS"

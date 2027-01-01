@@ -1,0 +1,68 @@
+# Dosya Yolu: REPO_ROOT/tools/test_postgresql_workspace_host.py
+# Amac: Sabit bağlantı, kısmi açılış ve native kullanıcı onay sınırı.
+# Modul - Python Test | BURAK DEV STANDARD
+import io
+import unittest
+from unittest.mock import Mock, patch
+
+from services.project_memory_session import WindowsAccountObservation
+from services.workspace_owner_admission import WorkspaceOwnerEnrollment
+from tools.postgresql_workspace_host import (
+    PostgreSQLWorkspaceHost, _connect_fixed, _open_workspace_roles, WORKSPACE_ROLES)
+
+
+class WorkspaceHostContracts(unittest.TestCase):
+    def test_bad_role_port_or_ambient_libpq_denied_before_connection(self):
+        for port,role in ((5432,"postgres"),(False,"nova10_data"),(65536,"nova10_data")):
+            with self.subTest(port=port,role=role), self.assertRaises(PermissionError):
+                _connect_fixed(port,role,"a"*64,Mock())
+        with patch.dict("os.environ",{"PGSERVICE":"foreign"}), self.assertRaises(PermissionError):
+            _connect_fixed(5432,"nova10_data","a"*64,Mock())
+
+    def test_partial_login_closes_owned_connection_and_never_returns_graph(self):
+        first=Mock()
+        with patch("tools.postgresql_workspace_host._connect_fixed",side_effect=[first,PermissionError()]) as connect:
+            with self.assertRaises(PermissionError):
+                with _open_workspace_roles(5432,lambda role:"a"*64,observe=Mock(),custody=Mock()):
+                    self.fail("partial graph exposed")
+            first.close.assert_called_once_with()
+            self.assertEqual([arg.args[1] for arg in connect.call_args_list], list(WORKSPACE_ROLES[:2]))
+
+    def test_success_scope_always_closes_graph(self):
+        con=[Mock() for _ in WORKSPACE_ROLES]
+        graph=Mock()
+        with patch("tools.postgresql_workspace_host._connect_fixed",side_effect=con), \
+                patch("tools.postgresql_workspace_host.PostgreSQLWorkspaceHost",return_value=graph):
+            with self.assertRaises(RuntimeError):
+                with _open_workspace_roles(5432,lambda role:"a"*64,observe=Mock(),custody=Mock()) as opened:
+                    self.assertIs(opened,graph)
+                    raise RuntimeError("worker stopped")
+        graph.close.assert_called_once_with()
+
+    def test_local_pairing_rejects_nonterminal_and_cancelled_prompt(self):
+        host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+        host._issue_pairing=Mock(side_effect=lambda *,approve:approve())
+        with self.assertRaises(PermissionError):
+            host.issue_local_pairing(source=io.StringIO("EVET\n"),output=io.StringIO())
+        host._issue_pairing.assert_not_called()
+        class Terminal(io.StringIO):
+            def isatty(self):return True
+        for raw in ("Hayır\n","EVET","EVET fazla\n",""):
+            self.assertFalse(host.issue_local_pairing(source=Terminal(raw),output=Terminal()))
+        self.assertTrue(host.issue_local_pairing(source=Terminal("EVET\n"),output=Terminal()))
+
+    def test_changed_native_account_after_approval_never_issues_pairing(self):
+        from threading import Lock
+        host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+        host._lock=Lock();host._closed=False
+        host._custody=Mock();host._reader=Mock();host.session=Mock()
+        a=WindowsAccountObservation("a"*64,(1,2),1)
+        host._observe=Mock(side_effect=[a,WindowsAccountObservation("b"*64,(2,3),2)])
+        host._reader.lookup.return_value=WorkspaceOwnerEnrollment("10000000-0000-4000-8000-000000000000","a"*64,1,True)
+        with self.assertRaises(PermissionError):
+            host._issue_pairing(approve=lambda:True)
+        host.session.issue.assert_not_called()
+
+
+if __name__=="__main__":
+    unittest.main()

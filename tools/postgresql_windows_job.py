@@ -277,6 +277,11 @@ class WindowsPostgresJob:
         require(self._read_pid()==self._pid and matching_listener(_tcp_table(),self.port,self._pid)
                 and k.WaitForSingleObject(self._postmaster,0)==258,"PG_JOB_LISTENER")
 
+    def assert_workspace_target(self, prepared):
+        """The currently owned cluster must be the host's exact prepared target."""
+        require(prepared == self._prepared, "PG_JOB_CLUSTER")
+        self.assert_running()
+
     def _active(self):
         row=_Accounting()
         require(self._k.QueryInformationJobObject(self._job,1,c.byref(row),c.sizeof(row),None),
