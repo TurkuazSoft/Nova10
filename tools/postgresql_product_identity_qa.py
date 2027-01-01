@@ -150,6 +150,20 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         require(admin.execute("SELECT count(*) FROM system.accounts").fetchone()==(1,)
                 and admin.execute(f"SELECT count(*) FROM {SETTINGS_TABLE}").fetchone()==(1,),
                 "PG_QA_PRODUCT_ENROLLMENT_ROLLBACK")
+        # A native account/custody change at the final enrollment boundary
+        # must roll back account, enrollment and both guards on real PG.
+        calls=0
+        def revoked_custody():
+            nonlocal calls
+            calls+=1
+            if calls==2:
+                raise PermissionError("PG_QA_PRODUCT_OWNER_REVOKED")
+        refused(lambda:enroll_new_owner(admin,b,"Revoked",fixture=True,custody=revoked_custody))
+        require(calls==2 and admin.execute("SELECT count(*) FROM system.accounts").fetchone()==(1,)
+                and admin.execute("SELECT count(*) FROM system.workspace_owner_enrollments").fetchone()==(1,)
+                and admin.execute(f"SELECT count(*) FROM {SETTINGS_TABLE}").fetchone()==(1,)
+                and admin.execute(f"SELECT count(*) FROM {TABLES[0]}").fetchone()==(1,),
+                "PG_QA_PRODUCT_ENROLLMENT_ROLLBACK")
         owner_b=enroll_new_owner(admin,b,"Fixture B",fixture=True)
         require(owner_a!=owner_b,"PG_QA_PRODUCT_OWNER_COLLISION")
         with connect("nova10_workspace_auth") as auth, connect("nova10_data") as data, \

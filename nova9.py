@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--portable-qa", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--portable-tray", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--portable-memory", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--portable-postgresql-setup", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         ARG_NATIVE_HOST_OBSERVATION, action="store_true", help=argparse.SUPPRESS
     )
@@ -72,6 +73,20 @@ def main() -> int:
     args = parser.parse_args()
     if args.check_config and args.native_host_observation:
         parser.error("native host observation requires the runtime lifecycle")
+    if args.portable_postgresql_setup:
+        if args.native_host_observation or args.config_dir != DEFAULT_CONFIG_DIRECTORY:
+            failure("postgresql_setup", "PG_LOCAL_SETUP_REFUSED")
+            return EXIT_STARTUP_FAILED
+        try:
+            from tools.postgresql_local_setup import run_local_setup
+            result = run_local_setup(source=sys.stdin, output=sys.stderr)
+        except (Exception, KeyboardInterrupt):
+            failure("postgresql_setup", "PG_LOCAL_SETUP_REFUSED")
+            return EXIT_STARTUP_FAILED
+        emit({"application":"Nova10", "stage":"postgresql_setup", "result":result,
+              "default_backend_changed":False,"migration_performed":False,
+              "workspace_started":False})
+        return EXIT_OK
     if args.portable_qa or args.portable_tray or args.portable_memory:
         from tools.portable_qa import configure_portable_environment
 

@@ -698,6 +698,18 @@ print(json.dumps({'python':'.'.join(map(str,sys.version_info[:3])),'yaml':yaml._
         verify_extracted(extracted,manifest_sha)
         need(digest(package)==package_sha and not self.git("status","--porcelain","-z"),"QA_FINAL_BYTES_OR_SOURCE_CHANGED")
         self.receipt["native_windows_observation_smoke"]="PASS"
+        # Real packaged canonical setup option must refuse a redirected
+        # caller before optional runtime acquisition or user-data creation.
+        pg_local=state/"PGSetupDeniedLocal"
+        pg_local.mkdir()
+        from tools.postgresql_local_setup import DATA_NAME
+        denied_setup=subprocess.run([str(nova),"--postgresql-setup"],cwd=extracted,
+            env=dict(smoke_env,LOCALAPPDATA=str(pg_local)),stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30,check=False)
+        need(denied_setup.returncode==1 and b"PG_LOCAL_SETUP_REFUSED" in denied_setup.stdout
+             and not (pg_local/DATA_NAME).exists() and not (extracted/"runtime/postgresql").exists(),
+             "QA_PG_SETUP_NONINTERACTIVE")
+        self.receipt["native_postgresql_setup_noninteractive"]="PASS"
         self.finish_stage()
         self.stage="native-controlled-execution-fixture"
         # The runner's Python is deliberately dependency-free; use the exact

@@ -554,6 +554,25 @@ RESET ROLE;
             elif (root / "db" / "postmaster.pid").is_file():
                 run(["pg_ctl", "-D", str(root / "db"), "-m", "fast", "-w", "stop"])
             require(not (root / "db" / "postmaster.pid").exists(), "PG_QA_CLEANUP")
+        native_setup_reopen="NOT_RUN"
+        native_setup_enrollment="NOT_RUN"
+        if windows:
+            from services.project_memory_session import WindowsAccountObservation
+            from tools.postgresql_local_setup import _owned_setup_job, _ensure_owner
+            native_obs=WindowsAccountObservation("a"*64,(1,2),1)
+            # Reopen the same already accepted cluster through the actual
+            # setup host; existing enrollment must require no second write.
+            mark_phase("PG_CTL_START")
+            with _owned_setup_job(base/"app-root",prepared,observe_now=lambda:native_obs,
+                                  before=native_obs,fixture=True) as (setup_job,setup_password):
+                def unexpected_approval():
+                    raise RuntimeError("PG_QA_SETUP_EXISTING")
+                require(_ensure_owner(setup_job,prepared,setup_password,
+                                     observe_now=lambda:native_obs,before=native_obs,
+                                     approve=unexpected_approval,fixture=True)=="existing",
+                        "PG_QA_SETUP_EXISTING")
+            require(open_prepared_cluster(root)==prepared,"PG_QA_SETUP_EXISTING")
+            native_setup_reopen="PASS"
         job_abnormal="NOT_RUN"
         fresh_database="NOT_RUN"
         fresh_database_refusal="NOT_RUN"
@@ -593,6 +612,23 @@ RESET ROLE;
                             admin.execute("SELECT count(*) FROM system.role_vault").fetchone()==(5,),
                             "PG_QA_INIT_DATABASE_REFUSAL")
                 fresh_database_refusal="PASS"
+                # Actual setup enrollment: cancellation performs no write;
+                # approved synthetic owner is then reused with original ID.
+                obs=WindowsAccountObservation("e"*64,(7,8),3)
+                def count_accounts():
+                    with _connect_fixed(abort_port,roles["bootstrap"],abnormal_password,
+                                        lambda:abort_job.assert_workspace_target(abnormal)) as con:
+                        return con.execute("SELECT id::text FROM system.accounts ORDER BY id").fetchall()
+                def enroll(approve):
+                    return _ensure_owner(abort_job,abnormal,abnormal_password,
+                        observe_now=lambda:obs,before=obs,approve=approve,fixture=True)
+                require(enroll(lambda:False)=="cancelled" and count_accounts()==[],
+                        "PG_QA_SETUP_ENROLLMENT")
+                require(enroll(lambda:True)=="created","PG_QA_SETUP_ENROLLMENT")
+                accounts=count_accounts()
+                require(len(accounts)==1 and enroll(unexpected_approval)=="existing"
+                        and count_accounts()==accounts, "PG_QA_SETUP_ENROLLMENT")
+                native_setup_enrollment="PASS"
             finally:
                 abort_job.abort()
             # The owned Job is drained. Require an independent actual refusal
@@ -625,6 +661,8 @@ RESET ROLE;
                       "native_fresh_init_refusal":native_fresh_init_refusal,
                       "native_fresh_database":fresh_database,
                       "native_fresh_database_refusal":fresh_database_refusal,
+                      "native_setup_reopen":native_setup_reopen,
+                      "native_setup_enrollment":native_setup_enrollment,
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

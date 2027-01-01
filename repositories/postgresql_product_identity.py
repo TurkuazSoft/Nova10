@@ -124,7 +124,7 @@ def provision_identity(admin, passwords=None, *, fixture=False, cluster_id=None)
         raise PermissionError(REFUSED) from None
 
 
-def enroll_new_owner(admin, observation, label, *, fixture=False):
+def enroll_new_owner(admin, observation, label, *, fixture=False, custody=None):
     """Create only a new owner and required guards in one transaction.
 
     Host-only repository operation: callers must separately prove native
@@ -137,7 +137,8 @@ def enroll_new_owner(admin, observation, label, *, fixture=False):
     from repositories.postgresql_workspace_preferences import SETTINGS_TABLE
     from repositories.postgresql_knowledge import TABLES as KNOWLEDGE_TABLES
 
-    _require(type(fixture) is bool and isinstance(observation,WindowsAccountObservation)
+    _require(type(fixture) is bool and (fixture or callable(custody))
+             and (custody is None or callable(custody)) and isinstance(observation,WindowsAccountObservation)
              and type(label) is str and label==label.strip()
              and 1<=len(label)<=64 and len(label.encode("utf-8"))<=256
              and not any(ord(ch)<32 or ord(ch)==127 for ch in label))
@@ -151,6 +152,7 @@ def enroll_new_owner(admin, observation, label, *, fixture=False):
     owner=str(uuid4())
     try:
         with admin.transaction():
+            if custody is not None: custody()
             # The unique SID and owner keys also fence concurrent enrollment.
             # No existing row or revision is updated implicitly.
             admin.execute("INSERT INTO system.accounts(id,label) VALUES (%s,%s)",(owner,label))
@@ -159,6 +161,7 @@ def enroll_new_owner(admin, observation, label, *, fixture=False):
                 (owner,observation.sid_sha256))
             admin.execute(f"INSERT INTO {SETTINGS_TABLE}(owner_id,id) VALUES (%s,1)",(owner,))
             admin.execute(f"INSERT INTO {KNOWLEDGE_TABLES[0]}(owner_id) VALUES (%s)",(owner,))
+            if custody is not None: custody()
     except Exception:
         raise PermissionError(REFUSED) from None
     return owner

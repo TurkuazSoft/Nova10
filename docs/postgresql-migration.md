@@ -1472,3 +1472,31 @@ Repeat initialization refuses without changing ciphertext or account counts.
 Normal reopen and distinct foreground owner approval/enrollment are subsequent
 work; no paired operator privileges, real user migration or product default
 are changed. Native Windows proof pending for this candidate.
+
+### Windows portable ayrı ilk kurulum (kanonik aday)
+
+`nova10.exe --postgresql-setup` yalnız yerel Windows konsolunda ve açık
+kullanıcı seçimiyle çalışan isteğe bağlı kurulum yoludur. Normal Nova10
+başlangıcı, SQLite, mevcut WA/QA ve çalışma alanları değişmez. Yeni deneme
+deposu OS kullanıcı verisi altında `Nova10-PostgreSQL-QA` korumalı ve
+ayrı köktür; paket bağımlılıkları `runtime/postgresql/` altındadır. İlk
+kurulumda yalnız sabit hash-pinli yaklaşık 387 MB motor ve sürücü
+indirilebilir. Var olan hatalı runtime ya da eksik/belirsiz cluster
+yeniden kurulmaz, silinmez veya onarılmaz.
+
+Mevcut durmuş cluster'ın exact marker ve DPAPI vault bilgisi root lease
+altında okunur, native Job aynı receipt'i kendi runtime/data lease'leri
+altında yeniden doğrular. Beş sabit rol login'i gerçek SCRAM ile
+kontrol edilir. Yeni hesap yalnız ayrı konsol onayı ve değişmemiş native
+account observation ile atomik oluşturulur; transaction sonundaki custody
+kaybı rollback yapar. Aktif mevcut hesap aynı ID ile korunur, tekrar
+enrollment yok; pasif kayıt reddedilir. Kurulum iptal edilirse kullanıcı
+kaydı oluşturulmaz. Native job durdurulur, açık kullanıcı workspace'i
+veya tarayıcı/admin yetkisi verilmez. Eksik ilk database aşaması otomatik
+tekrar edilmez. Bu komut migration, normal PG startup veya webUI değildir.
+
+Sabit native QA aynı host reopen ve yeni sentetik hesap iptal/kayıt/tekrar
+yolu ile; paket QA gerçek EXE'de redirected stdin ile hiçbir runtime
+veya kullanıcı verisi yazmadan ret ile kabul eder. Kullanıcının fiziksel
+Windows hesabı, çevrimiçi ilk indirme ve normal PG workspace startup
+henüz doğrulanmış değildir. Native kanıt beklemede.

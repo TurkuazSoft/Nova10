@@ -228,6 +228,8 @@ def main():
                 and receipt["native_fresh_init_refusal"]=="PASS"
                 and receipt["native_fresh_database"]=="PASS"
                 and receipt["native_fresh_database_refusal"]=="PASS"
+                and receipt["native_setup_reopen"]=="PASS"
+                and receipt["native_setup_enrollment"]=="PASS"
                 and receipt["native_product_role_vault_roundtrip"]=="PASS"
                 and receipt["native_product_role_vault_negative"]=="PASS"
                 and receipt["native_product_role_vault_restart"]=="PASS"

@@ -21,7 +21,7 @@ from tools.runtime_instance_lock import hold_runtime_instance, RuntimeInstanceBu
 
 SYSTEM_SID="S-1-5-18"
 FULL_ACCESS=0x001F01FF
-CHILD_NAMES=frozenset({"postgresql","cluster-fixture","job-abort-fixture","cluster"})
+CHILD_NAMES=frozenset({"postgresql","cluster-fixture","job-abort-fixture","cluster","Nova10-PostgreSQL-QA"})
 
 
 class _SecurityAttributes(c.Structure):
