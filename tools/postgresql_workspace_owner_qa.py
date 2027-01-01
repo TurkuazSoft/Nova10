@@ -4,33 +4,17 @@
 # Aciklama: Sentetik account; urun login/migration degil
 # Bagimli Oldugu Katman: Repository | QA
 """Disposable scope proof using real PostgreSQL and existing WorkspaceSession."""
-from contextlib import contextmanager
 
 from services.project_memory_session import WindowsAccountObservation
 from services.web_workspace_session import WorkspaceSession
 from services.workspace_owner_admission import WorkspaceOwnerAdmission, WorkspaceOwnerEnrollment
 from postgresql_driver_qa import FixtureOwnerMessages, require
+from repositories.postgresql_owner_enrollment import (
+    PostgreSQLWorkspaceEnrollmentReader, create_enrollment_schema, QA_AUTH_ROLE)
 
 SID_A="1"*64
 SID_B="2"*64
-AUTH_ROLE="nova10_qa_workspace_auth"
-
-
-class PgFixtureEnrollmentReader:
-    def __init__(self, connection):
-        self._con=connection
-
-    def lookup(self,sid_sha256):
-        row=self._con.execute("SELECT owner_id::text,sid_sha256,revision,active FROM system.workspace_owner_enrollments WHERE sid_sha256=%s",
-                              (sid_sha256,)).fetchone()
-        return None if row is None else WorkspaceOwnerEnrollment(*row)
-
-    @contextmanager
-    def hold(self,expected):
-        with self._con.transaction():
-            row=self._con.execute("SELECT system.lock_workspace_owner(%s,%s,%s)",
-                                  (expected.sid_sha256,expected.owner_id,expected.revision)).fetchone()
-            yield row==(True,)
+AUTH_ROLE = QA_AUTH_ROLE
 
 
 def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_password,
@@ -42,31 +26,40 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
     with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
         # Role name is fixed, password is synthetic hex generated in memory.
         admin.execute(f"CREATE ROLE {AUTH_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}'")
-        with admin.transaction():
-            admin.execute("SET LOCAL ROLE nova10_qa_owner")
-            admin.execute("""CREATE TABLE system.workspace_owner_enrollments(
-                owner_id uuid PRIMARY KEY REFERENCES system.accounts(id),
-                sid_sha256 text UNIQUE NOT NULL CHECK(sid_sha256 ~ '^[0-9a-f]{64}$'),
-                revision bigint NOT NULL CHECK(revision>0), active boolean NOT NULL)""")
-            admin.execute("INSERT INTO system.workspace_owner_enrollments VALUES (%s,%s,1,true),(%s,%s,1,true)",
-                          (owner_a,SID_A,owner_b,SID_B))
-            # Definer function solely locks exact active revision, fixed names,
-            # no dynamic SQL/default PUBLIC execute, no data grant. Lock remains
-            # until the trusted auth transaction closes after data commit.
-            admin.execute("""CREATE FUNCTION system.lock_workspace_owner(sid text, oid uuid, rev bigint)
-                 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-                 BEGIN
-                   PERFORM 1 FROM system.workspace_owner_enrollments
-                     WHERE sid_sha256=sid AND owner_id=oid AND revision=rev AND active FOR SHARE;
-                   RETURN FOUND;
-                 END $$""")
-            admin.execute("REVOKE ALL ON FUNCTION system.lock_workspace_owner(text,uuid,bigint) FROM PUBLIC")
-            admin.execute(f"GRANT USAGE ON SCHEMA system TO {AUTH_ROLE}")
-            admin.execute(f"GRANT SELECT ON system.workspace_owner_enrollments TO {AUTH_ROLE}")
-            admin.execute(f"GRANT EXECUTE ON FUNCTION system.lock_workspace_owner(text,uuid,bigint) TO {AUTH_ROLE}")
+        create_enrollment_schema(admin, qa=True)
+        admin.execute("INSERT INTO system.workspace_owner_enrollments VALUES (%s,%s,1,true),(%s,%s,1,true)",
+                      (owner_a,SID_A,owner_b,SID_B))
         with psycopg.connect(**params,user=AUTH_ROLE,password=password) as auth, \
                 psycopg.connect(**params,user=data_role,password=data_password) as data:
-            reader=PgFixtureEnrollmentReader(auth)
+            reader=PostgreSQLWorkspaceEnrollmentReader(auth, qa=True)
+            for wrong, qa in ((auth, False), (data, True)):
+                try:
+                    PostgreSQLWorkspaceEnrollmentReader(wrong, qa=qa)
+                except PermissionError:
+                    pass
+                else:
+                    raise RuntimeError("PG_OWNER_READER_ROLE_ACCEPTED")
+            with auth.transaction():
+                try:
+                    reader.lookup(SID_A)
+                except PermissionError:
+                    pass
+                else:
+                    raise RuntimeError("PG_OWNER_READER_STALE_TRANSACTION")
+            # Reentry inside the trusted hold is required by the final
+            # admission check; another thread must fail instead of blocking.
+            from concurrent.futures import ThreadPoolExecutor
+            expected=reader.lookup(SID_A)
+            with reader.hold(expected) as valid:
+                require(valid and reader.lookup(SID_A)==expected,"PG_OWNER_READER_REENTRY")
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future=pool.submit(reader.lookup,SID_A)
+                    try:
+                        future.result(timeout=3)
+                    except PermissionError:
+                        pass
+                    else:
+                        raise RuntimeError("PG_OWNER_READER_CONCURRENT_ACCEPTED")
             obs=WindowsAccountObservation(SID_A,(1,2),1)
             change_after=None
             calls=0
@@ -179,7 +172,7 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
             require(data.execute("SELECT count(*) FROM data.messages").fetchone()==(0,),"PG_OWNER_UNSCOPED")
         # Reopen independent auth connection; persistent revision is retained.
         with psycopg.connect(**params,user=AUTH_ROLE,password=password) as reopened:
-            row=PgFixtureEnrollmentReader(reopened).lookup(SID_A)
+            row=PostgreSQLWorkspaceEnrollmentReader(reopened, qa=True).lookup(SID_A)
             require(row.owner_id==owner_a and row.revision==4 and row.active is False,"PG_OWNER_PERSISTENCE")
 
     return prefs if preferences else None

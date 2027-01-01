@@ -129,6 +129,7 @@ def main():
     roles = {r: "nova10_qa_" + r for r in ("bootstrap", "system", "data")}
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
+    product_identity="NOT_RUN"
 
     def mark_phase(label):
         if windows:
@@ -391,6 +392,10 @@ RESET ROLE;
                                owner_a=A,owner_b=B,message_a=M1,preferences=ns.preferences_parity)
                 if ns.preferences_parity:
                     checks["workspace_preferences_parity"]=prefs
+                from postgresql_product_identity_qa import exercise_product_identity
+                exercise_product_identity(port=port,bootstrap_role=roles["bootstrap"],
+                                          bootstrap_password=passwords["bootstrap"])
+                product_identity="PASS"
                 checks["durable_native_owner_admission"] = "PASS"
             else:
                 checks["durable_native_owner_admission"] = "NOT_RUN"
@@ -540,7 +545,8 @@ RESET ROLE;
                       "native_managed_job_lifecycle":job_custody,
                       "native_managed_job_port_refusal":job_negative,
                       "native_managed_job_abnormal_cleanup":job_abnormal,
-                      "native_managed_job_held_root_leases":job_leases}, ensure_ascii=False))
+                      "native_managed_job_held_root_leases":job_leases,
+                      "product_identity_schema_fixture":product_identity}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

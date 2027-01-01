@@ -1226,3 +1226,39 @@ References: [CreateDirectoryW](https://learn.microsoft.com/en-us/windows/win32/a
 [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
 [GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo),
 [Security descriptor control](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control).
+
+### Durable owner enrollment repository (next candidate; not activated)
+
+The existing tested enrollment SQL has been moved from the synthetic QA
+harness into `repositories/postgresql_owner_enrollment.py`. New empty
+schema DDL uses literal product roles (`nova10_owner`,
+`nova10_workspace_auth`); the existing isolated QA role pair is selected
+only by the trusted QA caller. Neither path creates roles nor enrolls a
+user, changes an existing schema, or grants browser authentication. The
+dedicated private auth connection checks the exact login role and rejects
+elevated credentials and stale transactions. Same-thread final admission
+checks retain the PostgreSQL row lock; concurrent access fails closed
+rather than inverting the session/admission lock order.
+
+Real Linux PostgreSQL 17.12 exercised the identical repository in the
+existing full native QA, including wrong role, stale transaction,
+same-thread reentry and concurrent refusal. Native Windows acceptance,
+actual product role/credential provisioning, native owner authority and
+user migration remain open. SQLite startup remains unchanged.
+
+The fixed `postgresql_product_identity.py` initializer now creates the
+empty `nova10` system/data schema with one non-login owner and five
+separate non-inheriting login roles (system, workspace auth, data,
+knowledge, restore). It requires an already admitted dedicated bootstrap;
+no web or startup path invokes it. It refuses existing roles, unexpected
+schemas or ordinary public objects and repeat initialization. PostgreSQL
+role and schema changes are transactional. Local libpq creates SCRAM
+verifiers; neither plaintext passwords nor verifier values enter receipts.
+Only auth and system have the initial minimal schema/table grants.
+The data/knowledge/restore roles intentionally have no schema privileges
+until their fixed repository DDL is installed. Login role membership is
+checked before the reader opens. The native fixture creates a separate
+empty database and exercises actual credentials, no implicit enrollment,
+cross-role denial and duplicate/contaminated initialization refusal.
+Production role password vault, final owner enrollment and full data
+schema/product wiring are still required; no live database changes.
