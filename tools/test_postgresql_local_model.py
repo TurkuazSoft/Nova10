@@ -41,12 +41,13 @@ class LocalModelPgTests(unittest.TestCase):
             self.assertEqual(chat.models(binding)[0]["name"],MODEL)
             self.assertEqual(chat.models(object()),[])
 
-    def test_model_routes_bound_and_no_acquisition_or_admin(self):
+    def test_model_routes_bound_catalog_only_no_import_or_admin(self):
         session=WorkspaceSession();session.start()
         admission=Mock()
         runtime=Mock()
         chat=Mock(selectable=True)
         chat.models.return_value=[]
+        chat.busy.return_value=False
         runtime.prepare.return_value={"phase":"checking"}
         c=PostgreSQLWorkspaceController(session,Mock(),RuntimeError,backup=Mock(),
             local_admission=admission,local_chat=chat,portable_runtime=runtime)
@@ -59,9 +60,11 @@ class LocalModelPgTests(unittest.TestCase):
                             origin="http://127.0.0.1:12345")
         me=json.loads(call("GET","/api/auth/me").body)
         self.assertIn("models.select",me["permissions"])
-        self.assertNotIn("models.acquire",me["permissions"])
+        self.assertIn("models.acquire",me["permissions"])
+        self.assertIn("models.catalog_pull_only",me["permissions"])
         self.assertNotIn("admin.panel.view",me["permissions"])
-        self.assertIn(call("POST","/api/models/pulls",{}).status,(403,404))
+        self.assertEqual(call("POST","/api/models/pulls",{}).status,400)
+        self.assertEqual(call("POST","/api/models/import/inspect",{"path":"C:/","confirm":True}).status,404)
         self.assertEqual(call("POST","/api/models/local/prepare",{"confirm":True},
                          {**hdr,"X-Nova10-CSRF":"bad"}).status,403)
         runtime.prepare.assert_not_called()

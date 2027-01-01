@@ -236,7 +236,9 @@ class LocalModelAcquisition:
             else:
                 self._job.update(status="completed",phase="Model doğrulandı",completed_bytes=item.size_bytes,error=None)
 
-    def begin(self,fields):
+    def begin(self,fields,*,owner_guard=None):
+        if owner_guard is not None and not callable(owner_guard):
+            raise PermissionError("MODEL_PULL_SCOPE_DENIED")
         if fields.get("confirm") is not True or type(fields.get("model")) is not str:
             raise ValueError("MODEL_PULL_CONFIRM_REQUIRED")
         model=BY_ID.get(fields["model"])
@@ -257,7 +259,7 @@ class LocalModelAcquisition:
             self._cancel=Event()
             self._job={"job_id":uuid4().hex,"model":model.id,"status":"running",
                        "phase":"İndirme hazırlanıyor","completed_bytes":0,"total_bytes":model.size_bytes,"error":None,"operation":"pull"}
-            self._worker=Thread(target=self._run,args=(model,self._cancel),daemon=True,name="nova10-model-pull")
+            self._worker=Thread(target=self._run,args=(model,self._cancel,owner_guard),daemon=True,name="nova10-model-pull")
             try:
                 self._worker.start()
             except RuntimeError:
@@ -265,22 +267,50 @@ class LocalModelAcquisition:
                 raise LocalModelError("MODEL_PULL_UNAVAILABLE") from None
             return dict(self._job)
 
-    def _run(self,model,cancel):
+    def _run(self,model,cancel,owner_guard=None):
         def progress(phase,done,total):
             with self._lock:
                 if not self._stopped:
                     self._job.update(phase=phase,completed_bytes=min(done,total),total_bytes=total)
         error=None
+        done=Event()
+        watcher=None
+        def guard():
+            if owner_guard is not None:
+                try:owner_guard()
+                except Exception:
+                    cancel.set()
+                    raise ModelPullError("MODEL_PULL_CANCELLED") from None
+            if cancel.is_set():raise ModelPullError("MODEL_PULL_CANCELLED")
+            self._runtime.require_ready()
+        def watch_owner():
+            # A blocked network read is interrupted by the existing transport
+            # cancel watcher; no session or acquisition lock spans network I/O.
+            while not done.wait(.25):
+                try:guard()
+                except Exception:
+                    cancel.set()
+                    return
         try:
-            self._transport(model,progress,cancel,self._runtime.require_ready,port=self._port)
+            if owner_guard is not None:
+                watcher=Thread(target=watch_owner,daemon=True,name="nova10-pull-owner")
+                watcher.start()
+            guard()
+            self._transport(model,progress,cancel,guard,port=self._port)
             if cancel.is_set():
                 raise ModelPullError("MODEL_PULL_CANCELLED")
             if self._digest(model)!=model.digest:
                 raise ModelPullError("MODEL_PULL_DIGEST_MISMATCH")
+            guard()
+        except PermissionError:
+            error="MODEL_PULL_CANCELLED"
         except (ModelPullError,LocalModelError) as exc:
             error=str(exc)
         except Exception:
             error="MODEL_PULL_UNAVAILABLE"
+        finally:
+            done.set()
+            if watcher is not None:watcher.join(timeout=1)
         with self._lock:
             if cancel.is_set() or self._stopped:
                 error="MODEL_PULL_CANCELLED"

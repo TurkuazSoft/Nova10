@@ -56,7 +56,7 @@ function isEntry(value: unknown): value is Entry {
 }
 function sizeText(bytes: number) { return (bytes / 1073741824).toFixed(2) + " GiB"; }
 
-export function ModelDownloads({ onInstalled, csrf, onOpenEngine, onOpenSelection }: { onInstalled: () => void; csrf: string; onOpenEngine?: () => void; onOpenSelection?: () => void }) {
+export function ModelDownloads({ onInstalled, csrf, onOpenEngine, onOpenSelection, allowImport = true }: { onInstalled: () => void; csrf: string; onOpenEngine?: () => void; onOpenSelection?: () => void; allowImport?: boolean }) {
   const [engineReady, setEngineReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sourcePath, setSourcePath] = useState("");
@@ -297,7 +297,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine, onOpenSelectio
         <small>Bu sayfadan ayrılsan bile Nova10 açıkken işlem devam eder.</small>
         <button type="button" onClick={() => { void cancel(); }}>İşlemi durdur</button>
       </div>}
-      <details className="catalog-import">
+      {allowImport && <details className="catalog-import">
         <summary>Mevcut modelleri içe aktar <small>Yeniden indirmeden kullan</small></summary>
         <div className="nova-settings-field">
         <label htmlFor="nova-model-import-source">Eski Ollama models klasörü</label>
@@ -318,7 +318,7 @@ export function ModelDownloads({ onInstalled, csrf, onOpenEngine, onOpenSelectio
           {importConfirm && <span>Mevcut kaynak korunacak. Eksik olan dosyalar portable models klasörüne kopyalanacak.</span>}
         </>}
         </div>
-      </details>
+      </details>}
       <div className="catalog-toolbar">
         <label className="catalog-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Model ara" placeholder="Model veya aile ara…" value={query}
           onChange={event=>{setQuery(event.target.value);setConfirmId("");}}/></label>

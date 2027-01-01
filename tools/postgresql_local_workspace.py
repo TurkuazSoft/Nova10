@@ -69,15 +69,15 @@ def run_local_workspace(*, source, output):
                     "Yerel motor ve PDF bilgi tabanı ayrı izinlerle açılabilir. OCR ve sistem yönetimi kapalı; çalışma alanı geri yükleme ayrı onay gerektirir."):
         return "cancelled"
     require(read_windows_account()==before,REFUSED)
-    enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini açmak ister misin? "
-                          "Motor ve model otomatik indirilmez.")
+    enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini ve kataloğunu açmak ister misin? "
+                          "Motor ve model otomatik indirilmez; her katalog indirmesi ayrı onay gerektirir.")
     require(read_windows_account()==before,REFUSED)
     pdf_bridge=None
     from services.pdf_native_bridge import InstalledPdfCandidate
     candidate=InstalledPdfCandidate(app_root)
     if candidate.status():
         if _confirm(source,output,"Bu oturumda yerel PDF bilgi tabanı yönetimini açmak ister misin? "
-                    "Belgeler yalnız kendi PostgreSQL alanında saklanır; OCR ve model bağlamı kapalı."):
+                    "Belgeler yalnız kendi PostgreSQL alanında saklanır; OCR kapalı; model bağlamı yalnız ayrıca model izni varsa seçilebilir."):
             pdf_bridge=candidate
     require(read_windows_account()==before,REFUSED)
     enable_restore=_confirm(source,output,"Bu oturumda kendi çalışma alanı yedeğini geri yüklemeyi açmak ister misin? "

@@ -919,9 +919,9 @@ except RuntimeError as exc:
                 need(observed=={"actual_model_response":"PASS","native_pdf":"PASS","exact_question":"PASS",
                      "server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"},
                      "QA_KNOWLEDGE_CONTEXT_ACTUAL_MODEL_NOT_VERIFIED")
-            # Reuse the exact already tested engine/model, but create a new
-            # disposable separately protected PostgreSQL fixture. No user DB,
-            # no second Ollama/model download, no change to the ZIP.
+            # Reuse exact tested engine; preserve all earlier test models
+            # in a separate QA-only folder. Pull the small pinned model into
+            # a fresh store via the actual PG product catalogue. No user DB.
             from tempfile import TemporaryDirectory
             from tools.postgresql_windows_stage_acl import grant_new_stage
             runner_temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -933,9 +933,21 @@ except RuntimeError as exc:
                 pg_env=dict(smoke_env,GITHUB_ACTIONS=os.environ["GITHUB_ACTIONS"],
                     GITHUB_REPOSITORY=os.environ["GITHUB_REPOSITORY"],RUNNER_TEMP=str(runner_temp),
                     NOVA10_PG_MODEL_QA="synthetic-only")
-                result=self.command("embedded-native-pg-local-model",
-                    [engine_root/"runtime/python/python.exe","-E","-s","-B","-m","tools.postgresql_local_model_qa"],
-                    cwd=pg_stage,env=pg_env,timeout=650)
+                model_store=engine_root/"runtime/ollama"/"models"
+                previous_store=self.work/"pre-pg-model-store"
+                pg_store=self.work/"pg-catalog-model-store"
+                need(model_store.is_dir() and not previous_store.exists() and not pg_store.exists(),
+                     "QA_PG_CATALOG_STORE_BOUNDARY")
+                model_store.rename(previous_store)
+                try:
+                    result=self.command("embedded-native-pg-local-model",
+                        [engine_root/"runtime/python/python.exe","-E","-s","-B","-m","tools.postgresql_local_model_qa"],
+                        cwd=pg_stage,env=pg_env,timeout=900)
+                finally:
+                    # Preserve both QA stores; never replace an existing
+                    # original or delete the earlier accepted test data.
+                    if model_store.exists():model_store.rename(pg_store)
+                    previous_store.rename(model_store)
                 need(b"QA_PG_ACTUAL_LOCAL_MODEL_PASS" in result,"QA_PG_ACTUAL_LOCAL_MODEL")
                 self.receipt["native_postgresql_actual_model"]="PASS"
                 need(b"QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS" in result,"QA_PG_ACTUAL_NATIVE_KNOWLEDGE")
@@ -944,6 +956,8 @@ except RuntimeError as exc:
                 self.receipt["native_postgresql_actual_restore"]="PASS"
                 need(b"QA_PG_ACTUAL_SELECTED_CONTEXT_PASS" in result,"QA_PG_ACTUAL_SELECTED_CONTEXT")
                 self.receipt["native_postgresql_actual_context"]="PASS"
+                need(b"QA_PG_ACTUAL_CATALOG_PULL_PASS" in result,"QA_PG_ACTUAL_CATALOG_PULL")
+                self.receipt["native_postgresql_actual_catalog_pull"]="PASS"
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

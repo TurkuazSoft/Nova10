@@ -670,6 +670,7 @@ RESET ROLE;
                       "product_model_selection_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_knowledge_management_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_selected_context_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
+                      "product_catalog_pull_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_workspace_restore_scope":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,

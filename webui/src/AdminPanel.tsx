@@ -137,7 +137,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab
       </div>}
       {active==="engine"&&permissions.includes("models.portable")&&<LocalModelSelection csrf={csrf} permissions={permissions} models={[]}
         reasonSupported={false} workSupported={false} modelBusy={modelBusy} engineOnly onModelActivated={onModelsInstalled} onCatalog={()=>onTab("catalog")}/>}
-      {active==="catalog"&&permissions.includes("models.acquire")&&!canAdmin&&<ModelDownloads csrf={csrf} onInstalled={onModelsInstalled}
+      {active==="catalog"&&permissions.includes("models.acquire")&&!canAdmin&&<ModelDownloads csrf={csrf} onInstalled={onModelsInstalled} allowImport={!permissions.includes("models.catalog_pull_only")}
         onOpenEngine={permissions.includes("models.portable")?()=>onTab("engine"):undefined} onOpenSelection={onOpenSelection}/>}
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
       {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")}/>}

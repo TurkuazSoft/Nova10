@@ -101,7 +101,7 @@ def main():
                 need("postgresql.local_model" in me["permissions"] and
                      "postgresql.data_only" not in me["permissions"] and
                      "admin.panel.view" not in me["permissions"] and
-                     "models.acquire" not in me["permissions"],"QA_PG_MODEL_PERMISSION")
+                     {"models.acquire","models.catalog_pull_only"}<=set(me["permissions"]),"QA_PG_MODEL_PERMISSION")
                 request(url,"GET","/api/models",404,headers=h)
                 request(url,"POST","/api/models/local/activate",403,{"model":MODEL,"confirm":True},h)
                 print("QA_PG_MODEL_PHASE_PREPARE",flush=True)
@@ -114,6 +114,8 @@ def main():
                     need(phase not in ("failed","downloading"),"QA_PG_MODEL_ENGINE")
                     time.sleep(.3)
                 else:raise RuntimeError("QA_PG_MODEL_ENGINE_TIMEOUT")
+                from tools.postgresql_local_catalog_qa import native_catalog_pull
+                native_catalog_pull(url,h)
                 from services.local_model_catalog import BY_ID
                 from services.web_workspace_ollama import LocalOllamaProvider
                 need(LocalOllamaProvider(guard=runtime.require_ready).inventory().get(MODEL)
@@ -202,6 +204,7 @@ def main():
     print("QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS",flush=True)
     print("QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS",flush=True)
     print("QA_PG_ACTUAL_SELECTED_CONTEXT_PASS",flush=True)
+    print("QA_PG_ACTUAL_CATALOG_PULL_PASS",flush=True)
 
 def verify_selectable_model_linux(port,passwords):
     """Real PostgreSQL + explicitly synthetic HTTP on a disposable Linux fixture."""

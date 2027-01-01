@@ -227,6 +227,8 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
                 "PG_QA_LOCAL_WORKSPACE_SCOPE")
         from tools.postgresql_local_model_qa import verify_selectable_model_linux
         require(verify_selectable_model_linux(port,passwords)=="PASS","PG_QA_LOCAL_MODEL_SCOPE")
+        from tools.postgresql_local_catalog_qa import verify_catalog_linux
+        require(verify_catalog_linux(port,passwords)=="PASS","PG_QA_LOCAL_CATALOG_SCOPE")
         from tools.postgresql_local_knowledge_qa import verify_scoped_knowledge_linux
         require(verify_scoped_knowledge_linux(port,passwords)=="PASS","PG_QA_LOCAL_KNOWLEDGE_SCOPE")
         from tools.postgresql_local_restore_qa import verify_restore_linux

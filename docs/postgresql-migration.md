@@ -1622,3 +1622,21 @@ Gerçek Linux PG ve sentetik model/PDF HTTP fixture'ı; gerçek Windows
 birleşik paket fixture'ında native PDF -> local model codeword -> citation
 -> history/backup/restart kabul kapısı ayrı. Fiziksel kullanıcı testi,
 production migration ve release yetkisi yoktur.
+
+### PostgreSQL yerel model kataloğu ve indirme (aday)
+
+Ayrı native yerel model izninde mevcut katalog ve kurulu modeller açılır;
+her indirme için ayrı açık onay, pinli resmi katalog kimliği, disk limiti
+ve gerçek owned portable Ollama listener gerekir. Var olan tek worker,
+stream/progress/cancel ve digest doğrulaması kullanılır; aktivasyon ayrı.
+Oturum kimliği ve durable owner yalnız server içinde bağlanır; worker
+periyodik owner/oturum/custody kontrolü yapar, iptal/revoke halinde mevcut
+transport kapatılır, başka oturuma eski iş ilerlemesi verilmez. Yarım
+dosyalar silinmez; otomatik etkinleştirme yok. Aktif indirme sırasında
+yeni indirme, engine değiştirme ve sohbet reddedilir. Serbest yerel
+klasör import ve provider API henüz açılmaz, katalog UI bunu gizler.
+SQLite ve mevcut kullanıcı verileri değişmez. Gerçek native Windows QA
+önceki test deposunu ayrı korur, boş izole test deposuna pinli küçük
+modeli gerçek katalog HTTP rotasından indirir ve doğrulanmış model
+ile mevcut PG+PDF context akışını çalıştırır; iki test deposu korunur.
+Gerçek kullanıcı PC kabulü ayrı.

@@ -68,6 +68,10 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._pg_backup = backup
         self._local_admission = local_admission
         self._restore=restore
+        self._pull_binding=None
+        if local_admission is not None and portable_runtime is not None and local_chat is not None and local_chat.selectable:
+            from services.local_model_acquisition import LocalModelAcquisition
+            self._acquire=LocalModelAcquisition(portable_runtime)
         if restore is not None and (local_admission is None or
                 type(restore) is not PostgreSQLWorkspaceRestoreCandidate or
                 not restore.scoped_for(session,local_admission)):
@@ -135,6 +139,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
+                *(["models.acquire","models.catalog_pull_only"] if self._acquire is not None else []),
                 *(["knowledge.manage"] if knowledge_ready else []),
                 *(["knowledge.lookup"] if knowledge_ready and self._knowledge_lookup_available() else [])])
             return _json(200,status)
@@ -160,6 +165,44 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                         return _json(409,{"ok":False,"error":"BACKUP_INSPECTION_REQUIRED"})
                     raise
                 return _json(200,{"ok":True,"restored":result})
+            if self._local_admission is not None and (
+                    path in ("/api/models/catalog","/api/models/local/installed","/api/models/pulls/active","/api/models/pulls")
+                    or re.fullmatch(r"/api/models/pulls/[A-Za-z0-9_-]{32}(/cancel)?",path)):
+                if self._acquire is None:return denied()
+                def acquire_call(binding):
+                    self._local_admission.current_owner(binding)
+                    if method=="GET" and not body:
+                        if path=="/api/models/catalog":
+                            return _json(200,{"ok":True,"models":self._acquire.catalog()})
+                        if path=="/api/models/local/installed":
+                            return _json(200,{"ok":True,**self._acquire.installed()})
+                        if path=="/api/models/pulls/active":
+                            job=self._acquire.active() if self._pull_binding is binding else None
+                            return _json(200,{"ok":True,"job":job})
+                        if self._pull_binding is not binding:return denied(404)
+                        match=re.fullmatch(r"/api/models/pulls/([A-Za-z0-9_-]{32})",path)
+                        if match:return _json(200,self._acquire.get(match[1]))
+                    if method=="POST" and path=="/api/models/pulls":
+                        if self._local_chat.busy():raise WorkspaceConflict("CHAT_BUSY")
+                        def owner_guard():
+                            self.session.run_current_binding_write(binding,self._local_admission.current_owner)
+                        job=self._acquire.begin(self._body(headers,body),owner_guard=owner_guard)
+                        self._pull_binding=binding
+                        return _json(202,{"ok":True,**job})
+                    if method=="POST":
+                        match=re.fullmatch(r"/api/models/pulls/([A-Za-z0-9_-]{32})/cancel",path)
+                        if match and self._pull_binding is binding:
+                            fields=self._body(headers,body)
+                            if fields!={"confirm":True} or fields["confirm"] is not True:
+                                raise ValueError("MODEL_CANCEL_CONFIRM_REQUIRED")
+                            return _json(200,self._acquire.cancel(match[1]))
+                    return denied(404)
+                def guarded_acquire_call(binding):
+                    response=acquire_call(binding)
+                    self._local_admission.current_owner(binding)
+                    return response
+                run=self.session.run_bound if method=="GET" else self.session.run_bound_write
+                return run(token,proof,guarded_acquire_call)
             if self._local_admission is not None and (method,path) in (
                     ("GET","/api/models"),("GET","/api/models/local/portable"),
                     ("POST","/api/models/local/prepare"),("POST","/api/models/local/list"),
@@ -168,6 +211,9 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                     self._local_admission.current_owner(binding)
                     if self._portable is None:
                         return denied(404)
+                    if (self._acquire is not None and self._acquire.busy()
+                            and method=="POST" and path!="/api/models/local/list"):
+                        raise WorkspaceConflict("CHAT_BUSY")
                     response=self._route_data(method,path,headers,body,binding)
                     self._local_admission.current_owner(binding)
                     return response
