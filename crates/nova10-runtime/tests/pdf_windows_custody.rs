@@ -287,3 +287,7 @@ fn fixed_pdf_native_custody() {
     assert!(!read(&output_path, CAP).is_empty());
     println!("NOVA10_FIXED_PDF_WINDOWS_CUSTODY_PASS");
 }
+
+// Shared fixed CPython custody helpers; independently invoked QA case.
+#[path = "fixtures/searxng_windows_probe.rs"]
+mod searxng_windows_probe;

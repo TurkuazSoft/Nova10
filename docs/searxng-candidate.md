@@ -212,3 +212,29 @@ capabilities and no user-supplied host or path. Existing Linux daemon
 acceptance is unchanged. For the explicit Linux fixture use
 `python -B -m tools.verify_searxng_stdio_candidate --upstream <checkout> --staged <fresh-stage> --manifest-sha <trusted-manifest-sha> --receipt <fresh-json>`
 in the exact isolated Linux 3.12 environment.
+
+### Native Windows dependency preflight
+
+Before importing the pinned upstream, the explicit Windows CI case
+`python -B -m tools.verify_searxng_windows_probe` verifies the exact official
+CPython 3.14.11 archive, stages a disposable private runtime and uses the
+existing native AppContainer/Job custody with no network capabilities.
+A real host-side loopback positive control must work; the guest must receive
+WSAEACCES both before and after the event-loop experiment, leave its input
+and runtime unchanged, and be unable to spawn even the fixed interpreter.
+The 25-second Job deadline bounds native initialization and child cleanup.
+
+The real default Proactor event loop is created, exercised and closed without
+changing its socket implementation or policy. A WSAEACCES at construction
+is a specific incompatibility result, not permission to enable networking;
+any unexpected exception, timeout, successful connection or missing receipt
+fails the diagnostic. Only a verified `proactor_ready` allows the next fixed
+WSGI experiment. Both possible diagnostic receipts explicitly mark upstream
+execution NOT_RUN and product authority false. This new gate does not alter
+the existing PDF acceptance or enable a user/provider route. Native receipt
+is pending until the exact Windows workflow runs.
+The exact 39-file probe inventory was reproduced from the official archive
+on Linux (SHA-256
+`d418ff6c6a8d3bb659046517822e0ddfd1e3a3f9b5178afa1c181a45bae7182c`);
+the Windows-target Rust typecheck and Clippy passed. These are preflight
+inputs and compile checks, not actual Windows execution.
