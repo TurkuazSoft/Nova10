@@ -1024,3 +1024,29 @@ is a browser acceptance. Do not report browser PASS or bypass sandbox constraint
 Windows owner bridge and browser execution remain separate gates; no
 product distribution or physical PC acceptance claimed. Test only;
 system/user data separation and existing package/CI gates preserved.
+
+
+### Native Windows owner browser gate (next candidate)
+
+The existing Windows PostgreSQL fixture now obtains the exact locked React
+build and uses the runner's Authenticode-validated Google Chrome executable
+with observed version and SHA-256 bound before and after the run. The
+Playwright 1.62.0, greenlet 3.3.0, pyee 13.0.0 and typing_extensions 4.16.0
+Windows/CPython 3.14 wheel bytes and digests are fixed in
+`tools/postgresql_ocr_browser_inputs.py`. They are extracted into the
+disposable existing PG QA stage only; they are never part of the application
+package. No global setup, user profile, external page or real document is
+used. The browser uses a fresh profile, normal Chromium sandbox and denies non-fixture page requests.
+
+The actual signed-runner browser is required to execute the existing React
+owner flow (native Windows enrolled fixture, exact accepted canonical OCR
+bridge), with two real OCR runs and a separate cancellation race, source and
+engine proof, Turkish/English/OEM text, discard and owner revoke, mobile view,
+B isolation and original A/B backup preservation. The native PG receipt must
+include `knowledge_ocr_browser_windows_native=PASS` and exact browser
+version/hash, distinct from the earlier native HTTP proof. If browser launch,
+scope, UI, OCR or receipt fails, the gate fails rather than being skipped.
+Known browser assertion phases are sanitized; no raw response content or
+user data in CI logs. Hosted Windows browser execution remains NOT_RUN until
+that exact candidate's six CI jobs and three artifacts are accepted. Real
+physical user-PC and production installation/enablement remain separate.

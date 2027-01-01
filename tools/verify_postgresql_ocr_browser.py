@@ -2,7 +2,7 @@
 # Amac: Gercek PG owner ve React ekraninda secili PNG OCR kabul.
 # Modul - Python QA
 # Version: 0.1.0
-# Aciklama: Sabit sentetik PNG, Linux motor ve browser; Windows native ayri.
+# Aciklama: Sabit sentetik PNG, gercek native Windows veya pinli Linux OCR.
 # Bagimli Oldugu Katman: Test | WebUI | PostgreSQL
 """Developer-only browser qualification, never an alternate product endpoint."""
 import hashlib
@@ -48,11 +48,28 @@ class FixedLinuxOcr:
                            "height":850,"engine_sha256":LINUX_ENGINE_SHA,"text":text}).encode()
 
 
-def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, chromium, tessdata):
+def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, chromium, tessdata=None):
+    """Fixed owner fixture, actual native OCR on Windows; pinned Linux remains optional."""
     import psycopg
     from playwright.sync_api import sync_playwright,expect
-    require(os.name=="posix" and os.geteuid()!=0,"OCR_BROWSER_LINUX_ONLY")
-    native_ocr=FixedLinuxOcr(tessdata)
+    chromium=chromium.resolve(strict=True)
+    browser_sha=hashlib.sha256(chromium.read_bytes()).hexdigest()
+    windows=os.name=="nt"
+    if windows:
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and
+                os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10" and
+                os.environ.get("NOVA10_PG_FIXED_QA")=="synthetic-only" and
+                browser_sha==os.environ.get("NOVA10_OCR_BROWSER_SHA"),
+                "PG_OCR_BROWSER_WINDOWS_SCOPE")
+        from services.ocr_native_bridge import InstalledOcrCandidate
+        package=Path(os.environ["NOVA10_OCR_QA_PACKAGE"]).resolve(strict=True)
+        require(package.parent==Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+                and package.name.startswith("nova10-ocr-owner-"),"PG_OCR_BROWSER_PACKAGE")
+        native_ocr=InstalledOcrCandidate(package)
+        require(native_ocr.status(),"PG_OCR_BROWSER_NATIVE_STATUS")
+    else:
+        require(os.name=="posix" and os.geteuid()!=0 and tessdata is not None,"PG_OCR_BROWSER_LINUX_SCOPE")
+        native_ocr=FixedLinuxOcr(tessdata)
     session=WorkspaceSession()
     repository=PostgreSQLWorkspacePreferences(data,admission)
     backup=PostgreSQLWorkspaceBackupPort(session,repository)
@@ -63,13 +80,21 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
     native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
     server=ControlPlaneHttpServer(native,"127.0.0.1",0,5,16384,web_workspace=controller)
     host,port=server.start();origin=f"http://{host}:{port}"
+    phase="PG_OCR_BROWSER_LAUNCH"
     try:
         with sync_playwright() as driver:
-            browser=driver.chromium.launch(executable_path=str(chromium.resolve(strict=True)),headless=True)
+            # Only a fresh fixture browser profile, no user cookies or remote page reads.
+            browser=driver.chromium.launch(executable_path=str(chromium),headless=True,chromium_sandbox=True,
+                args=["--disable-background-networking","--disable-component-update","--no-first-run"])
+            if windows:
+                phase="PG_OCR_BROWSER_VERSION"
+                require(browser.version==os.environ.get("NOVA10_OCR_BROWSER_VERSION"),
+                        "PG_OCR_BROWSER_VERSION")
+            phase="PG_OCR_BROWSER_PAIR"
             def pair(obs):
                 set_observation(obs)
                 code=session.issue(bind=admission.bind)
-                context=browser.new_context(viewport={"width":1280,"height":900})
+                context=browser.new_context(viewport={"width":1280,"height":900},service_workers="block")
                 context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                 page=context.new_page()
                 page.set_default_timeout(15000)
@@ -85,49 +110,66 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                 expect(panel.get_by_label("OCR için PNG")).to_be_enabled()
                 return context,page,panel
             def select(panel):
+                expect(panel.get_by_label("OCR için PNG")).to_be_enabled()
                 panel.get_by_label("OCR için PNG").set_input_files({"name":"fixture.png","mimeType":"image/png","buffer":PNG})
                 expect(panel.get_by_text("Kaynak SHA-256: "+SOURCE_SHA,exact=True)).to_be_visible()
             try:
                 context,page,panel=pair(obs_a)
                 try:
+                    phase="PG_OCR_BROWSER_SELECT"
                     select(panel)
                     require(bridge.calls==0,"OCR_BROWSER_EXPLICIT")
+                    phase="PG_OCR_BROWSER_NATIVE_TEXT"
                     bridge.arm()
                     panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
-                    expect(panel.get_by_text("Geçici OCR önizlemesi",exact=True)).to_be_visible(timeout=35000)
+                    expect(panel.get_by_text("Geçici OCR önizlemesi",exact=True)).to_be_visible(timeout=55000)
                     for line in REQUIRED_TEXT:
                         expect(panel.locator("pre")).to_contain_text(line)
                     expect(panel.get_by_text("Doğrulanmamış metin · Güven puanı bilinmiyor · Kaydedilmedi",exact=True)).to_be_visible()
                     require(bridge.actual_calls==1,"OCR_BROWSER_NATIVE_COUNT")
+                    phase="PG_OCR_BROWSER_PROVENANCE"
                     panel.get_by_text("OCR kaynak ve motor bilgisi",exact=True).click()
-                    expect(panel.get_by_text(LINUX_ENGINE_SHA,exact=True)).to_be_visible()
+                    expect(panel.get_by_text(native_ocr.engine_sha256,exact=True)).to_be_visible()
+                    phase="PG_OCR_BROWSER_MOBILE"
                     page.set_viewport_size({"width":390,"height":844})
                     require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"OCR_BROWSER_MOBILE")
+                    phase="PG_OCR_BROWSER_DISCARD"
                     panel.get_by_role("button",name="OCR önizlemesini kaldır",exact=True).click()
                     expect(panel.locator("pre")).to_have_count(0)
                     expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
+                    phase="PG_OCR_BROWSER_CANCEL"
                     select(panel)
                     bridge.arm(blocked=True)
                     panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
                     require(bridge.entered.wait(3),"OCR_BROWSER_ENTERED")
                     panel.get_by_role("button",name="OCR'yi iptal et",exact=True).click()
                     bridge.release.set()
+                    owner._thread.join(8)
+                    require(not owner._thread.is_alive(),"PG_OCR_BROWSER_CANCEL")
                     expect(panel.get_by_text("OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
                     require(bridge.allowed_after is False and bridge.actual_calls==1,"OCR_BROWSER_CANCEL")
+                    phase="PG_OCR_BROWSER_REVOKE"
                     select(panel);bridge.arm()
                     panel.get_by_role("button",name="Seçilen PNG'yi OCR ile oku",exact=True).click()
-                    expect(panel.locator("pre")).to_contain_text(REQUIRED_TEXT[0],timeout=35000)
+                    expect(panel.locator("pre")).to_contain_text(REQUIRED_TEXT[0],timeout=55000)
                     set_observation(obs_b)
                     expect(panel.locator("pre")).to_have_count(0,timeout=10000)
                     set_observation(obs_a)
                     expect(panel.locator("pre")).to_have_count(0)
                 finally:context.close()
+                phase="PG_OCR_BROWSER_OWNER_B"
                 context,page,panel=pair(obs_b)
                 try:
                     expect(panel.locator("pre")).to_have_count(0)
                     require(bridge.actual_calls==2 and bridge.calls==3,"OCR_BROWSER_OWNER_COUNTS")
                 finally:context.close()
             finally:browser.close()
-        return {"knowledge_ocr_browser_linux_fixture":"PASS"}
+        phase="PG_OCR_BROWSER_CHANGED"
+        require(hashlib.sha256(chromium.read_bytes()).hexdigest()==browser_sha,phase)
+        return {"knowledge_ocr_browser_windows_native" if windows else "knowledge_ocr_browser_linux_fixture":"PASS"}
+    except Exception:
+        # Assertion messages can contain response bodies or URLs. Publish only fixed phase.
+        if windows:raise RuntimeError(phase) from None
+        raise
     finally:
         bridge.release.set();server.stop();set_observation(obs_a)

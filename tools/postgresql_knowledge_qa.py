@@ -162,7 +162,7 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
             http_receipt.update(verify_ocr_browser(
                 PostgreSQLKnowledgeStore(browser_connection,admission,role=ROLE),data,admission,
                 set_observation,obs_a,obs_b,Path(os.environ["NOVA10_OCR_BROWSER_QA"]),
-                Path(os.environ["NOVA10_OCR_BROWSER_TESSDATA"])))
+                Path(os.environ["NOVA10_OCR_BROWSER_TESSDATA"]) if os.name=="posix" else None))
         set_observation(obs_b)
         token,proof=pair()
         with psycopg.connect(**params,user=ROLE,password=password) as b_check:

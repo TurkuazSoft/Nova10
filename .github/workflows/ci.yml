@@ -568,6 +568,29 @@ jobs:
           python -B -m tools.verify_ocr_bridge_qa --artifact $env:NOVA10_OCR_QA_ARTIFACT --cli target/debug/nova10.exe --out $package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "NOVA10_OCR_QA_PACKAGE=$package" >> $env:GITHUB_ENV
+      - name: Prepare exact real React browser acceptance
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Use the trusted runner's installed signed browser. No user profile,
+          # external page, browser install or arbitrary executable search.
+          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (-not (Test-Path -LiteralPath $chrome -PathType Leaf)) { throw 'PG_OCR_BROWSER_MISSING' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $chrome
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Google LLC(?:,|$)') { throw 'PG_OCR_BROWSER_SIGNATURE' }
+          $version = (Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'PG_OCR_BROWSER_VERSION' }
+          "NOVA10_OCR_BROWSER_QA=$chrome" >> $env:GITHUB_ENV
+          "NOVA10_OCR_BROWSER_SHA=$((Get-FileHash -LiteralPath $chrome -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
+          "NOVA10_OCR_BROWSER_VERSION=$version" >> $env:GITHUB_ENV
+          Push-Location webui
+          try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
       - name: Run fixed portable PostgreSQL and isolated driver QA
         if: steps.pg_marker.outputs.enabled == 'true'
         shell: pwsh

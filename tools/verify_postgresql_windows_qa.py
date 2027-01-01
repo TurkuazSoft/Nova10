@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -176,9 +177,20 @@ def main():
         require(driver.verify()==wheel,"PG_QA_DRIVER_REVERIFY")
         for key in ("tzdata", "PyYAML"):
             extract_verified_zip(inputs[key], site, wheel=True)
+        # The hosted native OCR browser gate is required for this candidate.
         # No global site packages, profile environment or PATH modification.
+        browser = Path(os.environ.get("NOVA10_OCR_BROWSER_QA", "")).resolve(strict=True)
+        browser_sha = os.environ.get("NOVA10_OCR_BROWSER_SHA", "")
+        browser_version = os.environ.get("NOVA10_OCR_BROWSER_VERSION", "")
+        require(os.environ.get("NOVA10_OCR_QA_PACKAGE") and browser.is_file()
+                and browser == (Path(os.environ["ProgramFiles"])/"Google/Chrome/Application/chrome.exe").resolve(strict=True)
+                and re.fullmatch(r"[a-f0-9]{64}",browser_sha) and digest(browser)==browser_sha
+                and re.fullmatch(r"\d+\.\d+\.\d+\.\d+",browser_version),
+                "PG_OCR_BROWSER_PREFLIGHT")
+        from tools.postgresql_ocr_browser_inputs import stage
+        browser_site=stage(base,fetch)
         (runtime / "python314._pth").write_text("python314.zip\n.\nsite-packages\n" +
-                                                str(ROOT) + "\n" + str(ROOT / "tools") + "\n",
+                                                str(ROOT) + "\n" + str(ROOT / "tools") + "\n"+str(browser_site)+"\n",
                                                 encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PG", "PYTHON"))}
         env.update(PATH=str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32"),
@@ -238,7 +250,7 @@ def main():
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         preferences = receipt["checks"].get("workspace_preferences_parity", {})
-        expected_ocr={"knowledge_ocr_preview_http_native":"PASS"} if os.environ.get("NOVA10_OCR_QA_PACKAGE") else {}
+        expected_ocr={"knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
         require(preferences == {**expected_ocr,"http_preferences_parity":"PASS","http_preferences_scope":"PASS",
                 "http_preferences_rollback":"PASS","http_preferences_routes":6,
                 "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",
@@ -262,6 +274,9 @@ def main():
                 "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
                 "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
                 "knowledge_http_storage_failure":"PASS","knowledge_ocr_preview_http_synthetic":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
+        require(digest(browser)==browser_sha,"PG_OCR_BROWSER_CHANGED")
+        receipt["ocr_browser"]={"browser_sha256":browser_sha,"browser_version":browser_version,
+                                "playwright_version":"1.62.0","native_qa_only":True}
         receipt.update(native_private_root_acl="PASS",native_private_root_negative="PASS",
                        native_private_root_lease="PASS",
                        source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
