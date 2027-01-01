@@ -6,7 +6,7 @@ from unittest import TestCase
 from tempfile import TemporaryDirectory
 import os
 
-from tools.postgresql_cluster_layout import prepare_fresh_cluster, PortablePostgreSQLError, CONFIGS, HBA
+from tools.postgresql_cluster_layout import prepare_fresh_cluster, open_prepared_cluster, PortablePostgreSQLError, CONFIGS, HBA, BOOTSTRAP_VAULT
 
 
 class ClusterLayoutTests(TestCase):
@@ -93,3 +93,50 @@ class ClusterLayoutTests(TestCase):
         (c.pgdata/"pg_tblspc"/"unknown").mkdir()
         with self.assertRaisesRegex(PortablePostgreSQLError,"EXTERNAL_TABLESPACE"):
             c.verify_stopped()
+
+    def test_reopen_existing_and_missing_vault_fail_closed(self):
+        cluster=self.prepare()
+        self.assertEqual(open_prepared_cluster(self.root),cluster)
+        with self.assertRaisesRegex(PortablePostgreSQLError,"VAULT_REQUIRED"):
+            cluster.read_bootstrap()
+        (cluster.pgdata/BOOTSTRAP_VAULT).write_bytes(b"unbound")
+        with self.assertRaisesRegex(PortablePostgreSQLError,"VAULT_UNBOUND"):
+            open_prepared_cluster(self.root)
+        self.assertEqual((cluster.pgdata/BOOTSTRAP_VAULT).read_bytes(),b"unbound")
+
+    def test_vault_platform_guard_before_init(self):
+        if os.name!="nt":
+            with self.assertRaisesRegex(PortablePostgreSQLError,"VAULT_PLATFORM"):
+                self.prepare(protect_bootstrap=True)
+            self.assertEqual(self.calls,0)
+
+    def test_bound_vault_reopen_tamper_and_marker_downgrade(self):
+        import hashlib
+        import json
+        from unittest.mock import patch
+        from tools.postgresql_cluster_layout import MARKER
+        from tools.postgresql_bootstrap_vault import MAGIC
+        cluster=self.prepare()
+        marker=cluster.pgdata/MARKER
+        original=json.loads(marker.read_text("utf-8"))
+        raw=MAGIC+b"synthetic-cipher"
+        vault=cluster.pgdata/BOOTSTRAP_VAULT
+        vault.write_bytes(raw)
+        record={**original,"credential_sha256":hashlib.sha256(raw).hexdigest(),
+                "bootstrap_role":"nova10_qa_bootstrap"}
+        marker.write_text(json.dumps(record),"utf-8")
+        reopened=open_prepared_cluster(self.root)
+        with patch("tools.postgresql_bootstrap_vault.unseal_bootstrap",return_value="b"*64) as native:
+            self.assertEqual(reopened.read_bootstrap(),"b"*64)
+            native.assert_called_once_with(cluster.cluster_id,"nova10_qa_bootstrap",raw)
+            vault.write_bytes(raw+b"extra")
+            with self.assertRaisesRegex(PortablePostgreSQLError,"VAULT_CHANGED"):
+                reopened.read_bootstrap()
+            marker.write_text(json.dumps(original),"utf-8")
+            with self.assertRaisesRegex(PortablePostgreSQLError,"VAULT_UNBOUND"):
+                open_prepared_cluster(self.root)
+            marker.write_text(json.dumps(record),"utf-8")
+            vault.unlink()
+            with self.assertRaises(PortablePostgreSQLError):
+                open_prepared_cluster(self.root)
+            self.assertEqual(native.call_count,1)

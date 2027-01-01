@@ -166,6 +166,8 @@ def main():
                 and loader["restricted_read"]["status"] == "PASS"
                 and receipt["separate_pgdata_provision"]=="PASS" and receipt["native_same_cluster_restart"]=="PASS"
                 and receipt["native_loopback_scram_only"]=="PASS"
+                and receipt["native_bootstrap_vault_roundtrip"]=="PASS"
+                and receipt["native_bootstrap_vault_negative"]=="PASS"
                 and len(receipt["checks"]) == 8 and all(
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")

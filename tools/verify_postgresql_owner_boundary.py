@@ -216,7 +216,7 @@ def main():
         directory = tempfile.TemporaryDirectory(prefix="nova10-pg-qa-")
     with directory as tmp:
         root = Path(tmp)
-        from tools.postgresql_cluster_layout import prepare_fresh_cluster
+        from tools.postgresql_cluster_layout import (prepare_fresh_cluster, open_prepared_cluster, BOOTSTRAP_VAULT, PortablePostgreSQLError)
         def fixed_init(args, target):
             if windows:
                 # Same native restricted-token --show preflight and job custody.
@@ -225,8 +225,47 @@ def main():
             run(args, phase="init")
         prepared = prepare_fresh_cluster(root, share, bootstrap_role=roles["bootstrap"],
                                          password=passwords["bootstrap"], windows=windows,
-                                         run_init=fixed_init)
+                                         run_init=fixed_init, protect_bootstrap=windows)
         require(not any(root.glob(".cluster-stage-*")), "PG_QA_CLUSTER_STAGE_CLEANUP")
+        vault_roundtrip="NOT_RUN"
+        vault_negative="NOT_RUN"
+        if windows:
+            from tools.postgresql_bootstrap_vault import unseal_bootstrap
+            import uuid
+            # Real current-user DPAPI, not a fake encryptor. Staged protected
+            # metadata must be committed with the cluster before first use.
+            prepared=open_prepared_cluster(root)
+            vault=prepared.pgdata/BOOTSTRAP_VAULT
+            sealed=vault.read_bytes()
+            require(passwords["bootstrap"].encode("ascii") not in sealed and
+                    prepared.read_bootstrap()==passwords["bootstrap"], "PG_QA_VAULT_ROUNDTRIP")
+            for identity, role, raw in (
+                (str(uuid.uuid4()),roles["bootstrap"],sealed),
+                (prepared.cluster_id,"nova10_bootstrap",sealed),
+                (prepared.cluster_id,roles["bootstrap"],sealed[:-1]),
+            ):
+                try:
+                    unseal_bootstrap(identity,role,raw)
+                except PortablePostgreSQLError:
+                    pass
+                else:
+                    raise RuntimeError("PG_QA_VAULT_TRANSPLANT")
+            # Exact fixture only: change one ciphertext byte, never repair an
+            # existing user's credential or accept a different ciphertext.
+            vault.write_bytes(sealed[:-1]+bytes([sealed[-1]^1]))
+            try:
+                try:
+                    open_prepared_cluster(root)
+                except PortablePostgreSQLError:
+                    pass
+                else:
+                    raise RuntimeError("PG_QA_VAULT_TAMPER")
+            finally:
+                vault.write_bytes(sealed)
+            vault_negative="PASS"
+            vault_roundtrip="PASS"
+            # Use only the freshly reopened credential to establish SCRAM.
+            passwords["bootstrap"]=prepared.read_bootstrap()
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -393,7 +432,12 @@ RESET ROLE;
             # Real stopped/restarted same cluster, not a fresh fixture or
             # simulated repository restart. Existing roles/data remain.
             run(["pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop"])
-            prepared.verify_stopped()
+            prepared=open_prepared_cluster(root)
+            if windows:
+                recovered=prepared.read_bootstrap()
+                require(recovered==passwords["bootstrap"], "PG_QA_VAULT_RESTART")
+                passwords["bootstrap"]=recovered
+                env["PGPASSWORD"]=recovered
             run(prepared.start_args(port,windows=windows))
             expect("SELECT system_identifier FROM pg_control_system();",
                    system_identifier.stdout.strip(),database="postgres")
@@ -412,7 +456,9 @@ RESET ROLE;
                       "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
                       "windows_portable": "PASS" if windows else "NOT_RUN", "user_data": "NOT_RUN",
                       "separate_pgdata_provision":"PASS","native_same_cluster_restart":cluster_restart,
-                      "native_loopback_scram_only":"PASS"}, ensure_ascii=False))
+                      "native_loopback_scram_only":"PASS",
+                      "native_bootstrap_vault_roundtrip":vault_roundtrip,
+                      "native_bootstrap_vault_negative":vault_negative}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

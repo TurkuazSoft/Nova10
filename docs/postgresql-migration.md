@@ -1105,9 +1105,40 @@ config hash ve cluster kimliği kontrolü, mevcut/unknown cluster ve
 postmaster.pid üzerine yazmayı reddetme. Native Linux PG17.12 QA aynı
 cluster'ı durdurup başlattı, PostgreSQL system_identifier ve iki owner'ın
 verisi/rolleri değişmedi. Önceki 8 grup/14 knowledge kontrolü de PASS.
-Windows CI bekliyor. Native kullanıcı ACL/credential vault/process sahibi
+Windows native Foundation 53082392061, 6/6, üç exact artifact PASS; native aynı cluster restart/SCRAM PASS. Native kullanıcı ACL/credential vault/process sahibi
 ve uygulama başlangıcına bağlama hâlâ ayrı kapı; bu helper tek başına
 yetki, canlı migration veya varsayılan PostgreSQL geçişi değildir.
 
 Windows cluster init stage de doğrulanmış private root ACL mirasını korur;
-POSIX 0700 değişmez. Native Windows sonucu bekleniyor.
+POSIX 0700 değişmez. Native Windows sonucu PASS.
+
+
+### Windows bootstrap credential custody (host candidate)
+
+Windows managed-cluster preparation now supports an explicit protected bootstrap
+credential committed together with a newly initialized cluster. The existing
+private data root remains the prerequisite; the encrypted
+`db/.nova10-bootstrap.dpapi` metadata is not a SQL record or user logical
+backup member. Current-user DPAPI with no UI or machine-wide protection binds
+the encrypted blob to the canonical cluster UUID and exact bootstrap role.
+The marker binds the blob digest; unbound ciphertext, missing/changed marker,
+wrong identity and modified configuration fail closed. The existing temporary
+initdb password file is removed before atomic directory promotion. No plaintext
+credential is added to arguments, persistent settings, logical backup or logs.
+Reopening a stopped cluster uses the existing marker and protected credential,
+never guesses a password or initializes over existing data. Losing the Windows
+profile may make recovery unavailable; separate explicit recovery/migration
+is required. This does not isolate mutually untrusted code under the same OS
+account, replace native root ACL verification, persist non-bootstrap DB role
+credentials, or authorize product startup. The ordinary SQLite default remains.
+
+Windows native fixture requires actual DPAPI roundtrip, cross-cluster/role and
+truncated/tampered ciphertext rejection, use of the reopened password for
+actual SCRAM authentication, and same-cluster restart with preserved data.
+Linux retains the independent fixture without pretending to run DPAPI.
+Native evidence pending for this candidate. Product supervisor ownership,
+credential roles, identity binding and real-user cutover remain separate.
+
+References: Microsoft Win32
+[CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+and [CryptUnprotectData](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata).
