@@ -178,3 +178,34 @@ are never replayed; model, lineage, persistence and source-preservation
 assertions remain unchanged. If failure recurs, the receipt records
 only allowlisted file/line and numeric errno/winerror, no raw exception
 or absolute path. Re-run only the corrected exact candidate.
+
+### 2027-01-01 native PostgreSQL selected-context model correction
+
+Candidate `945d6d17be1138a370f1269bb9fb56dae4fadec3`, Foundation
+53145049909 (job 164571253238), failed the actual
+`embedded-native-pg-local-model` command with diagnostic
+`QA_PG_CONTEXT_ACTUAL_MODEL` after model acquisition, inference and native
+PDF phases. That is the codeword assertion, not a catalog pull failure
+or database corruption. The raw hosted response was not retained.
+Five other jobs passed; no accepted Windows app artifact.
+
+Independent local evidence: exact official Ollama 0.40.26 Linux archive
+SHA `af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d`,
+the exact SmolLM2 135M manifest and all six verified model/config
+blobs, and the same fixed PDF extracted using the pinned pypdf wheel.
+The actual local provider received the same source fields and text.
+Four original question/default sampling observations were 2 matches,
+2 misses; original question/greedy 0/3. The revised answer-free literal
+extraction question with explicit temperature 0 and 128-token bound
+was 3/3 matching the same standalone codeword, with identical output
+digest on all three (length cutoff, not a claimed one-word answer).
+This demonstrates a model/QA prompt failure mode on real Linux
+inference; it does not reconstruct the hosted response or guarantee
+Windows sampling. The QA question is more precise, the answer is
+still solely in the selected excerpt, and the original codeword
+predicate is not relaxed. No product defaults, model permissions,
+query/source/citation/persistence, replay, cancellation or restore
+gates are changed. The synthetic actual HTTP provider now asserts
+the exact explicit generation options too. New phase labels and
+boolean match/byte-length diagnostics do not log response text.
+Native Windows still must pass the complete candidate gate.

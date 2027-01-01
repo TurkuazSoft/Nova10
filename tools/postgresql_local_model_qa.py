@@ -150,7 +150,9 @@ def main():
                 print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
                 collection,target,document_backup=verify_native_knowledge(url,h,source,request,lookup_enabled=True)
                 from tools.postgresql_local_context_qa import verify_context
+                print("QA_PG_CONTEXT_PHASE_SELECTED_INFERENCE",flush=True)
                 context_cid,context_messages=verify_context(url,h,collection,MODEL)
+                print("QA_PG_CONTEXT_PHASE_SELECTED_INFERENCE_PASS",flush=True)
                 saved,_=request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)
                 # Durable native observation change removes readiness, model
                 # inventory and read access without mutating the other owner.

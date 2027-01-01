@@ -30,6 +30,7 @@ def native_catalog_pull(url,h):
     request(url,"POST","/api/models/pulls",409,{"model":MODEL,"confirm":True},h)
     inv,_=request(url,"GET","/api/models/local/installed",200,headers=h)
     need(inv["models"]==[{"name":MODEL}],"QA_PG_CATALOG_INSTALLED")
+    print("QA_PG_CATALOG_PHASE_NATIVE_PULL_PASS",flush=True)
 
 
 def verify_catalog_linux(port,passwords):

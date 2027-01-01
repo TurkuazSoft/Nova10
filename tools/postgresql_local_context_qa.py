@@ -10,6 +10,28 @@ from tools.postgresql_local_model_qa import request,need
 from services.knowledge_chat_context import REF_FIELDS
 
 
+# The tiny catalogue connectivity model is not instruction-robust under
+# default sampling. This is an explicit QA user request, not a product
+# default or a server-injected answer. The source alone contains LANTERN.
+QUESTION = ("Read the selected OEM excerpt. Complete the blank using the exact word from "
+            "the excerpt: CODEWORD IS ____. Reply with the missing word only.")
+GENERATION = {"temperature": 0, "num_predict": 128}
+
+
+def context_turn(cid, model, selection=None):
+    fields = {"model": model, "mode": "Ask", "conversation_id": cid,
+              "request_id": uuid4().hex,
+              "messages": [{"role": "user", "content": QUESTION}],
+              "generation_options": dict(GENERATION)}
+    if selection is not None:
+        fields["knowledge_selection"] = selection
+    return fields
+
+
+def exact_codeword(answer):
+    return type(answer) is str and re.search(r"\blantern\b", answer, re.I) is not None
+
+
 def verify_context(url,h,collection,model,*,fake=None):
     def call(path,fields=None,status=200):
         return request(url,"GET" if fields is None else "POST",path,status,fields,h)[0]
@@ -24,10 +46,7 @@ def verify_context(url,h,collection,model,*,fake=None):
     def conversation():
         return call("/api/conversations",{"mode":"Ask"},201)["conversation"]["id"]
     def job(cid,selected=None):
-        fields={"model":model,"mode":"Ask","conversation_id":cid,"request_id":uuid4().hex,
-                "messages":[{"role":"user","content":"What is the codeword in the selected OEM reference? Reply with just the codeword."}]}
-        if selected is not None:fields["knowledge_selection"]=selected
-        return fields
+        return context_turn(cid,model,selected)
     def poll(fields,expected):
         deadline=time.monotonic()+100
         while time.monotonic()<deadline:
@@ -53,9 +72,16 @@ def verify_context(url,h,collection,model,*,fake=None):
          and "epoch" not in citation and selected["ref"]["sha256"] in citation["text"],
          "QA_PG_CONTEXT_CITATION")
     if fake is None:
-        need(re.search(r"\blantern\b",result["answer"],re.I) is not None,"QA_PG_CONTEXT_ACTUAL_MODEL")
+        matched = exact_codeword(result["answer"])
+        print("QA_PG_CONTEXT_MODEL_OBSERVATION",json.dumps({
+            "codeword_match":matched,"answer_bytes":len(result["answer"].encode("utf-8")),
+            "temperature":GENERATION["temperature"],"num_predict":GENERATION["num_predict"]}),
+            flush=True)
+        need(matched,"QA_PG_CONTEXT_ACTUAL_MODEL")
     else:
-        need("CODEWORD IS LANTERN" in json.dumps(fake.requests[-1]),"QA_PG_CONTEXT_PAYLOAD")
+        sent = fake.requests[-1]
+        need("CODEWORD IS LANTERN" in json.dumps(sent),"QA_PG_CONTEXT_PAYLOAD")
+        need(sent.get("options")==GENERATION,"QA_PG_CONTEXT_EXPLICIT_GENERATION")
     call("/api/chat",fields,202)
     rows=history(cid)
     need(len(rows)==2 and rows[0]["content"]==fields["messages"][0]["content"]
