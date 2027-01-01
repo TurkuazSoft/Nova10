@@ -1285,3 +1285,29 @@ product-named workspace/knowledge roles and adapters, cross-role denial,
 RLS context reset and durable admission. Native Windows verification,
 role-password custody and actual product native authorization remain
 required. No existing user database was changed.
+
+### Protected role credential catalog (native Windows candidate)
+
+Product provisioning now accepts only a validated host cluster UUID on
+Windows, generates distinct random role passwords after the fresh-schema
+checks, and seals all five with current-user DPAPI. Its separate entropy
+domain binds the cluster UUID, actual server system identifier and fixed
+role. The encrypted catalog is inserted inside the same database
+transaction as role creation and schema DDL. There is no dual-write
+file/DB window for role credentials or plaintext fallback. The ordinary
+system, auth, data, knowledge and restore logins have no access to it.
+Only a trusted bootstrap connection to the fixed local database can
+reopen credentials; membership, role attributes, exact roster, ciphertext
+digests and domain are checked before unsealing. A missing or altered
+catalog is refused, not repaired by regenerating credentials.
+
+The native Windows fixture tests real DPAPI/SCRAM for all five logins,
+an injected second-seal failure with transaction rollback, wrong cluster,
+wrong role, swapped/tampered ciphertext and system identifier refusal,
+normal role access denial, and reconnect with the same catalog after the
+owned native cluster restart. The Linux fixture retains explicit synthetic
+credentials and reports DPAPI NOT_RUN. The Windows role vault is not yet
+accepted until exact native CI, and no product entry point invokes it.
+Trusted native owner authorization, secure application composition and
+migration remain separate. DPAPI is not protection against an arbitrary
+hostile process running as the same OS user.

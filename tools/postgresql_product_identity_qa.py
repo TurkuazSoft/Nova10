@@ -3,17 +3,21 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Only the existing real native fixture; uses no product or user data."""
 import secrets
+import hashlib
+from uuid import uuid4
 
 from repositories.postgresql_owner_enrollment import PostgreSQLWorkspaceEnrollmentReader
 from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES, provision_identity, enroll_new_owner
 
 
-def exercise_product_identity(*, port, bootstrap_role, bootstrap_password):
+def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, cluster_id=None):
     import psycopg
     from postgresql_driver_qa import require
     params=dict(host="127.0.0.1", port=port, dbname=DATABASE,
                 connect_timeout=3, autocommit=True, sslmode="disable")
-    passwords={r:secrets.token_hex(32) for r in LOGIN_ROLES}
+    protected=cluster_id is not None
+    passwords={} if protected else {r:secrets.token_hex(32) for r in LOGIN_ROLES}
+    from tools.postgresql_role_vault import read_role_password
 
     def connect(role):
         return psycopg.connect(**params,user=role,password=passwords[role])
@@ -32,16 +36,73 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password):
                          password=bootstrap_password) as boot:
         boot.execute("CREATE DATABASE nova10")
     with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
+        def provision():
+            if protected:
+                return provision_identity(admin,fixture=True,cluster_id=cluster_id)
+            return provision_identity(admin,passwords,fixture=True)
         refused(lambda:provision_identity(admin,passwords))
         refused(lambda:provision_identity(admin,dict.fromkeys(LOGIN_ROLES,"0"*64),fixture=True))
         # A pre-existing ordinary object must not be adopted or erased.
         admin.execute("CREATE TABLE public.sentinel(id int)")
-        refused(lambda:provision_identity(admin,passwords,fixture=True))
+        refused(provision)
         require(admin.execute("SELECT count(*) FROM public.sentinel").fetchone()==(0,),
                 "PG_QA_PRODUCT_SENTINEL")
         admin.execute("DROP TABLE public.sentinel")
-        provision_identity(admin,passwords,fixture=True)
-        refused(lambda:provision_identity(admin,passwords,fixture=True))
+        if protected:
+            # Inject a DPAPI failure after a real successful seal. PostgreSQL
+            # must roll back all role/schema changes from this transaction.
+            from unittest.mock import patch
+            from tools import postgresql_role_vault as vault_module
+            original_dpapi=vault_module._dpapi
+            calls=0
+            def abort_seal(*args,**kwargs):
+                nonlocal calls
+                calls+=1
+                if calls==2:
+                    raise PermissionError("PG_QA_INJECT_ROLE_VAULT")
+                return original_dpapi(*args,**kwargs)
+            with patch.object(vault_module,"_dpapi",side_effect=abort_seal):
+                refused(provision)
+            require(calls==2 and admin.execute("SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname=ANY(%s)",
+                    (["nova10_owner",*LOGIN_ROLES],)).fetchone()==(0,)
+                    and admin.execute("SELECT to_regnamespace('system'),to_regnamespace('data')").fetchone()==(None,None),
+                    "PG_QA_ROLE_VAULT_ATOMIC_ROLLBACK")
+        provision()
+        if protected:
+            with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as reopened:
+                passwords.update({r:read_role_password(reopened,cluster_id,r,fixture=True)
+                                  for r in LOGIN_ROLES})
+            require(len(set(passwords.values()))==len(LOGIN_ROLES),"PG_QA_ROLE_VAULT_UNIQUE")
+            refused(lambda:read_role_password(admin,str(uuid4()),LOGIN_ROLES[0],fixture=True))
+            refused(lambda:read_role_password(admin,cluster_id,"nova10_bootstrap",fixture=True))
+            arole,brole=LOGIN_ROLES[:2]
+            original=admin.execute("SELECT sealed,sha256 FROM system.role_vault WHERE role=%s",(arole,)).fetchone()
+            swapped=admin.execute("SELECT sealed,sha256 FROM system.role_vault WHERE role=%s",(brole,)).fetchone()
+            try:
+                # Valid ciphertext and digest from the wrong role must fail.
+                admin.execute("UPDATE system.role_vault SET sealed=%s,sha256=%s WHERE role=%s",(*swapped,arole))
+                refused(lambda:read_role_password(admin,cluster_id,arole,fixture=True))
+                damaged=original[0][:-1]+bytes([original[0][-1]^1])
+                admin.execute("UPDATE system.role_vault SET sealed=%s,sha256=%s WHERE role=%s",
+                              (damaged,hashlib.sha256(damaged).hexdigest(),arole))
+                refused(lambda:read_role_password(admin,cluster_id,arole,fixture=True))
+            finally:
+                admin.execute("UPDATE system.role_vault SET sealed=%s,sha256=%s WHERE role=%s",(*original,arole))
+            original_system=admin.execute("SELECT system_identifier FROM system.role_vault WHERE role=%s",(arole,)).fetchone()[0]
+            try:
+                admin.execute("UPDATE system.role_vault SET system_identifier=%s WHERE role=%s",
+                              ("1" if original_system!="1" else "2",arole))
+                refused(lambda:read_role_password(admin,cluster_id,arole,fixture=True))
+            finally:
+                admin.execute("UPDATE system.role_vault SET system_identifier=%s WHERE role=%s",(original_system,arole))
+            require(read_role_password(admin,cluster_id,arole,fixture=True)==passwords[arole],
+                    "PG_QA_ROLE_VAULT_RESTORE")
+            # A committed vault stays inaccessible to every normal login.
+            for role in LOGIN_ROLES:
+                with connect(role) as con:
+                    denied(con,"SELECT * FROM system.role_vault")
+                    refused(lambda:read_role_password(con,cluster_id,role,fixture=True))
+        refused(provision)
         require(admin.execute("SELECT count(*) FROM system.accounts").fetchone()==(0,)
                 and admin.execute("SELECT count(*) FROM system.workspace_owner_enrollments").fetchone()==(0,),
                 "PG_QA_PRODUCT_NO_ENROLLMENT")
@@ -141,3 +202,24 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password):
             pass
         else:
             raise RuntimeError("PG_QA_PRODUCT_WRONG_PASSWORD")
+
+
+    return ("PASS","PASS") if protected else ("NOT_RUN","NOT_RUN")
+
+
+def verify_product_role_vault_restart(*, port, bootstrap_role, bootstrap_password, cluster_id):
+    import psycopg
+    from postgresql_driver_qa import require
+    from tools.postgresql_role_vault import read_role_password
+    params=dict(host="127.0.0.1",port=port,dbname=DATABASE,
+                connect_timeout=3,autocommit=True,sslmode="disable")
+    with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
+        for role in LOGIN_ROLES:
+            password=read_role_password(admin,cluster_id,role,fixture=True)
+            with psycopg.connect(**params,user=role,password=password) as login:
+                require(login.execute("SELECT current_user,session_user").fetchone()==(role,role),
+                        "PG_QA_ROLE_VAULT_RESTART_ROLE")
+                if role=="nova10_system":
+                    require(login.execute("SELECT count(*) FROM system.accounts").fetchone()==(2,),
+                            "PG_QA_ROLE_VAULT_RESTART_DATA")
+    return "PASS"

@@ -4,10 +4,12 @@
 """One-time schema initialization after trusted host admission.
 
 Never invoked by the web UI, startup, or migration. The caller must own a
-fresh dedicated cluster and provide vault-bound, distinct role passwords.
+fresh dedicated cluster and provide its validated native cluster UUID.
 No account, user enrollment, default cutover or live database modification.
 """
 import re
+import os
+import secrets
 
 from repositories.postgresql_owner_enrollment import create_enrollment_schema
 from repositories.postgresql_workspace_schema import create_workspace_schema
@@ -25,7 +27,7 @@ def _require(condition):
         raise PermissionError(REFUSED)
 
 
-def provision_identity(admin, passwords, *, fixture=False):
+def provision_identity(admin, passwords=None, *, fixture=False, cluster_id=None):
     """Atomically create fixed roles/schema on a fresh database, or refuse.
 
     Fixture mode admits only the disposable native test bootstrap, not an
@@ -35,11 +37,20 @@ def provision_identity(admin, passwords, *, fixture=False):
     from psycopg import sql
     from psycopg.pq import TransactionStatus
 
-    _require(type(fixture) is bool and type(passwords) is dict
-             and set(passwords) == set(LOGIN_ROLES)
+    _require(type(fixture) is bool)
+    protected=cluster_id is not None
+    if protected:
+        _require(os.name=="nt" and passwords is None)
+        from tools.postgresql_bootstrap_vault import canonical_cluster_id
+        canonical_cluster_id(cluster_id)
+    else:
+        # Only the existing disposable Linux fixture can supply raw secrets.
+        # Product and native Windows must keep the vault and roles atomic.
+        _require(fixture and os.name!="nt")
+    _require(protected or (type(passwords) is dict and set(passwords) == set(LOGIN_ROLES)
              and all(type(p) is str and re.fullmatch(r"[0-9a-f]{64}",p)
                      for p in passwords.values())
-             and len(set(passwords.values())) == len(LOGIN_ROLES))
+             and len(set(passwords.values())) == len(LOGIN_ROLES)))
     _require(not admin.closed and admin.info.host == "127.0.0.1" and admin.autocommit and
              admin.info.transaction_status == TransactionStatus.IDLE)
     bootstrap = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
@@ -64,6 +75,9 @@ def provision_identity(admin, passwords, *, fixture=False):
             _require(admin.execute("""SELECT count(*) FROM pg_catalog.pg_proc p
                 JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
                 WHERE n.nspname='public'""").fetchone()==(0,))
+            if protected:
+                passwords={role:secrets.token_hex(32) for role in LOGIN_ROLES}
+                _require(len(set(passwords.values()))==len(LOGIN_ROLES))
             admin.execute("REVOKE ALL ON DATABASE nova10 FROM PUBLIC")
             admin.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
             admin.execute("CREATE ROLE nova10_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS")
@@ -90,6 +104,9 @@ def provision_identity(admin, passwords, *, fixture=False):
             admin.execute("RESET ROLE")
             create_knowledge_schema(admin)
             admin.execute("RESET ROLE")
+            if protected:
+                from tools.postgresql_role_vault import cluster_system_id, install_role_vault
+                install_role_vault(admin,cluster_id,cluster_system_id(admin),passwords)
             # Verify zero inherited privilege memberships or elevated role
             # attributes before committing. Restore still has no schema grant.
             rows=admin.execute("""SELECT rolname,rolcanlogin,rolinherit,rolsuper,

@@ -130,6 +130,7 @@ def main():
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
     product_identity="NOT_RUN"
+    role_vault_roundtrip=role_vault_negative=role_vault_restart="NOT_RUN"
 
     def mark_phase(label):
         if windows:
@@ -393,8 +394,9 @@ RESET ROLE;
                 if ns.preferences_parity:
                     checks["workspace_preferences_parity"]=prefs
                 from postgresql_product_identity_qa import exercise_product_identity
-                exercise_product_identity(port=port,bootstrap_role=roles["bootstrap"],
-                                          bootstrap_password=passwords["bootstrap"])
+                role_vault_roundtrip,role_vault_negative=exercise_product_identity(
+                    port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
+                    cluster_id=prepared.cluster_id if windows else None)
                 product_identity="PASS"
                 checks["durable_native_owner_admission"] = "PASS"
             else:
@@ -502,6 +504,10 @@ RESET ROLE;
             require(export(A)==saved_a and export(B)==saved_b, "PG_QA_CLUSTER_RESTART_DATA")
             expect("SELECT count(*) FROM system.settings;", "1", "system")
             expect("SELECT count(*) FROM data.messages;", "0", "data")
+            if windows and ns.owner_admission:
+                from postgresql_product_identity_qa import verify_product_role_vault_restart
+                role_vault_restart=verify_product_role_vault_restart(port=port,bootstrap_role=roles["bootstrap"],
+                    bootstrap_password=passwords["bootstrap"],cluster_id=prepared.cluster_id)
             cluster_restart="PASS"
         finally:
             if windows:
@@ -547,7 +553,10 @@ RESET ROLE;
                       "native_managed_job_abnormal_cleanup":job_abnormal,
                       "native_managed_job_held_root_leases":job_leases,
                       "product_identity_schema_fixture":product_identity,
-                      "product_data_schema_fixture":product_identity}, ensure_ascii=False))
+                      "product_data_schema_fixture":product_identity,
+                      "native_product_role_vault_roundtrip":role_vault_roundtrip,
+                      "native_product_role_vault_negative":role_vault_negative,
+                      "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
