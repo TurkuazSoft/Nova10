@@ -34,9 +34,9 @@ class _NoControlPlane:
 
 
 @contextmanager
-def workspace_listener(host, assets, *, portable_runtime=None):
+def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None):
     """Actual existing HTTP transport with no native/admin control plane."""
-    controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime)
+    controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime,pdf_bridge=pdf_bridge)
     server=ControlPlaneHttpServer(_NoControlPlane(),"127.0.0.1",0,5,16384,
                                   web_workspace=controller)
     try:
@@ -51,7 +51,8 @@ def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
     Optional owned portable models require explicit preparation and selection.
-    Document parsing, restore and administration remain unavailable. Local pairing is consumed by the existing
+    Optional native PDF management is separate from model inference.
+    General restore, OCR and system administration remain unavailable. Local pairing is consumed by the existing
     browser handoff, never printed to logs or returned in the CLI result.
     """
     require(os.name=="nt" and source.isatty() and output.isatty()
@@ -65,11 +66,19 @@ def run_local_workspace(*, source, output):
     assets=load_webui_assets(app_root/"app"/"webui"/"dist")
     if not _confirm(source,output,"Ayrı PostgreSQL deneme çalışma alanı açılacak. "
                     "Sohbet geçmişi, projeler, ayarlar ve yedek indirme kullanılabilir; "
-                    "İstersen yerel motoru ayrıca açabilirsin; OCR, geri yükleme ve yönetim kapalı."):
+                    "Yerel motor ve PDF bilgi tabanı ayrı izinlerle açılabilir. OCR, çalışma alanı geri yükleme ve sistem yönetimi kapalı."):
         return "cancelled"
     require(read_windows_account()==before,REFUSED)
     enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini açmak ister misin? "
                           "Motor ve model otomatik indirilmez.")
+    require(read_windows_account()==before,REFUSED)
+    pdf_bridge=None
+    from services.pdf_native_bridge import InstalledPdfCandidate
+    candidate=InstalledPdfCandidate(app_root)
+    if candidate.status():
+        if _confirm(source,output,"Bu oturumda yerel PDF bilgi tabanı yönetimini açmak ister misin? "
+                    "Belgeler yalnız kendi PostgreSQL alanında saklanır; OCR ve model bağlamı kapalı."):
+            pdf_bridge=candidate
     require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
@@ -82,7 +91,7 @@ def run_local_workspace(*, source, output):
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
-            with workspace_listener(host,assets,portable_runtime=runtime) as url:
+            with workspace_listener(host,assets,portable_runtime=runtime,pdf_bridge=pdf_bridge) as url:
                 code=host.issue_local_pairing(source=source,output=output)
                 require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
                 code=None

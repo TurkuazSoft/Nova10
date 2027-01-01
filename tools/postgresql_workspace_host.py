@@ -110,7 +110,7 @@ class PostgreSQLWorkspaceHost:
         self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
         self._controller = None
 
-    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None):
+    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
@@ -118,7 +118,8 @@ class PostgreSQLWorkspaceHost:
         with self._lock:
             _require(not self._closed and self._controller is None
                      and type(local_data_only) is bool and not (local_data_only and provider is not None)
-                     and (portable_runtime is None or (local_data_only and provider is None)))
+                     and (portable_runtime is None or (local_data_only and provider is None))
+                     and (pdf_bridge is None or local_data_only))
             self._custody()
             if portable_runtime is not None:
                 from services.portable_ollama_runtime import PortableOllamaRuntime
@@ -127,11 +128,17 @@ class PostgreSQLWorkspaceHost:
                     selection_guard=portable_runtime.require_ready)
             else:
                 chat = None if provider is None else WorkspaceLocalChat(None,provider,job_port=self.chat_jobs)
+            knowledge_owner=None
+            if pdf_bridge is not None:
+                from services.pdf_native_bridge import InstalledPdfCandidate
+                from services.knowledge_owner import KnowledgeOwner
+                _require(type(pdf_bridge) is InstalledPdfCandidate and pdf_bridge.status())
+                knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,
                 local_admission=self.admission if local_data_only else None,
-                portable_runtime=portable_runtime)
+                portable_runtime=portable_runtime,knowledge_owner=knowledge_owner)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):

@@ -74,7 +74,7 @@ function readMatches(value:unknown):Match[] {
   });
 }
 
-export function KnowledgeAdmin({csrf}:{csrf:string}) {
+export function KnowledgeAdmin({csrf,lookupEnabled=true}:{csrf:string;lookupEnabled?:boolean}) {
   const [collections,setCollections]=useState<Collection[]>([]);
   const [collection,setCollection]=useState("");
   const [label,setLabel]=useState("");
@@ -224,7 +224,7 @@ export function KnowledgeAdmin({csrf}:{csrf:string}) {
       </select>
       <button type="button" className="model-refresh" disabled={busy} onClick={()=>setVersion(v=>v+1)}>Yenile</button>
     </div>
-    <KnowledgeLookupGrant csrf={csrf} collection={collection} label={collections.find(c=>c.id===collection)?.label||""} disabled={busy||working}/>
+    {lookupEnabled && <KnowledgeLookupGrant csrf={csrf} collection={collection} label={collections.find(c=>c.id===collection)?.label||""} disabled={busy||working}/>}
     <section className="settings-card nova-settings-field">
       <h3>PDF ekle</h3>
       <input aria-label="PDF dosyası" type="file" accept=".pdf,application/pdf" disabled={!collection||busy||working} onChange={e=>void choose(e.target.files?.[0]||null)}/>

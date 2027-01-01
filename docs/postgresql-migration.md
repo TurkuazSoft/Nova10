@@ -1545,3 +1545,30 @@ PG cluster oluşturur. Explicit owner-bound model seçiminden sonra gerçek
 yanıt, idempotent tekrar, aynı iki mesaj, export, revoke ve native cluster
 restart sonrası aynı konuşma kontrol edilir. Bu native kabul henüz
 çalıştırılmadı; fiziksel kullanıcı hesabı ve production geçişi ayrı kalır.
+
+### Ayrı PostgreSQL PDF bilgi tabanı (aday)
+
+Kanonik ayrı çalışma alanı açılırken doğrulanmış mevcut native PDF
+runtime varsa ayrı yerel hesap onayıyla bilgi tabanı yönetimi açılabilir.
+Ollama seçimi gerekmez; model çalıştırma ve belge yönetimi bağımsızdır.
+Aynı mevcut Yönetim Merkezi modalı kullanılır. Yalnız
+`knowledge.manage` izni; genel admin, model kaynak seçimi/lookup grant,
+OCR ve çalışma alanı yedeğini geri yükleme bu aşamada kapalıdır.
+Mevcut SQLite yönetim davranışı değişmez.
+
+PostgreSQLKnowledgeStore, KnowledgeOwner ve gerçek native PDF bridge
+aynı owner admission + WorkspaceSession üzerinden çalışır. Ayrı
+knowledge rolü ve FORCE RLS ile koleksiyon, orijinal kaynak bytes, sayfa
+ve düzeltme zinciri korunur. Yükleme öncesinde ve native worker final
+commit öncesinde bağlı hesap ve oturum yeniden doğrulanır. PDF belge
+yedek indirme/yeniden yükleme kendi koleksiyonuyla sınırlandırılır,
+native parser orijinal sayfaları yeniden doğrular ve mevcut belge üzerine
+yazmaz. OEM arama birebir ve sayfa kaynaklı; model context/citation
+henüz açılmaz. Ayrı çalışma alanı yedekleme/restore bundan farklıdır.
+
+Linux gerçek PG + açıkça sentetik PDF receipt ile gerçek ürün HTTP
+dispatcherı; Windows paket QA mevcut exact native PDF runtime ve aynı
+disposable PG cluster'da gerçek PDF parse, literal OEM, correction,
+belge export/restore, duplicate refusal, revoke ve native restart
+sonrası byte equality. Windows native kabul bu adayda henüz beklemede;
+fiziksel kullanıcı, OCR ve production migration ayrı kapılardır.

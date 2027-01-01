@@ -93,6 +93,9 @@ class PostgreSQLKnowledgeStore:
         self._role = role
         self._lock = Lock()
 
+    def matches_admission(self, admission):
+        return admission is self._admission
+
     def check_binding(self, binding):
         """Trusted session lock required; no owner identity is disclosed."""
         from psycopg import Error

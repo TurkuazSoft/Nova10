@@ -34,6 +34,10 @@ class KnowledgeOwner:
         self._cancel=Event()
         self._lookup_binding=self._lookup_collection=self._lookup_epoch=None
 
+    def scoped_for(self,session,admission):
+        """Trusted composition only; identify the exact scoped store/session."""
+        return self._scoped and self._session is session and self._repo.matches_admission(admission)
+
     def _bound(self,binding):
         if binding is None:raise PermissionError("KNOWLEDGE_SCOPE_DENIED")
         if self._scoped:self._repo.check_binding(binding)

@@ -13,6 +13,7 @@ import json
 
 from controllers.web_workspace_controller import (
     WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, ME, _read_cookie, _json, denied)
+from services.knowledge_owner import KnowledgeOwner
 from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
 
@@ -51,7 +52,8 @@ def route_mode(method, path):
 class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
-                 local_chat=None, backup=None, local_admission=None, portable_runtime=None):
+                 local_chat=None, backup=None, local_admission=None, portable_runtime=None,
+                 knowledge_owner=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -62,6 +64,24 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._driver_error = driver_error
         self._pg_backup = backup
         self._local_admission = local_admission
+        # A scoped PG owner is distinct from the SQLite workspace data port.
+        # The default controller constructor continues to require its original
+        # desktop composition. No dummy data port is introduced here.
+        if knowledge_owner is not None:
+            if (local_admission is None or type(knowledge_owner) is not KnowledgeOwner
+                    or not knowledge_owner.scoped_for(session,local_admission)):
+                raise ValueError("PG_LOCAL_KNOWLEDGE_SCOPE")
+            self._knowledge=knowledge_owner
+
+    def _knowledge_storage_available(self):
+        return self._local_admission is not None and self._knowledge is not None
+
+    def _route_knowledge(self,method,path,headers,body,binding):
+        # PDF management is enabled; selected model context needs a separate
+        # PG citation/commit gate. Do not expose an unimplemented grant.
+        if path.startswith("/api/knowledge/lookup"):
+            return denied()
+        return super()._route_knowledge(method,path,headers,body,binding)
 
     def handle(self, method, path, headers, body, *, origin):
         response=super().handle(method,path,headers,body,origin=origin)
@@ -75,12 +95,16 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         try:
             # Report readiness only under the same durable owner binding as
             # every subsequent data request. No model/admin/restore permission.
-            self.session.run_bound(token,proof,self._local_admission.current_owner)
+            def scoped(binding):
+                self._local_admission.current_owner(binding)
+                return self._knowledge is not None and self._knowledge.admitted(binding)
+            knowledge_ready=self.session.run_bound(token,proof,scoped)
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview",
                 "workspace.backup.export",
                 *(["postgresql.data_only"] if self._portable is None else
-                  ["postgresql.local_model","models.select","models.portable"])])
+                  ["postgresql.local_model","models.select","models.portable"]),
+                *(["knowledge.manage"] if knowledge_ready else [])])
             return _json(200,status)
         except PermissionError:
             return denied()

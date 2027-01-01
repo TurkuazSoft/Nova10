@@ -909,6 +909,8 @@ except RuntimeError as exc:
             with TemporaryDirectory(prefix="nova10-pg-native-",dir=runner_temp) as pg_stage:
                 pg_stage=Path(pg_stage).resolve(strict=True)
                 grant_new_stage(pg_stage,runner_temp)
+                from tools.verify_pdf_text_qa import knowledge_model_fixture
+                (pg_stage/"fixture.pdf").write_bytes(knowledge_model_fixture())
                 pg_env=dict(smoke_env,GITHUB_ACTIONS=os.environ["GITHUB_ACTIONS"],
                     GITHUB_REPOSITORY=os.environ["GITHUB_REPOSITORY"],RUNNER_TEMP=str(runner_temp),
                     NOVA10_PG_MODEL_QA="synthetic-only")
@@ -917,6 +919,8 @@ except RuntimeError as exc:
                     cwd=pg_stage,env=pg_env,timeout=650)
                 need(b"QA_PG_ACTUAL_LOCAL_MODEL_PASS" in result,"QA_PG_ACTUAL_LOCAL_MODEL")
                 self.receipt["native_postgresql_actual_model"]="PASS"
+                need(b"QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS" in result,"QA_PG_ACTUAL_NATIVE_KNOWLEDGE")
+                self.receipt["native_postgresql_actual_knowledge"]="PASS"
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

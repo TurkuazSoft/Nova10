@@ -186,6 +186,9 @@ class WebWorkspaceController:
         except (PermissionError,KnowledgeStorageError):
             return False
 
+    def _knowledge_storage_available(self):
+        return self._data is not None
+
     def knowledge_upload_admitted(self,headers,origin,path=KNOWLEDGE_UPLOAD_PATH):
         # Admission before large reads. Restore is a raw fixed-size byte
         # envelope with exact metadata (no double JSON/base64 wrapping).
@@ -197,7 +200,7 @@ class WebWorkspaceController:
                 return False
         elif path!=KNOWLEDGE_UPLOAD_PATH or headers.get("Content-Type")!="application/json":
             return False
-        return (self._knowledge is not None and self._data is not None and origin is not None
+        return (self._knowledge is not None and self._knowledge_storage_available() and origin is not None
                 and headers.get("Host")==origin.removeprefix("http://")
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")

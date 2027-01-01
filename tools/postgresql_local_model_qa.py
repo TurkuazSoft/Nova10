@@ -36,8 +36,11 @@ def request(url,method,path,expected,fields=None,headers=None,raw=False):
         hdr={"Origin":url.removesuffix("/"),**(headers or {})}
         body=None
         if fields is not None:
-            hdr["Content-Type"]="application/json"
-            body=json.dumps(fields).encode()
+            if type(fields) is bytes:
+                body=fields
+            else:
+                hdr["Content-Type"]="application/json"
+                body=json.dumps(fields).encode()
         conn.request(method,path,body=body,headers=hdr)
         res=conn.getresponse()
         payload=res.read()
@@ -62,8 +65,16 @@ def main():
          and os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10"
          and os.environ.get("NOVA10_PG_MODEL_QA")=="synthetic-only"
          and base.parent==runner and base.name.startswith("nova10-pg-native-")
-         and not any(base.iterdir()) and (engine/"package-manifest.json").is_file(),
+         and {p.name for p in base.iterdir()}=={"fixture.pdf"}
+         and (engine/"package-manifest.json").is_file(),
          "QA_PG_MODEL_SCOPE")
+    from tools.postgresql_local_knowledge_qa import verify_native_knowledge,SOURCE_SHA
+    import hashlib
+    source=(base/"fixture.pdf").read_bytes()
+    need(len(source)==615 and hashlib.sha256(source).hexdigest()==SOURCE_SHA,"QA_PG_KNOWLEDGE_FIXTURE")
+    from services.pdf_native_bridge import InstalledPdfCandidate
+    bridge=InstalledPdfCandidate(engine)
+    need(bridge.status(),"QA_PG_KNOWLEDGE_NATIVE_RUNTIME")
     # Only our new protected PG paths; reused Ollama store belongs to the
     # package job's prior exact native model acceptance, never downloaded here.
     app=base/"app-root";app.mkdir()
@@ -84,7 +95,7 @@ def main():
                            approve=lambda:True,fixture=True)=="created","QA_PG_MODEL_ENROLL")
         with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
             runtime=PortableOllamaRuntime(engine)
-            with workspace_listener(host,{},portable_runtime=runtime) as url:
+            with workspace_listener(host,{},portable_runtime=runtime,pdf_bridge=bridge) as url:
                 h=login(url,host)
                 me,_=request(url,"GET","/api/auth/me",200,headers=h)
                 need("postgresql.local_model" in me["permissions"] and
@@ -134,22 +145,32 @@ def main():
                 from services.workspace_backup import parse_bundle
                 rows,counts,_=parse_bundle(saved)
                 need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
+                print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
+                collection,target,document_backup=verify_native_knowledge(url,h,source,request)
                 # Durable native observation change removes readiness, model
                 # inventory and read access without mutating the other owner.
                 current[0]=WindowsAccountObservation("b"*64,(3,4),2)
                 request(url,"GET","/api/auth/me",403,headers=h)
                 request(url,"POST","/api/models/local/list",403,{},h)
                 request(url,"GET","/api/conversations/"+cid,403,headers=h)
+                request(url,"GET","/api/knowledge/collections",403,headers=h)
+                request(url,"POST","/api/knowledge/backup/export",403,
+                        {"collection":collection,"sha256":SOURCE_SHA,"confirm":True},h)
                 current[0]=before
             need(runtime.status()["phase"]=="stopped","QA_PG_MODEL_STOP")
     print("QA_PG_MODEL_PHASE_RESTART",flush=True)
     with _owned_setup_job(app,prepared,observe_now=observe,before=before,fixture=True) as (job,pw):
         with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
-            with workspace_listener(host,{}) as url:
+            with workspace_listener(host,{},pdf_bridge=bridge) as url:
                 h=login(url,host)
                 data,_=request(url,"GET","/api/conversations/"+cid,200,headers=h)
                 need(data["messages"]==messages,"QA_PG_MODEL_RESTART")
+                for ident in (collection,target):
+                    stored,_=request(url,"POST","/api/knowledge/backup/export",200,
+                                      {"collection":ident,"sha256":SOURCE_SHA,"confirm":True},h,raw=True)
+                    need(stored==document_backup,"QA_PG_KNOWLEDGE_RESTART")
     print("QA_PG_ACTUAL_LOCAL_MODEL_PASS",flush=True)
+    print("QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS",flush=True)
 
 def verify_selectable_model_linux(port,passwords):
     """Real PostgreSQL + explicitly synthetic HTTP on a disposable Linux fixture."""
