@@ -225,6 +225,8 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         require(verify_local_workspace(None,None,None,linux_port=port,
                                       linux_credentials=passwords.__getitem__)=="PASS",
                 "PG_QA_LOCAL_WORKSPACE_SCOPE")
+        from tools.postgresql_local_model_qa import verify_selectable_model_linux
+        require(verify_selectable_model_linux(port,passwords)=="PASS","PG_QA_LOCAL_MODEL_SCOPE")
     return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
 
 

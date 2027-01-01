@@ -86,8 +86,9 @@ class WorkspaceFixtureChat:
 class WorkspaceLocalChat:
     """One durable in-flight text job, independent of HTTP/session/DB locks."""
     def __init__(self, repository, provider: LocalOllamaProvider | None, *, selection_port=11434, selection_guard=None, time_context=None, job_port=None):
-        if job_port is not None and (repository is not None or provider is None or
-                                     selection_guard is not None or time_context is not None):
+        if job_port is not None and (repository is not None or time_context is not None or
+                (provider is None and (selection_port != 11434 or not callable(selection_guard))) or
+                (provider is not None and selection_guard is not None)):
             raise ValueError("CHAT_PORT_CANDIDATE_SCOPE")
         self._repo = repository
         self._job_port=job_port
@@ -148,9 +149,13 @@ class WorkspaceLocalChat:
             provider = LocalOllamaProvider(model, port=self._selection_port,
                                            expected_digest=self._inventory[model], guard=self._selection_guard)
             provider._installed()
+            reason_supported=provider.reason_supported()
+            work_supported=provider.work_supported(reason_supported)
+            if self._job_port is not None:
+                self._job_port.recover_bound(binding)
             self._provider, self._binding = provider, binding
-            self._reason_supported = provider.reason_supported()
-            self._work_supported = provider.work_supported(self._reason_supported)
+            self._reason_supported = reason_supported
+            self._work_supported = work_supported
             return [{"name": model, "provider": "ollama-local", "configured": True, "reason_supported":self._reason_supported, "work_supported":self._work_supported}]
 
     # @dev-id NOVA10-OLLAMA-SELECTION-020

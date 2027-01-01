@@ -110,20 +110,28 @@ class PostgreSQLWorkspaceHost:
         self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
         self._controller = None
 
-    def controller(self, assets, *, provider=None, local_data_only=False):
+    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
         from services.web_workspace_chat import WorkspaceLocalChat
         with self._lock:
             _require(not self._closed and self._controller is None
-                     and type(local_data_only) is bool and not (local_data_only and provider is not None))
+                     and type(local_data_only) is bool and not (local_data_only and provider is not None)
+                     and (portable_runtime is None or (local_data_only and provider is None)))
             self._custody()
-            chat = None if provider is None else WorkspaceLocalChat(None,provider,job_port=self.chat_jobs)
+            if portable_runtime is not None:
+                from services.portable_ollama_runtime import PortableOllamaRuntime
+                _require(type(portable_runtime) is PortableOllamaRuntime)
+                chat=WorkspaceLocalChat(None,None,job_port=self.chat_jobs,
+                    selection_guard=portable_runtime.require_ready)
+            else:
+                chat = None if provider is None else WorkspaceLocalChat(None,provider,job_port=self.chat_jobs)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,
-                local_admission=self.admission if local_data_only else None)
+                local_admission=self.admission if local_data_only else None,
+                portable_runtime=portable_runtime)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):

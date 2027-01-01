@@ -1,0 +1,211 @@
+# Dosya Yolu: REPO_ROOT/tools/postgresql_local_model_qa.py
+# Amac: Disposable Windows QA'da gerçek portable model ve gerçek PG birlikte.
+# Modul - Python QA | BURAK DEV STANDARD
+"""Fixed package CI only: reuse the already downloaded QA model, no user data."""
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import time
+from uuid import uuid4
+
+from controllers.web_workspace_controller import CSRF_HEADER
+from services.portable_ollama_runtime import PortableOllamaRuntime
+from services.project_memory_session import WindowsAccountObservation
+from tools.portable_postgresql import PortablePostgreSQLInstaller
+from tools.portable_postgresql_driver import PortablePostgreSQLDriver, load_windows_driver
+from tools.postgresql_windows_private_root import create_private_directory
+from tools.postgresql_windows_provision import prepare_owned_windows_cluster, initialize_owned_database
+from tools.postgresql_local_setup import _owned_setup_job, _ensure_owner
+from tools.postgresql_workspace_host import open_owned_vault_workspace
+from tools.postgresql_local_workspace import workspace_listener
+
+MODEL="smollm2:135m"
+
+
+def need(ok,code):
+    if not ok:
+        raise RuntimeError(code)
+
+
+def request(url,method,path,expected,fields=None,headers=None,raw=False):
+    port=int(url.removesuffix("/").rsplit(":",1)[1])
+    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=15)
+    try:
+        hdr={"Origin":url.removesuffix("/"),**(headers or {})}
+        body=None
+        if fields is not None:
+            hdr["Content-Type"]="application/json"
+            body=json.dumps(fields).encode()
+        conn.request(method,path,body=body,headers=hdr)
+        res=conn.getresponse()
+        payload=res.read()
+        need(res.status in ((expected,) if isinstance(expected,int) else expected),
+             "QA_PG_MODEL_HTTP_STATUS_"+str(res.status))
+        return (payload if raw else json.loads(payload)),dict(res.getheaders())
+    finally:
+        conn.close()
+
+
+def login(url,host):
+    code=host._issue_pairing(approve=lambda:True)
+    data,headers=request(url,"POST","/api/auth/login",200,{"code":code})
+    return {"Cookie":headers["Set-Cookie"].split(";",1)[0],CSRF_HEADER:data["csrf"]}
+
+
+def main():
+    base=Path.cwd().resolve(strict=True)
+    runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    engine=Path(__file__).resolve().parents[2]
+    need(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true"
+         and os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10"
+         and os.environ.get("NOVA10_PG_MODEL_QA")=="synthetic-only"
+         and base.parent==runner and base.name.startswith("nova10-pg-native-")
+         and not any(base.iterdir()) and (engine/"package-manifest.json").is_file(),
+         "QA_PG_MODEL_SCOPE")
+    # Only our new protected PG paths; reused Ollama store belongs to the
+    # package job's prior exact native model acceptance, never downloaded here.
+    app=base/"app-root";app.mkdir()
+    root=create_private_directory(base,"cluster-fixture")
+    print("QA_PG_MODEL_PHASE_ACQUIRE",flush=True)
+    PortablePostgreSQLInstaller(app).prepare(allow_download=True)
+    PortablePostgreSQLDriver(app).prepare(allow_download=True)
+    load_windows_driver(app)
+    print("QA_PG_MODEL_PHASE_INIT",flush=True)
+    prepared=prepare_owned_windows_cluster(app,root,password=secrets.token_hex(32),fixture=True)
+    before=WindowsAccountObservation("a"*64,(1,2),1)
+    current=[before]
+    observe=lambda:current[0]
+    question="Say hello in one short sentence."
+    with _owned_setup_job(app,prepared,observe_now=observe,before=before,fixture=True) as (job,pw):
+        initialize_owned_database(job,prepared,pw,fixture=True)
+        need(_ensure_owner(job,prepared,pw,observe_now=observe,before=before,
+                           approve=lambda:True,fixture=True)=="created","QA_PG_MODEL_ENROLL")
+        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
+            runtime=PortableOllamaRuntime(engine)
+            with workspace_listener(host,{},portable_runtime=runtime) as url:
+                h=login(url,host)
+                me,_=request(url,"GET","/api/auth/me",200,headers=h)
+                need("postgresql.local_model" in me["permissions"] and
+                     "postgresql.data_only" not in me["permissions"] and
+                     "admin.panel.view" not in me["permissions"] and
+                     "models.acquire" not in me["permissions"],"QA_PG_MODEL_PERMISSION")
+                request(url,"GET","/api/models",404,headers=h)
+                request(url,"POST","/api/models/local/activate",403,{"model":MODEL,"confirm":True},h)
+                print("QA_PG_MODEL_PHASE_PREPARE",flush=True)
+                request(url,"POST","/api/models/local/prepare",202,{"confirm":True},h)
+                until=time.monotonic()+95
+                while time.monotonic()<until:
+                    status,_=request(url,"GET","/api/models/local/portable",200,headers=h)
+                    phase=status["runtime"]["phase"]
+                    if phase=="ready":break
+                    need(phase not in ("failed","downloading"),"QA_PG_MODEL_ENGINE")
+                    time.sleep(.3)
+                else:raise RuntimeError("QA_PG_MODEL_ENGINE_TIMEOUT")
+                from services.local_model_catalog import BY_ID
+                from services.web_workspace_ollama import LocalOllamaProvider
+                need(LocalOllamaProvider(guard=runtime.require_ready).inventory().get(MODEL)
+                     ==BY_ID[MODEL].digest,"QA_PG_MODEL_DIGEST")
+                rows,_=request(url,"POST","/api/models/local/list",200,{},h)
+                need(any(row["name"]==MODEL for row in rows["models"]),"QA_PG_MODEL_INVENTORY")
+                request(url,"GET","/api/models",404,headers=h)
+                request(url,"POST","/api/models/local/activate",200,{"model":MODEL,"confirm":True},h)
+                row,_=request(url,"POST","/api/conversations",201,{"mode":"Ask"},h)
+                cid=row["conversation"]["id"];rid=uuid4().hex
+                fields={"model":MODEL,"mode":"Ask","conversation_id":cid,"request_id":rid,
+                        "messages":[{"role":"user","content":question}]}
+                print("QA_PG_MODEL_PHASE_INFERENCE",flush=True)
+                request(url,"POST","/api/chat",202,fields,h)
+                request(url,"POST","/api/chat",202,fields,h)
+                until=time.monotonic()+95
+                while time.monotonic()<until:
+                    answer,_=request(url,"GET","/api/chat/"+rid,200,headers=h)
+                    if answer["status"]=="completed":break
+                    need(answer["status"]!="failed","QA_PG_MODEL_RESPONSE_FAILED")
+                    time.sleep(.3)
+                else:raise RuntimeError("QA_PG_MODEL_RESPONSE_TIMEOUT")
+                need(answer["provider"]=="ollama-local" and bool(answer["answer"].strip()),"QA_PG_MODEL_RESPONSE")
+                data,_=request(url,"GET","/api/conversations/"+cid,200,headers=h)
+                messages=data["messages"]
+                need(len(messages)==2 and messages[0]["content"]==question and
+                     messages[1]["content"]==answer["answer"],"QA_PG_MODEL_PERSISTED")
+                saved,_=request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)
+                from services.workspace_backup import parse_bundle
+                rows,counts,_=parse_bundle(saved)
+                need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
+                # Durable native observation change removes readiness, model
+                # inventory and read access without mutating the other owner.
+                current[0]=WindowsAccountObservation("b"*64,(3,4),2)
+                request(url,"GET","/api/auth/me",403,headers=h)
+                request(url,"POST","/api/models/local/list",403,{},h)
+                request(url,"GET","/api/conversations/"+cid,403,headers=h)
+                current[0]=before
+            need(runtime.status()["phase"]=="stopped","QA_PG_MODEL_STOP")
+    print("QA_PG_MODEL_PHASE_RESTART",flush=True)
+    with _owned_setup_job(app,prepared,observe_now=observe,before=before,fixture=True) as (job,pw):
+        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
+            with workspace_listener(host,{}) as url:
+                h=login(url,host)
+                data,_=request(url,"GET","/api/conversations/"+cid,200,headers=h)
+                need(data["messages"]==messages,"QA_PG_MODEL_RESTART")
+    print("QA_PG_ACTUAL_LOCAL_MODEL_PASS",flush=True)
+
+def verify_selectable_model_linux(port,passwords):
+    """Real PostgreSQL + explicitly synthetic HTTP on a disposable Linux fixture."""
+    from unittest.mock import patch
+    from services.web_workspace_ollama import LocalOllamaProvider
+    from tools.test_workspace_local_chat import synthetic_server
+    from tools.postgresql_workspace_host import _open_workspace_roles
+    before=WindowsAccountObservation("a"*64,(1,2),1)
+    current=[before]
+    with synthetic_server() as (fake,synthetic_port), \
+            _open_workspace_roles(port,passwords.__getitem__,observe=lambda:current[0],
+                                  custody=lambda:None) as host:
+        # The product still only allows fixed native port 11434. Only this
+        # explicitly synthetic QA wraps construction to reach its test socket.
+        def fixture_provider(model=None,*,port=11434,guard=None,expected_digest=None):
+            need(port==11434 and callable(guard),"QA_PG_MODEL_SYNTHETIC_SCOPE")
+            return LocalOllamaProvider(model,port=synthetic_port,guard=guard,
+                                       expected_digest=expected_digest)
+        runtime=PortableOllamaRuntime(Path.cwd())
+        with patch.object(runtime,"require_ready",return_value=None), \
+                patch("services.web_workspace_chat.LocalOllamaProvider",side_effect=fixture_provider), \
+                workspace_listener(host,{},portable_runtime=runtime) as url:
+            h=login(url,host)
+            request(url,"GET","/api/models",404,headers=h)
+            request(url,"POST","/api/models/local/activate",403,{"model":fake.model,"confirm":True},h)
+            request(url,"POST","/api/models/local/list",200,{},h)
+            request(url,"POST","/api/models/local/activate",200,{"model":fake.model,"confirm":True},h)
+            row,_=request(url,"POST","/api/conversations",201,{"mode":"Ask"},h)
+            cid=row["conversation"]["id"];rid=uuid4().hex
+            fields={"model":fake.model,"mode":"Ask","conversation_id":cid,"request_id":rid,
+                    "messages":[{"role":"user","content":"Synthetic selection QA"}]}
+            request(url,"POST","/api/chat",202,fields,h)
+            until=time.monotonic()+8
+            while time.monotonic()<until:
+                answer,_=request(url,"GET","/api/chat/"+rid,200,headers=h)
+                if answer["status"]=="completed":break
+                need(answer["status"]!="failed","QA_PG_MODEL_RESPONSE_FAILED")
+                time.sleep(.02)
+            else:raise RuntimeError("QA_PG_MODEL_RESPONSE_TIMEOUT")
+            need(len(fake.requests)==1 and answer["answer"].startswith("Sentetik Ollama HTTP"),
+                 "QA_PG_MODEL_SYNTHETIC")
+            request(url,"POST","/api/chat",202,fields,h)
+            need(len(fake.requests)==1,"QA_PG_MODEL_SYNTHETIC_REPLAY")
+            current[0]=WindowsAccountObservation("b"*64,(3,4),2)
+            request(url,"POST","/api/models/local/list",403,{},h)
+    return "PASS"
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except RuntimeError as exc:
+        # Stable allowlisted diagnostics only; no DSN/path/password/model reply.
+        import re
+        print(str(exc) if re.fullmatch(r"QA_PG_[A-Z0-9_]+",str(exc)) else "QA_PG_MODEL_NATIVE_REFUSED",flush=True)
+        raise SystemExit(1) from None
+    except Exception:
+        print("QA_PG_MODEL_NATIVE_REFUSED",flush=True)
+        raise SystemExit(1) from None

@@ -51,10 +51,12 @@ def route_mode(method, path):
 class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
-                 local_chat=None, backup=None, local_admission=None):
+                 local_chat=None, backup=None, local_admission=None, portable_runtime=None):
         super().__init__(session, {} if assets is None else assets,
-                         local_chat=local_chat, desktop_handoff=local_admission is not None)
-        if local_admission is not None and (local_chat is not None or backup is None):
+                         local_chat=local_chat, desktop_handoff=local_admission is not None,
+                         portable_runtime=portable_runtime)
+        if local_admission is not None and (backup is None or
+                (local_chat is not None and portable_runtime is None)):
             raise ValueError("PG_LOCAL_WORKSPACE_SCOPE")
         self._repository = repository
         self._driver_error = driver_error
@@ -76,7 +78,9 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             self.session.run_bound(token,proof,self._local_admission.current_owner)
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview",
-                "workspace.backup.export","postgresql.data_only"])
+                "workspace.backup.export",
+                *(["postgresql.data_only"] if self._portable is None else
+                  ["postgresql.local_model","models.select","models.portable"])])
             return _json(200,status)
         except PermissionError:
             return denied()
@@ -86,9 +90,19 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
-            if self._local_admission is not None and (method,path)==("GET","/api/models"):
-                self.session.run_bound(token,proof,self._local_admission.current_owner)
-                return denied(404)
+            if self._local_admission is not None and (method,path) in (
+                    ("GET","/api/models"),("GET","/api/models/local/portable"),
+                    ("POST","/api/models/local/prepare"),("POST","/api/models/local/list"),
+                    ("POST","/api/models/local/activate")):
+                def model_call(binding):
+                    self._local_admission.current_owner(binding)
+                    if self._portable is None:
+                        return denied(404)
+                    response=self._route_data(method,path,headers,body,binding)
+                    self._local_admission.current_owner(binding)
+                    return response
+                run=self.session.run_bound if method=="GET" else self.session.run_bound_write
+                return run(token,proof,model_call)
             if (method, path) == ("GET", "/api/workspace/backup/export") and not body:
                 if self._pg_backup is None:
                     return denied()
@@ -100,8 +114,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 if self._local_chat is None:
                     return denied()
                 run = self.session.run_bound if method=="GET" else self.session.run_bound_write
-                return run(token, proof,
-                           lambda binding: self._route_data(method,path,headers,body,binding))
+                def chat_call(binding):
+                    if self._local_admission is not None:
+                        self._local_admission.current_owner(binding)
+                    return self._route_data(method,path,headers,body,binding)
+                return run(token, proof, chat_call)
             mode = route_mode(method, path)
             if mode is None:
                 return denied(403 if method=="GET" else 404)

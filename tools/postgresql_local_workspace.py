@@ -34,9 +34,9 @@ class _NoControlPlane:
 
 
 @contextmanager
-def workspace_listener(host, assets):
+def workspace_listener(host, assets, *, portable_runtime=None):
     """Actual existing HTTP transport with no native/admin control plane."""
-    controller=host.controller(assets, local_data_only=True)
+    controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime)
     server=ControlPlaneHttpServer(_NoControlPlane(),"127.0.0.1",0,5,16384,
                                   web_workspace=controller)
     try:
@@ -50,8 +50,8 @@ def workspace_listener(host, assets):
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
-    Model inference, document parsing, restore and administration remain
-    unavailable in this candidate. Local pairing is consumed by the existing
+    Optional owned portable models require explicit preparation and selection.
+    Document parsing, restore and administration remain unavailable. Local pairing is consumed by the existing
     browser handoff, never printed to logs or returned in the CLI result.
     """
     require(os.name=="nt" and source.isatty() and output.isatty()
@@ -65,8 +65,11 @@ def run_local_workspace(*, source, output):
     assets=load_webui_assets(app_root/"app"/"webui"/"dist")
     if not _confirm(source,output,"Ayrı PostgreSQL deneme çalışma alanı açılacak. "
                     "Sohbet geçmişi, projeler, ayarlar ve yedek indirme kullanılabilir; "
-                    "model, OCR, geri yükleme ve yönetim henüz kapalı."):
+                    "İstersen yerel motoru ayrıca açabilirsin; OCR, geri yükleme ve yönetim kapalı."):
         return "cancelled"
+    require(read_windows_account()==before,REFUSED)
+    enable_model=_confirm(source,output,"Bu oturumda portable Ollama model seçimini açmak ister misin? "
+                          "Motor ve model otomatik indirilmez.")
     require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
@@ -77,7 +80,9 @@ def run_local_workspace(*, source, output):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before) as host:
-            with workspace_listener(host,assets) as url:
+            from services.portable_ollama_runtime import PortableOllamaRuntime
+            runtime=PortableOllamaRuntime(app_root) if enable_model else None
+            with workspace_listener(host,assets,portable_runtime=runtime) as url:
                 code=host.issue_local_pairing(source=source,output=output)
                 require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
                 code=None

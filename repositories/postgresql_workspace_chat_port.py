@@ -53,6 +53,10 @@ class PostgreSQLChatJobPort:
         snapshot,generation=result
         return ChatReservation(snapshot,_Reservation(self,binding,request_id,conversation_id,fingerprint,generation))
 
+    def recover_bound(self,binding):
+        """Trusted selectable host owns the exclusive native cluster lease."""
+        return self._repository.interrupt_chat_jobs(binding)
+
     def read_job(self, token, proof, request_id):
         return self._session.run_bound(token,proof,lambda binding:self.read_bound(binding,request_id))
 

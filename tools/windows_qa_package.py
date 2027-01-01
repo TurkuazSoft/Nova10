@@ -900,6 +900,23 @@ except RuntimeError as exc:
                 need(observed=={"actual_model_response":"PASS","native_pdf":"PASS","exact_question":"PASS",
                      "server_citation":"PASS","stale_denied":"PASS","revoked_denied":"PASS"},
                      "QA_KNOWLEDGE_CONTEXT_ACTUAL_MODEL_NOT_VERIFIED")
+            # Reuse the exact already tested engine/model, but create a new
+            # disposable separately protected PostgreSQL fixture. No user DB,
+            # no second Ollama/model download, no change to the ZIP.
+            from tempfile import TemporaryDirectory
+            from tools.postgresql_windows_stage_acl import grant_new_stage
+            runner_temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+            with TemporaryDirectory(prefix="nova10-pg-native-",dir=runner_temp) as pg_stage:
+                pg_stage=Path(pg_stage).resolve(strict=True)
+                grant_new_stage(pg_stage,runner_temp)
+                pg_env=dict(smoke_env,GITHUB_ACTIONS=os.environ["GITHUB_ACTIONS"],
+                    GITHUB_REPOSITORY=os.environ["GITHUB_REPOSITORY"],RUNNER_TEMP=str(runner_temp),
+                    NOVA10_PG_MODEL_QA="synthetic-only")
+                result=self.command("embedded-native-pg-local-model",
+                    [engine_root/"runtime/python/python.exe","-E","-s","-B","-m","tools.postgresql_local_model_qa"],
+                    cwd=pg_stage,env=pg_env,timeout=650)
+                need(b"QA_PG_ACTUAL_LOCAL_MODEL_PASS" in result,"QA_PG_ACTUAL_LOCAL_MODEL")
+                self.receipt["native_postgresql_actual_model"]="PASS"
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

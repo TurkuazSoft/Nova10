@@ -209,7 +209,7 @@ export function SettingsCenter({
           {tab === "Veriler" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Veriler</h2><p>Yerel çalışma alanının kayıtlarını ve dışa aktarma seçeneklerini gösterir.</p></div>
             <section className="settings-card"><h3>Sohbet geçmişi</h3>
-            <p>Konuşmaların {permissions.includes("postgresql.data_only") ? "ayrı yerel PostgreSQL" : "yerel SQLite"} veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir.</p></section>
+            <p>Konuşmaların {(permissions.includes("postgresql.data_only") || permissions.includes("postgresql.local_model")) ? "ayrı yerel PostgreSQL" : "yerel SQLite"} veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir.</p></section>
             <div className="nova-settings-stat"><strong>{conversations}</strong><span>Arşivdekiler dahil listelenen kayıtlı sohbet</span></div>
             {(permissions.includes("workspace.backup") || permissions.includes("workspace.backup.export")) ? <WorkspaceBackup key={csrf} csrf={csrf} onRestored={onBackupRestored} modelBusy={modelBusy} restoreEnabled={permissions.includes("workspace.backup")} /> : <p className="nova-settings-muted">Yedekleme bu oturumda kullanılamıyor.</p>}
           </div>}

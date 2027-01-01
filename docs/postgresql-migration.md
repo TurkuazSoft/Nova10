@@ -1523,3 +1523,25 @@ gerektirir. Kullanıcı değişince önceki oturum API ve readiness reddedilir.
 Native QA mevcut fixture üzerinde gerçek HTTP/PG scope, veri, yedek ve
 yetki kaybı kanıtı; paket QA gerçek EXE noninteractive refusal kontrolü.
 Fiziksel kullanıcı konsolu ve gerçek browser kabulü halen NOT_RUN.
+
+### PostgreSQL çalışma alanında yerel model (aday)
+
+Ayrı çalışma alanı açılırken ayrıca yerel model kullanımı seçilebilir.
+Varsayılan data-only çalışma alanı korunur. İzin verilen oturumda mevcut
+portable Ollama motoru, yalnız açık motor hazırlama işlemiyle açılır;
+kurulu modeller doğrulanmış native listener üzerinden listelenir.
+Model otomatik seçilmez veya indirilmez. Seçim yalnız mevcut oturumun
+envanteri ve doğrulanmış digest ile yapılır; eski owner-bounded sohbet
+rezervasyonları sadece bu oturumun sahibinde interrupt edilir.
+Sohbet mevcut PostgreSQL fenced job repository'sinde saklanır;
+model çalışırken veri transaction açık tutulmaz. Owner/oturum kaybı
+veya değiştirilmiş model/digest geç yanıtın yazılmasını engeller.
+Genel admin, model indirme kataloğu, OCR, restore ve doğrulanmış zaman
+bağlamı bu PostgreSQL modunda henüz açılmaz.
+
+Windows paket QA daha önce aynı çalışmada indirilen ve gerçek model
+testini geçen SmolLM2 motorunu tekrar kullanır; ayrı disposable korumalı
+PG cluster oluşturur. Explicit owner-bound model seçiminden sonra gerçek
+yanıt, idempotent tekrar, aynı iki mesaj, export, revoke ve native cluster
+restart sonrası aynı konuşma kontrol edilir. Bu native kabul henüz
+çalıştırılmadı; fiziksel kullanıcı hesabı ve production geçişi ayrı kalır.
