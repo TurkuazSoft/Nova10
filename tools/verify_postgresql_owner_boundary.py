@@ -216,30 +216,33 @@ def main():
         directory = tempfile.TemporaryDirectory(prefix="nova10-pg-qa-")
     with directory as tmp:
         root = Path(tmp)
-        f = root / "pw"
-        with os.fdopen(os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as w:
-            w.write(passwords["bootstrap"] + "\n")
-        init_args = ["initdb", "-D", str(root / "db"), "-L", str(share), "-U", roles["bootstrap"],
-                     "-A", "scram-sha-256", "--pwfile", str(f),
-                     "--locale=C" if windows else "--locale=C.UTF-8", "--encoding=UTF8"]
-        try:
+        from tools.postgresql_cluster_layout import prepare_fresh_cluster
+        def fixed_init(args, target):
             if windows:
-                # PG17 --show exercises the real restricted-token and binary
-                # discovery path, but exits before writes. Do not print its
-                # diagnostic settings, which can include local paths.
-                run([*init_args, "--show"], phase="show")
-                require(not (root / "db").exists(), "PG_QA_SHOW_WROTE_DATA")
-            run(init_args, phase="init")
-        finally:
-            f.unlink(missing_ok=True)
+                # Same native restricted-token --show preflight and job custody.
+                run([*args, "--show"], phase="show")
+                require(not target.exists(), "PG_QA_SHOW_WROTE_DATA")
+            run(args, phase="init")
+        prepared = prepare_fresh_cluster(root, share, bootstrap_role=roles["bootstrap"],
+                                         password=passwords["bootstrap"], windows=windows,
+                                         run_init=fixed_init)
+        require(not any(root.glob(".cluster-stage-*")), "PG_QA_CLUSTER_STAGE_CLEANUP")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         env.update(PGPORT=str(port), PGUSER=roles["bootstrap"], PGPASSWORD=passwords["bootstrap"])
         try:
-            run(["pg_ctl", "-D", str(root / "db"), "-l", str(root / "postgres.log"), "-o",
-                 f"-p {port} -c listen_addresses=127.0.0.1 -c jit=off" + ("" if windows else " -c unix_socket_directories=''"),
-                 "-w", "start"])
+            run(prepared.start_args(port,windows=windows))
+            system_identifier = db("SELECT system_identifier FROM pg_control_system();", database="postgres")
+            require(system_identifier.returncode==0 and system_identifier.stdout.strip().isdigit(),
+                    "PG_QA_CLUSTER_IDENTITY")
+            expect("SHOW listen_addresses;", "127.0.0.1",database="postgres")
+            expect("SHOW password_encryption;", "scram-sha-256",database="postgres")
+            expect("SELECT type||':'||address||':'||auth_method FROM pg_hba_file_rules WHERE error IS NULL;",
+                   "host:127.0.0.1:scram-sha-256",database="postgres")
+            invalid = call(["psql","-X","-qAt","-w","-c","SELECT 1"],
+                           environment={**env,"PGPASSWORD":secrets.token_hex(32)})
+            require(invalid.returncode!=0 and not invalid.stdout.strip(), "PG_QA_CLUSTER_AUTH_DENIAL")
             run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"], sql="CREATE DATABASE nova10_qa;")
             result = db(f"""
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
@@ -387,6 +390,17 @@ RESET ROLE;
                                       owner_a=A,owner_b=B,expected=stage_receipt)
                 checks["schema14_workspace_roundtrip"]["dump_restore"]="PASS"
             checks["consistent_system_data_dump_restore"] = "PASS"
+            # Real stopped/restarted same cluster, not a fresh fixture or
+            # simulated repository restart. Existing roles/data remain.
+            run(["pg_ctl","-D",str(prepared.pgdata),"-m","fast","-w","stop"])
+            prepared.verify_stopped()
+            run(prepared.start_args(port,windows=windows))
+            expect("SELECT system_identifier FROM pg_control_system();",
+                   system_identifier.stdout.strip(),database="postgres")
+            require(export(A)==saved_a and export(B)==saved_b, "PG_QA_CLUSTER_RESTART_DATA")
+            expect("SELECT count(*) FROM system.settings;", "1", "system")
+            expect("SELECT count(*) FROM data.messages;", "0", "data")
+            cluster_restart="PASS"
         finally:
             # This is the newly-created fixture only. A failed start can leave
             # a live postmaster, so clean up whenever its own pidfile exists.
@@ -396,7 +410,9 @@ RESET ROLE;
     mark_phase("COMPLETE")
     print(json.dumps({"schema": "nova10.postgresql-owner-boundary.qa.v1", "postgres": version,
                       "checks": checks, "fixture_only": True, "product_adapter": "NOT_RUN",
-                      "windows_portable": "PASS" if windows else "NOT_RUN", "user_data": "NOT_RUN"}, ensure_ascii=False))
+                      "windows_portable": "PASS" if windows else "NOT_RUN", "user_data": "NOT_RUN",
+                      "separate_pgdata_provision":"PASS","native_same_cluster_restart":cluster_restart,
+                      "native_loopback_scram_only":"PASS"}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

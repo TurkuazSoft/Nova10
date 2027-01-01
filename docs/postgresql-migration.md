@@ -1093,3 +1093,21 @@ old offset rejected; failed restricted precondition prevents starting
 an inaccessible DB. Full native init/driver/role/HTTP and artifact
 gates unchanged. Focused local regression PASS; exact new Windows
 native result still required.
+
+
+### Ayrı PGDATA ve aynı cluster yeniden başlatma (host adayı)
+
+`tools/postgresql_cluster_layout.py` yalnız native supervisor tarafından
+önceden sahipliği ve izolasyonu sağlanmış boş data root altında `initdb`
+çalıştırır; runtime motoru ayrı kalır. Geçici bootstrap parolası komut
+satırına yazılmaz, stage temizlenir; SCRAM ve yalnız IPv4 loopback HBA,
+config hash ve cluster kimliği kontrolü, mevcut/unknown cluster ve
+postmaster.pid üzerine yazmayı reddetme. Native Linux PG17.12 QA aynı
+cluster'ı durdurup başlattı, PostgreSQL system_identifier ve iki owner'ın
+verisi/rolleri değişmedi. Önceki 8 grup/14 knowledge kontrolü de PASS.
+Windows CI bekliyor. Native kullanıcı ACL/credential vault/process sahibi
+ve uygulama başlangıcına bağlama hâlâ ayrı kapı; bu helper tek başına
+yetki, canlı migration veya varsayılan PostgreSQL geçişi değildir.
+
+Windows cluster init stage de doğrulanmış private root ACL mirasını korur;
+POSIX 0700 değişmez. Native Windows sonucu bekleniyor.
