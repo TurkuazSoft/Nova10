@@ -163,14 +163,21 @@ def run_local_candidate(chromium):
                     assert path=="/search" and parse_qs(raw.decode("ascii"))=={"q":[query],"format":["json"]}
                     assert "Cookie" not in headers and "Authorization" not in headers
                     transport.assert_not_called()
-                    panel.get_by_role("button",name="Web araştırmasını kapat").click()
-                    expect(select).to_be_visible()
+                    # Closing the UI must discard displayed results, not start another search.
+                    page.get_by_role("button",name="Web araştırması",exact=True).click()
+                    page.get_by_role("button",name="Web araştırması",exact=True).click()
+                    expect(panel.get_by_label("Arama sorgusu")).to_be_visible()
+                    expect(panel.get_by_role("link",name="Synthetic research source")).to_have_count(0)
+                    panel.get_by_label("Arama sorgusu").fill(query)
+                    panel.get_by_role("button",name="Sorguyu SearXNG’ye gönder").click()
+                    expect(panel.get_by_role("link",name="Synthetic research source")).to_be_visible()
+                    # Actual server withdrawal while the panel remains open must clear the
+                    # result and local option without waiting for the user to reopen it.
                     research.withdraw_local_provider()
-                    page.get_by_role("button",name="Web araştırması",exact=True).click()
-                    page.get_by_role("button",name="Web araştırması",exact=True).click()
-                    expect(panel.get_by_label("Ollama arama API anahtarı")).to_be_visible()
+                    expect(panel.get_by_label("Ollama arama API anahtarı")).to_be_visible(timeout=10000)
+                    expect(panel.get_by_role("link",name="Synthetic research source")).to_have_count(0)
                     expect(select).to_have_count(0)
-                    assert len(requests)==1 and repo.backup_snapshot()==baseline
+                    assert len(requests)==2 and repo.backup_snapshot()==baseline
                     context.close()
                 finally:
                     browser.close()

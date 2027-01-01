@@ -133,3 +133,20 @@ fixed PG fixture while retaining the verified offline daemon listener
 the rootless synthetic PG harness). This is not product configuration.
 Product host opt-in, management settings and real native UI, external
 engines, physical PC, portable Windows daemon custody remain separate gates.
+
+
+### Session-scoped provider display
+
+The existing chat research panel now uses the server-advertised provider
+list. Explicit local-only or empty lists never render the cloud credential
+form; only the prior exact Ollama response without a list retains legacy
+behavior. Opening and a four-second status check refresh admission; a
+changed or unavailable selection drops visible transient results, with
+another status check before displaying a returned search. Closing the
+panel discards its transient query and results. Search and source insertion
+remain separate explicit actions; already user-inserted draft text is not
+silently edited. This change does not start or install a provider, enable
+a native production route, grant admin access or send a query by itself.
+The local-only state contract is covered by Node tests; actual paired
+browser withdrawal and close/reopen have a dedicated regression (native
+browser execution still required).

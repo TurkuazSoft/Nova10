@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fitsChatMessage } from "./chatMode";
 
-type SearchProvider = "ollama-web-search" | "searxng-local";
+import { closedResearchStatus, readResearchStatus, sameResearchSelection, type SearchProvider } from "./researchStatus";
 type Source = {title:string;url:string;snippet:string};
 const encoder=new TextEncoder();
 function sources(value:unknown): Source[] {
@@ -20,15 +20,21 @@ function sources(value:unknown): Source[] {
 }
 export function WebResearch({csrf,draft,onDraft,busy}:{csrf:string;draft:string;onDraft:(text:string)=>void;busy:boolean}){
   const [open,setOpen]=useState(false);
-  const [configured,setConfigured]=useState(false);
-  const [provider,setProvider]=useState<SearchProvider>("ollama-web-search");
-  const [localAvailable,setLocalAvailable]=useState(false);
-  function applyStatus(body:{available_providers?:unknown;provider?:unknown;configured?:unknown}){
-    const admitted=Array.isArray(body.available_providers)&&body.available_providers.includes("searxng-local");
-    const next=body.provider==="searxng-local"&&admitted?"searxng-local":"ollama-web-search";
-    setLocalAvailable(admitted);
-    setProvider(next);
-    setConfigured(body.configured===true&&body.provider===next);
+  const [status,setStatus]=useState(closedResearchStatus);
+  const currentStatus=useRef(closedResearchStatus());
+  const {configured,provider,available}=status;
+  const localAvailable=available.includes("searxng-local");
+  const cloudAvailable=available.includes("ollama-web-search");
+  const mutating=useRef(false);
+  const checking=useRef(false);
+  function applyStatus(body:unknown){
+    const next=readResearchStatus(body);
+    if(!sameResearchSelection(currentStatus.current,next)){
+      generation.current++;setResults(null);setSearched("");setKey("");
+      setSearching(false);setPending(false);if(!next.configured)setQuery("");
+    }
+    currentStatus.current=next;setStatus(next);
+    return next;
   }
   const [key,setKey]=useState("");
   const [query,setQuery]=useState("");
@@ -41,55 +47,73 @@ export function WebResearch({csrf,draft,onDraft,busy}:{csrf:string;draft:string;
   async function request(path:string,payload?:unknown){
     const response=await fetch("/api/research/"+path,{method:payload===undefined?"GET":"POST",
       credentials:"same-origin",cache:"no-store",headers:{"X-Nova10-CSRF":csrf,"Content-Type":"application/json"},
-      ...(payload===undefined?{}:{body:JSON.stringify(payload)})});
+      ...(payload===undefined?{signal:AbortSignal.timeout(5000)}:{body:JSON.stringify(payload)})});
     const body=await response.json();
     if(!response.ok||body.ok!==true)throw new Error(body.error==="RESEARCH_CREDENTIAL_DENIED"?"Ollama anahtarı reddedildi.":body.error==="RESEARCH_RATE_LIMIT"?"Arama sınırı aşıldı.":body.error==="RESEARCH_TIMEOUT"?"Arama zaman aşımına uğradı.":body.error==="RESEARCH_BUSY"?"Önceki arama sonlanıyor. Biraz sonra tekrar dene.":"Web araştırması tamamlanamadı.");
     return body;
   }
   useEffect(()=>{
-    generation.current++;setSearching(false);setPending(false);setKey("");setResults(null);setSearched("");setConfigured(false);setLocalAvailable(false);setProvider("ollama-web-search");
+    generation.current++;mutating.current=false;checking.current=false;
+    setSearching(false);setPending(false);setKey("");setQuery("");setResults(null);setSearched("");setError("");
+    currentStatus.current=closedResearchStatus();setStatus(currentStatus.current);
+    return()=>{generation.current++;mutating.current=false;checking.current=false;};
   },[csrf]);
   useEffect(()=>{
     if(!open)return;
     let active=true;
     setPending(true);setError("");
-    void request("status").then(body=>{if(active)applyStatus(body);})
-      .catch(()=>{if(active){setConfigured(false);setLocalAvailable(false);setError("Araştırma durumu okunamadı.");}})
-      .finally(()=>{if(active)setPending(false);});
-    return()=>{active=false;};
+    async function refresh(initial=false){
+      if(!active||mutating.current||checking.current)return;
+      checking.current=true;
+      const current=generation.current;
+      try{const result=await request("status");if(active&&current===generation.current)applyStatus(result);}
+      catch{if(active&&current===generation.current){applyStatus(null);setError("Araştırma durumu okunamadı.");}}
+      finally{if(active){checking.current=false;if(initial&&current===generation.current)setPending(false);}}
+    }
+    void refresh(true);
+    const timer=window.setInterval(()=>void refresh(),4000);
+    return()=>{active=false;window.clearInterval(timer);checking.current=false;generation.current++;};
   },[open,csrf]);
   async function configure(selected:SearchProvider="ollama-web-search"){
-    setPending(true);setError("");setResults(null);
-    try { const value=key;setKey("");const result=await request("configure",selected==="searxng-local"?{provider:"searxng-local",confirm:true}:{api_key:value,confirm:true});applyStatus(result); }
-    catch(e){setError(e instanceof Error?e.message:"Yapılandırma başarısız.");}
-    finally{setPending(false);}
+    if(!currentStatus.current.available.includes(selected))return;
+    const current=++generation.current;mutating.current=true;
+    setPending(true);setError("");setResults(null);setSearched("");
+    try { const value=key;setKey("");const result=await request("configure",selected==="searxng-local"?{provider:"searxng-local",confirm:true}:{api_key:value,confirm:true});
+      if(current===generation.current){mutating.current=false;setPending(false);applyStatus(result);} }
+    catch(e){if(current===generation.current){mutating.current=false;setPending(false);applyStatus(null);setError(e instanceof Error?e.message:"Yapılandırma başarısız.");}}
   }
   async function revoke(){
-    generation.current++;setSearching(false);
+    const current=++generation.current;mutating.current=true;setSearching(false);
     setPending(true);setError("");setKey("");setResults(null);setSearched("");setQuery("");
-    try {applyStatus(await request("revoke",{confirm:true}));}
-    catch(e){setError(e instanceof Error?e.message:"Oturum kapatılamadı.");}
-    finally{setPending(false);}
+    try {const result=await request("revoke",{confirm:true});if(current===generation.current){mutating.current=false;setPending(false);applyStatus(result);}}
+    catch(e){if(current===generation.current){mutating.current=false;setPending(false);applyStatus(null);setError(e instanceof Error?e.message:"Oturum kapatılamadı.");}}
   }
   const validQuery=!!query.trim()&&encoder.encode(query.trim()).length<=512&&!/[\x00-\x1f\x7f]/.test(query);
   async function search(){
     if(!configured||!validQuery||pending||busy)return;
     const selected=query.trim(), current=++generation.current;
     setSearching(true);setPending(true);setError("");setResults(null);setSearched("");
-    try{const result=await request("search",{query:selected,confirm:true});if(current===generation.current){setResults(sources(result.results));setSearched(selected);}}
+    try{const result=await request("search",{query:selected,confirm:true});
+      if(current!==generation.current)return;
+      const confirmed=await request("status");
+      if(current===generation.current){
+        const next=applyStatus(confirmed);
+        if(current===generation.current&&next.configured&&result.provider===next.provider){setResults(sources(result.results));setSearched(selected);}
+      }}
+
     catch(e){if(current===generation.current)setError(e instanceof Error?e.message:"Arama başarısız.");}
     finally{if(current===generation.current){setSearching(false);setPending(false);}}
   }
   return <div className="prompt-library nova-web-research">
-    <button type="button" aria-expanded={open} disabled={busy||pending} onClick={()=>{setOpen(!open);setKey("");}}>Web araştırması</button>
+    <button type="button" aria-expanded={open} disabled={busy||pending} onClick={()=>{setOpen(!open);setKey("");setResults(null);setSearched("");setQuery("");setError("");if(open){generation.current++;currentStatus.current=closedResearchStatus();setStatus(currentStatus.current);}}}>Web araştırması</button>
     {open&&<section className="prompt-library-panel" aria-label="Web araştırması">
-      <p>{provider==="searxng-local"?"SearXNG · Yerel arama servisi sorguyu yapılandırılmış dış arama motorlarına iletebilir.":"Ollama web araması · Yalnız yazdığın arama sorgusu dış sağlayıcıya gönderilir."} Sohbet geçmişi, dosyalar ve notlar gönderilmez. Sağlayıcı kullanım ücreti veya kota uygulayabilir.</p>
-      {!configured?<><p>Kapalı. Ollama için ayrı API anahtarı gerekli. Anahtar kaydedilmez; yapılandırma ağ isteği başlatmaz.</p>
+      <p>{provider==="searxng-local"?"SearXNG · Yerel arama servisi sorguyu yapılandırılmış dış arama motorlarına iletebilir.":provider==="ollama-web-search"?"Ollama web araması · Yalnız yazdığın arama sorgusu dış sağlayıcıya gönderilir.":"İzin verilmiş arama sağlayıcısı yok."} Sohbet geçmişi, dosyalar ve notlar gönderilmez. Sağlayıcı kullanım ücreti veya kota uygulayabilir.</p>
+      {!configured?<><p>Kapalı. {cloudAvailable?"Ollama için ayrı API anahtarı gerekli. Anahtar kaydedilmez; yapılandırma ağ isteği başlatmaz.":!localAvailable?"Sunucu kullanılabilir bir sağlayıcı bildirmedi.":""}</p>
         {localAvailable&&<div><p>Sunucuda izin verilmiş yerel SearXNG mevcut. Arama sorgusu dış motorlara iletilebilir.</p>
           <button type="button" disabled={pending||busy} onClick={()=>void configure("searxng-local")}>Bu oturum için SearXNG seç</button></div>}
-        <label>Ollama arama API anahtarı<input type="password" autoComplete="off" maxLength={512} value={key} disabled={pending||busy} onChange={e=>setKey(e.target.value)}/></label>
+        {cloudAvailable&&<><label>Ollama arama API anahtarı<input type="password" autoComplete="off" maxLength={512} value={key} disabled={pending||busy} onChange={e=>setKey(e.target.value)}/></label>
         <button type="button" disabled={pending||busy||!(key.length>=16&&key.length<=512&&/^[!-~]+$/.test(key))} onClick={()=>void configure()}>Bu oturum için yapılandır</button>
-        <p><a href="https://docs.ollama.com/capabilities/web-search" target="_blank" rel="noopener noreferrer">Ollama arama kurulumu</a></p>
+        <p><a href="https://docs.ollama.com/capabilities/web-search" target="_blank" rel="noopener noreferrer">Ollama arama kurulumu</a></p></>}
       </>:<>
         <p>Bu oturum yapılandırıldı. Bağlantı yalnız sorgu gönderildiğinde denenir.</p>
         <label>Arama sorgusu<input value={query} maxLength={512} disabled={pending||busy} onChange={e=>setQuery(e.target.value)}/></label>
