@@ -3,7 +3,7 @@
 // Modul - View React TypeScript | BURAK DEV STANDARD
 import { useEffect, useState } from "react";
 import { KnowledgeLookupGrant } from "./KnowledgeLookup";
-import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob } from "./knowledgeJobs";
+import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob, isOcrJob } from "./knowledgeJobs";
 import type { KnowledgeJob } from "./knowledgeJobs";
 
 const MAX_PDF = 16 * 1024 * 1024;
@@ -64,7 +64,7 @@ function readMatches(value:unknown):Match[] {
   });
 }
 
-export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean}) {
+export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrEnabled=false}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean;pdfOcrEnabled?:boolean}) {
   const [collections,setCollections]=useState<Collection[]>([]);
   const [collection,setCollection]=useState("");
   const [label,setLabel]=useState("");
@@ -86,7 +86,12 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
   const [version,setVersion]=useState(0);
   const working=serverBusy||job?.phase==="running"||job?.phase==="cancelling";
   const ocrJob=ocrEnabled&&statusReady&&job?.operation==="ocr_preview"?job:null;
-  const watchOcr=ocrJob?.phase==="completed";
+  const pdfOcrJob=pdfOcrEnabled&&statusReady&&job?.operation==="ocr_pdf_preview"?job:null;
+  const watchOcr=ocrJob?.phase==="completed"||pdfOcrJob?.phase==="completed";
+  const pdfResult=pdfOcrJob?.phase==="completed"&&page&&pdfOcrJob.collection===collection&&
+    pdfOcrJob.sha256===page.sha256&&pdfOcrJob.page===page.page&&pdfOcrJob.revision===page.revision&&
+    pdfOcrJob.result?.original_page_sha===page.original_sha&&pdfOcrJob.result.prior_text_sha256===page.text_sha
+    ?pdfOcrJob.result:null;
 
   const call=async(path:string,body?:unknown,signal?:AbortSignal)=>{
     const response=await fetch("/api/knowledge/"+path,{method:body===undefined?"GET":"POST",
@@ -104,13 +109,13 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
       if(abort.signal.aborted)return;
       const rows=readCollections(c.collections);
       setCollections(rows);setCollection(old=>rows.some(row=>row.id===old)?old:rows[0]?.id||"");
-      const next=await readKnowledgeJob(j.job,ocrEnabled);
+      const next=await readKnowledgeJob(j.job,ocrEnabled,pdfOcrEnabled);
       if(abort.signal.aborted)return;
       if(typeof j.busy!=="boolean")throw new Error("Belge görevi doğrulanamadı.");
       setServerBusy(j.busy);setJob(next);setStatusReady(true);
     }).catch(()=>{if(!abort.signal.aborted){setJob(null);setServerBusy(false);setStatusReady(false);setOcrSelected(null);setNotice("Bilgi tabanı okunamadı.");}});
     return ()=>abort.abort();
-  },[csrf,version,ocrEnabled]);
+  },[csrf,version,ocrEnabled,pdfOcrEnabled]);
   useEffect(()=>{
     const abort=new AbortController();
     setDocuments([]);setSha("");setPage(null);setMatches([]);setSelected(null);setBackup(null);
@@ -127,17 +132,17 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
       try{
         const response=await call("status",undefined,abort.signal);
         if(abort.signal.aborted)return;
-        const next=await readKnowledgeJob(response.job,ocrEnabled);
+        const next=await readKnowledgeJob(response.job,ocrEnabled,pdfOcrEnabled);
         if(abort.signal.aborted)return;
         if(typeof response.busy!=="boolean")throw new Error("Belge görevi doğrulanamadı.");
         setJob(next);setServerBusy(response.busy);
-        if(response.busy||next?.phase==="running"||next?.phase==="cancelling"||next?.operation==="ocr_preview"&&next.phase==="completed")timer=window.setTimeout(()=>void poll(),750);
-        else if(next?.operation!=="ocr_preview")setVersion(v=>v+1);
+        if(response.busy||next?.phase==="running"||next?.phase==="cancelling"||isOcrJob(next)&&next?.phase==="completed")timer=window.setTimeout(()=>void poll(),750);
+        else if(!isOcrJob(next))setVersion(v=>v+1);
       }catch{if(!abort.signal.aborted){setJob(null);setServerBusy(false);setStatusReady(false);setOcrSelected(null);setNotice("Görev durumu okunamadı. Yenile ve oturumu kontrol et.");}}
     };
     timer=window.setTimeout(()=>void poll(),750);
     return ()=>{abort.abort();if(timer!==undefined)window.clearTimeout(timer);};
-  },[csrf,working,watchOcr,busy,ocrEnabled]);
+  },[csrf,working,watchOcr,busy,ocrEnabled,pdfOcrEnabled]);
 
   const perform=async(fn:()=>Promise<void>)=>{
     if(busy)return;
@@ -161,11 +166,11 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
     const actual=await fingerprint(bytes);
     if(actual!==selected.sha)throw new Error("Belge değişmiş. Yeniden seç.");
     const result=await call("ingest",{collection,name:selected.file.name,source_sha256:actual,confirm:true,data_base64:toBase64(bytes)});
-    setJob(await readKnowledgeJob(result,ocrEnabled));setSelected(null);
+    setJob(await readKnowledgeJob(result,ocrEnabled,pdfOcrEnabled));setSelected(null);
   });
   const chooseOcr=async(file:File|null)=>{
     setOcrSelected(null);
-    if(!file||!ocrEnabled||!statusReady||working||ocrJob?.phase==="completed")return;
+    if(!file||!ocrEnabled||!statusReady||working||watchOcr)return;
     await perform(async()=>{
       if(file.size<33||file.size>MAX_OCR_PNG||!file.name.toLowerCase().endsWith(".png"))throw new Error("En fazla 8 MB PNG seç.");
       const bytes=await file.arrayBuffer();checkOcrHeader(bytes);
@@ -173,7 +178,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
     });
   };
   const previewOcr=()=>perform(async()=>{
-    if(!ocrEnabled||!statusReady||!ocrSelected||working||ocrJob?.phase==="completed")return;
+    if(!ocrEnabled||!statusReady||!ocrSelected||working||watchOcr)return;
     const bytes=await ocrSelected.file.arrayBuffer();checkOcrHeader(bytes);
     const actual=await fingerprint(bytes);
     if(actual!==ocrSelected.sha)throw new Error("Görsel değişmiş. Yeniden seç.");
@@ -182,16 +187,29 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
     if(next?.operation!=="ocr_preview"||next.sha256!==actual)throw new Error("OCR kaynağı uyuşmuyor.");
     setJob(next);setOcrSelected(null);
   });
+  const previewPdfOcr=()=>perform(async()=>{
+    if(!pdfOcrEnabled||!statusReady||!page||page.original_text.trim()||working||watchOcr)return;
+    const selection={collection,sha256:page.sha256,page:page.page,expected_sha256:page.text_sha,
+      expected_revision:page.revision,confirm:true};
+    const next=await readKnowledgeJob(await call("ocr/pdf-preview",selection),ocrEnabled,true);
+    if(next?.operation!=="ocr_pdf_preview"||next.collection!==selection.collection||
+      next.sha256!==selection.sha256||next.page!==selection.page||next.revision!==selection.expected_revision)
+      throw new Error("PDF OCR kaynağı uyuşmuyor.");
+    setJob(next);
+  });
   const cancelJob=(current:KnowledgeJob)=>perform(async()=>{
     let r;
     try{r=await call("cancel",{job_id:current.job_id,confirm:true});}
-    catch(error){if(current.operation==="ocr_preview"){setJob(null);setStatusReady(false);}throw error;}
-    if(r.cancelled!==true){if(current.operation==="ocr_preview"){setJob(null);setStatusReady(false);}
+    catch(error){if(isOcrJob(current)){setJob(null);setStatusReady(false);}throw error;}
+    if(r.cancelled!==true){if(isOcrJob(current)){setJob(null);setStatusReady(false);}
       throw new Error("Görev durumu değişmiş. Yenile.");}
-    if(current.operation==="ocr_preview"){
+    if(isOcrJob(current)){
       // The server discards completed results; remove local text immediately.
-      setJob({operation:"ocr_preview",job_id:current.job_id,sha256:current.sha256,
-        phase:current.phase==="completed"?"cancelled":"cancelling",error:null});
+      if(current.operation==="ocr_preview"||current.operation==="ocr_pdf_preview"){
+        const {result:discarded,...rest}=current;
+        void discarded;
+        setJob({...rest,phase:current.phase==="completed"?"cancelled":"cancelling",error:null});
+      }
     }else setJob({...current,phase:"cancelling"});
   });
   const chooseBackup=async(file:File|null)=>{
@@ -229,7 +247,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
         "X-Nova10-Knowledge-SHA256":actual,"X-Nova10-Knowledge-Confirm":"yes"},body:bytes});
     const result:unknown=await response.json();
     if(!response.ok||!object(result)||result.ok!==true)throw new Error("Yedek reddedildi; aynı belge varsa üzerine yazılmaz.");
-    setJob(await readKnowledgeJob(result,ocrEnabled));setBackup(null);
+    setJob(await readKnowledgeJob(result,ocrEnabled,pdfOcrEnabled));setBackup(null);
   });
   const preview=(source:string,n:number)=>perform(async()=>{
     if(!collection||!SHA.test(source))return;
@@ -263,8 +281,8 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
       <input aria-label="PDF dosyası" type="file" accept=".pdf,application/pdf" disabled={!collection||busy||working} onChange={e=>void choose(e.target.files?.[0]||null)}/>
       {selected&&<><p>{selected.file.name} · {selected.file.size.toLocaleString("tr-TR")} bayt</p><small>SHA-256: {selected.sha}</small>
         <button className="nova-settings-primary" type="button" disabled={busy||working||!collection} onClick={()=>void upload()}>Seçilen PDF'yi işle ve kaydet</button></>}
-      {job&&job.operation!=="ocr_preview"&&<p role="status">{job.name}: {({running:"İşleniyor",cancelling:"İptal ediliyor",completed:"Kaydedildi",cancelled:"İptal edildi",failed:"İşlenemedi"} as Record<string,string>)[job.phase]}</p>}
-      {working&&job&&job.operation!=="ocr_preview"&&<button type="button" className="model-refresh" disabled={busy||job.phase==="cancelling"} onClick={()=>void cancelJob(job)}>İptal et</button>}
+      {job&&!isOcrJob(job)&&(job.operation==="ingest"||job.operation==="restore")&&<p role="status">{job.name}: {({running:"İşleniyor",cancelling:"İptal ediliyor",completed:"Kaydedildi",cancelled:"İptal edildi",failed:"İşlenemedi"} as Record<string,string>)[job.phase]}</p>}
+      {working&&job&&!isOcrJob(job)&&(job.operation==="ingest"||job.operation==="restore")&&<button type="button" className="model-refresh" disabled={busy||job.phase==="cancelling"} onClick={()=>void cancelJob(job)}>İptal et</button>}
     </section>
     {ocrEnabled&&<section className="settings-card nova-settings-field" aria-label="Yerel OCR önizleme">
       <h3>Görselden metin (OCR)</h3>
@@ -286,6 +304,12 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
             <dt>Metin SHA-256</dt><dd>{ocrJob.result.text_sha256}</dd></dl></details>
         <button type="button" className="model-refresh" disabled={busy} onClick={()=>void cancelJob(ocrJob)}>OCR önizlemesini kaldır</button>
       </>}
+    </section>}
+    {pdfOcrJob&&<section className="settings-card nova-settings-field" aria-label="Seçili PDF sayfası OCR görevi">
+      <p role="status">Sayfa {pdfOcrJob.page}: {({running:"PDF OCR çalışıyor",cancelling:"PDF OCR iptal ediliyor",
+        completed:"Geçici PDF OCR önizlemesi",cancelled:"PDF OCR önizlemesi kaldırıldı",failed:"PDF OCR işlenemedi"} as const)[pdfOcrJob.phase]}</p>
+      {pdfOcrJob.phase==="running"&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void cancelJob(pdfOcrJob)}>PDF OCR'yi iptal et</button>}
+      {pdfOcrJob.phase==="completed"&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void cancelJob(pdfOcrJob)}>PDF OCR önizlemesini kaldır</button>}
     </section>}
     <section className="settings-card nova-settings-field">
       <h3>Belge yedeğini geri yükle</h3>
@@ -311,6 +335,20 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false}:{csrf:
         <input type="number" id="knowledge-page-num" min={1} max={page.page_count} value={number} onChange={e=>setNumber(Number(e.target.value))}/>
         <button type="button" className="model-refresh" disabled={busy||number<1||number>page.page_count||!Number.isInteger(number)} onClick={()=>void preview(sha,number)}>Sayfayı getir</button>
         <details><summary>Orijinal metin (değişmez)</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{page.original_text||"Metin yok"}</pre></details>
+        {pdfOcrEnabled&&!page.original_text.trim()&&<section className="nova-settings-field" aria-label="Seçili sayfa OCR">
+          <p>Yalnız bu metinsiz PDF sayfası yerel olarak işlenir. Orijinal belge ve mevcut düzeltme korunur.</p>
+          <button type="button" className="nova-settings-primary" disabled={!statusReady||busy||working||watchOcr||!collection}
+            onClick={()=>void previewPdfOcr()}>Seçili PDF sayfasını OCR ile oku</button>
+          {pdfResult&&<><p role="note">Doğrulanmamış metin · Güven puanı bilinmiyor · Kaydedilmedi</p>
+            <pre aria-label="PDF OCR metni" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{pdfResult.text||"Metin bulunamadı."}</pre>
+            <details><summary>PDF OCR kaynak ve motor bilgisi</summary>
+              <dl style={{overflowWrap:"anywhere"}}><dt>Kaynak SHA-256</dt><dd>{pdfResult.source_sha256}</dd>
+                <dt>Sayfa ve revizyon</dt><dd>{pdfResult.page}/{pdfResult.page_count} · {pdfResult.text_revision}</dd>
+                <dt>Raster SHA-256</dt><dd>{pdfResult.raster.sha256}</dd><dt>Raster motoru SHA-256</dt><dd>{pdfResult.raster.renderer_sha256}</dd>
+                <dt>Çözünürlük</dt><dd>{pdfResult.width} × {pdfResult.height} px · {pdfResult.raster.dpi} DPI</dd>
+                <dt>OCR motoru SHA-256</dt><dd>{pdfResult.engine_sha256}</dd><dt>Metin SHA-256</dt><dd>{pdfResult.text_sha256}</dd></dl>
+            </details></>}
+        </section>}
         <label htmlFor="knowledge-page-edit">Güncel metin · Revizyon {page.revision}</label>
         <textarea id="knowledge-page-edit" rows={8} value={text} onChange={e=>setText(e.target.value)} maxLength={32768}/>
         <button className="nova-settings-primary" type="button" disabled={busy||working||text===page.text||new TextEncoder().encode(text).length>32768}

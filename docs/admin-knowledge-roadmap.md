@@ -1224,3 +1224,38 @@ text-page/out-of-range refusal. The existing PG owner-scope gate remains.
 There is no default download, route, or actual owner/browser enablement.
 The next step is the same local owner management/KnowledgeAdmin
 composition with explicit renderer admission, not a second admin panel.
+
+### Selected PDF OCR in the existing owner management center
+
+The existing local PostgreSQL workspace can explicitly select the exact
+installed raster runtime after the PDF/PNG OCR consent, with a separate
+foreground owner confirmation and matching Windows observation. Host
+composition verifies exact installed types/status and a common package
+root; ordinary paired users, SQLite and a PNG-only owner do not gain
+`knowledge.ocr.pdf_preview`. No download or default startup is enabled.
+
+`POST /api/knowledge/ocr/pdf-preview` uses the existing bounded JSON and
+same-origin/CSRF dispatcher; only collection, source SHA, selected page,
+current text digest/revision and explicit confirmation are accepted. No
+path, uploaded bytes, query, process, generic capability or write to the
+document is introduced. The existing job, cancellation and revocation
+scope is reused. The same KnowledgeAdmin shows a selected-page control
+only when the original page has no extractable text. Result metadata is
+validated and displayed only for the collection, document, page and
+revision currently shown; source, raster, renderer, OCR engine and text
+digests remain visible. No automatic copy into a correction, model,
+search index or backup.
+
+Focused Python contract and real PostgreSQL enrolled-owner dispatcher
+tests cover no grant to PNG-only/invalid CSRF/body/revision/text-page,
+actual scoped job and unchanged backup, cancel in either pipeline
+stage, prior tests for revocation/correction. The Windows browser gate
+also ingests the *exact fixed public PDF* through the real UI using the
+pinned pypdf 7.4.2 fixture receipt, then runs actual native raster and
+native OCR and checks text, provenance, discard, unchanged backup and
+different owner. This is not a new native PDF extraction claim.
+The strict PostgreSQL receipt requires `selected_pdf_owner_dispatch`
+and on Windows `selected_pdf_owner_browser_native`. Local WebUI build
+and contract tests pass; actual Windows browser gate and the user's
+physical PC are NOT_RUN until verified. The separate runtime preparation
+and product portable packaging/admission remain explicitly gated.

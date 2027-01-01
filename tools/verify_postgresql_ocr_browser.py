@@ -23,6 +23,36 @@ from tools.verify_ocr_candidate import MODELS, REQUIRED_TEXT
 from tools.webui_assets import load_webui_assets
 
 ROOT=Path(__file__).resolve().parents[1]
+SELECTED_PDF_SHA="e2520f9420388b8edd30ea550c334d76a05a029467cfd21621e244e6689b6fc8"
+# Derived with exact pypdf 7.4.2 wheel
+# SHA 50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7.
+# The fixed browser test does not claim a new Windows native PDF parser proof.
+SELECTED_PDF_RECEIPT=b'{"ok":true,"schema":"nova10.pdf-text.v1","state":"partial_text","source_sha256":"e2520f9420388b8edd30ea550c334d76a05a029467cfd21621e244e6689b6fc8","parser_version":"7.4.2","page_count":3,"text_pages":1,"ocr_performed":false,"pages":[{"page":1,"state":"text","text":"SOURCE TEXT"},{"page":2,"state":"no_extractable_text","text":""},{"page":3,"state":"no_extractable_text","text":""}]}'
+SELECTED_PDF_RECEIPT_SHA="d523104ad355205c9867ac49d279c810ba36cbdd5e47efc488d4ff07ef61dd06"
+
+
+class FixedSelectedPdfReceipt:
+    def extract(self,source,cancel,allowed):
+        require(hashlib.sha256(source).hexdigest()==SELECTED_PDF_SHA and not cancel.is_set() and allowed(),
+                "PG_PDF_OCR_FIXTURE_ADMISSION")
+        require(hashlib.sha256(SELECTED_PDF_RECEIPT).hexdigest()==SELECTED_PDF_RECEIPT_SHA,
+                "PG_PDF_OCR_FIXTURE_RECEIPT")
+        return SELECTED_PDF_RECEIPT
+
+
+class SelectedAndPngOcr:
+    """Only this QA transport wraps the exact existing PNG gate."""
+    def __init__(self,png_bridge,native):
+        self.png_bridge=png_bridge
+        self.native=native
+        self.engine_sha256=native.engine_sha256
+        self.selected_calls=0
+    def recognize(self,source,cancel,allowed):
+        if source==PNG:
+            return self.png_bridge.recognize(source,cancel,allowed)
+        self.selected_calls+=1
+        return self.native.recognize(source,cancel,allowed)
+
 LINUX_ENGINE_SHA="74b76a5b994adcc18be362bf64ed5118082b2401d5d9a35242e92fc4c62e2b4b"
 
 
@@ -112,7 +142,16 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
     repository=PostgreSQLWorkspacePreferences(data,admission)
     backup=PostgreSQLWorkspaceBackupPort(session,repository)
     bridge=FixedOcrBridge(native_ocr,stall_seconds=15)
-    owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=bridge)
+    selected_bridge=None
+    if windows:
+        from services.ocr_raster_native_bridge import InstalledRasterCandidate
+        raster=InstalledRasterCandidate(package)
+        require(raster.status(),"PG_PDF_OCR_BROWSER_RASTER_STATUS")
+        selected_bridge=SelectedAndPngOcr(bridge,native_ocr)
+        owner=KnowledgeOwner(store,FixedSelectedPdfReceipt(),session,
+                             ocr_bridge=selected_bridge,raster_bridge=raster)
+    else:
+        owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=bridge)
     controller=PostgreSQLWorkspaceController(session,repository,psycopg.Error,
         assets=load_webui_assets(ROOT/"webui/dist"),backup=backup,local_admission=admission,knowledge_owner=owner)
     native=Mock();native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
@@ -207,10 +246,74 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     expect(panel.locator("pre")).to_have_count(0)
                     require(bridge.actual_calls==2 and bridge.calls==3,"OCR_BROWSER_OWNER_COUNTS")
                 finally:context.close()
+                if windows:
+                    phase="PG_PDF_OCR_BROWSER_FIXTURE_INGEST"
+                    context,page,panel=pair(obs_a)
+                    try:
+                        # Use real existing UI ingestion, a pinned parser receipt
+                        # for the public fixture, then actual native raster/OCR.
+                        pdf=(ROOT/"tools/ocr-qa/synthetic-selected-pages.pdf").read_bytes()
+                        require(hashlib.sha256(pdf).hexdigest()==SELECTED_PDF_SHA,phase)
+                        admin=page.get_by_label("Yerel PDF bilgi tabanı",exact=True)
+                        admin.get_by_label("Yeni koleksiyon").fill("Selected PDF OCR QA")
+                        admin.get_by_role("button",name="Koleksiyon oluştur",exact=True).click()
+                        select_box=admin.get_by_label("Koleksiyon",exact=True)
+                        select_box.select_option(label="Selected PDF OCR QA (0)")
+                        collection=select_box.input_value()
+                        require(len(collection)==32,phase)
+                        admin.get_by_label("PDF dosyası",exact=True).set_input_files({
+                            "name":"selected-qa.pdf","mimeType":"application/pdf","buffer":pdf})
+                        admin.get_by_role("button",name="Seçilen PDF'yi işle ve kaydet",exact=True).click()
+                        expect(admin.get_by_text("selected-qa.pdf",exact=True)).to_be_visible(timeout=15000)
+                        # Exact selected source and unchanged backup via scoped
+                        # repository; no user data and no persistent OCR result.
+                        def owned(method,*args):
+                            # The browser-created native session's own binding.
+                            binding=session.current_binding()
+                            return session.run_current_binding_write(binding,
+                                lambda b:getattr(store.bind(b),method)(*args))
+                        before=owned("export_document",collection,SELECTED_PDF_SHA)
+                        admin.get_by_role("button",name="Sayfaları aç",exact=True).click()
+                        expect(admin.get_by_text("selected-qa.pdf · Sayfa 1/3",exact=True)).to_be_visible()
+                        expect(admin.get_by_role("button",name="Seçili PDF sayfasını OCR ile oku",exact=True)).to_have_count(0)
+                        admin.get_by_label("Sayfa seç",exact=True).fill("2")
+                        admin.get_by_role("button",name="Sayfayı getir",exact=True).click()
+                        expect(admin.get_by_text("selected-qa.pdf · Sayfa 2/3",exact=True)).to_be_visible()
+                        phase="PG_PDF_OCR_BROWSER_NATIVE_RESULT"
+                        button=admin.get_by_role("button",name="Seçili PDF sayfasını OCR ile oku",exact=True)
+                        with page.expect_response(lambda r:r.url==origin+"/api/knowledge/ocr/pdf-preview"
+                                                  and r.request.method=="POST",timeout=10000) as pending:
+                            button.click()
+                        reply=pending.value
+                        require(reply.status==202 and reply.json()["operation"]=="ocr_pdf_preview",phase)
+                        result=admin.get_by_label("PDF OCR metni",exact=True)
+                        expect(result).to_contain_text("OEM 9807289880",timeout=110000)
+                        for line in ("Türkçe: Ön kapı sağ çıtası","İngilizce: FRONT RIGHT DOOR TRIM"):
+                            expect(result).to_contain_text(line)
+                        require(selected_bridge.selected_calls==1 and
+                                owned("export_document",collection,SELECTED_PDF_SHA)==before,phase)
+                        phase="PG_PDF_OCR_BROWSER_PROVENANCE"
+                        admin.get_by_text("PDF OCR kaynak ve motor bilgisi",exact=True).click()
+                        expect(admin.get_by_text(SELECTED_PDF_SHA,exact=True)).to_be_visible()
+                        expect(admin.get_by_text(raster.renderer_sha256,exact=True)).to_be_visible()
+                        phase="PG_PDF_OCR_BROWSER_DISCARD"
+                        admin.get_by_role("button",name="PDF OCR önizlemesini kaldır",exact=True).click()
+                        expect(result).to_have_count(0)
+                        expect(admin.get_by_text("Sayfa 2: PDF OCR önizlemesi kaldırıldı",exact=True)).to_be_visible()
+                        require(owned("export_document",collection,SELECTED_PDF_SHA)==before,phase)
+                        phase="PG_PDF_OCR_BROWSER_OWNER_B"
+                    finally:context.close()
+                    context,page,panel=pair(obs_b)
+                    try:
+                        expect(page.get_by_label("PDF OCR metni",exact=True)).to_have_count(0)
+                        expect(page.get_by_label("Koleksiyon",exact=True).locator("option").filter(
+                            has_text="Selected PDF OCR QA")).to_have_count(0)
+                    finally:context.close()
             finally:browser.close()
         phase="PG_OCR_BROWSER_CHANGED"
         require(hashlib.sha256(chromium.read_bytes()).hexdigest()==browser_sha,phase)
-        return {"knowledge_ocr_browser_windows_native" if windows else "knowledge_ocr_browser_linux_fixture":"PASS"}
+        return {"knowledge_ocr_browser_windows_native" if windows else "knowledge_ocr_browser_linux_fixture":"PASS",
+                **({"selected_pdf_owner_browser_native":"PASS"} if windows else {})}
     except Exception:
         # Assertion messages can contain response bodies or URLs. Publish only fixed phase.
         if windows:raise RuntimeError(phase) from None

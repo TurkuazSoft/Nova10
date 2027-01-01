@@ -82,10 +82,34 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
         try:
             fields={"collection":A,"sha256":SHA,"page":3,"expected_sha256":scan["text_sha"],
                     "expected_revision":0,"confirm":True}
-            job=session.run_bound_write(token,proof,lambda b:preview_owner.start_pdf_ocr_preview(b,fields))
+            from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
+            from controllers.web_workspace_controller import KNOWLEDGE_PDF_OCR_PREVIEW_PATH
+            controller=PostgreSQLWorkspaceController(session,Mock(),psycopg.Error,backup=Mock(),
+                local_admission=admission,knowledge_owner=preview_owner)
+            origin="http://127.0.0.1:12345"
+            headers={"Origin":origin,"Host":"127.0.0.1:12345","Cookie":"nova10_workspace_session="+token,
+                "X-Nova10-CSRF":proof,"Content-Type":"application/json"}
+            def route(method,path,body=None,h=headers,code=200):
+                response=controller.handle(method,path,h,b"" if body is None else json.dumps(body).encode(),origin=origin)
+                require(response.status==code,"PG_SELECTED_OCR_HTTP_"+str(response.status)+"_EXPECTED_"+str(code))
+                return json.loads(response.body)
+            me=route("GET","/api/auth/me")
+            require("knowledge.ocr.pdf_preview" in me["permissions"] and "admin.panel.view" not in me["permissions"],
+                    "PG_SELECTED_OCR_HTTP_ADMISSION")
+            png_only=PostgreSQLWorkspaceController(session,Mock(),psycopg.Error,backup=Mock(),
+                local_admission=admission,knowledge_owner=KnowledgeOwner(store,Mock(),session,ocr_bridge=ocr))
+            answer=png_only.handle("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,headers,json.dumps(fields).encode(),origin=origin)
+            require(answer.status==403,"PG_SELECTED_OCR_HTTP_PNG_ONLY")
+            require("knowledge.ocr.pdf_preview" not in json.loads(png_only.handle(
+                "GET","/api/auth/me",headers,b"",origin=origin).body)["permissions"],"PG_SELECTED_OCR_HTTP_PNG_STATUS")
+            route("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,fields,h={**headers,"X-Nova10-CSRF":"bad"},code=403)
+            for change in ({"confirm":False},{"expected_revision":1},{"page":1},{"path":"bad"},{"data_base64":"bad"}):
+                route("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,{**fields,**change},code=400)
+            require(raster.calls==0,"PG_SELECTED_OCR_HTTP_INVALID_STARTED")
+            job=route("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,fields,code=202)
             preview_owner._thread.join(8)
             require(not preview_owner._thread.is_alive(),"PG_SELECTED_OCR_WORKER_TIMEOUT")
-            completed=session.run_bound(token,proof,preview_owner.status)["job"]
+            completed=route("GET","/api/knowledge/status")["job"]
             require(completed["job_id"]==job["job_id"] and completed["phase"]=="completed",
                     "PG_SELECTED_OCR_OWNER_JOB")
             result=completed["result"]
@@ -94,9 +118,9 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
                     and not result["verified"] and not result["persisted"] and ocr.calls==1,
                     "PG_SELECTED_OCR_OWNER_PREVIEW")
             require(compare("export_document",A,SHA)==backup,"PG_SELECTED_OCR_OWNER_UNCHANGED")
-            require(session.run_bound_write(token,proof,lambda b:preview_owner.cancel(b,job["job_id"]))["cancelled"],
+            require(route("POST","/api/knowledge/cancel",{"job_id":job["job_id"],"confirm":True})["cancelled"],
                     "PG_SELECTED_OCR_OWNER_CANCEL")
-            require("result" not in session.run_bound(token,proof,preview_owner.status)["job"],
+            require("result" not in route("GET","/api/knowledge/status")["job"],
                     "PG_SELECTED_OCR_OWNER_DISCARD")
         finally:
             raster.release.set();ocr.release.set()
@@ -222,4 +246,4 @@ def exercise_knowledge(*, admin, params, data, admission, session, pair, set_obs
     return {"knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
             "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
             "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
-            "knowledge_owner_writer_lock":"PASS","selected_pdf_owner_repository_scope":"PASS",**http_receipt}
+            "knowledge_owner_writer_lock":"PASS","selected_pdf_owner_repository_scope":"PASS","selected_pdf_owner_dispatch":"PASS",**http_receipt}

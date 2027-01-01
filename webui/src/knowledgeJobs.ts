@@ -12,8 +12,15 @@ type JobBase={job_id:string;sha256:string;phase:Phase;error:string|null};
 export type OcrPreview={method:"tesseract";languages:["tur","eng"];page:1;source_sha256:string;
   width:number;height:number;engine_sha256:string;text_sha256:string;text:string;
   verified:false;persisted:false;confidence:null};
+export type PdfOcrPreview=Omit<OcrPreview,"page">&{input_kind:"pdf";page:number;page_count:number;
+  raster:{sha256:string;renderer_sha256:string;dpi:number};original_page_sha:string;
+  text_revision:number;prior_text_sha256:string};
 export type KnowledgeJob=(JobBase&{operation:"ingest"|"restore";collection:string;name:string})|
-  (JobBase&{operation:"ocr_preview";result?:OcrPreview});
+  (JobBase&{operation:"ocr_preview";result?:OcrPreview})|
+  (JobBase&{operation:"ocr_pdf_preview";collection:string;page:number;page_count:number;revision:number;result?:PdfOcrPreview});
+export function isOcrJob(job:KnowledgeJob|null|undefined){
+  return job?.operation==="ocr_preview"||job?.operation==="ocr_pdf_preview";
+}
 
 function record(value:unknown):value is Record<string,unknown>{
   return typeof value==="object"&&value!==null&&!Array.isArray(value);
@@ -30,7 +37,10 @@ function invalid():never{throw new Error("Belge görevi doğrulanamadı.");}
 export async function fingerprint(bytes:BufferSource){
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
 }
-export async function readKnowledgeJob(value:unknown,ocrEnabled:boolean):Promise<KnowledgeJob|null>{
+function integer(value:unknown,min:number,max:number):value is number{
+  return typeof value==="number"&&Number.isInteger(value)&&value>=min&&value<=max;
+}
+export async function readKnowledgeJob(value:unknown,ocrEnabled:boolean,pdfOcrEnabled=false):Promise<KnowledgeJob|null>{
   if(value===null)return null;
   if(!record(value)||!id(value.job_id)||!sha(value.sha256)||!string(value.phase,16)||
       !PHASES.includes(value.phase as Phase)||!(value.error===null||string(value.error,128)))return invalid();
@@ -38,6 +48,31 @@ export async function readKnowledgeJob(value:unknown,ocrEnabled:boolean):Promise
   if(value.operation==="ingest"||value.operation==="restore"){
     if(!id(value.collection)||!string(value.name,256)||"result" in value)return invalid();
     return {...base,operation:value.operation,collection:value.collection,name:value.name};
+  }
+  if(value.operation==="ocr_pdf_preview"){
+    if(!pdfOcrEnabled||!id(value.collection)||!integer(value.page_count,1,100)||
+      !integer(value.page,1,value.page_count)||!integer(value.revision,0,16)||"name" in value)return invalid();
+    const pdf={...base,operation:"ocr_pdf_preview" as const,collection:value.collection,
+      page:value.page,page_count:value.page_count,revision:value.revision};
+    if(base.phase!=="completed"){
+      if("result" in value)return invalid();
+      return pdf;
+    }
+    const r=value.result;
+    if(!record(r)||Object.keys(r).length!==18||r.input_kind!=="pdf"||r.page!==pdf.page||
+      r.page_count!==pdf.page_count||r.text_revision!==pdf.revision||!sha(r.original_page_sha)||
+      !sha(r.prior_text_sha256)||!record(r.raster)||Object.keys(r.raster).length!==3||
+      !sha(r.raster.sha256)||!sha(r.raster.renderer_sha256)||!integer(r.raster.dpi,100,200)||
+      r.source_sha256!==base.sha256||!dimension(r.width)||!dimension(r.height)||r.width*r.height>2_000_000)return invalid();
+    // Reuse identical OCR output validation, excluding only PDF provenance.
+    const rasterProof={sha256:r.raster.sha256,renderer_sha256:r.raster.renderer_sha256,dpi:r.raster.dpi};
+    const {input_kind,page_count,raster,original_page_sha,text_revision,prior_text_sha256,...common}=r;
+    const png=await readKnowledgeJob({...base,sha256:rasterProof.sha256,operation:"ocr_preview",
+      result:{...common,page:1,source_sha256:rasterProof.sha256}},true,false);
+    if(png?.operation!=="ocr_preview"||!png.result)return invalid();
+    return {...pdf,result:{...png.result,source_sha256:base.sha256,input_kind:"pdf",
+      page:pdf.page,page_count:pdf.page_count,raster:rasterProof,
+      original_page_sha,text_revision:pdf.revision,prior_text_sha256}};
   }
   if(value.operation!=="ocr_preview"||!ocrEnabled||"collection" in value||"name" in value)return invalid();
   if(base.phase!=="completed"){

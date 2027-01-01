@@ -115,7 +115,7 @@ class PostgreSQLWorkspaceHost:
                 self.admission,role="nova10_restore")
         self._controller = None
 
-    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None):
+    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
@@ -125,7 +125,8 @@ class PostgreSQLWorkspaceHost:
                      and type(local_data_only) is bool and not (local_data_only and provider is not None)
                      and (portable_runtime is None or (local_data_only and provider is None))
                      and (pdf_bridge is None or local_data_only)
-                     and (ocr_bridge is None or (local_data_only and pdf_bridge is not None)))
+                     and (ocr_bridge is None or (local_data_only and pdf_bridge is not None))
+                     and (raster_bridge is None or (local_data_only and ocr_bridge is not None)))
             self._custody()
             if portable_runtime is not None:
                 from services.portable_ollama_runtime import PortableOllamaRuntime
@@ -142,7 +143,12 @@ class PostgreSQLWorkspaceHost:
                 if ocr_bridge is not None:
                     from services.ocr_native_bridge import InstalledOcrCandidate
                     _require(type(ocr_bridge) is InstalledOcrCandidate and ocr_bridge.status())
-                knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session,ocr_bridge=ocr_bridge)
+                if raster_bridge is not None:
+                    from services.ocr_raster_native_bridge import InstalledRasterCandidate
+                    _require(type(raster_bridge) is InstalledRasterCandidate and raster_bridge.status()
+                             and raster_bridge.root == ocr_bridge.root == pdf_bridge.root)
+                knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session,
+                    ocr_bridge=ocr_bridge,raster_bridge=raster_bridge)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,

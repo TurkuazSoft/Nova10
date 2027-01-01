@@ -40,6 +40,7 @@ BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/re
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
 KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
 KNOWLEDGE_OCR_PREVIEW_PATH = "/api/knowledge/ocr/preview"
+KNOWLEDGE_PDF_OCR_PREVIEW_PATH = "/api/knowledge/ocr/pdf-preview"
 KNOWLEDGE_RESTORE_PATH = "/api/knowledge/backup/restore"
 KNOWLEDGE_EXPORT_PATH = "/api/knowledge/backup/export"
 KNOWLEDGE_BACKUP_HEADERS = ("X-Nova10-Knowledge-Collection","X-Nova10-Knowledge-SHA256","X-Nova10-Knowledge-Confirm")
@@ -49,7 +50,7 @@ KNOWLEDGE_OCR_UPLOAD_MAX = 4*((MAX_PNG_BYTES+2)//3)+4096
 KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
                         "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH,
                         "/api/knowledge/lookup/status","/api/knowledge/lookup")
-KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,
+KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_PDF_OCR_PREVIEW_PATH,
                          "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH,
                          "/api/knowledge/lookup/grant")
 
@@ -196,6 +197,9 @@ class WebWorkspaceController:
 
     def _ocr_available(self):
         # Only separately composed native PostgreSQL owner may override.
+        return False
+
+    def _pdf_ocr_available(self):
         return False
 
     def _ocr_admitted(self,token,proof):
@@ -441,6 +445,10 @@ class WebWorkspaceController:
             if len(source)>MAX_PNG_BYTES or base64.b64encode(source).decode("ascii")!=encoded:
                 return denied(400)
             return _json(202,{"ok":True,**owner.start_ocr_preview(binding,fields,source)})
+        if path==KNOWLEDGE_PDF_OCR_PREVIEW_PATH:
+            if not self._pdf_ocr_available() or not owner.pdf_ocr_admitted(binding):
+                return denied()
+            return _json(202,{"ok":True,**owner.start_pdf_ocr_preview(binding,self._body(headers,body))})
         fields=self._body(headers,body)
         if path=="/api/knowledge/lookup/grant":
             return _json(200,{"ok":True,**owner.set_lookup_grant(binding,fields)})

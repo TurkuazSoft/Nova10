@@ -350,7 +350,7 @@ class KnowledgeOwner:
 
     @property
     def pdf_ocr_configured(self):
-        # No route or installed-product admission until native raster qualifies.
+        # Requires separately admitted, trusted host raster composition.
         return self.ocr_configured and self._raster_bridge is not None
 
     def pdf_ocr_admitted(self,binding):

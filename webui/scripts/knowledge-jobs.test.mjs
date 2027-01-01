@@ -54,3 +54,20 @@ test("PNG browser header preflight does not parse or inflate; native checks full
   assert.throws(()=>checkOcrHeader(oversized));
   assert.throws(()=>checkOcrHeader(new ArrayBuffer(MAX_OCR_PNG+1)));
 });
+
+test("Selected PDF OCR stays distinct and page/revision/provenance bound",async()=>{
+  const pdf={...base,operation:"ocr_pdf_preview",collection:ident,page:2,page_count:3,revision:0};
+  const r={...result,input_kind:"pdf",page:2,page_count:3,raster:{sha256:"d".repeat(64),
+    renderer_sha256:"e".repeat(64),dpi:200},original_page_sha:"f".repeat(64),
+    text_revision:0,prior_text_sha256:"0".repeat(64)};
+  const final={...pdf,phase:"completed",result:r};
+  assert.deepEqual(await readKnowledgeJob(pdf,true,true),pdf);
+  assert.deepEqual(await readKnowledgeJob(final,true,true),final);
+  await assert.rejects(readKnowledgeJob(final,true,false));
+  for(const change of [{page:1},{text_revision:1},{page_count:4},{input_kind:"png"},
+    {prior_text_sha256:"!"},{original_page_sha:"!"},{raster:{...r.raster,dpi:201}},
+    {raster:{...r.raster,renderer_sha256:"!"}},{width:3000,height:1000},{verified:true},{persisted:true}]){
+    await assert.rejects(readKnowledgeJob({...final,result:{...r,...change}},true,true));
+  }
+  await assert.rejects(readKnowledgeJob({...final,phase:"cancelled"},true,true));
+});

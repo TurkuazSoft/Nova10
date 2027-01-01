@@ -19,7 +19,7 @@ from services.ocr_raster_contract import READY
 from unittest.mock import Mock,patch
 
 from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
-from controllers.web_workspace_controller import KNOWLEDGE_OCR_PREVIEW_PATH
+from controllers.web_workspace_controller import KNOWLEDGE_OCR_PREVIEW_PATH, KNOWLEDGE_PDF_OCR_PREVIEW_PATH
 from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore
 from services.ocr_preview_contract import verify_png, verify_preview, OcrPreviewError, digest
 from tools.verify_postgresql_ocr_preview import PNG,SOURCE_SHA,TEXT,FixedOcrBridge,verify_ocr_preview_http
@@ -362,6 +362,32 @@ class SelectedPdfOcrOwnerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.status()
         self.assertIsNone(self.owner._job)
         self.assertEqual(self.repo.export_document(self.collection,SHA),self.before)
+
+    def test_selected_pdf_route_cancel_in_each_stage(self):
+        origin="http://127.0.0.1:12345"
+        h={"Origin":origin,"Host":"127.0.0.1:12345","Cookie":"nova10_workspace_session="+self.token,
+           "X-Nova10-CSRF":self.proof,"Content-Type":"application/json"}
+        controller=PostgreSQLWorkspaceController(self.session,Mock(),RuntimeError,backup=Mock(),
+                                                  local_admission=self.admission,knowledge_owner=self.owner)
+        def call(method,path,body=None,headers=h,code=200):
+            result=controller.handle(method,path,headers,b"" if body is None else json.dumps(body).encode(),origin=origin)
+            self.assertEqual(result.status,code)
+            return json.loads(result.body)
+        self.assertIn("knowledge.ocr.pdf_preview",call("GET","/api/auth/me")["permissions"])
+        for stage in ("raster","ocr"):
+            self.raster.entered.clear();self.raster.release.set();self.ocr.arm()
+            current=self.raster if stage=="raster" else self.ocr
+            current.release.clear()
+            started=call("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,self.fields,code=202)
+            self.assertTrue(current.entered.wait(2))
+            self.assertTrue(call("POST","/api/knowledge/cancel",{"job_id":started["job_id"],"confirm":True})["cancelled"])
+            self.finish()
+            job=call("GET","/api/knowledge/status")["job"]
+            self.assertEqual(job["phase"],"cancelled")
+            self.assertNotIn("result",job)
+        self.assertEqual(self.repo.export_document(self.collection,SHA),self.before)
+        self.admission.observe("other")
+        call("POST",KNOWLEDGE_PDF_OCR_PREVIEW_PATH,self.fields,code=403)
 
     def test_exact_fields_native_scope_and_text_page(self):
         for update in ({"confirm":False},{"page":True},{"expected_revision":False},

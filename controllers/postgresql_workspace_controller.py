@@ -128,6 +128,9 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _ocr_available(self):
         return self._knowledge_storage_available() and self._knowledge.ocr_configured
 
+    def _pdf_ocr_available(self):
+        return self._knowledge_storage_available() and self._knowledge.pdf_ocr_configured
+
     def _knowledge_lookup_available(self):
         return (self._knowledge_storage_available() and self._portable is not None
                 and self._local_chat is not None and self._local_chat.selectable)
@@ -156,8 +159,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             def scoped(binding):
                 self._research_owner(binding)
                 ready=self._knowledge is not None and self._knowledge.admitted(binding)
-                return ready,ready and self._ocr_available()
-            knowledge_ready,ocr_ready=self.session.run_bound(token,proof,scoped)
+                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available()
+            knowledge_ready,ocr_ready,pdf_ocr_ready=self.session.run_bound(token,proof,scoped)
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview",
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
@@ -167,6 +170,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 *(["research.configure"] if self._research is not None else []),
                 *(["knowledge.manage"] if knowledge_ready else []),
                 *(["knowledge.ocr.preview"] if ocr_ready else []),
+                *(["knowledge.ocr.pdf_preview"] if pdf_ocr_ready else []),
                 *(["knowledge.lookup"] if knowledge_ready and self._knowledge_lookup_available() else [])])
             return _json(200,status)
         except PermissionError:
