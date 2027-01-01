@@ -149,6 +149,20 @@ def exercise_knowledge(*, admin, params, admission, session, pair, set_observati
         set_observation(obs_a)
         token,proof=pair()
 
+    # Exercise the real existing HTTP controller and worker with a separate
+    # connection/session, not a separate product entry point.
+    from tools.postgresql_knowledge_http_qa import verify_knowledge_http
+    with psycopg.connect(**params,user=ROLE,password=password) as http_connection:
+        def set_b_active(active):
+            admin.execute("UPDATE system.workspace_owner_enrollments SET active=%s,revision=revision+1 WHERE owner_id=%s",
+                          (active,owner_b))
+        def poison_connection():
+            http_connection.execute("SELECT set_config('nova10.owner_id',%s,false)",(owner_b,))
+        http_receipt=verify_knowledge_http(PostgreSQLKnowledgeStore(http_connection,admission,role=ROLE),
+            admission,set_observation,obs_a,obs_b,A,C,backup,b_backup,set_b_active,poison_connection)
+    set_observation(obs_a)
+    token,proof=pair()
+
     # Reopen actual connection, same enrollment, identical persisted bytes.
     with psycopg.connect(**params,user=ROLE,password=password) as reopened:
         store=PostgreSQLKnowledgeStore(reopened,admission,role=ROLE)
@@ -162,4 +176,4 @@ def exercise_knowledge(*, admin, params, admission, session, pair, set_observati
     return {"knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
             "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
             "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
-            "knowledge_owner_writer_lock":"PASS"}
+            "knowledge_owner_writer_lock":"PASS",**http_receipt}

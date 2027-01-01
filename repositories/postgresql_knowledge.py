@@ -21,6 +21,11 @@ TABLES = ("data.knowledge_owner_guard", "data.knowledge_collections",
 OWNER = "NULLIF(current_setting('nova10.owner_id',true),'')::uuid"
 DENIED = "KNOWLEDGE_OWNER_DENIED"
 
+
+class KnowledgeStorageError(RuntimeError):
+    """Fixed storage failure, never raw driver details in the web response."""
+
+
 # Executed only by explicit administrative provisioning, never the app role.
 # Source bytes and immutable page/revision chain are preserved. A separate
 # pre-enrolled guard row serializes per-owner quota checks across connections.
@@ -72,6 +77,17 @@ class PostgreSQLKnowledgeStore:
         self._role = role
         self._lock = Lock()
 
+    def check_binding(self, binding):
+        """Trusted session lock required; no owner identity is disclosed."""
+        from psycopg import Error
+        if self._con.closed or not self._con.autocommit:
+            raise KnowledgeStorageError("KNOWLEDGE_CONNECTION_STATE")
+        try:
+            self._admission.current_owner(binding)
+        except Error:
+            raise KnowledgeStorageError("KNOWLEDGE_STORAGE_UNAVAILABLE") from None
+        return True
+
     def bind(self, binding):
         # The returned adapter is immutable with respect to session binding.
         # No session/owner string or credential is serialized in it.
@@ -81,6 +97,15 @@ class PostgreSQLKnowledgeStore:
 
     @contextmanager
     def transaction(self, binding, *, write=False):
+        from psycopg import Error
+        try:
+            with self._transaction(binding,write=write) as statements:
+                yield statements
+        except Error:
+            raise KnowledgeStorageError("KNOWLEDGE_STORAGE_UNAVAILABLE") from None
+
+    @contextmanager
+    def _transaction(self, binding, *, write=False):
         from psycopg.pq import TransactionStatus
 
         with self._lock, self._admission.hold(binding) as owner:
@@ -90,7 +115,7 @@ class PostgreSQLKnowledgeStore:
             if c.closed or not c.autocommit or c.info.transaction_status != TransactionStatus.IDLE:
                 if not c.closed:
                     c.close()
-                raise RuntimeError("KNOWLEDGE_CONNECTION_STATE")
+                raise KnowledgeStorageError("KNOWLEDGE_CONNECTION_STATE")
             try:
                 with c.transaction():
                     if write:
@@ -102,9 +127,9 @@ class PostgreSQLKnowledgeStore:
                         rolsuper,rolbypassrls,rolcreaterole,rolcreatedb
                         FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
                     if role != (self._role, self._role, False, False, False, False):
-                        raise RuntimeError("KNOWLEDGE_CONNECTION_ROLE")
+                        raise KnowledgeStorageError("KNOWLEDGE_CONNECTION_ROLE")
                     if c.execute("SELECT NULLIF(current_setting('nova10.owner_id',true),'')").fetchone() != (None,):
-                        raise RuntimeError("KNOWLEDGE_OWNER_CONTEXT_STALE")
+                        raise KnowledgeStorageError("KNOWLEDGE_OWNER_CONTEXT_STALE")
                     # Do not accept a missing table, RLS disabled, or membership
                     # in the relation-owner role. Query fixed qualified names.
                     for table in TABLES:
@@ -112,7 +137,7 @@ class PostgreSQLKnowledgeStore:
                             pg_has_role(current_user,relowner,'MEMBER')
                             FROM pg_catalog.pg_class WHERE oid=%s::regclass""", (table,)).fetchone()
                         if flags != (True, True, False):
-                            raise RuntimeError("KNOWLEDGE_SCHEMA_AUTHORITY")
+                            raise KnowledgeStorageError("KNOWLEDGE_SCHEMA_AUTHORITY")
                     c.execute("SELECT set_config('nova10.owner_id',%s,true)", (owner,))
                     guard = "SELECT owner_id::text FROM data.knowledge_owner_guard WHERE owner_id=%s"
                     if write:

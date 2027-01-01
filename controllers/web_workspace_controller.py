@@ -23,6 +23,7 @@ from services.workspace_backup import BACKUP_MAX, export_bundle, parse_bundle
 from services.pdf_document_contract import MAX_PDF_BYTES
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import MAX_BACKUP_BYTES
+from repositories.postgresql_knowledge import KnowledgeStorageError
 from services.web_workspace_data import WorkspaceData, identifier
 from services.web_workspace_chat import WorkspaceFixtureChat, WorkspaceLocalChat
 from services.web_workspace_ollama import LocalModelError
@@ -178,6 +179,13 @@ class WebWorkspaceController:
                 and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
                 and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
 
+    def _knowledge_admitted(self,token,proof):
+        if self._knowledge is None:return False
+        try:
+            return self.session.run_bound(token,proof,self._knowledge.admitted)
+        except (PermissionError,KnowledgeStorageError):
+            return False
+
     def knowledge_upload_admitted(self,headers,origin,path=KNOWLEDGE_UPLOAD_PATH):
         # Admission before large reads. Restore is a raw fixed-size byte
         # envelope with exact metadata (no double JSON/base64 wrapping).
@@ -194,7 +202,7 @@ class WebWorkspaceController:
                 and headers.get("Origin")==origin
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
                 and "Authorization" not in headers
-                and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
+                and self._knowledge_admitted(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER)))
 
     def handle(self, method, path, headers, body, *, origin):
         if (headers.get('Host') != origin.removeprefix('http://')
@@ -222,7 +230,7 @@ class WebWorkspaceController:
                     permissions.append("models.providers")
                 if self._bilge is not None:
                     permissions.append("bilge.tasks")
-                if self._knowledge is not None:
+                if self._knowledge_admitted(token,headers.get(CSRF_HEADER)):
                     permissions.extend(("knowledge.manage","knowledge.lookup"))
                 if self._coding_workspace is not None:
                     permissions.append("coding.save")
@@ -322,7 +330,7 @@ class WebWorkspaceController:
                 return denied()
             except (ValueError,UnicodeError):
                 return denied(400)
-            except (sqlite3.Error,PdfBridgeError):
+            except (sqlite3.Error,PdfBridgeError,KnowledgeStorageError):
                 return denied(503)
         try:
             return self._dispatch_workspace_data(method,path,headers,body,token)
@@ -330,6 +338,8 @@ class WebWorkspaceController:
             return denied()
         except ResearchError as exc:
             return _json(503, {"ok":False,"error":str(exc)})
+        except KnowledgeStorageError:
+            return denied(503)
         except LocalModelError as exc:
             return _json(503 if str(exc) != "MODEL_NOT_INSTALLED" else 400, {"ok":False,"error":str(exc)})
         except WorkspaceMissing:

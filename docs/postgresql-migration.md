@@ -1029,3 +1029,37 @@ native end-to-end application PDF acceptance is separately tracked.
 Windows CI, owner-authenticated KnowledgeOwner integration, real
 portable DB provisioning, whole-account backup and migration remain
 open. No product backend switch, live database access or release.
+
+### Owner-bound knowledge service and real HTTP
+
+The existing KnowledgeOwner now resolves its repository through its
+opaque paired binding when a trusted composition supplies the
+PostgreSQL store. SQLite remains the default. No request can select
+the backend, owner, native admission, or database configuration. The
+existing authenticated session lock serializes short native owner
+checks, then the per-binding repository verifies owner and RLS
+transactional scope. Parser extraction remains outside session and
+database locks. The worker checks eligibility before launch and
+through its cancellation callback, and the final write transaction
+still verifies precise binding, owner, and revision. Storage/connection
+failure maps to a fixed 503; a closed store no longer advertises
+knowledge access. Ordinary cookie pairing cannot confer the scoped
+knowledge capability, including the large-body admission gate.
+Existing knowledge HTTP paths, explicit lookup grant and logical
+document backup bytes are unchanged.
+
+A real disposable PostgreSQL and actual loopback HTTP server exercise
+two separately enrolled owners with the same collection IDs but
+separate source/revision data. Unbound pairing, changed observation,
+durable database enrollment revocation (same observation), stale
+pairing after revision re-enrollment, old collection/lookup epoch,
+and direct large upload declaration without current owner admission
+are denied. Ingest and restore use the actual service/worker and a
+fixed synthetic parser receipt; explicit cancellation, logout, native
+observation loss and durable revoke discard late results. The source
+backup bytes are restored exactly; both owners' original documents
+remain unchanged. A poisoned PostgreSQL connection is closed and
+sanitized without returning driver details. No alternate public routes
+or shared workspace data endpoints are admitted in the test host.
+Windows CI, actual native owner-authenticated product startup,
+native parser/real OCR integration and live migration remain open.

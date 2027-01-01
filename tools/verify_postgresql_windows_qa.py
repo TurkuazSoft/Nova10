@@ -230,7 +230,11 @@ def main():
                 "knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
                 "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
                 "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
-                "knowledge_owner_writer_lock":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
+                "knowledge_owner_writer_lock":"PASS",
+                "knowledge_http_parity":"PASS","knowledge_http_scope":"PASS",
+                "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
+                "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
+                "knowledge_http_storage_failure":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
         receipt.update(source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest(),
                        inventory_count=len(inventory), driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,

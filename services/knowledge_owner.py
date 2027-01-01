@@ -14,6 +14,7 @@ from threading import Event,Lock,Thread
 from uuid import uuid4
 
 from repositories.sqlite_knowledge import key,name_field
+from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore,KnowledgeStorageError
 from services.pdf_document_contract import MAX_PDF_BYTES,verify_pdf_receipt
 from services.pdf_native_bridge import PdfBridgeError
 from services.knowledge_document_backup import decode_document, MAX_BACKUP_BYTES, verify_native_restore
@@ -23,6 +24,9 @@ from services.knowledge_chat_context import validate_selection,resolve_reference
 class KnowledgeOwner:
     def __init__(self,repository,bridge,session):
         self._repo=repository
+        # An explicit trusted composition may supply a scoped PostgreSQL
+        # store. No browser field or ordinary pairing selects the backend.
+        self._scoped=isinstance(repository,PostgreSQLKnowledgeStore)
         self._bridge=bridge
         self._session=session
         self._lock=Lock()
@@ -30,16 +34,27 @@ class KnowledgeOwner:
         self._cancel=Event()
         self._lookup_binding=self._lookup_collection=self._lookup_epoch=None
 
-    @staticmethod
-    def _bound(binding):
+    def _bound(self,binding):
         if binding is None:raise PermissionError("KNOWLEDGE_SCOPE_DENIED")
+        if self._scoped:self._repo.check_binding(binding)
+
+    def admitted(self,binding):
+        """Short status/upload preflight under the authenticated session lock."""
+        try:
+            self._bound(binding)
+            return True
+        except (PermissionError,KnowledgeStorageError):
+            return False
+
+    def _repository(self,binding):
+        return self._repo.bind(binding) if self._scoped else self._repo
 
     def _busy(self):
         return self._thread is not None and self._thread.is_alive()
 
     def list_collections(self,binding):
         self._bound(binding)
-        return self._repo.list_collections()
+        return self._repository(binding).list_collections()
 
     def create_collection(self,binding,fields):
         self._bound(binding)
@@ -47,20 +62,20 @@ class KnowledgeOwner:
             raise ValueError("KNOWLEDGE_FIELDS")
         label=name_field(fields["label"])
         ident=uuid4().hex
-        self._repo.create_collection(ident,label)
+        self._repository(binding).create_collection(ident,label)
         return {"id":ident,"label":label}
 
     def list_documents(self,binding,collection):
         self._bound(binding)
-        return self._repo.list_documents(key(collection))
+        return self._repository(binding).list_documents(key(collection))
 
     def preview_page(self,binding,collection,sha,page):
         self._bound(binding)
-        return self._repo.preview_page(key(collection),sha,page)
+        return self._repository(binding).preview_page(key(collection),sha,page)
 
     def search(self,binding,collection,query):
         self._bound(binding)
-        return self._repo.search(key(collection),query)
+        return self._repository(binding).search(key(collection),query)
 
     def lookup_status(self,binding):
         self._bound(binding)
@@ -68,7 +83,7 @@ class KnowledgeOwner:
             if self._lookup_binding is not binding or self._lookup_collection is None:
                 return {"grant":None}
             ident,epoch=self._lookup_collection,self._lookup_epoch
-        row=next((c for c in self._repo.list_collections() if c["id"]==ident),None)
+        row=next((c for c in self._repository(binding).list_collections() if c["id"]==ident),None)
         return {"grant":None if row is None else {"collection":ident,"label":row["label"],"epoch":epoch}}
 
     def set_lookup_grant(self,binding,fields):
@@ -80,7 +95,7 @@ class KnowledgeOwner:
         collection=fields["collection"]
         if collection is not None:
             key(collection)
-            if not any(c["id"]==collection for c in self._repo.list_collections()):
+            if not any(c["id"]==collection for c in self._repository(binding).list_collections()):
                 raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
         with self._lock:
             self._lookup_binding=binding if collection is not None else None
@@ -97,7 +112,7 @@ class KnowledgeOwner:
             raise PermissionError("KNOWLEDGE_LOOKUP_SCOPE_DENIED")
         # Exact literal OEM only. Keep original page/revision digests.
         # No model context, storage, network or user-data export.
-        rows=self._repo.search(current["collection"],fields["query"],limit=20)
+        rows=self._repository(binding).search(current["collection"],fields["query"],limit=20)
         return {"grant":current,"matches":rows}
 
     def resolve_chat_context(self,binding,selection):
@@ -119,7 +134,7 @@ class KnowledgeOwner:
                 # routes. Verify only the selected source/page and revision
                 # chain, not the whole collection, before the short operation.
                 ref=selection["ref"]
-                page=self._repo.preview_page(selection["collection"],ref["sha256"],ref["page"])
+                page=self._repository(current).preview_page(selection["collection"],ref["sha256"],ref["page"])
                 if (page["original_sha"]!=ref["original_page_sha"]
                         or page["text_sha"]!=ref["text_sha"] or page["revision"]!=ref["revision"]):
                     raise KnowledgeContextChanged("KNOWLEDGE_CONTEXT_CHANGED")
@@ -130,14 +145,14 @@ class KnowledgeOwner:
         self._bound(binding)
         if type(fields) is not dict or set(fields)!={"collection","sha256","page","text","expected_sha256","confirm"} or fields["confirm"] is not True:
             raise ValueError("KNOWLEDGE_FIELDS")
-        return self._repo.correct_page(fields["collection"],fields["sha256"],fields["page"],
+        return self._repository(binding).correct_page(fields["collection"],fields["sha256"],fields["page"],
                                        fields["text"],fields["expected_sha256"])
 
     def export_document(self,binding,fields):
         self._bound(binding)
         if type(fields) is not dict or set(fields)!={"collection","sha256","confirm"} or fields["confirm"] is not True:
             raise ValueError("KNOWLEDGE_FIELDS")
-        return self._repo.export_document(key(fields["collection"]),fields["sha256"])
+        return self._repository(binding).export_document(key(fields["collection"]),fields["sha256"])
 
     def start_restore(self,binding,fields,backup):
         self._bound(binding)
@@ -146,12 +161,12 @@ class KnowledgeOwner:
         collection=key(fields["collection"])
         if type(backup) is not bytes or not 0<len(backup)<=MAX_BACKUP_BYTES or hashlib.sha256(backup).hexdigest()!=fields["backup_sha256"]:
             raise ValueError("KNOWLEDGE_BACKUP_MISMATCH")
-        if not any(row["id"]==collection for row in self._repo.list_collections()):
+        if not any(row["id"]==collection for row in self._repository(binding).list_collections()):
             raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
         with self._lock:
             if self._busy():raise PermissionError("KNOWLEDGE_BUSY")
         payload,source,recorded,_=decode_document(backup)
-        if any(row["sha256"]==recorded.sha256 for row in self._repo.list_documents(collection)):
+        if any(row["sha256"]==recorded.sha256 for row in self._repository(binding).list_documents(collection)):
             raise ValueError("KNOWLEDGE_BACKUP_ALREADY_EXISTS")
         return self._launch(binding,collection,payload["name"],source,recorded.sha256,backup)
 
@@ -198,7 +213,7 @@ class KnowledgeOwner:
         sha=hashlib.sha256(source).hexdigest()
         if fields["source_sha256"]!=sha:
             raise ValueError("KNOWLEDGE_SOURCE_MISMATCH")
-        if not any(row["id"]==collection for row in self._repo.list_collections()):
+        if not any(row["id"]==collection for row in self._repository(binding).list_collections()):
             raise ValueError("KNOWLEDGE_COLLECTION_MISSING")
         return self._launch(binding,collection,name,source,sha,None)
 
@@ -223,8 +238,14 @@ class KnowledgeOwner:
         # Lock order: session -> job -> repository. Do not hold job lock
         # when checking session identity. Logout/cancel can win before commit.
         def allowed():
-            return self._session.current_binding() is binding
+            # Existing session lock serializes native owner recheck with
+            # pairing/logout. Neither session nor DB locks span extraction.
+            try:
+                return self._session.run_current_binding_write(binding,self.admitted) and not cancel.is_set()
+            except PermissionError:
+                return False
         try:
+            if not allowed():raise PermissionError("KNOWLEDGE_JOB_DENIED")
             wire=self._bridge.extract(source,cancel,allowed)
             receipt=verify_pdf_receipt(source,wire)
             # Potentially large backup decode/native comparison occurs outside
@@ -236,8 +257,8 @@ class KnowledgeOwner:
                             or self._job is None or self._job["job_id"]!=ident
                             or cancel.is_set()):
                         raise PermissionError("KNOWLEDGE_JOB_DENIED")
-                    result=(self._repo.add_document(collection,name,source,wire) if backup is None
-                            else self._repo._restore_verified_document(collection,verified))
+                    result=(self._repository(current).add_document(collection,name,source,wire) if backup is None
+                            else self._repository(current)._restore_verified_document(collection,verified))
                     self._job.update(phase="completed",error=None,
                         result={**result,"pages":len(receipt.pages),"text_pages":receipt.text_pages,
                                 "state":receipt.status,"ocr_performed":False})
