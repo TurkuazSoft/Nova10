@@ -32,9 +32,12 @@ def require(ok,code):
 
 
 class FixedOcrBridge:
-    """Fixed output only, deliberately returns after cancellation to test guard."""
+    """Fixed synthetic race fixture, optionally calling exact native transport for admitted bytes."""
     engine_sha256="a"*64
-    def __init__(self):
+    def __init__(self,native=None):
+        self.native=native
+        self.actual_calls=0
+        if native is not None:self.engine_sha256=native.engine_sha256
         self.entered=Event()
         self.release=Event()
         self.calls=0
@@ -51,6 +54,17 @@ class FixedOcrBridge:
         self.calls+=1;self.entered.set()
         require(self.release.wait(5),"PG_OCR_STALL")
         self.allowed_after=allowed()
+        if self.native is not None and self.allowed_after:
+            # Actual native Windows bridge on every still-admitted invocation.
+            # Deliberately corrupted receipt tests the owner publication gate,
+            # not Tesseract. Cancel/revoke races below remain synthetic.
+            wire=self.native.recognize(source,cancel,allowed)
+            self.actual_calls+=1
+            if self.wrong:
+                row=json.loads(wire)
+                row["source_sha256"]="0"*64
+                return json.dumps(row,ensure_ascii=False).encode()
+            return wire
         return json.dumps({"schema":"nova10.ocr-preview.v1","source_sha256":
                            ("0"*64 if self.wrong else SOURCE_SHA),
                            "width":2000,"height":850,"engine_sha256":self.engine_sha256,
@@ -59,7 +73,8 @@ class FixedOcrBridge:
 
 def verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_active,*,bridge=None):
     """Actual HTTP. The passed store's durable enrollment is the authority.
-    Native OCR bridge is intentionally synthetic here. No data rows are written.
+    Synthetic revocation is kept separate from optional actual native OCR.
+    No data rows are written.
     """
     require(hashlib.sha256(PNG).hexdigest()==SOURCE_SHA,"PG_OCR_SOURCE_PIN")
     session=WorkspaceSession()
@@ -107,7 +122,7 @@ def verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_ac
         return call(h,"POST",KNOWLEDGE_OCR_PREVIEW_PATH,{**request_body,**overrides},202)
     def finish():
         bridge.release.set()
-        owner._thread.join(8)
+        owner._thread.join(50 if getattr(bridge,"native",None) else 8)
         require(not owner._thread.is_alive(),"PG_OCR_WORKER_TIMEOUT")
     def job(h,phase):
         row=call(h,"GET","/api/knowledge/status")["job"]
@@ -129,11 +144,18 @@ def verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_ac
         require(bridge.calls==0,"PG_OCR_INVALID_HOST_CALL")
         bridge.arm()
         started=start(h);finish()
-        result=job(h,"completed")["result"]
-        require(result["source_sha256"]==SOURCE_SHA and result["text"]==TEXT
-                and result["verified"] is False and result["persisted"] is False and result["confidence"] is None
-                and result["text_sha256"]==hashlib.sha256(TEXT.encode()).hexdigest(),
-                "PG_OCR_PROVENANCE")
+        native=getattr(bridge,"native",None)
+        from tools.verify_ocr_candidate import REQUIRED_TEXT
+        def exact_result(result):
+            text_exact=(all(line in result["text"] for line in REQUIRED_TEXT)
+                        if native is not None else result["text"]==TEXT)
+            require(result["source_sha256"]==SOURCE_SHA and text_exact
+                    and result["engine_sha256"]==bridge.engine_sha256
+                    and (result["width"],result["height"])==(2000,850)
+                    and result["verified"] is False and result["persisted"] is False and result["confidence"] is None
+                    and result["text_sha256"]==hashlib.sha256(result["text"].encode()).hexdigest(),
+                    "PG_OCR_PROVENANCE")
+        exact_result(job(h,"completed")["result"])
         require(call(h,"POST","/api/knowledge/cancel",{"job_id":started["job_id"],"confirm":True})["cancelled"],
                 "PG_OCR_DISCARD")
         require("result" not in job(h,"cancelled"),"PG_OCR_DISCARD_TEXT")
@@ -146,7 +168,7 @@ def verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_ac
         finish()
         require(bridge.allowed_after is False and "result" not in job(h,"cancelled"),"PG_OCR_CANCEL")
         bridge.arm();start(h);finish()
-        job(h,"completed")
+        exact_result(job(h,"completed")["result"])
         set_observation(obs_b)
         call(h,"GET","/api/knowledge/status",code=403)
         set_observation(obs_a)
@@ -182,6 +204,9 @@ def verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_ac
         require(bridge.allowed_after is False,"PG_OCR_LOGOUT")
         call(h2,"GET","/api/knowledge/status",code=403)
         require(bridge.calls==7,"PG_OCR_WORKER_COUNT")
+        if native is not None:
+            require(bridge.actual_calls==3,"PG_OCR_REAL_CALL_COUNT")
+            return {"knowledge_ocr_preview_http_native":"PASS"}
         return {"knowledge_ocr_preview_http_synthetic":"PASS"}
     finally:
         bridge.release.set()

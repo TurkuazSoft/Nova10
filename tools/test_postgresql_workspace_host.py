@@ -45,6 +45,42 @@ class WorkspaceHostContracts(unittest.TestCase):
                     raise RuntimeError("worker stopped")
         graph.close.assert_called_once_with()
 
+    def test_ocr_composition_requires_local_pdf_and_exact_verified_candidate(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Lock
+        from types import SimpleNamespace
+        from services.pdf_native_bridge import InstalledPdfCandidate
+        from services.ocr_native_bridge import InstalledOcrCandidate
+        def host():
+            h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+            h._lock=Lock();h._closed=False;h._controller=None
+            h._custody=Mock();h.knowledge=Mock();h.session=Mock();h.repository=Mock()
+            h.backup=Mock();h.admission=Mock();h.restore=Mock()
+            return h
+        with TemporaryDirectory() as td, patch.dict("sys.modules",{"psycopg":SimpleNamespace(Error=RuntimeError)}):
+            root=Path(td).resolve()
+            pdf=InstalledPdfCandidate(root)
+            ocr=InstalledOcrCandidate(root)
+            with patch.object(InstalledPdfCandidate,"status",return_value=True), \
+                 patch.object(InstalledOcrCandidate,"status",return_value=False), \
+                 patch("services.knowledge_owner.KnowledgeOwner") as owner:
+                for options in ({"ocr_bridge":ocr},
+                                {"local_data_only":True,"ocr_bridge":ocr},
+                                {"local_data_only":True,"pdf_bridge":pdf,"ocr_bridge":Mock()},
+                                {"local_data_only":True,"pdf_bridge":pdf,"ocr_bridge":ocr}):
+                    with self.subTest(options=options),self.assertRaises(PermissionError):
+                        host().controller(None,**options)
+                owner.assert_not_called()
+            with patch.object(InstalledPdfCandidate,"status",return_value=True), \
+                 patch.object(InstalledOcrCandidate,"status",return_value=True), \
+                 patch("services.knowledge_owner.KnowledgeOwner") as owner, \
+                 patch("controllers.postgresql_workspace_controller.PostgreSQLWorkspaceController") as controller:
+                h=host()
+                self.assertIs(h.controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr),controller.return_value)
+                owner.assert_called_once_with(h.knowledge,pdf,h.session,ocr_bridge=ocr)
+                self.assertIs(controller.call_args.kwargs["knowledge_owner"],owner.return_value)
+
     def test_local_pairing_rejects_nonterminal_and_cancelled_prompt(self):
         host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
         host._issue_pairing=Mock(side_effect=lambda *,approve:approve())

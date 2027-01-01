@@ -238,7 +238,8 @@ def main():
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         preferences = receipt["checks"].get("workspace_preferences_parity", {})
-        require(preferences == {"http_preferences_parity":"PASS","http_preferences_scope":"PASS",
+        expected_ocr={"knowledge_ocr_preview_http_native":"PASS"} if os.environ.get("NOVA10_OCR_QA_PACKAGE") else {}
+        require(preferences == {**expected_ocr,"http_preferences_parity":"PASS","http_preferences_scope":"PASS",
                 "http_preferences_rollback":"PASS","http_preferences_routes":6,
                 "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",
                 "http_resource_routes":26,"http_history_parity":"PASS","http_history_scope":"PASS",

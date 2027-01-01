@@ -7,6 +7,7 @@ from contextlib import closing
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
@@ -254,6 +255,21 @@ def verify_knowledge_http(store, admission, set_observation, obs_a, obs_b,
             # fixed OCR bridge is separate from actual Windows host evidence.
             from tools.verify_postgresql_ocr_preview import verify_ocr_preview_http
             ocr_receipt=verify_ocr_preview_http(store,admission,set_observation,obs_a,obs_b,set_b_active)
+            if os.environ.get("NOVA10_OCR_QA_PACKAGE"):
+                require(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true"
+                        and os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10"
+                        and os.environ.get("NOVA10_PG_FIXED_QA")=="synthetic-only",
+                        "PG_OCR_NATIVE_QA_SCOPE")
+                from services.ocr_native_bridge import InstalledOcrCandidate
+                from tools.verify_postgresql_ocr_preview import FixedOcrBridge
+                package=Path(os.environ["NOVA10_OCR_QA_PACKAGE"]).resolve(strict=True)
+                require(package.parent==Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+                        and package.name.startswith("nova10-ocr-owner-"),"PG_OCR_NATIVE_QA_ROOT")
+                native=InstalledOcrCandidate(package)
+                require(native.status(),"PG_OCR_NATIVE_STATUS")
+                ocr_receipt.update(verify_ocr_preview_http(
+                    store,admission,set_observation,obs_a,obs_b,set_b_active,bridge=FixedOcrBridge(native)))
+
             set_observation(obs_a)
             h=login(admission.bind)
             require(export(h,a)==backup_a and docs(h,logout_target)==[],"PG_OCR_NO_DB_WRITE")

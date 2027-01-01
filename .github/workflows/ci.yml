@@ -29,7 +29,7 @@ jobs:
       - name: Persistent memory repository and host contracts
         shell: pwsh
         run: |
-          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter tools.test_hf_gguf_conversion tools.test_bilge_local_verification tools.test_bilge_local_tasks tools.test_bilge_task_worker tools.test_pdf_document_contract tools.test_sqlite_knowledge tools.test_pdf_runtime tools.test_pdf_packaged_bridge tools.test_pdf_native_bridge tools.test_knowledge_owner tools.test_knowledge_http tools.test_knowledge_document_backup tools.test_knowledge_chat_context tools.test_windows_qa_package
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter tools.test_hf_gguf_conversion tools.test_bilge_local_verification tools.test_bilge_local_tasks tools.test_bilge_task_worker tools.test_pdf_document_contract tools.test_sqlite_knowledge tools.test_pdf_runtime tools.test_pdf_packaged_bridge tools.test_pdf_native_bridge tools.test_ocr_native_bridge tools.test_postgresql_workspace_host tools.test_knowledge_owner tools.test_knowledge_http tools.test_knowledge_document_backup tools.test_knowledge_chat_context tools.test_windows_qa_package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Foundation platform verification
         shell: pwsh
@@ -109,6 +109,10 @@ jobs:
           cargo clippy --locked -p nova10-cli --features pdf-native-app-qa --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p nova10-cli --features pdf-native-app-qa --bin nova10 pdf_stdio::tests -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked -p nova10-cli --features ocr-native-app-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-cli --features ocr-native-app-qa --bin nova10 ocr_stdio::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Rust PDF native host candidate (fixed Windows synthetic documents)
@@ -521,6 +525,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     env:
       EXPECTED_PG_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -539,6 +544,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PG_QA_SOURCE_SUBJECT' }
           $enabled = if ($subject -match '\[postgresql-windows-qa\]') { 'true' } else { 'false' }
           "enabled=$enabled" >> $env:GITHUB_OUTPUT
+      - name: Fetch exact previously accepted Windows OCR QA artifact
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifact = Join-Path $env:RUNNER_TEMP "nova10-ocr-owner-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          # gh writes the binary response directly to a fresh file, not to logs.
+          python -c "import subprocess,sys; f=open(sys.argv[1],'xb'); subprocess.run(['gh','api','repos/TurkuazSoft/Nova10/actions/artifacts/18409772107/zip'],stdout=f,check=True,timeout=120); f.close()" $artifact
+          if ($LASTEXITCODE -ne 0) { throw 'PG_OCR_ACCEPTED_ARTIFACT_DOWNLOAD' }
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '483bda5e39abd4e3b4bd88f6b5fc6d51468621bce347aa6acf84e046360fc788') { throw 'PG_OCR_ACCEPTED_ARTIFACT_PIN' }
+          "NOVA10_OCR_QA_ARTIFACT=$artifact" >> $env:GITHUB_ENV
+      - name: Prepare canonical pinned OCR owner transport fixture
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked -p nova10-cli --features ocr-native-app-qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = Join-Path $env:RUNNER_TEMP "nova10-ocr-owner-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python -B -m tools.verify_ocr_bridge_qa --artifact $env:NOVA10_OCR_QA_ARTIFACT --cli target/debug/nova10.exe --out $package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NOVA10_OCR_QA_PACKAGE=$package" >> $env:GITHUB_ENV
       - name: Run fixed portable PostgreSQL and isolated driver QA
         if: steps.pg_marker.outputs.enabled == 'true'
         shell: pwsh

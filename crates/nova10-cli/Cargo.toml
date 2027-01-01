@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [features]
 default = []
+ocr-native-app-qa = ["nova10-runtime/ocr-native-qa"]
 pdf-native-app-qa = ["nova10-runtime/pdf-native-qa"]
 coding-wasi = ["nova10-runtime/coding-wasi"]
 coding-wasi-qa = ["coding-wasi"]

@@ -114,7 +114,8 @@ def _decode(source,sha,raw,errors):
     return body
 
 
-def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT):
+def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT,
+                      packet=source_packet,ready_pattern=READY,decode=_decode,frame_limit=MAX_FRAME):
     """Owned fixed CLI transport; separate from native process selection.
 
     Used by the Windows candidate and deterministic local protocol tests.
@@ -122,7 +123,7 @@ def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT):
     """
     workers=[];writer=None;granted=False
     try:
-        payload,sha=source_packet(source)
+        payload,sha=packet(source)
         end=time.monotonic()+deadline
         permitted_now(cancel,allowed)
         ready=_task(lambda:proc.stdout.readline(256),workers)
@@ -133,12 +134,12 @@ def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT):
         writer.join(timeout=1)
         need(not writer.is_alive(),"PDF_NATIVE_IO")
         header=_wait(ready,cancel,allowed,end)
-        match=READY.fullmatch(header)
+        match=ready_pattern.fullmatch(header)
         need(match is not None and match[1]==sha,"PDF_NATIVE_READY")
         permitted_now(cancel,allowed)
         _write(proc.stdin,b"G")
         granted=True
-        outcome=_task(lambda:proc.stdout.read(MAX_FRAME+257),workers)
+        outcome=_task(lambda:proc.stdout.read(frame_limit+257),workers)
         while proc.poll() is None:
             permitted_now(cancel,allowed)
             need(time.monotonic()<end,"PDF_NATIVE_TIMEOUT")
@@ -146,7 +147,7 @@ def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT):
         raw=_wait(outcome,cancel,allowed,end)
         err=_wait(errors,cancel,allowed,end)
         need(proc.returncode==0,"PDF_NATIVE_REJECTED")
-        wire=_decode(source,sha,raw,err)
+        wire=decode(source,sha,raw,err)
         permitted_now(cancel,allowed)
         return wire
     finally:
@@ -160,6 +161,20 @@ def _exchange_process(proc,source,cancel,allowed,*,deadline=TIME_LIMIT):
                     except (OSError,ValueError):pass
 
 
+def _portable_native_environment(root,exe):
+    need(os.name=="nt","PDF_NATIVE_PLATFORM")
+    info=exe.lstat()
+    need(stat.S_ISREG(info.st_mode) and exe.resolve()==exe
+         and not getattr(info,"st_file_attributes",0)&0x400,"PDF_NATIVE_EXE")
+    env={k:v for k,v in os.environ.items() if k.upper() in
+         {"SYSTEMROOT","WINDIR","SYSTEMDRIVE","LOCALAPPDATA","APPDATA","TEMP","TMP",
+          "USERPROFILE","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"}}
+    systemroot=env.get("SystemRoot") or env.get("SYSTEMROOT")
+    need(bool(systemroot),"PDF_NATIVE_WINDOWS_ROOT")
+    env["PATH"]=os.pathsep.join(map(str,(Path(systemroot)/"System32",Path(systemroot),root)))
+    return env
+
+
 class InstalledPdfCandidate:
     """Fixed portable Windows QA bridge, unavailable by default on other OSes."""
     def __init__(self,package_root):
@@ -167,17 +182,7 @@ class InstalledPdfCandidate:
         self.exe=self.root/"nova10.exe"
 
     def _preflight(self):
-        need(os.name=="nt","PDF_NATIVE_PLATFORM")
-        info=self.exe.lstat()
-        need(stat.S_ISREG(info.st_mode) and self.exe.resolve()==self.exe
-             and not getattr(info,"st_file_attributes",0)&0x400,"PDF_NATIVE_EXE")
-        env={k:v for k,v in os.environ.items() if k.upper() in
-             {"SYSTEMROOT","WINDIR","SYSTEMDRIVE","LOCALAPPDATA","APPDATA","TEMP","TMP",
-              "USERPROFILE","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"}}
-        systemroot=env.get("SystemRoot") or env.get("SYSTEMROOT")
-        need(bool(systemroot),"PDF_NATIVE_WINDOWS_ROOT")
-        env["PATH"]=os.pathsep.join(map(str,(Path(systemroot)/"System32",Path(systemroot),self.root)))
-        return env
+        return _portable_native_environment(self.root,self.exe)
 
     def status(self):
         """Status does not grant access or open any document."""

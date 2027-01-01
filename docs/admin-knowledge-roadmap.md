@@ -946,3 +946,38 @@ No native Windows OCR product proof, physical user PC test, real
 customer data, DB migration or release approval. Hosted PG candidate
 requires the additional `knowledge_ocr_preview_http_synthetic=PASS`
 receipt field; previous gates remain unchanged.
+
+### Canonical Windows selected PNG OCR owner transport (candidate)
+
+The existing `nova10.exe` can now compile the default-off
+`ocr-native-app-qa` feature, with fixed local status and one-source STDIO
+transport. Runtime bytes are restricted to `runtime/ocr/`, using the
+independently verified Foundation 53159244501 / artifact 18409772107
+engine and manifest pins. Neither HTTP input, an environment variable, nor
+a runtime's self-declared metadata may choose the trusted executable
+digest. The verified bytes go through the existing private AppContainer
+and one-process Job. Exact source READY/G and cancellation reuse the
+existing bounded PDF transport loop, preserving that bridge's default
+behavior. The receipt binds SHA, engine, dimensions and raw UTF-8 text;
+it remains an ephemeral unverified preview, not verified OEM information.
+
+An explicit trusted PostgreSQL host composition may supply an exact
+`InstalledOcrCandidate` only with its admitted local workspace and
+verified PDF candidate. Ordinary pairing, normal startup, UI and
+automatic engine installation remain disabled. The PG Windows candidate
+CI reads the previously accepted exact artifact (read-only token only in
+acquisition step), verifies the outer SHA, inner archive and full
+inventory, stages a fresh disposable package, verifies status and
+rejects a tampered manifest. The actual CLI must also refuse a changed PNG
+and a C control byte before G without publishing text. The actual existing enrolled PG HTTP
+route must invoke the native OCR engine three times on synthetic
+selected PNG bytes; two accepted results, one altered-receipt rejection,
+plus separate deliberately synthetic revoke/cancel races. Existing
+A/B backup and owner tests stay mandatory. No alternate application
+launcher, native permissions broadening or real user data.
+
+The pinned artifact is a time-limited QA input (not a production package);
+before expiry a replacement requires independent accepted native evidence
+and a reviewed pin update. No download or replacement on normal app
+startup. Physical user PC, full product UI, JPEG/PDF raster admission,
+result persistence and production distribution remain NOT_RUN.

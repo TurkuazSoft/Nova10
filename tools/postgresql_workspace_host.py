@@ -115,7 +115,7 @@ class PostgreSQLWorkspaceHost:
                 self.admission,role="nova10_restore")
         self._controller = None
 
-    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None):
+    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
@@ -124,7 +124,8 @@ class PostgreSQLWorkspaceHost:
             _require(not self._closed and self._controller is None
                      and type(local_data_only) is bool and not (local_data_only and provider is not None)
                      and (portable_runtime is None or (local_data_only and provider is None))
-                     and (pdf_bridge is None or local_data_only))
+                     and (pdf_bridge is None or local_data_only)
+                     and (ocr_bridge is None or (local_data_only and pdf_bridge is not None)))
             self._custody()
             if portable_runtime is not None:
                 from services.portable_ollama_runtime import PortableOllamaRuntime
@@ -138,7 +139,10 @@ class PostgreSQLWorkspaceHost:
                 from services.pdf_native_bridge import InstalledPdfCandidate
                 from services.knowledge_owner import KnowledgeOwner
                 _require(type(pdf_bridge) is InstalledPdfCandidate and pdf_bridge.status())
-                knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session)
+                if ocr_bridge is not None:
+                    from services.ocr_native_bridge import InstalledOcrCandidate
+                    _require(type(ocr_bridge) is InstalledOcrCandidate and ocr_bridge.status())
+                knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session,ocr_bridge=ocr_bridge)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,
