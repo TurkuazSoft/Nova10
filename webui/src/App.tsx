@@ -33,6 +33,8 @@ import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
 import { ManagementDialog } from "./ManagementDialog";
+import { StudioPanel, useStudioLayout } from "./StudioPanel";
+import { studioSources } from "./studioSources";
 import { BilgeTasks } from "./BilgeTasks";
 import { managementAllowed } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
@@ -94,7 +96,7 @@ function DraftContent({ content }: { content: string }) {
 }
 function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan, onRevise, busy }: { selected: WorkTab; onSelect: (tab: WorkTab) => void; modelReady: boolean; latestWorkPlan: string; onRevise: () => void; busy: boolean }) {
   return (
-    <aside className="work-panel" aria-label="İş paneli">
+    <section className="work-panel" aria-label="İş paneli">
       <div className="work-heading"><div><h2>İş Paneli</h2><p>Workspace görünümü</p></div><span className="panel-icon" aria-hidden="true">◫</span></div>
       <div className="tablist" role="tablist" aria-label="İş paneli sekmeleri">
         {(["Durum", "Plan", "Aktivite"] as const).map((tab) => (
@@ -131,7 +133,7 @@ function WorkPanel({ selected, onSelect, modelReady, latestWorkPlan, onRevise, b
           <div className="panel-card"><h3>AKTİVİTE</h3><p>Taslak oluşturma ve revizyonlar sohbet kaydında görünür. Yürütme etkinliği bu aşamada gösterilmez.</p></div>
         )}
       </div>
-    </aside>
+    </section>
   );
 }
 
@@ -329,6 +331,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [workspaceEpoch,setWorkspaceEpoch]=useState(0);
   const [tab, setTab] = useState<WorkTab>("Durum");
+  const studio=useStudioLayout();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -1135,7 +1138,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   />;
 
   return (
-    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && mode === "Work" && messages.length > 0 ? " ow-with-work" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
+    <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && studio.wide && studio.open ? " ow-with-studio" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
       <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
@@ -1198,6 +1201,11 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         </div>}
         {section === "Sohbet" ? (
           <>
+            <div className="nova-studio-toolbar">
+              <button id="nova10-studio-toggle" type="button" aria-expanded={studio.open}
+                aria-controls={studio.open?"nova10-studio-panel":undefined}
+                onClick={studio.toggle}>{studio.open?"Odak moduna geç":"Studio panelini aç"}</button>
+            </div>
             <div className="ow-chat-context">
               <span>{activeConversationId ? "Kayıtlı konuşma" : "Yeni konuşma"}</span>
               <span aria-hidden="true">·</span>
@@ -1415,8 +1423,16 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
           </div>
         </div>
       </div>}
-      {section === "Sohbet" && mode === "Work" && messages.length > 0 &&
-        <WorkPanel selected={tab} onSelect={setTab} modelReady={chatReady} latestWorkPlan={latestWorkPlan} busy={sending || !workSupported} onRevise={() => { setDraft("Planı şu şekilde güncelle: "); document.getElementById("nova10-draft")?.focus(); }} />}
+      {section==="Sohbet"&&studio.open&&<StudioPanel wide={studio.wide} model={selectedModel} modelReady={chatReady}
+        project={activeProjectId?projects.find(p=>p.id===activeProjectId)?.name??"Proje":null} sources={studioSources(messages)}
+        onDismiss={()=>{studio.close();requestAnimationFrame(()=>document.getElementById("nova10-studio-toggle")?.focus());}}>
+        {mode==="Work"&&messages.length>0&&<WorkPanel selected={tab} onSelect={setTab} modelReady={chatReady}
+          latestWorkPlan={latestWorkPlan} busy={sending||!workSupported} onRevise={()=>{
+            setDraft("Planı şu şekilde güncelle: ");
+            if(!studio.wide)studio.close();
+            requestAnimationFrame(()=>document.getElementById("nova10-draft")?.focus());
+          }}/>}
+      </StudioPanel>}
     </div>
   );
 }

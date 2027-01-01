@@ -147,6 +147,12 @@ def run(chromium):
                     expect(citation.get_by_text("Belge kaynağı · sayfa 1 · revizyon 1",exact=True)).to_be_visible()
                     expect(citation.get_by_text(sha,exact=False)).to_be_visible()
                     assert "epoch" not in citation.inner_text()
+                    page.set_viewport_size({"width":1440,"height":900})
+                    studio=page.get_by_label("Studio paneli",exact=True)
+                    expect(studio).to_be_visible()
+                    expect(studio.get_by_text("PDF · 1234567",exact=True)).to_be_visible()
+                    expect(studio.get_by_text("Sayfa 1 · Revizyon 1 · Mesaj 2",exact=True)).to_be_visible()
+                    assert "epoch" not in studio.inner_text() and sha not in studio.inner_text()
 
                     assert len(ollama.requests)==1 and "1234567" in ollama.requests[0]["messages"][-1]["content"]
                     assert "Korunacak taslak" in ollama.requests[0]["messages"][-1]["content"]
@@ -158,6 +164,13 @@ def run(chromium):
                     page.get_by_role("button",name="← Sohbete dön",exact=True).click()
                     page.get_by_role("button",name="Bilgi tabanında OEM ara",exact=True).click()
                     expect(page.get_by_text("Yönetim Merkezinden bir koleksiyona sohbet izni ver.",exact=True)).to_be_visible()
+                    expect(studio.get_by_text("PDF · 1234567",exact=True)).to_be_visible()
+                    expect(studio.get_by_text("Güncel erişim izni değildir",exact=False)).to_be_visible()
+                    assert len(ollama.requests)==1
+                    page.locator(".ow-new-chat").click()
+                    expect(studio.get_by_text("PDF · 1234567",exact=True)).to_have_count(0)
+                    expect(studio.get_by_text("Bu sohbetin kayıtlı kaynak etiketi yok.",exact=True)).to_be_visible()
+                    assert len(ollama.requests)==1
                     page.set_viewport_size({"width":390,"height":844})
                     if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
                         raise RuntimeError("KNOWLEDGE_BROWSER_MOBILE_OVERFLOW")

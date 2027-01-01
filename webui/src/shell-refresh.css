@@ -500,3 +500,23 @@ Bagimli Oldugu Katman: styles.css | App.tsx | ChatSidebar.tsx
 }
 .nova-knowledge-citation summary{cursor:pointer;color:var(--nova-accent-text);font-weight:650;}
 .nova-knowledge-citation p{margin:8px 0 0;line-height:1.5;}
+
+/* Studio is an optional complementary panel, not a second chat or source API. */
+.app-shell.ow-shell.ow-with-studio{grid-template-columns:var(--ow-sidebar-width) minmax(0,1fr) minmax(250px,300px)}
+.nova-studio-toolbar{display:flex;justify-content:flex-end;padding:7px 14px 0;flex:none;min-width:0}
+.nova-studio-toolbar button,.nova-studio-heading button{border:1px solid var(--nova-border);border-radius:8px;background:var(--nova-card);color:var(--nova-text);font:inherit;font-size:12px;padding:7px 10px;min-height:32px}
+.nova-studio-toolbar button:focus-visible,.nova-studio-heading button:focus-visible{outline:2px solid var(--nova-focus);outline-offset:2px}
+.nova-studio-rail{min-width:0;min-height:0;overflow:auto;height:calc(100dvh / var(--nova-ui-scale,1));box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:20px 14px;background:var(--nova-sidebar);border-left:1px solid var(--nova-border);color:var(--nova-text)}
+.nova-studio-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.nova-studio-heading h2{font-size:17px;margin:0 0 3px}.nova-studio-heading small{color:var(--nova-muted)}
+.nova-studio-heading button{font-size:20px;line-height:1;min-width:36px}
+.nova-studio-card{padding:13px;border:1px solid var(--nova-border);border-radius:11px;background:var(--nova-card);overflow-wrap:anywhere}
+.nova-studio-card h3{font-size:12px;color:var(--nova-muted);margin:0 0 8px}
+.nova-studio-card strong{font-size:13px}.nova-studio-card p,.nova-studio-card small{font-size:11px;color:var(--nova-text-2);line-height:1.5}
+.nova-studio-card p{margin:7px 0 0}.nova-studio-card ul{padding:0;margin:0;list-style:none;display:grid;gap:8px}
+.nova-studio-card li{display:grid;gap:3px;padding:7px 0;border-bottom:1px solid var(--nova-border)}
+.ow-shell .nova-studio-rail .work-panel{display:block;height:auto;min-height:0;overflow:visible;border:0;padding:0;background:transparent}
+.nova-studio-dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(100%,360px);max-width:100%;max-height:100%;border:0;border-left:1px solid var(--nova-border)}
+.nova-studio-dialog:not([open]){display:none}
+.nova-studio-dialog::backdrop{background:var(--nova-overlay)}
+@media(max-width:700px){.nova-studio-dialog{width:100%;height:100%;max-width:100%;max-height:100%;border:0}.nova-studio-toolbar{padding-top:4px}}
