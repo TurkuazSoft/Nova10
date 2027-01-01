@@ -21,6 +21,19 @@ def main():
     result=base/"native-result.json"
     error=base/"native-error.txt"
     try:
+        from tools.portable_postgresql_driver import load_windows_driver, require_loaded_driver
+        from tools.portable_postgresql import PortablePostgreSQLError
+        before=(os.environ.get("PATH"),os.environ.get("PSYCOPG_IMPL"))
+        module=load_windows_driver(base/"app-root")
+        if module is not load_windows_driver(base/"app-root") or before!=(
+                os.environ.get("PATH"),os.environ.get("PSYCOPG_IMPL")):
+            raise RuntimeError("PG_QA_DRIVER_LOADER_REUSE")
+        try:
+            require_loaded_driver(base/"unowned-runtime")
+        except PortablePostgreSQLError:
+            pass
+        else:
+            raise RuntimeError("PG_QA_DRIVER_LOADER_REUSE")
         from tools.verify_postgresql_owner_boundary import main as fixture
         with result.open("x",encoding="utf-8") as output, contextlib.redirect_stdout(output):
             fixture()

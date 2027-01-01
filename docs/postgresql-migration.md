@@ -1409,3 +1409,41 @@ database lifecycle. All actual Job custody and existing gates remain.
 References:
 https://github.com/python/cpython/blob/v3.14.11/Modules/socketmodule.c
 https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-select
+### Optional portable Python driver in the PostgreSQL runtime
+
+The managed Windows database uses the unmodified pure-Python
+[Psycopg 3.3.11 wheel](https://pypi.org/project/psycopg/3.3.11/)
+(229,589 bytes, SHA-256
+`df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e`).
+It is acquired only on explicit host request, into
+`runtime/postgresql/driver-v3.3.11/` beside the existing pinned engine.
+Its LGPL-3.0-only notice, metadata and source links remain in the original
+wheel; no wheel modification or bundled native psycopg alternative. The
+embedded Python already supplies pinned tzdata; typing_extensions is not
+required by this wheel on Python 3.14. Release/license review remains
+separate. See [Psycopg installation](https://github.com/psycopg/psycopg)
+for upstream source and license.
+
+A verified existing engine is mandatory; preparation holds the same
+protected runtime lease and publishes only a hash-checked, bounded wheel.
+Explicit checked local input or exact official HTTPS download is supported.
+Existing unknown/tampered files are refused, never repaired or overwritten.
+No pip, global Python, service or system PATH change occurs.
+
+The loader requires the exact isolated embedded CPython 3.14.11 and
+runs before workers or any Psycopg import. It binds the actual pure-Python
+module origins to the verified wheel, the actual native libpq handle to the
+pinned engine's binary path, and verifies loaded private DLL origins. A
+temporary process-only PATH for the upstream ctypes finder is restored
+before workers start, including on failure. A foreign module, failed import,
+or different runtime cannot silently fall back or reload in the process.
+The runtime lease and owned job keep this scope fixed. Loading the driver
+does not authorize database access or change the product default.
+
+Native Windows QA now uses this actual optional installer and embedded
+loader instead of extracting Psycopg straight into the disposable Python
+site-packages directory. It checks acquisition/reuse, tamper refusal,
+environment restoration and same-runtime reuse; existing native PostgreSQL
+connection/role/HTTP/restore/knowledge/restart gates remain mandatory.
+Normal Nova10 startup still has no PostgreSQL cutover; actual first-run
+native provisioning and product UI acceptance are not claimed.

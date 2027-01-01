@@ -122,10 +122,16 @@ def main():
                LC_ALL="C" if windows else "C.UTF-8")
     if windows:
         env["PATH"] = str(binary) + os.pathsep + str(Path(os.environ["SystemRoot"]) / "System32")
+    native_driver_load="NOT_RUN"
     if ns.python_driver:
         require(ns.library_dir is not None, "PG_DRIVER_PRIVATE_LIB_REQUIRED")
-        from postgresql_driver_qa import verify_driver
-        verify_driver(ns.library_dir.resolve(strict=True))
+        if windows:
+            from tools.portable_postgresql_driver import require_loaded_driver
+            require_loaded_driver(ns.library_dir.resolve(strict=True))
+            native_driver_load="PASS"
+        else:
+            from postgresql_driver_qa import verify_driver
+            verify_driver(ns.library_dir.resolve(strict=True))
     roles = {r: "nova10_qa_" + r for r in ("bootstrap", "system", "data")}
     passwords = {r: secrets.token_hex(32) for r in roles}
     checks = {}
@@ -574,6 +580,7 @@ RESET ROLE;
                       "product_data_schema_fixture":product_identity,
                       "product_workspace_host_fixture":product_workspace_host,
                       "product_workspace_host_restart":product_workspace_host_restart,
+                      "native_driver_load_from_wheel":native_driver_load,
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))

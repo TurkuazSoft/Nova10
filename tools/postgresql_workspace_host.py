@@ -222,6 +222,8 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     def custody():
         job.assert_workspace_target(prepared)
 
+    from tools.portable_postgresql_driver import require_loaded_driver
+    require_loaded_driver(job.assert_workspace_target(prepared))
     credentials = {}
     with _connect_fixed(job.port,expected,bootstrap_password,custody) as admin:
         for role in WORKSPACE_ROLES:

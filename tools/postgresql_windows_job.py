@@ -400,6 +400,7 @@ class WindowsPostgresJob:
         """The currently owned cluster must be the host's exact prepared target."""
         require(prepared == self._prepared, "PG_JOB_CLUSTER")
         self.assert_running()
+        return self._binary
 
     def _active(self):
         row=_Accounting()

@@ -21,8 +21,9 @@ from tools.portable_postgresql import (
     PINS, BIN_DLLS, INVENTORY_SHA, INVENTORY_COUNT,
 )
 
-DRIVER_URL = "https://files.pythonhosted.org/packages/fb/b2/6d06a808607fd17bd53f2ea5af1f743b59ec798b3619d4fec29e6804f826/psycopg-3.3.11-py3-none-any.whl"
-DRIVER_SHA = "df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e"
+from tools.portable_postgresql_driver import (
+    PortablePostgreSQLDriver, DRIVER_SHA, DRIVER_BYTES)
+
 
 def require(ok, code):
     if not ok:
@@ -155,9 +156,24 @@ def main():
         runtime = base / "python"
         extract_verified_zip(inputs["cpython"], runtime)
         site = runtime / "site-packages"
-        wheel = base / "psycopg.whl"
-        fetch(DRIVER_URL, DRIVER_SHA, 229589, wheel)
-        extract_verified_zip(wheel, site, wheel=True)
+        driver = PortablePostgreSQLDriver(app_root)
+        # Explicit isolated QA acquisition via the real app-local installer.
+        wheel = driver.prepare(allow_download=True)
+        require(driver.prepare()==wheel and wheel.stat().st_size==DRIVER_BYTES
+                and digest(wheel)==DRIVER_SHA,"PG_QA_DRIVER_REUSE")
+        original=wheel.read_bytes()
+        damaged=original[:-1]+bytes([original[-1]^1])
+        wheel.write_bytes(damaged)
+        try:
+            try:
+                driver.prepare(allow_download=True)
+            except PortablePostgreSQLError:
+                require(wheel.read_bytes()==damaged,"PG_QA_DRIVER_TAMPER_MUTATION")
+            else:
+                raise RuntimeError("PG_QA_DRIVER_TAMPER_ACCEPTED")
+        finally:
+            wheel.write_bytes(original) # disposable QA corruption only
+        require(driver.verify()==wheel,"PG_QA_DRIVER_REVERIFY")
         for key in ("tzdata", "PyYAML"):
             extract_verified_zip(inputs[key], site, wheel=True)
         # No global site packages, profile environment or PATH modification.
@@ -207,6 +223,7 @@ def main():
                 and receipt["product_data_schema_fixture"]=="PASS"
                 and receipt["product_workspace_host_fixture"]=="PASS"
                 and receipt["product_workspace_host_restart"]=="PASS"
+                and receipt["native_driver_load_from_wheel"]=="PASS"
                 and receipt["native_product_role_vault_roundtrip"]=="PASS"
                 and receipt["native_product_role_vault_negative"]=="PASS"
                 and receipt["native_product_role_vault_restart"]=="PASS"
@@ -241,7 +258,9 @@ def main():
                        native_private_root_lease="PASS",
                        source_commit=sha, source_tree=tree, archive_sha256=PG_SHA,
                        inventory_sha256=installed.inventory_sha256,
-                       inventory_count=installed.file_count, portable_runtime_install="PASS", portable_runtime_reuse="PASS", portable_runtime_tamper_refused="PASS", driver_sha256=DRIVER_SHA, loader_diagnostic=loader, qa_only=True,
+                       inventory_count=installed.file_count, portable_runtime_install="PASS", portable_runtime_reuse="PASS", portable_runtime_tamper_refused="PASS", driver_sha256=DRIVER_SHA,
+                       portable_driver_install="PASS",portable_driver_reuse="PASS",
+                       portable_driver_tamper_refused="PASS",loader_diagnostic=loader, qa_only=True,
                        native_user_identity="NOT_RUN", release_authorized=False,
                        native_process_custody="PASS", native_file_stdio="PASS")
         out = Path(os.environ["RUNNER_TEMP"]) / "nova10-postgresql-qa-receipt.json"
