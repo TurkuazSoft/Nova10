@@ -1,0 +1,409 @@
+{
+  "schema": "nova10.searxng-windows-inputs.v1",
+  "source_sha": "66aa12c6f5fa1a76d4be1918c6c1cd296f18a749",
+  "source_tree": "dd5eea632f112f250b2e82284df7390cc594a857",
+  "python": "3.14.11",
+  "platform": "windows-amd64",
+  "wheels": [
+    {
+      "name": "annotated-doc",
+      "version": "0.0.7",
+      "filename": "annotated_doc-0.0.7-py3-none-any.whl",
+      "bytes": 5286,
+      "sha256": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "annotated_doc-0.0.7.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.9.0",
+      "filename": "annotated_types-0.9.0-py3-none-any.whl",
+      "bytes": 13501,
+      "sha256": "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "annotated_types-0.9.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "babel",
+      "version": "2.19.0",
+      "filename": "babel-2.19.0-py3-none-any.whl",
+      "bytes": 10983582,
+      "sha256": "6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "babel-2.19.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "blinker",
+      "version": "1.9.0",
+      "filename": "blinker-1.9.0-py3-none-any.whl",
+      "bytes": 8458,
+      "sha256": "ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc",
+      "license_expression": null,
+      "license_file_paths": [
+        "blinker-1.9.0.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20",
+      "filename": "certifi-2026.11.20-py3-none-any.whl",
+      "bytes": 127913,
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "license_expression": null,
+      "license_file_paths": [
+        "certifi-2026.11.20.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "filename": "cffi-2.1.1-cp314-cp314-win_amd64.whl",
+      "bytes": 187949,
+      "sha256": "3222ba5d678f80a030e6afbcc33dc1ae5cb45facabb61cee2c7016b8432fde48",
+      "license_expression": "MIT-0",
+      "license_file_paths": [
+        "cffi-2.1.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "click",
+      "version": "8.5.1",
+      "filename": "click-8.5.1-py3-none-any.whl",
+      "bytes": 126163,
+      "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "click-8.5.1.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "filename": "colorama-0.4.6-py2.py3-none-any.whl",
+      "bytes": 25335,
+      "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+      "license_expression": null,
+      "license_file_paths": [
+        "colorama-0.4.6.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "curl-cffi",
+      "version": "0.17.1",
+      "filename": "curl_cffi-0.17.1-cp310-abi3-win_amd64.whl",
+      "bytes": 2083251,
+      "sha256": "ee47c4c8ae6a5e5893f99008648a6f1cc744ba5d8a42526395597775de589dd6",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "curl_cffi-0.17.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "flask",
+      "version": "3.1.3",
+      "filename": "flask-3.1.3-py3-none-any.whl",
+      "bytes": 103424,
+      "sha256": "f4bcbefc124291925f1a26446da31a5178f9483862233b23c0c96a20701f670c",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "flask-3.1.3.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "flask-babel",
+      "version": "4.0.0",
+      "filename": "flask_babel-4.0.0-py3-none-any.whl",
+      "bytes": 9602,
+      "sha256": "638194cf91f8b301380f36d70e2034c77ee25b98cb5d80a1626820df9a6d4625",
+      "license_expression": null,
+      "license_file_paths": [
+        "flask_babel-4.0.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "isodate",
+      "version": "0.7.2",
+      "filename": "isodate-0.7.2-py3-none-any.whl",
+      "bytes": 22320,
+      "sha256": "28009937d8031054830160fce6d409ed342816b543597cece116d966c6d99e15",
+      "license_expression": null,
+      "license_file_paths": [
+        "isodate-0.7.2.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "filename": "itsdangerous-2.2.0-py3-none-any.whl",
+      "bytes": 16234,
+      "sha256": "c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef",
+      "license_expression": null,
+      "license_file_paths": [
+        "itsdangerous-2.2.0.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "jinja2",
+      "version": "3.1.6",
+      "filename": "jinja2-3.1.6-py3-none-any.whl",
+      "bytes": 134899,
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+      "license_expression": null,
+      "license_file_paths": [
+        "jinja2-3.1.6.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "lxml",
+      "version": "6.2.1",
+      "filename": "lxml-6.2.1-cp314-cp314-win_amd64.whl",
+      "bytes": 4143787,
+      "sha256": "4507e3c6e0586c7d26aae76afe0c397a438f428ec8b9924ed60b2a482b6c24c7",
+      "license_expression": null,
+      "license_file_paths": [
+        "lxml-6.2.1.dist-info/licenses/LICENSE.txt",
+        "lxml-6.2.1.dist-info/licenses/LICENSES.txt"
+      ]
+    },
+    {
+      "name": "markdown-it-py",
+      "version": "4.4.0",
+      "filename": "markdown_it_py-4.4.0-py3-none-any.whl",
+      "bytes": 100181,
+      "sha256": "54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
+      "license_expression": null,
+      "license_file_paths": [
+        "markdown_it_py-4.4.0.dist-info/licenses/LICENSE",
+        "markdown_it_py-4.4.0.dist-info/licenses/LICENSE.markdown-it"
+      ]
+    },
+    {
+      "name": "markupsafe",
+      "version": "3.0.4",
+      "filename": "markupsafe-3.0.4-cp314-cp314-win_amd64.whl",
+      "bytes": 14501,
+      "sha256": "c1bc67752d5f21013cfe430df4062441714eab79f65a6a05e01505957e9c35fe",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "markupsafe-3.0.4.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "mdurl",
+      "version": "0.1.2",
+      "filename": "mdurl-0.1.2-py3-none-any.whl",
+      "bytes": 9979,
+      "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+      "license_expression": null,
+      "license_file_paths": [
+        "mdurl-0.1.2.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "msgspec",
+      "version": "0.23.0",
+      "filename": "msgspec-0.23.0-cp314-cp314-win_amd64.whl",
+      "bytes": 212217,
+      "sha256": "2830b00aa61857a306e692ea3579bc6dc59b3957dd3dedac9f143ea922a555cb",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "msgspec-0.23.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "filename": "pycparser-3.12-py3-none-any.whl",
+      "bytes": 62600,
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "pycparser-3.12.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.4",
+      "filename": "pydantic-2.14.4-py3-none-any.whl",
+      "bytes": 494865,
+      "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "pydantic-2.14.4.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pydantic-core",
+      "version": "2.50.5",
+      "filename": "pydantic_core-2.50.5-cp314-cp314-win_amd64.whl",
+      "bytes": 2278977,
+      "sha256": "887424ba7c2145e97f131bc2cc73383a8c464d7bcd56eb98bbd941afb6868b95",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "pydantic_core-2.50.5.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pygments",
+      "version": "2.21.0",
+      "filename": "pygments-2.21.0-py3-none-any.whl",
+      "bytes": 1250147,
+      "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+      "license_expression": "BSD-2-Clause",
+      "license_file_paths": [
+        "pygments-2.21.0.dist-info/licenses/AUTHORS",
+        "pygments-2.21.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "python-dateutil",
+      "version": "3.0.0",
+      "filename": "python_dateutil-3.0.0-py2.py3-none-any.whl",
+      "bytes": 94659,
+      "sha256": "3c79630202e4152c6add678446984236efe4f57e84d8e892aab0637bab82e9fd",
+      "license_expression": null,
+      "license_file_paths": [
+        "python_dateutil-3.0.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pytz",
+      "version": "2026.6",
+      "filename": "pytz-2026.6-py2.py3-none-any.whl",
+      "bytes": 506321,
+      "sha256": "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3",
+      "license_expression": null,
+      "license_file_paths": [
+        "pytz-2026.6.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "pyyaml",
+      "version": "6.0.5",
+      "filename": "pyyaml-6.0.5-cp314-cp314-win_amd64.whl",
+      "bytes": 158137,
+      "sha256": "141dbb7ddd9207ca020721adc8e4ab8ace1e05303a9c92d0d22f1a40201d30e1",
+      "license_expression": null,
+      "license_file_paths": [
+        "pyyaml-6.0.5.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "rich",
+      "version": "15.0.0",
+      "filename": "rich-15.0.0-py3-none-any.whl",
+      "bytes": 310654,
+      "sha256": "33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb",
+      "license_expression": null,
+      "license_file_paths": [
+        "rich-15.0.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "shellingham",
+      "version": "1.5.4",
+      "filename": "shellingham-1.5.4-py2.py3-none-any.whl",
+      "bytes": 9755,
+      "sha256": "7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686",
+      "license_expression": null,
+      "license_file_paths": [
+        "shellingham-1.5.4.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "six",
+      "version": "1.17.0",
+      "filename": "six-1.17.0-py2.py3-none-any.whl",
+      "bytes": 11050,
+      "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+      "license_expression": null,
+      "license_file_paths": [
+        "six-1.17.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "typer",
+      "version": "0.29.1",
+      "filename": "typer-0.29.1-py3-none-any.whl",
+      "bytes": 121064,
+      "sha256": "00dbc549c13428bec1be55fe1f4d0fb8c6637a310e4f178ef14abe9534ee7b58",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "typer-0.29.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+      "bytes": 45571,
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "license_expression": "PSF-2.0",
+      "license_file_paths": [
+        "typing_extensions-4.16.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.5",
+      "filename": "typing_inspection-0.4.5-py3-none-any.whl",
+      "bytes": 14874,
+      "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "typing_inspection-0.4.5.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "tzdata",
+      "version": "2026.6",
+      "filename": "tzdata-2026.6-py2.py3-none-any.whl",
+      "bytes": 348210,
+      "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+      "license_expression": null,
+      "license_file_paths": [
+        "tzdata-2026.6.dist-info/licenses/LICENSE",
+        "tzdata-2026.6.dist-info/licenses/licenses/LICENSE_APACHE"
+      ]
+    },
+    {
+      "name": "valkey",
+      "version": "6.1.1",
+      "filename": "valkey-6.1.1-py3-none-any.whl",
+      "bytes": 259474,
+      "sha256": "e2691541c6e1503b53c714ad9a35551ac9b7c0bbac93865f063dbc859a46de92",
+      "license_expression": null,
+      "license_file_paths": [
+        "valkey-6.1.1.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "werkzeug",
+      "version": "3.1.9",
+      "filename": "werkzeug-3.1.9-py3-none-any.whl",
+      "bytes": 228700,
+      "sha256": "6392e50c78460ba618e5b21f08a71f59c99ce99cdc6cf6e3dd7e6ccca8754fab",
+      "license_expression": "BSD-3-Clause",
+      "license_file_paths": [
+        "werkzeug-3.1.9.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "whitenoise",
+      "version": "6.12.0",
+      "filename": "whitenoise-6.12.0-py3-none-any.whl",
+      "bytes": 20302,
+      "sha256": "fc5e8c572e33ebf24795b47b6a7da8da3c00cff2349f5b04c02f28d0cc5a3cc2",
+      "license_expression": "MIT",
+      "license_file_paths": [
+        "whitenoise-6.12.0.dist-info/licenses/LICENSE"
+      ]
+    }
+  ]
+}

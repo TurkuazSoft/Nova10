@@ -150,3 +150,65 @@ a native production route, grant admin access or send a query by itself.
 The local-only state contract is covered by Node tests; actual paired
 browser withdrawal and close/reopen have a dedicated regression (native
 browser execution still required).
+
+## Windows portable input stage (QA, not native acceptance)
+
+The optional Windows x64 candidate uses CPython 3.14.11 embedded and a
+separate exact 36-wheel Windows lock (including Colorama). Linux's original
+35-wheel lock is unchanged. All upstream runtime files are verified against
+the exact Git tree, wheel RECORD coverage is verified before extraction, no
+`.pth` or installer scripts run, and each wheel's notices remain in place.
+The embedded Python path excludes system/user site-packages. No system PATH,
+installer, model/provider enablement or new application entry point.
+
+The pinned upstream has an unconditional Unix-only `pwd` import in
+`searx/valkeydb.py`, even when Valkey is disabled. The isolated Windows patch
+only changes that diagnostic: imports and logs retain Unix behavior; the
+Windows failure reports a generic error without account identifiers. No
+fake module, Valkey connection, provider credential or network capability.
+The upstream archive-supported `searx.version_frozen` is generated from
+the exact Git source identity with the patched-version marker, so startup
+does not require Git or spawn a Git subprocess. Its source is retained
+alongside the patch; the future host must set only a private process PATH.
+The complete unmodified upstream source archive and exact AGPL patch are
+retained separately; distribution and licensing approval are **not**
+asserted. This staged candidate and the developer guest are excluded from
+the normal Nova10 package.
+
+Developer reproduction: exact clean upstream checkout, official pinned
+embedded Python ZIP and the wheels downloaded against
+`tools/searxng-qa/requirements-windows-py314.lock`. Then run
+`python -B -m tools.verify_searxng_windows_inputs --upstream <checkout> --cpython <zip> --wheels <directory> --output <fresh-absolute-directory>`.
+The stage verifies every file by manifest, refusing changed pins and
+overwrites. On Linux the exact Windows inputs produced 4,508 files,
+621 upstream runtime blobs, 3,807 wheel RECORD hashes, and all 36 wheel
+notice groups. The separate source and patch are retained, not launched.
+Actual Windows import, AppContainer + single-process Job, no network
+capabilities, startup egress probes, bounded WSGI request/receipt and
+real upstream search remain separate required native gates. A host broker
+should own only the fixed loopback HTTP listener; the isolated guest must
+not require internet or private network capability. If Windows asyncio or
+other upstream initialization cannot run without network, fail closed and
+diagnose rather than granting access or disabling the kernel boundary.
+
+A separate Linux developer qualification exercises the exact patched
+upstream source from the staged Windows candidate using the original
+35-wheel Linux environment. A fixed length-prefixed request enters the
+real WSGI app directly (no guest HTTP socket), with a fixed loopback
+REMOTE_ADDR and no forwarded identity. Kernel seccomp denies socket/connect
+and execve/execveat before import; the owned fixture has a private PATH
+without Git. The frozen upstream version avoids runtime Git discovery.
+The actual Turkish OEM match, empty query, four invalid frames and
+unchanged SQLite bytes passed. First direct WSGI invocation revealed that
+upstream expects REMOTE_ADDR; supply the fixed local broker identity, never
+caller-supplied forwarding data. The startup ClearURL attempt was again
+blocked by the kernel.
+
+This does **not** implement the Windows broker or grant network access.
+The native Windows AppContainer + Job fixture remains the next gate,
+including an actual Winsock egress refusal probe and Windows asyncio
+compatibility, immutable runtime, child reaping, bounded output, denied
+capabilities and no user-supplied host or path. Existing Linux daemon
+acceptance is unchanged. For the explicit Linux fixture use
+`python -B -m tools.verify_searxng_stdio_candidate --upstream <checkout> --staged <fresh-stage> --manifest-sha <trusted-manifest-sha> --receipt <fresh-json>`
+in the exact isolated Linux 3.12 environment.

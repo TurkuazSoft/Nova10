@@ -1,0 +1,14 @@
+--- a/searx/valkeydb.py
++++ b/searx/valkeydb.py
+@@ -22 +22,2 @@
+-import pwd
++if os.name != "nt":
++    import pwd
+@@ -63,2 +64,5 @@
+-        _pw = pwd.getpwuid(os.getuid())
+-        logger.exception("[%s (%s)] can't connect valkey DB ...", _pw.pw_name, _pw.pw_uid)
++        if os.name == "nt":
++            logger.error("can't connect valkey DB ...")
++        else:
++            _pw = pwd.getpwuid(os.getuid())
++            logger.exception("[%s (%s)] can't connect valkey DB ...", _pw.pw_name, _pw.pw_uid)

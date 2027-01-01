@@ -11,3 +11,9 @@ tools/gguf-qa/*.lock text eol=lf
 
 # Source bytes are included in the pinned portable OCR raster inventory.
 tools/ocr-qa/fixed_raster_guest.py text eol=lf
+
+# SearXNG QA-only exact Windows inputs (not bundled with the app).
+tools/searxng-qa/windows-inputs.json text eol=lf
+tools/searxng-qa/requirements-windows-py314.lock text eol=lf
+tools/searxng-qa/windows-valkey-diagnostics.patch text eol=lf
+tools/searxng-qa/windows-version-frozen.py text eol=lf

@@ -286,8 +286,8 @@ def stage_source(source_entries, get_blob, stage: Path):
         path=clean_relative(name)
         top=path.parts[0]
         selected=name in ROOT_FILES or (top in APP_DIRS and path.suffix in (".py",".yml",".yaml",".json")
-                 and not (top=="tools" and (path.name.startswith(DEV_PREFIXES) or path.parts[1:2] in (("pdf_qa",),("ocr-qa",))))
-                 and name!="tools/test-registry.json")
+                 and not (top=="tools" and (path.name.startswith(DEV_PREFIXES) or path.parts[1:2] in (("pdf_qa",),("ocr-qa",),("searxng-qa",))))
+                 and name not in ("tools/test-registry.json", "tools/searxng_fixed_daemon_guest.py"))
         if not selected:continue
         need(mode in ("100644","100755"),"QA_SOURCE_NONREGULAR")
         target=(stage/"app").joinpath(*path.parts)

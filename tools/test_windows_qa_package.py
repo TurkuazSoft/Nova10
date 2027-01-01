@@ -340,14 +340,14 @@ class WindowsQAPackageTests(unittest.TestCase):
     def test_runtime_source_allowlist(self):
         stage=self.root/"stage";stage.mkdir()
         names=[*ROOT_FILES,"config/bootstrap.yml","tools/runtime_composition_root.py","services/ocr_preview_contract.py","services/ocr_native_bridge.py",
-               "tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","tools/ocr-qa/vcpkg.json","tools/ocr-qa/synthetic-tr-en.pdf","tools/verify_ocr_windows_candidate.py","tools/verify_postgresql_ocr_preview.py","tools/verify_ocr_bridge_qa.py","data/real.db",".env","private/key.pem"]
+               "tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","tools/ocr-qa/vcpkg.json","tools/ocr-qa/synthetic-tr-en.pdf","tools/verify_ocr_windows_candidate.py","tools/verify_postgresql_ocr_preview.py","tools/verify_ocr_bridge_qa.py","tools/searxng-qa/windows-inputs.json","tools/searxng-qa/windows-version-frozen.py","tools/searxng_fixed_daemon_guest.py","tools/verify_searxng_windows_inputs.py","data/real.db",".env","private/key.pem"]
         copied=stage_source([("100644",n) for n in names],lambda n:n.encode(),stage)
         self.assertIn("tools/runtime_composition_root.py",copied)
         self.assertIn("services/ocr_preview_contract.py",copied)
         self.assertIn("services/ocr_native_bridge.py",copied)
         self.assertTrue((stage/"app/tools/runtime_composition_root.py").is_file())
         self.assertFalse((stage/"tools").exists())
-        for name in ("tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","tools/ocr-qa/vcpkg.json","tools/ocr-qa/synthetic-tr-en.pdf","tools/verify_ocr_windows_candidate.py","tools/verify_postgresql_ocr_preview.py","tools/verify_ocr_bridge_qa.py","data/real.db",".env","private/key.pem"):
+        for name in ("tools/test_example.py","tools/verify_example.py","tools/pdf_qa/pdf_text_worker.py","tools/build_pdf_runtime.py","tools/ocr-qa/vcpkg.json","tools/ocr-qa/synthetic-tr-en.pdf","tools/verify_ocr_windows_candidate.py","tools/verify_postgresql_ocr_preview.py","tools/verify_ocr_bridge_qa.py","tools/searxng-qa/windows-inputs.json","tools/searxng-qa/windows-version-frozen.py","tools/searxng_fixed_daemon_guest.py","tools/verify_searxng_windows_inputs.py","data/real.db",".env","private/key.pem"):
             self.assertNotIn(name,copied)
 
     def test_pe_non_windows_binary_rejected(self):
