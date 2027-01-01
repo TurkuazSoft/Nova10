@@ -386,9 +386,22 @@ fn fixed_pdf_raster_native_custody() {
     assert_eq!(required("NOVA10_OCR_NATIVE_QA"), "fixed-raster-only");
     let parent = PathBuf::from(required("NOVA10_OCR_QA_RASTER_ROOT"));
     assert!(parent.is_absolute());
+    let png = run_native_raster(&parent, None).expect("QA_RASTER_RESULT");
+    // The successful independent OCR proof remains mandatory. A second
+    // native render must reach its release gate, then be terminated before
+    // publishing any image bytes or launching another OCR worker.
+    run_native_ocr(&png, false);
+    assert!(run_native_raster(&parent, Some(&digest(&png))).is_none());
+    println!("QA_OCR_NATIVE_FIXED_RASTER_CANCEL_PASS");
+    println!("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS");
+}
+
+fn run_native_raster(parent: &Path, cancel_sha: Option<&str>) -> Option<Vec<u8>> {
     let root = parent.join("runtime");
     let input_path = parent.join("fixture.pdf");
-    assert_eq!(digest(&bounded(&input_path, 4 * 1024 * 1024)), PDF_SHA);
+    let data = bounded(&input_path, 4 * 1024 * 1024);
+    assert_eq!(digest(&data), PDF_SHA);
+    assert_eq!(data.len(), 18024);
     let manifest = bounded(&parent.join("inventory.tsv"), 64 * 1024);
     assert_eq!(
         digest(&manifest),
@@ -420,7 +433,7 @@ fn fixed_pdf_raster_native_custody() {
     assert!(sid.starts_with("S-1-15-2-") && owner.starts_with("S-1-"));
     SecurityDescriptor::from_sddl(&format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})"))
         .unwrap()
-        .apply_to_tree(&parent, true)
+        .apply_to_tree(parent, true)
         .unwrap();
     SecurityDescriptor::from_sddl(&format!(
         "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})(A;OICI;GRGX;;;{sid})"
@@ -430,9 +443,22 @@ fn fixed_pdf_raster_native_custody() {
     .unwrap();
     assert_eq!(raster_inventory(&root), expected);
 
-    let input = File::open(&input_path).unwrap();
-    let stdout = parent.join("raster.png");
-    let stderr = parent.join("stderr");
+    let (input, writer) = if cancel_sha.is_some() {
+        let (read, write) = anonymous_pipe().unwrap();
+        (File::from(read), Some(File::from(write)))
+    } else {
+        (File::open(&input_path).unwrap(), None)
+    };
+    let stdout = parent.join(if cancel_sha.is_some() {
+        "cancel-ready"
+    } else {
+        "raster.png"
+    });
+    let stderr = parent.join(if cancel_sha.is_some() {
+        "cancel-stderr"
+    } else {
+        "stderr"
+    });
     let output = File::create_new(&stdout).unwrap();
     let error = File::create_new(&stderr).unwrap();
     let limits = JobLimits::new()
@@ -443,10 +469,11 @@ fn fixed_pdf_raster_native_custody() {
     assert_eq!(job.limits().unwrap(), limits);
     let exe = root.join("python.exe");
     let mut launch = Launch::new(&exe);
+    launch.arg("-I").arg("-B").arg("fixed_raster_guest.py");
+    if cancel_sha.is_some() {
+        launch.arg("--fixed-result-gate-qa");
+    }
     launch
-        .arg("-I")
-        .arg("-B")
-        .arg("fixed_raster_guest.py")
         .app_container(profile)
         .current_dir(&root)
         .env_clear()
@@ -476,10 +503,23 @@ fn fixed_pdf_raster_native_custody() {
     );
     assert!(launch.spawn_suspended_in_job(&job).is_err());
     let process = suspended.resume().unwrap();
+    // Drop all host read-end copies so terminating the child releases a
+    // blocked writer. Only a bounded fixed fixture is ever written.
+    drop(launch);
+    drop(input);
+    let writer = writer.map(|mut pipe| {
+        std::thread::spawn(move || {
+            pipe.write_all(&data).unwrap();
+            pipe.flush().unwrap();
+            pipe
+        })
+    });
     let deadline = Instant::now() + Duration::from_secs(25);
+    let ready = cancel_sha.map(|sha| format!("QA_RASTER_RESULT_READY sha={sha}\n").into_bytes());
     loop {
         if Instant::now() >= deadline
-            || fs::metadata(&stdout).unwrap().len() > RASTER_CAP
+            || fs::metadata(&stdout).unwrap().len()
+                > ready.as_ref().map_or(RASTER_CAP, |r| r.len() as u64)
             || fs::metadata(&stderr).unwrap().len() > STDERR_LIMIT
         {
             job.terminate(78).unwrap();
@@ -487,10 +527,32 @@ fn fixed_pdf_raster_native_custody() {
                 process.wait(Some(Duration::from_secs(5))).unwrap(),
                 WaitOutcome::Signaled
             );
+            if let Some(writer) = writer {
+                let _ = writer.join();
+            }
             panic!("QA_RASTER_DEADLINE_OR_OUTPUT_LIMIT");
         }
+        if let Some(ref ready) = ready {
+            if fs::metadata(&stdout).unwrap().len() == ready.len() as u64 {
+                assert_eq!(bounded(&stdout, 256), *ready);
+                assert_eq!(
+                    process.wait(Some(Duration::from_millis(100))).unwrap(),
+                    WaitOutcome::TimedOut,
+                    "QA_RASTER_GATE_CHILD_NOT_ACTIVE"
+                );
+                job.terminate(79).unwrap();
+                assert_eq!(
+                    process.wait(Some(Duration::from_secs(5))).unwrap(),
+                    WaitOutcome::Signaled
+                );
+                break;
+            }
+        }
         match process.wait(Some(Duration::from_millis(20))).unwrap() {
-            WaitOutcome::Signaled => break,
+            WaitOutcome::Signaled => {
+                assert!(cancel_sha.is_none(), "QA_RASTER_GATE_EARLY_EXIT");
+                break;
+            }
             WaitOutcome::TimedOut => {}
             WaitOutcome::Abandoned => panic!("QA_RASTER_WAIT_ABANDONED"),
         }
@@ -498,11 +560,12 @@ fn fixed_pdf_raster_native_custody() {
     let exit = process.exit_code().unwrap();
     assert_eq!(job.limits().unwrap(), limits);
     drop(process);
-    drop(launch);
     drop(job);
     drop(output);
     drop(error);
-    drop(input);
+    if let Some(writer) = writer {
+        drop(writer.join().unwrap());
+    }
     guard.0.take().unwrap().delete().unwrap();
     assert_eq!(raster_inventory(&root), expected);
     assert_eq!(digest(&bounded(&input_path, 4 * 1024 * 1024)), PDF_SHA);
@@ -513,6 +576,14 @@ fn fixed_pdf_raster_native_custody() {
         diagnostic.len(),
         digest(&diagnostic)
     );
+    if let Some(ready) = ready {
+        assert_eq!(exit, Some(79));
+        assert_eq!(bounded(&stdout, 256), ready);
+        // Only the digest was disclosed, not PNG bytes. No OCR invocation.
+        fs::remove_file(&stdout).unwrap();
+        fs::remove_file(&stderr).unwrap();
+        return None;
+    }
     assert_eq!(exit, Some(0), "QA_RASTER_CHILD_EXIT");
     let png = bounded(&stdout, RASTER_CAP);
     // Only the fixed synthetic 2000x850 RGB PNG can enter the second QA stage.
@@ -520,8 +591,5 @@ fn fixed_pdf_raster_native_custody() {
     assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 2000);
     assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 850);
     assert_eq!(&png[24..29], &[8, 2, 0, 0, 0]);
-    // Separate children, roots and AppContainer profiles, no child launch
-    // from the renderer; the host transfers only bounded PNG bytes.
-    run_native_ocr(&png, false);
-    println!("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS");
+    Some(png)
 }

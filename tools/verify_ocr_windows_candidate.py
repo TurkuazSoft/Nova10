@@ -94,6 +94,7 @@ def accept_native_raster_receipt(result):
         print(result.stderr.decode("utf-8", errors="replace")[-12000:])
         raise RuntimeError("QA_OCR_NATIVE_RASTER_CUSTODY_FAILED")
     need(b"QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS" in result.stdout.splitlines()
+         and b"QA_OCR_NATIVE_FIXED_RASTER_CANCEL_PASS" in result.stdout.splitlines()
          and re.search(rb"(?m)^test result: ok\. 1 passed; 0 failed;", result.stdout) is not None,
          "QA_OCR_NATIVE_RASTER_RECEIPT")
 
@@ -165,7 +166,9 @@ def native_raster_custody(exe, tessdata, engine_sha):
                    "pdfium_sha256": PDFIUM_DLL_SHA, "pdfium_wheel_sha256": PDFIUM_WHEEL["sha256"],
                    "cpython_archive_sha256": cpython["sha256"],
                    "runtime_inventory_sha256": hashlib.sha256(inventory).hexdigest(),
-                   "runtime_files": len(lines), "separate_native_ocr": "PASS"}
+                   "runtime_files": len(lines), "separate_native_ocr": "PASS",
+                   "native_result_gate_cancel": "PASS", "cancel_job_exit": 79,
+                   "no_image_after_cancel": "PASS", "cancel_scope": "post-render-pre-publication"}
         print("QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS")
         return receipt
 

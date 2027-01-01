@@ -49,14 +49,17 @@ class NativeOcrHarness(unittest.TestCase):
 
     def test_native_raster_receipt_rejects_zero_and_inexact_markers(self):
         marker = b"QA_OCR_NATIVE_FIXED_RASTER_CHAIN_PASS"
-        accept_native_raster_receipt(subprocess.CompletedProcess([], 0, marker + b"\n" + PASS, b""))
-        for stdout in (marker, PASS, marker + b"\ntest result: ok. 0 passed; 0 failed;",
-                       marker + b"\ntest result: ok. 2 passed; 0 failed;"):
+        cancel = b"QA_OCR_NATIVE_FIXED_RASTER_CANCEL_PASS"
+        markers = marker + b"\n" + cancel
+        accept_native_raster_receipt(subprocess.CompletedProcess([], 0, markers + b"\n" + PASS, b""))
+        for stdout in (marker, PASS, marker + b"\n" + PASS, cancel + b"\n" + PASS,
+                       markers + b"\ntest result: ok. 0 passed; 0 failed;",
+                       markers + b"\ntest result: ok. 2 passed; 0 failed;"):
             with self.subTest(stdout=stdout):
                 with self.assertRaisesRegex(RuntimeError, "QA_OCR_NATIVE_RASTER_RECEIPT"):
                     accept_native_raster_receipt(subprocess.CompletedProcess([], 0, stdout, b""))
         with self.assertRaisesRegex(RuntimeError, "QA_OCR_NATIVE_RASTER_CUSTODY_FAILED"):
-            accept_native_raster_receipt(subprocess.CompletedProcess([], 1, marker + b"\n" + PASS, b""))
+            accept_native_raster_receipt(subprocess.CompletedProcess([], 1, markers + b"\n" + PASS, b""))
 
 
     @patch("tools.verify_ocr_windows_candidate.subprocess.run")

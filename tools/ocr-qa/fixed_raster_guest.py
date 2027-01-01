@@ -10,6 +10,8 @@ import zlib
 
 SOURCE_SHA = "d9664e2e48d5bcf47adc6b9468163f2d3dd3c85764ac92732f9e646e4ef57992"
 MAX_INPUT = 4 * 1024 * 1024
+FIXED_SOURCE_BYTES = 18024
+GATE = "--fixed-result-gate-qa"
 MAX_PIXELS = 2_000_000
 MAX_DIM = 4096
 MAX_OUTPUT = 8 * 1024 * 1024
@@ -79,9 +81,19 @@ def render_fixed(data):
 
 def main():
     try:
-        need(len(sys.argv) == 1, "RASTER_NO_ARGUMENTS")
-        data = sys.stdin.buffer.read(MAX_INPUT + 1)
+        gated = sys.argv[1:] == [GATE]
+        need(len(sys.argv) == 1 or gated, "RASTER_NO_ARGUMENTS")
+        data = sys.stdin.buffer.read(FIXED_SOURCE_BYTES if gated else MAX_INPUT + 1)
         result = render_fixed(data)
+        if gated:
+            # A fixed QA-only release boundary: exact output is already
+            # rendered, but only its digest can cross before host consent.
+            ready = ("QA_RASTER_RESULT_READY sha=" + hashlib.sha256(result).hexdigest()
+                     + "\n").encode("ascii")
+            sys.stdout.buffer.write(ready)
+            sys.stdout.buffer.flush()
+            need(sys.stdin.buffer.read(1) == b"G", "RASTER_RELEASE_DENIED")
+
         sys.stdout.buffer.write(result)
         sys.stdout.buffer.flush()
         return 0

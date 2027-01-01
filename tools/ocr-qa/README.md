@@ -66,3 +66,20 @@ A separate fresh job must still recognize all fixed TR/EN/OEM strings.
 The candidate receipt distinguishes this native incomplete-input
 cancellation from mid-recognition, PDF-render cancellation, late-result
 revocation and actual product authorization; those are not yet qualified.
+
+
+## Native raster late-result gate candidate
+
+For the exact 18,024-byte fixed PDF only, the QA guest optionally
+reads the exact source length on its inherited stdin, performs the
+actual pinned PDFium render, publishes only the SHA-256 readiness
+marker, and waits for one explicit G byte before releasing PNG bytes.
+The normal native raster→OCR proof still runs unchanged. A second
+independent native AppContainer/Job must reach a gate digest equal
+to the normal render, remain alive with no grant, and be terminated
+with exit 79. No PNG bytes or OCR job may follow the cancelled render;
+source and runtime hashes are rechecked and the temporary output is
+removed. The receipt records native_result_gate_cancel, cancel_job_exit,
+no_image_after_cancel and post-render-pre-publication scope. This is a
+fixed real renderer cancellation after rendering, not proof of stopping
+mid-render, product owner revocation or arbitrary user files.

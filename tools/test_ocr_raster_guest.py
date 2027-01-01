@@ -70,5 +70,24 @@ class FixedRasterGuestTests(unittest.TestCase):
             self.assertEqual(denied.stderr.strip(), b"QA_FIXED_RASTER_REJECTED")
 
 
+    @unittest.skipUnless(importlib.util.find_spec("pypdfium2"), "explicit native PDFium fixture dependency")
+    def test_real_result_gate_denial_and_exact_approval(self):
+        args = [sys.executable, "-B", str(ROOT / "fixed_raster_guest.py"), guest.GATE]
+        png = guest.render_fixed(FIXTURE)
+        marker = ("QA_RASTER_RESULT_READY sha=" + hashlib.sha256(png).hexdigest() + "\n").encode("ascii")
+        self.assertEqual(len(FIXTURE), guest.FIXED_SOURCE_BYTES)
+        for response in (b"", b"C", b"X"):
+            result = subprocess.run(args, input=FIXTURE+response, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 64)
+            self.assertEqual(result.stdout, marker)
+        result = subprocess.run(args, input=FIXTURE+b"G", capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, marker+png)
+        # Incorrect bytes must be refused before even the readiness digest.
+        result = subprocess.run(args, input=b"X"+FIXTURE[1:]+b"G", capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 64)
+        self.assertEqual(result.stdout, b"")
+
+
 if __name__ == "__main__":
     unittest.main()
