@@ -228,6 +228,16 @@ son kontrol bildirimi; ack/iptal/restore/saat revoke sonrasi var olan
 oturum kontrolunu yenile. Gercek tarayicida auto-poll ve stale/owner
 reddi test edilir. Recurrence ve arka plan notification ayri adim.
 
+SCHED-09 sonlu tekrar adayi: mevcut takvim formunda gunluk/haftalik
+2–30 olusum, yerel dakika ve sabit IANA/tzdata ile her tarih ayri UTC
+cozumlenir; herhangi DST gap/fold veya sinir hatasinda tum grup
+reddedilir. Oturumda tek kullanimlik 300s onizleme/makbuz, acik toplu
+onay ve tek owner writer transaction ile 100 kayit limiti, duplicate
+ve revoke rollback. PG/SQLite ayni deterministic server olusum
+ID'leri ve tam v1 yedek (her olusum mevcut bir defalik kayit).
+Bu asama sonlu tekrar; sonsuz seri, grup pause/resume ve kalici kural
+metadata ayri v2 uyumluluk adimidir. Arka plan veya otomatik action yok.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

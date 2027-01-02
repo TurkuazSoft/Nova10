@@ -7,6 +7,7 @@ from dataclasses import asdict
 
 from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository, PostgreSQLCalendarRestoreCandidate
 from services.calendar_backup import CalendarBackupCandidate, export_calendar
+from services.calendar_repeat import CalendarRepeatCandidate
 from services.web_workspace_session import WorkspaceSession
 from services.scheduler_calendar import prepare_reminder, calendar_due, signed_lower_bound
 from services.time_context import TimeContext
@@ -21,10 +22,12 @@ class WorkspaceCalendar:
         self._backup=None
         self._session=None
         self._clock=None
+        self._repeat=None
         if session is not None or restore is not None or clock is not None:
             if type(session) is not WorkspaceSession or (restore is None and clock is None):
                 raise PermissionError("CALENDAR_SCOPE_DENIED")
             self._session=session
+            self._repeat=CalendarRepeatCandidate(repository)
         if restore is not None:
             if type(restore) is not PostgreSQLCalendarRestoreCandidate or not restore.scoped_for(repository):
                 raise PermissionError("CALENDAR_BACKUP_SCOPE_DENIED")
@@ -52,6 +55,25 @@ class WorkspaceCalendar:
 
     def revoke_backup(self):
         if self._backup is not None:self._backup.revoke()
+        if self._repeat is not None:self._repeat.revoke()
+
+    @property
+    def repeat_available(self):
+        return self._repeat is not None
+
+    def inspect_repeat(self,binding,fields):
+        if self._repeat is None:raise PermissionError("CALENDAR_REPEAT_SCOPE_DENIED")
+        return self._repeat.inspect(binding,fields)
+
+    def apply_repeat(self,binding,fields):
+        if self._repeat is None:raise PermissionError("CALENDAR_REPEAT_SCOPE_DENIED")
+        return self._repeat.apply(binding,fields)
+
+    def revoke_repeat(self,binding,fields):
+        if self._repeat is None or type(fields) is not dict or fields!={"confirm":True} or fields["confirm"] is not True:
+            raise ValueError("CALENDAR_REPEAT_INVALID")
+        self._repeat.revoke()
+        return {"revoked":True}
 
     def export_backup(self,token,proof):
         if self._session is None:raise PermissionError("CALENDAR_BACKUP_SCOPE_DENIED")
@@ -90,7 +112,8 @@ class WorkspaceCalendar:
         verified=signed_lower_bound(sample) is not None
         return {"reminders":[{**asdict(row),"due":calendar_due(row,sample)} for row in rows],
                 "clock_status":"verified" if verified else "unverified",
-                "clock_available":self._clock is not None,"background_enabled":False,"ack_enabled":verified}
+                "clock_available":self._clock is not None,"background_enabled":False,"ack_enabled":verified,
+                "repeat_available":self.repeat_available}
 
     def create(self,binding,fields):
         if type(fields) is not dict or set(fields)!={"title","local_at","zone","confirm"} or fields["confirm"] is not True:

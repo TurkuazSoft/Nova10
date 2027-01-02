@@ -333,7 +333,7 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 # Actual Tasks navigation with independent calendar-only permission.
                 page.get_by_role("button",name="Görevler",exact=True).click()
                 calendar_panel=page.get_by_role("region",name="Zamanlanmış görevler",exact=True)
-                expect(calendar_panel.get_by_text("Bir defalık kişisel hatırlatmalar.",exact=False)).to_be_visible()
+                expect(calendar_panel.get_by_text("Bir defalık veya sonlu tekrar halinde kişisel hatırlatmalar.",exact=False)).to_be_visible()
                 expect(page.get_by_role("button",name="Yeni plan taslağı")).to_have_count(0)
                 calendar_panel.get_by_label("Hatırlatma",exact=True).fill("Synthetic calendar browser A")
                 calendar_panel.get_by_label("Yerel tarih ve saat").fill("2027-01-04T10:00")
@@ -527,7 +527,54 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                         and export(a,ap)==before_a,"PG_CALENDAR_TIME_NO_BACKGROUND_OR_LEGACY_CHANGE")
                 revoke=a.request.post(origin+"/api/time-context/revoke",headers=calendar_headers,data={"confirm":True})
                 require(revoke.status==200 and not revoke.json()["configured"] and cal_status()["clock_status"]=="unverified","PG_CALENDAR_TIME_USER_REVOKE")
+                # Finite weekly/daily expansion, same personal Tasks form and actual
+                # PostgreSQL. Preview/cancel/replay cannot create any records.
+                before_repeat=calendar_export(a,ap)
+                due_panel.get_by_label("Hatırlatma",exact=True).fill("Synthetic weekly repeat")
+                due_panel.get_by_label("Yerel tarih ve saat").fill("2027-03-13T02:30")
+                due_panel.get_by_label("Saat dilimi (IANA)").fill("America/New_York")
+                due_panel.get_by_label("Tekrar",exact=True).select_option("daily")
+                due_panel.get_by_label("Toplam hatırlatma sayısı (2–30)").fill("2")
+                preview_button=due_panel.get_by_role("button",name="Tekrar tarihlerini önizle")
+                repeat_inspect=origin+"/api/calendar/repeat/inspect"
+                repeat_create=origin+"/api/calendar/repeat/create"
+                with page.expect_response(lambda r:r.url==repeat_inspect) as gap:
+                    preview_button.click()
+                require(gap.value.status==400 and calendar_export(a,ap)==before_repeat,"PG_CALENDAR_REPEAT_DST_GAP")
+                expect(due_panel.get_by_role("alert")).to_contain_text("Tekrar tarihlerini kontrol et")
+                due_panel.get_by_label("Yerel tarih ve saat").fill("2027-01-05T10:00")
+                due_panel.get_by_label("Saat dilimi (IANA)").fill("Europe/Istanbul")
+                due_panel.get_by_label("Tekrar",exact=True).select_option("weekly")
+                due_panel.get_by_label("Toplam hatırlatma sayısı (2–30)").fill("3")
+                with page.expect_response(lambda r:r.url==repeat_inspect) as repeat:
+                    preview_button.click()
+                packet=repeat.value.json();require(repeat.value.status==200 and packet["count"]==3 and
+                    [r["local_at"] for r in packet["occurrences"]]==["2027-01-05T10:00","2027-01-12T10:00","2027-01-19T10:00"],"PG_CALENDAR_REPEAT_PREVIEW")
+                require(calendar_export(a,ap)==before_repeat,"PG_CALENDAR_REPEAT_READ_ONLY")
+                region=due_panel.get_by_role("region",name="Tekrar önizlemesi")
+                expect(region.get_by_text("2027-01-19 10:00 · Europe/Istanbul",exact=True)).to_be_visible()
+                with page.expect_response(lambda r:r.url.endswith("/api/calendar/repeat/revoke")) as gone:
+                    region.get_by_role("button",name="Vazgeç").click()
+                require(gone.value.status==200 and calendar_export(a,ap)==before_repeat,"PG_CALENDAR_REPEAT_CANCEL")
+                require(a.request.post(repeat_create,headers=calendar_headers,data={"receipt":packet["receipt"],"confirm":True}).status==409,"PG_CALENDAR_REPEAT_CANCELLED_RECEIPT")
+                with page.expect_response(lambda r:r.url==repeat_inspect) as repeat:
+                    preview_button.click()
+                packet=repeat.value.json()
+                with page.expect_response(lambda r:r.url==repeat_create) as applied:
+                    region.get_by_role("button",name="Tüm hatırlatmaları kaydet").click()
+                require(applied.value.status==201 and applied.value.json()["created"]==3,"PG_CALENDAR_REPEAT_CREATE")
+                expect(due_panel.get_by_role("listitem").filter(has_text="Synthetic weekly repeat")).to_have_count(3)
+                after_repeat=calendar_export(a,ap)
+                all_rows,_=parse_calendar(after_repeat)
+                require(len(all_rows)==len(parse_calendar(before_repeat)[0])+3 and
+                        len({r.id for r in all_rows if r.title=="Synthetic weekly repeat"})==3,
+                        "PG_CALENDAR_REPEAT_BACKUP")
+                require(a.request.post(repeat_create,headers=calendar_headers,data={"receipt":packet["receipt"],"confirm":True}).status==409 and calendar_export(a,ap)==after_repeat,"PG_CALENDAR_REPEAT_REPLAY")
+                foreign_plan=a.request.post(repeat_inspect,headers=calendar_headers,data={"title":"Owner-bound preview","local_at":"2027-02-01T10:00","zone":"Europe/Istanbul","frequency":"weekly","count":2})
+                require(foreign_plan.status==200 and calendar_export(a,ap)==after_repeat,"PG_CALENDAR_REPEAT_FOREIGN_PREVIEW")
+                foreign_receipt=foreign_plan.json()["receipt"]
                 set_observation(obs_b)
+                require(a.request.post(repeat_create,headers=calendar_headers,data={"receipt":foreign_receipt,"confirm":True}).status==403,"PG_CALENDAR_REPEAT_NATIVE_REVOKE")
                 require(a.request.get(origin+"/api/calendar/reminders",headers=calendar_headers).status==403,"PG_CALENDAR_BROWSER_NATIVE_REVOKE")
                 require(a.request.post(inspect_url,headers=headers,data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_REVOKE")
                 require(a.request.get(origin+"/api/time-context/status",headers=calendar_headers).status==403,"PG_CALENDAR_TIME_NATIVE_REVOKE")
@@ -561,6 +608,7 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 b_headers={"Origin":origin,"X-Nova10-CSRF":login.value.json()["csrf"]}
                 require(bc.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/cancel",headers=b_headers,data={"revision":2,"confirm":True}).status==404,"PG_CALENDAR_BROWSER_OTHER_OWNER")
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
+                require(bc.request.post(repeat_create,headers=b_headers,data={"receipt":foreign_receipt,"confirm":True}).status==409,"PG_CALENDAR_REPEAT_OTHER_OWNER")
                 require(calendar_export(bc,login.value.json()["csrf"])==calendar_b,"PG_CALENDAR_BACKUP_BROWSER_B_CHANGED")
                 require(bc.request.post(restore_url,headers={**restore_headers,**b_headers},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_OTHER_OWNER")
                 b_notice=bc.request.get(origin+"/api/auth/me",headers=b_headers)
@@ -720,6 +768,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["calendar_owner_backup_browser"]=browser_result
         receipt["calendar_owner_signed_time_browser"]=browser_result
         receipt["calendar_owner_notice_browser"]=browser_result
+        receipt["calendar_owner_repeat_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

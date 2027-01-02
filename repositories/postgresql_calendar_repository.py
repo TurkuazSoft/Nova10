@@ -5,7 +5,7 @@
 # Bagimli Oldugu Katman: PostgreSQLWorkspacePreferences | CalendarScheduleRepository
 from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
-from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT, transition_reminder
+from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT, transition_reminder, validated_repeat_records
 
 TABLE = "data.calendar_candidate_reminders"
 
@@ -50,16 +50,19 @@ class PostgreSQLCalendarRepository:
         self._scope=preferences
 
     def create_reminder(self,binding,record):
-        if type(record) is not CalendarReminder or record.state!="scheduled":
-            raise ValueError("CALENDAR_RECORD_INVALID")
+        return self.create_reminders(binding,(record,))[0]
+
+    def create_reminders(self,binding,records):
+        records=validated_repeat_records(records)
         with self._scope._transaction(binding,write=True,calendar_write=True) as (c,owner):
-            if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=LIMIT:
+            if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]+len(records)>LIMIT:
                 raise WorkspaceLimit("CALENDAR_LIMIT")
-            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,record.id)).fetchone():
+            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s AND id=ANY(%s)",(owner,[row.id for row in records])).fetchone():
                 raise WorkspaceConflict("CALENDAR_ID_EXISTS")
-            c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                      (owner,*(getattr(record,k) for k in FIELDS)))
-            return record
+            for row in records:
+                c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (owner,*(getattr(row,k) for k in FIELDS)))
+            return records
 
     def list_reminders(self,binding):
         with self._scope._transaction(binding) as (c,owner):

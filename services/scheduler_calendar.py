@@ -5,14 +5,16 @@
 # Bagimli Oldugu Katman: scheduler_contracts | time_profile | signed_time_session
 """Calendar preparation and safe state transitions, not a second timer."""
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import math
 import re
-from uuid import uuid4
+from uuid import uuid4, UUID, uuid5
 from services.time_profile import iana_zone, TZDATA_VERSION
 from services.signed_time_session import MAX_DISPLAY_WIDTH, POLL_SECONDS
 
 LIMIT = 100
+REPEAT_LIMIT = 30
+REPEAT_NAMESPACE=UUID("72f98bfd-4da4-4a81-b659-19d42d868a1a")
 FIELDS = ("id", "title", "local_at", "zone", "due_utc", "zone_rules", "state", "revision")
 STATES = ("scheduled", "acknowledged", "cancelled")
 
@@ -66,6 +68,36 @@ def resolve_due(local_at, zone_key):
 def prepare_reminder(title, local_at, zone, *, identifier=None):
     return CalendarReminder(uuid4().hex if identifier is None else identifier, title,
                             local_at, zone, resolve_due(local_at, zone))
+
+
+# @dev-id NOVA10-CALENDAR-011
+# @purpose Expand a bounded daily/weekly repeat into exact local-calendar instances.
+# @reason UTC addition shifts local DST time; any ambiguous or nonexistent instance must be refused.
+# @contract Explicit start/zone/count, no ongoing timer or inferred dates. Deterministic server batch IDs.
+def prepare_repeat(title,local_at,zone,frequency,count,*,series_id=None):
+    if frequency not in ("daily","weekly") or type(count) is not int or not 2<=count<=REPEAT_LIMIT:
+        raise ValueError("CALENDAR_REPEAT_INVALID")
+    # Validate the original wall minute without permissive strptime parsing.
+    resolve_due(local_at,zone)
+    marker=uuid4().hex if series_id is None else series_id
+    if type(marker) is not str or not re.fullmatch("[a-f0-9]{32}",marker):
+        raise ValueError("CALENDAR_REPEAT_INVALID")
+    start=datetime.strptime(local_at,"%Y-%m-%dT%H:%M")
+    step=1 if frequency=="daily" else 7
+    records=[]
+    for index in range(count):
+        local=(start+timedelta(days=step*index)).strftime("%Y-%m-%dT%H:%M")
+        identifier=uuid5(REPEAT_NAMESPACE,marker+":"+str(index)).hex
+        records.append(prepare_reminder(title,local,zone,identifier=identifier))
+    return tuple(records)
+
+
+def validated_repeat_records(records):
+    if (type(records) not in (tuple,list) or not 1<=len(records)<=REPEAT_LIMIT
+            or any(type(row) is not CalendarReminder or row.state!="scheduled" for row in records)
+            or len({row.id for row in records})!=len(records)):
+        raise ValueError("CALENDAR_REPEAT_INVALID")
+    return tuple(records)
 
 
 # @dev-id NOVA10-CALENDAR-002

@@ -105,6 +105,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         except (PermissionError,self._driver_error):
             if self._research is not None:self._research.revoke_binding(binding)
             if self._time_context is not None:self._time_context.revoke()
+            if self._calendar is not None:self._calendar.revoke_backup()
             raise
 
     def _research_worker_guard(self,binding):
@@ -240,6 +241,23 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 return run(token,proof,call)
             if path.startswith("/api/calendar/"):
                 if self._calendar is None or self._local_admission is None:return denied()
+                if path.startswith("/api/calendar/repeat/"):
+                    if not self._calendar.repeat_available:return denied()
+                    if method!="POST" or path not in ("/api/calendar/repeat/inspect","/api/calendar/repeat/create","/api/calendar/repeat/revoke"):return denied(404)
+                    fields=self._body(headers,body)
+                    operation=(self._calendar.inspect_repeat if path.endswith("/inspect") else
+                               self._calendar.apply_repeat if path.endswith("/create") else self._calendar.revoke_repeat)
+                    def repeat_call(binding):
+                        self._research_owner(binding)
+                        try:result=operation(binding,fields)
+                        except WorkspaceConflict as exc:
+                            if str(exc)=="CALENDAR_REPEAT_INSPECTION_REQUIRED":
+                                return _json(409,{"ok":False,"error":"CALENDAR_REPEAT_INSPECTION_REQUIRED"})
+                            raise
+                        if not path.endswith("/create"):
+                            self._research_owner(binding)
+                        return _json(201 if path.endswith("/create") else 200,{"ok":True,**result})
+                    return self.session.run_bound_write(token,proof,repeat_call)
                 if path.startswith("/api/calendar/backup/"):
                     if method=="GET" and path=="/api/calendar/backup/export" and not body:
                         if not self._calendar.export_available:return denied()

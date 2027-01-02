@@ -108,7 +108,42 @@ def exercise_calendar(*, admin,data,params,data_role,data_password,restore,admis
         exercise_calendar_backup(admin=admin,data=data,restore=restore,pg=pg,sqlite=sqlite,path=path,
             admission=admission,session=session,pair=pair,set_observation=set_observation,obs_a=obs_a,obs_b=obs_b,
             set_final_observation_loss=set_final_observation_loss,owner_a=owner_a,owner_b=owner_b)
-    return {"calendar_backup_roundtrip":"PASS","calendar_backup_scope":"PASS","calendar_backup_digest":"PASS","calendar_backup_restore_role":"PASS","calendar_backup_rollback":"PASS","calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
+        # Independent bounded repeat batch: both actual adapters, no changed
+        # shared fixture inventory after exact scoped cleanup.
+        from services.scheduler_calendar import prepare_repeat
+        from repositories.sqlite_calendar_repository import TABLE as SQLITE_TABLE
+        import sqlite3
+        from contextlib import closing
+        set_observation(obs_a);ta,pa=pair()
+        before=both(ta,pa,"list_reminders")
+        rows=prepare_repeat("Weekly synthetic fixture","2027-01-05T10:00","Europe/Istanbul","weekly",3,series_id="9"*32)
+        require(both(ta,pa,"create_reminders",rows,write=True)==rows,"PG_CALENDAR_REPEAT_BATCH")
+        for repo in (pg,sqlite):
+            denied(lambda:call(ta,pa,repo,"create_reminders",rows,write=True),WorkspaceConflict)
+            fresh=prepare_repeat("Daily rollback fixture","2027-01-06T10:00","Europe/Istanbul","daily",2)
+            denied(lambda:call(ta,pa,repo,"create_reminders",(fresh[0],rows[0]),write=True),WorkspaceConflict)
+            set_final_observation_loss(3)
+            try:denied(lambda:call(ta,pa,repo,"create_reminders",fresh,write=True),PermissionError)
+            finally:set_final_observation_loss(None)
+        present=both(ta,pa,"list_reminders")
+        require(len(present)==len(before)+3 and all(row in present for row in rows),"PG_CALENDAR_REPEAT_ATOMIC")
+        from repositories.workspace_repository import WorkspaceLimit
+        capacity_rows=[]
+        for i,n in enumerate((30,30,30,3)):
+            batch=prepare_repeat("Capacity synthetic fixture","2027-02-01T10:00","Europe/Istanbul","daily",n,series_id="abcd"[i]*32)
+            both(ta,pa,"create_reminders",batch,write=True);capacity_rows.extend(batch)
+        require(len(both(ta,pa,"list_reminders"))==99,"PG_CALENDAR_REPEAT_CAPACITY")
+        for repo in (pg,sqlite):
+            over=prepare_repeat("Over bound","2027-05-01T10:00","Europe/Istanbul","daily",2)
+            denied(lambda:call(ta,pa,repo,"create_reminders",over,write=True),WorkspaceLimit)
+        require(len(both(ta,pa,"list_reminders"))==99,"PG_CALENDAR_REPEAT_CAPACITY_ATOMIC")
+        cleanup=(*rows,*capacity_rows)
+        for row in cleanup:
+            admin.execute(f"DELETE FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner_a,row.id))
+        with closing(sqlite3.connect(path)) as c,c:
+            c.executemany(f"DELETE FROM {SQLITE_TABLE} WHERE owner_id=? AND id=?",[(owner_a,row.id) for row in cleanup])
+        require(both(ta,pa,"list_reminders")==before,"PG_CALENDAR_REPEAT_FIXTURE_CLEANUP")
+    return {"calendar_repeat_repository_parity":"PASS","calendar_backup_roundtrip":"PASS","calendar_backup_scope":"PASS","calendar_backup_digest":"PASS","calendar_backup_restore_role":"PASS","calendar_backup_rollback":"PASS","calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
 
 def exercise_calendar_backup(*,admin,data,restore,pg,sqlite,path,admission,session,pair,set_observation,
                              obs_a,obs_b,set_final_observation_loss,owner_a,owner_b):

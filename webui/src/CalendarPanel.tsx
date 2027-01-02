@@ -4,6 +4,7 @@
 // Aciklama: Acik kaydet/iptal. Imzali saat varsa salt okunur due; arka plan tetik yok.
 // Bagimli Oldugu Katman: Workspace API
 import {useEffect,useRef,useState} from "react";
+type RepeatPreview={receipt:string;count:number;occurrences:{local_at:string;zone:string;due_utc:number}[]};
 type Reminder={id:string;title:string;local_at:string;zone:string;due_utc:number;zone_rules:string;state:"scheduled"|"acknowledged"|"cancelled";revision:number;due?:boolean};
 function valid(row:unknown):row is Reminder{
   if(!row||typeof row!=="object")return false;
@@ -17,6 +18,8 @@ function valid(row:unknown):row is Reminder{
 const labels={scheduled:"Planlandı",acknowledged:"Onaylandı",cancelled:"İptal edildi"};
 export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefresh?:()=>void}){
   const [rows,setRows]=useState<Reminder[]>([]),[title,setTitle]=useState(""),[local,setLocal]=useState(""),[zone,setZone]=useState("");
+  const [repeatEnabled,setRepeatEnabled]=useState(false);
+  const [frequency,setFrequency]=useState<"once"|"daily"|"weekly">("once"),[count,setCount]=useState(7),[repeatPreview,setRepeatPreview]=useState<RepeatPreview|null>(null);
   const [verified,setVerified]=useState(false),[clockAvailable,setClockAvailable]=useState(false);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const live=useRef(true),lock=useRef(false),request=useRef<AbortController|null>(null);
@@ -24,13 +27,13 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
   async function load(signal:AbortSignal){
     const r=await fetch("/api/calendar/reminders",{credentials:"same-origin",cache:"no-store",headers,signal});
     const data=await r.json();
-    if(!r.ok||data.ok!==true||!["verified","unverified"].includes(data.clock_status)||typeof data.clock_available!=="boolean"||(data.clock_status==="verified"&&!data.clock_available)||data.background_enabled!==false||data.ack_enabled!==(data.clock_status==="verified")||
+    if(!r.ok||data.ok!==true||!["verified","unverified"].includes(data.clock_status)||typeof data.clock_available!=="boolean"||typeof data.repeat_available!=="boolean"||(data.clock_status==="verified"&&!data.clock_available)||data.background_enabled!==false||data.ack_enabled!==(data.clock_status==="verified")||
       !Array.isArray(data.reminders)||data.reminders.length>100||!data.reminders.every((row:unknown)=>valid(row)&&typeof row.due==="boolean"&&(!row.due||(row.state==="scheduled"&&data.ack_enabled))))throw Error();
-    if(!signal.aborted&&live.current){setRows(data.reminders);setVerified(data.clock_status==="verified");setClockAvailable(data.clock_available);setReady(true);}
+    if(!signal.aborted&&live.current){setRows(data.reminders);setVerified(data.clock_status==="verified");setClockAvailable(data.clock_available);setRepeatEnabled(data.repeat_available);setReady(true);}
   }
   useEffect(()=>{
     live.current=true; const abort=new AbortController();request.current=abort;
-    setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setError("");
+    setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);setRepeatPreview(null);setError("");
     void load(abort.signal).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı veya erişim sona erdi.");});
     return ()=>{live.current=false;request.current?.abort();};
   },[csrf]);
@@ -53,27 +56,67 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
       if(created&&live.current&&!abort.signal.aborted){setTitle("");setLocal("");}
       await load(abort.signal);
       if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
-    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);}}
+    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);}}
+    finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
+  }
+  async function repeatCall(operation:"inspect"|"create"|"revoke"){
+    if(lock.current||!ready||!repeatEnabled)return;
+    const receipt=repeatPreview?.receipt;
+    if(operation==="create"&&!receipt)return;
+    lock.current=true;setBusy(true);setError("");setRepeatPreview(null);
+    const abort=new AbortController();request.current=abort;
+    try{
+      const fields=operation==="inspect"?{title,local_at:local,zone,frequency,count}:operation==="create"?{receipt,confirm:true}:{confirm:true};
+      const res=await fetch("/api/calendar/repeat/"+operation,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(fields),signal:abort.signal});
+      const result=await res.json();
+      if(!res.ok||result.ok!==true)throw Error(operation==="inspect"?"Tekrar tarihlerini kontrol et. Yaz/kış saati geçişi belirsiz veya tarih geçersiz olabilir.":"Tekrar önizlemesi sona erdi ya da takvim kapasitesi doldu. Yeniden doğrula.");
+      if(operation==="inspect"){
+        if(typeof result.receipt!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(result.receipt)||result.count!==count
+           ||!Array.isArray(result.occurrences)||result.occurrences.length!==count||count<2||count>30||
+           !result.occurrences.every((r:Record<string,unknown>)=>r&&typeof r.local_at==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$/.test(r.local_at)
+           &&typeof r.zone==="string"&&r.zone===zone&&typeof r.due_utc==="number"&&Number.isSafeInteger(r.due_utc)))throw Error("Tekrar önizlemesi doğrulanamadı.");
+        if(live.current&&!abort.signal.aborted)setRepeatPreview(result as RepeatPreview);
+      }else if(operation==="create"){
+        if(result.created!==count)throw Error("Kaydedilen hatırlatma sayısı doğrulanamadı.");
+        if(live.current&&!abort.signal.aborted){setTitle("");setLocal("");setFrequency("once");}
+        await load(abort.signal);
+        if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
+      }
+    }catch(e){if(live.current&&!abort.signal.aborted)setError(e instanceof Error?e.message:"Tekrar işlemi başarısız oldu.");}
     finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
   }
   function refresh(){
     if(lock.current)return;
     request.current?.abort();const abort=new AbortController();request.current=abort;
-    setError("");setReady(false);setRows([]);setVerified(false);setClockAvailable(false);
+    setError("");setReady(false);setRows([]);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);
     void load(abort.signal).then(()=>{if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();}).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı.");});
   }
   return <section className="nova-memory-page nova-tasks-page" aria-label="Zamanlanmış görevler">
     <h2>Zamanlanmış görevler</h2>
-    <p>Bir defalık kişisel hatırlatmalar. Oturum açıkken zamanı gelenler Görevler sayacında gösterilir. Arka plan veya işletim sistemi bildirimi yok; hiçbir görev otomatik çalıştırılmaz.</p>
+    <p>{repeatEnabled?"Bir defalık veya sonlu tekrar halinde kişisel hatırlatmalar.":"Bir defalık kişisel hatırlatmalar."} Oturum açıkken zamanı gelenler Görevler sayacında gösterilir. Arka plan veya işletim sistemi bildirimi yok; hiçbir görev otomatik çalıştırılmaz.</p>
     <p role="status">{verified?"Son yenilemede imzalı ağ saati doğrulandı. Onay sırasında yeniden kontrol edilir.":clockAvailable?"Saat doğrulanmadı. Ayarlar → Kişiselleştirme → Konum ve zaman bağlamından imzalı ağ saatini açıp yenile.":"Bu oturumda imzalı saat yapılandırılmadı."}</p>
     <button type="button" onClick={refresh} disabled={busy}>Yenile</button>
     {error&&<p role="alert">{error}</p>}
-    <form className="nova-settings-field" onSubmit={e=>{e.preventDefault();void change("/api/calendar/reminders",{title,local_at:local,zone,confirm:true},true);}}>
-      <label htmlFor="calendar-title">Hatırlatma</label><input id="calendar-title" value={title} maxLength={240} required disabled={busy||!ready} onChange={e=>setTitle(e.target.value)}/>
-      <label htmlFor="calendar-local">Yerel tarih ve saat</label><input id="calendar-local" type="datetime-local" step={60} required value={local} disabled={busy||!ready} onChange={e=>setLocal(e.target.value)}/>
-      <label htmlFor="calendar-zone">Saat dilimi (IANA)</label><input id="calendar-zone" value={zone} maxLength={96} required placeholder="Europe/Istanbul" disabled={busy||!ready} onChange={e=>setZone(e.target.value)}/>
-      <button className="nova-settings-primary" type="submit" disabled={busy||!ready||!title.trim()||!local||!zone.trim()}>Hatırlatmayı kaydet</button>
+    <form className="nova-settings-field" onSubmit={e=>{e.preventDefault();if(repeatEnabled&&frequency!=="once")void repeatCall("inspect");else void change("/api/calendar/reminders",{title,local_at:local,zone,confirm:true},true);}}>
+      <label htmlFor="calendar-title">Hatırlatma</label><input id="calendar-title" value={title} maxLength={240} required disabled={busy||!ready} onChange={e=>{setTitle(e.target.value);setRepeatPreview(null);}}/>
+      <label htmlFor="calendar-local">Yerel tarih ve saat</label><input id="calendar-local" type="datetime-local" step={60} required value={local} disabled={busy||!ready} onChange={e=>{setLocal(e.target.value);setRepeatPreview(null);}}/>
+      <label htmlFor="calendar-zone">Saat dilimi (IANA)</label><input id="calendar-zone" value={zone} maxLength={96} required placeholder="Europe/Istanbul" disabled={busy||!ready} onChange={e=>{setZone(e.target.value);setRepeatPreview(null);}}/>
+      {repeatEnabled&&<><label htmlFor="calendar-frequency">Tekrar</label><select id="calendar-frequency" value={frequency} disabled={busy||!ready}
+        onChange={e=>{setFrequency(e.currentTarget.value as "once"|"daily"|"weekly");setRepeatPreview(null);}}>
+        <option value="once">Bir kez</option><option value="daily">Her gün</option><option value="weekly">Her hafta</option></select>
+        {frequency!=="once"&&<><label htmlFor="calendar-repeat-count">Toplam hatırlatma sayısı (2–30)</label><input id="calendar-repeat-count" type="number" min={2} max={30} step={1} value={Number.isFinite(count)?count:""} disabled={busy||!ready} required
+          onChange={e=>{setCount(e.currentTarget.valueAsNumber);setRepeatPreview(null);}}/>
+          <small>Her kayıt aynı yerel saatte oluşturulur. Grup sonludur; tarihleri onaylamadan hiçbir kayıt eklenmez.</small></>}</>}
+      <button className="nova-settings-primary" type="submit" disabled={busy||!ready||!title.trim()||!local||!zone.trim()||(repeatEnabled&&frequency!=="once"&&(!Number.isSafeInteger(count)||count<2||count>30))}>
+        {repeatEnabled&&frequency!=="once"?"Tekrar tarihlerini önizle":"Hatırlatmayı kaydet"}</button>
     </form>
+    {repeatEnabled&&repeatPreview&&<section className="settings-card nova-backup-preview" aria-label="Tekrar önizlemesi">
+      <h3>{repeatPreview.count} hatırlatma</h3>
+      <ul>{repeatPreview.occurrences.map(row=><li key={row.local_at}><span>{row.local_at.replace("T"," ")} · {row.zone}</span><small>{new Date(row.due_utc*1000).toISOString().slice(0,16).replace("T"," ")} UTC</small></li>)}</ul>
+      <p>Tüm tarihler tek işlemde kaydedilir; kapasite veya tarih hatasında hiçbiri eklenmez.</p>
+      <button className="nova-settings-primary" type="button" disabled={busy} onClick={()=>void repeatCall("create")}>Tüm hatırlatmaları kaydet</button>
+      <button type="button" disabled={busy} onClick={()=>void repeatCall("revoke")}>Vazgeç</button>
+    </section>}
     {ready&&!rows.length&&<p>Henüz kişisel hatırlatma yok.</p>}
     <ul className="task-list">{rows.map(row=><li key={row.id}><strong>{row.title}</strong><small>{row.local_at.replace("T"," ")} · {row.zone} · {labels[row.state]}</small>
       {ready&&verified&&row.due&&row.state==="scheduled"&&<><small>Zamanı geldi (imzalı saat)</small><button type="button" disabled={busy} onClick={()=>void change("/api/calendar/reminders/"+row.id+"/acknowledge",{revision:row.revision,confirm:true})}>Okudum</button></>}

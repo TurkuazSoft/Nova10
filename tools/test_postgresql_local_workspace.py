@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -138,6 +138,32 @@ class LocalWorkspaceTests(unittest.TestCase):
 
 
 class CalendarContractTests(unittest.TestCase):
+    def test_calendar_repeat_is_local_bounded_and_receipt_one_use(self):
+        from services.scheduler_calendar import prepare_repeat
+        from services.calendar_repeat import CalendarRepeatCandidate
+        from repositories.workspace_repository import WorkspaceConflict
+        row=prepare_repeat("Weekly","2027-03-07T10:00","America/New_York","weekly",3,series_id="1"*32)
+        self.assertEqual([r.local_at for r in row],["2027-03-07T10:00","2027-03-14T10:00","2027-03-21T10:00"])
+        self.assertEqual(row[1].due_utc-row[0].due_utc,7*86400-3600)
+        self.assertEqual(row,prepare_repeat("Weekly","2027-03-07T10:00","America/New_York","weekly",3,series_id="1"*32))
+        self.assertEqual(len({r.id for r in row}),3)
+        for start in ("2027-03-13T02:30","2027-11-06T01:30"):
+            with self.assertRaises(ValueError):prepare_repeat("DST",start,"America/New_York","daily",2)
+        for count in (True,1,31,"2"):
+            with self.assertRaises(ValueError):prepare_repeat("Bound","2027-01-05T10:00","UTC","daily",count)
+        repo=Mock();repo.create_reminders.side_effect=lambda binding,rows:rows
+        tick=[100.0];candidate=CalendarRepeatCandidate(repo,monotonic=lambda:tick[0]);binding=object()
+        fields={"title":"Example","local_at":"2027-01-05T10:00","zone":"Europe/Istanbul","frequency":"weekly","count":3}
+        preview=candidate.inspect(binding,fields)
+        repo.create_reminders.assert_not_called()
+        with self.assertRaises(WorkspaceConflict):candidate.apply(object(),{"receipt":preview["receipt"],"confirm":True})
+        preview=candidate.inspect(binding,fields);tick[0]+=301
+        with self.assertRaises(WorkspaceConflict):candidate.apply(binding,{"receipt":preview["receipt"],"confirm":True})
+        preview=candidate.inspect(binding,fields)
+        self.assertEqual(candidate.apply(binding,{"receipt":preview["receipt"],"confirm":True}),{"created":3})
+        with self.assertRaises(WorkspaceConflict):candidate.apply(binding,{"receipt":preview["receipt"],"confirm":True})
+        repo.create_reminders.assert_called_once()
+
     def test_calendar_notice_only_count_resamples_and_skips_unverified_read(self):
         from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository
         from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences

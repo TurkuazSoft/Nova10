@@ -7,7 +7,7 @@ from contextlib import contextmanager, closing
 from pathlib import Path
 import sqlite3
 from uuid import UUID
-from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT, transition_reminder
+from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT, transition_reminder, validated_repeat_records
 from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
 
 TABLE = "calendar_candidate_reminders"
@@ -44,16 +44,19 @@ class SQLiteCalendarRepository:
                 raise
 
     def create_reminder(self, binding, record):
-        if type(record) is not CalendarReminder or record.state != "scheduled":
-            raise ValueError("CALENDAR_RECORD_INVALID")
-        with self._transaction(binding, True) as (c, owner):
-            if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=?", (owner,)).fetchone()[0] >= LIMIT:
+        return self.create_reminders(binding,(record,))[0]
+
+    def create_reminders(self,binding,records):
+        records=validated_repeat_records(records)
+        with self._transaction(binding,True) as (c,owner):
+            if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=?",(owner,)).fetchone()[0]+len(records)>LIMIT:
                 raise WorkspaceLimit("CALENDAR_LIMIT")
-            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=? AND id=?", (owner,record.id)).fetchone():
-                raise WorkspaceConflict("CALENDAR_ID_EXISTS")
-            c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (?,?,?,?,?,?,?,?,?)",
-                      (owner, *(getattr(record,k) for k in FIELDS)))
-            return record
+            for row in records:
+                if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=? AND id=?",(owner,row.id)).fetchone():
+                    raise WorkspaceConflict("CALENDAR_ID_EXISTS")
+                c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (owner,*(getattr(row,k) for k in FIELDS)))
+            return records
 
     def list_reminders(self, binding):
         with self._transaction(binding) as (c, owner):
