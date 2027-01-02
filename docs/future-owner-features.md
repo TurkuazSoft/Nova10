@@ -380,3 +380,24 @@ belirtilir; tek ölçüm tam sistem güvenliği değildir. Mevcut veriler, rol
 önerisi, yerel periyodik rapor, dış telemetri ve sürüm adayı henüz yoktur.
 Native Windows, gerçek React ve paket akışı acceptance zorunludur;
 fiziksel kullanıcı kabulü ayrı kalır.
+
+### GÖZCÜ-03a: Yerel model önceliği ve ortak çıkarım kilidi (çekirdek aday)
+
+Model mevcut, doğrulanmış yerel model kimliği ve SHA-256 pininden başka
+bir sağlayıcıya yönlenemez. Model yalnız Gözcü'nün iç ürettiği exact
+ölçüm raporundan oluşturulan sayısal durumlar ve sabit bulgu kodlarını
+alır; sohbet, dosya, kişisel prompt, kimlik, yol, anahtar veya ham hata
+gönderilmez. Model çıktısı kapalı JSON birincil bulgu seçimidir; diğer mevcut kodlar
+sabit sıralı kalır. Yeni bulgu,
+komut, araç çağrısı veya serbest metin kabul edilmez. UI için sabit
+Türkçe öneriler modelin öncelik sırasına göre sunulabilir; ölçümde bulgu
+yoksa model çağrısı yapılmaz ve model sonucu varmış gibi gösterilmez.
+Mevcut yerel HTTP transport'a sadece bu adayın monotonic mutlak deadline
+seçeneği eklendi; model digest'i öncesi/sonrası doğrulanır. Mevcut chat
+lock'unda kısa opaque bakım lease'i ikinci inference/activation kabulünü
+önler; yeni chat kaydı, DB reservation veya model tercihi yazılmaz.
+Lease yalnız trusted host'tan çağrılır. Bu çekirdek henüz ürün sahibine
+API/UI olarak bağlanmadı. Sonraki aday: gerçek native owner/session opt-in,
+aynı runtime ve installed model seçimi, tek istekte fresh rapor/öneri,
+session/owner kaybında sonuç reddi ve işlemin sınırlandırılması, gerçek Windows portable model çekirdek kabulü mevcut paket fixture
+kapısına eklendi; henüz koşulmadı. Sonra gerçek Yönetim Merkezi tarayıcı kabulü.

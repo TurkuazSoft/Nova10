@@ -105,6 +105,7 @@ class WorkspaceLocalChat:
         self._work_supported = None
         self._lock = Lock()
         self._worker = None
+        self._maintenance_lease = None
         self._stopped = False
         if job_port is None:
             self._repo.interrupt_chat_jobs()
@@ -115,9 +116,39 @@ class WorkspaceLocalChat:
             return self._job_port.read_bound(binding,request_id)
         return self._repo.read_chat_job(request_id)
 
+    def _inference_busy_locked(self):
+        return self._maintenance_lease is not None or (self._worker is not None and self._worker.is_alive())
+
     def busy(self):
         with self._lock:
-            return self._worker is not None and self._worker.is_alive()
+            return self._inference_busy_locked()
+
+    # @dev-id NOVA10-MAINTENANCE-004
+    # @purpose Shared existing chat/model exclusion for owner-only read-only advice.
+    # @contract Trusted host must verify native owner/session before each call.
+    # Opaque in-process lease, no client token, no DB/chat job or model selection change.
+    def reserve_maintenance(self,binding):
+        with self._lock:
+            if (self._job_port is None or not self.selectable or binding is None or self._stopped):
+                raise PermissionError("MAINTENANCE_MODEL_SCOPE")
+            if self._inference_busy_locked():raise WorkspaceConflict("CHAT_BUSY")
+            token=object()
+            self._maintenance_lease=(binding,token)
+            return token
+
+    def require_maintenance(self,binding,token):
+        with self._lock:
+            lease=self._maintenance_lease
+            if self._stopped or lease is None or lease[0] is not binding or lease[1] is not token:
+                raise PermissionError("MAINTENANCE_MODEL_SCOPE")
+
+    def release_maintenance(self,binding,token):
+        with self._lock:
+            lease=self._maintenance_lease
+            if lease is not None and lease[0] is binding and lease[1] is token:
+                self._maintenance_lease=None
+                return True
+            return False
 
     def list_installed(self, binding):
         if not self.selectable or binding is None:
@@ -141,7 +172,7 @@ class WorkspaceLocalChat:
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
-            if self._worker is not None and self._worker.is_alive():
+            if self._inference_busy_locked():
                 raise WorkspaceConflict("CHAT_BUSY")
             model = fields["model"]
             if binding is not self._inventory_binding or model not in self._inventory:
@@ -172,7 +203,7 @@ class WorkspaceLocalChat:
         with self._lock:
             if self.selectable and (binding is None or binding is not self._binding or self._provider is None):
                 return []
-            if self.selectable and not (self._worker and self._worker.is_alive()):
+            if self.selectable and not self._inference_busy_locked():
                 try:
                     # Read-only exact tag/digest preflight. Never auto-activate
                     # a replacement tag or invalidate an in-flight provider.
@@ -201,6 +232,7 @@ class WorkspaceLocalChat:
         with self._lock:
             if self._stopped:
                 raise PermissionError("CHAT_STOPPED")
+            if self._maintenance_lease is not None:raise WorkspaceConflict("CHAT_BUSY")
             sentinel = fields.get("model") == LOCAL_CONTEXT_MODEL
             if sentinel:
                 if binding is None:
@@ -355,6 +387,7 @@ class WorkspaceLocalChat:
         if self._job_port is not None:
             with self._lock:
                 self._stopped=True
+                self._maintenance_lease=None
                 reservation=self._active_reservation
             # Session acquisition follows release of the chat lock.
             # Only the admitted current reservation may be interrupted.
@@ -368,6 +401,7 @@ class WorkspaceLocalChat:
             return
         with self._lock:
             self._stopped = True
+            self._maintenance_lease=None
             try:
                 self._repo.interrupt_chat_jobs()
             except sqlite3.Error:

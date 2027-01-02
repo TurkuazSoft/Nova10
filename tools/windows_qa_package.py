@@ -1027,6 +1027,8 @@ except RuntimeError as exc:
                     previous_store.rename(model_store)
                 need(b"QA_PG_ACTUAL_LOCAL_MODEL_PASS" in result,"QA_PG_ACTUAL_LOCAL_MODEL")
                 self.receipt["native_postgresql_actual_model"]="PASS"
+                need(b"QA_PG_ACTUAL_MAINTENANCE_PRIORITY_PASS" in result,"QA_PG_ACTUAL_MAINTENANCE_PRIORITY")
+                self.receipt["native_postgresql_actual_maintenance_priority"]="PASS"
                 need(b"QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS" in result,"QA_PG_ACTUAL_NATIVE_KNOWLEDGE")
                 self.receipt["native_postgresql_actual_knowledge"]="PASS"
                 need(b"QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS" in result,"QA_PG_ACTUAL_WORKSPACE_RESTORE")

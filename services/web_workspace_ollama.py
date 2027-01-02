@@ -9,6 +9,8 @@ import http.client
 import json
 import re
 import socket
+import math
+from time import monotonic
 from threading import Timer
 from typing import NamedTuple, Literal
 
@@ -53,11 +55,20 @@ class LocalOllamaProvider:
         # Production composition uses the fixed default port. Override is only for isolated tests.
         self._port = port
 
-    def _request(self, method, path, data=None, *, timeout=10):
+    def _request(self, method, path, data=None, *, timeout=10, deadline=None):
+        # Optional absolute monotonic limit for a separately bounded local
+        # maintenance operation; ordinary chat retains its existing contract.
+        def remaining():
+            if deadline is None:return timeout
+            if type(deadline) not in (int,float) or not math.isfinite(deadline):
+                raise LocalModelError("PROVIDER_DEADLINE_INVALID")
+            left=deadline-monotonic()
+            if left<=0:raise LocalModelError("PROVIDER_UNAVAILABLE")
+            return min(timeout,left)
         if self._guard is not None:
             self._guard()
         payload = None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8")
-        connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=timeout)
+        connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=remaining())
         timer = None
         try:
             connection.connect()
@@ -70,9 +81,15 @@ class LocalOllamaProvider:
                 except OSError:
                     pass
             # Socket inactivity timeouts alone do not bound a trickle response.
-            timer = Timer(timeout, abort)
+            limit=remaining()
+            if deadline is not None:sock.settimeout(limit)
+            timer = Timer(limit, abort)
             timer.daemon = True
             timer.start()
+            if deadline is not None:
+                remaining()
+                if self._guard is not None:self._guard()
+                remaining()
             connection.request(method, path, body=payload, headers={
                 "Accept": "application/json", "Content-Type": "application/json", "Connection": "close"})
             response = connection.getresponse()
@@ -84,6 +101,10 @@ class LocalOllamaProvider:
             result = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
             if type(result) is not dict or "error" in result:
                 raise LocalModelError("PROVIDER_RESPONSE_INVALID")
+            if deadline is not None:
+                remaining()
+                if self._guard is not None:self._guard()
+                remaining()
             return result
         except LocalModelError:
             raise

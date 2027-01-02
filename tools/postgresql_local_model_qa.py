@@ -174,6 +174,46 @@ def main():
                 from services.workspace_backup import parse_bundle
                 rows,counts,_=parse_bundle(saved)
                 need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
+                # Actual pinned small local model, synthetic measurements, no user
+                # prompt or chat writes. This is a core transport qualification,
+                # not a product/native owner advice activation or physical user test.
+                from services.owner_maintenance import OwnerMaintenanceCandidate,MaintenanceMetrics
+                from services.maintenance_model_advice import MaintenanceOllamaProvider
+                def owned_job():
+                    job.assert_workspace_target(prepared)
+                    return True
+                maintenance=OwnerMaintenanceCandidate(host.admission,expected=before,observe=observe,
+                    instance_guard=owned_job,approved=True,
+                    metrics_probe=lambda:MaintenanceMetrics(4,30,1024,100,1000,50),
+                    db_probe=host._reader.probe_connection,model_probe=runtime.maintenance_phase)
+                chat=host._controller._local_chat
+                until=time.monotonic()+3
+                while chat.busy() and time.monotonic()<until:time.sleep(.05)
+                binding=host.session.current_binding()
+                def admit(b):
+                    need(maintenance.available(b),"QA_PG_MAINTENANCE_OWNER")
+                    return chat.reserve_maintenance(b)
+                lease=host.session.run_current_binding_write(binding,admit)
+                try:
+                    def guard():
+                        def finite_scope(b):
+                            if not maintenance.available(b):raise PermissionError("QA_PG_MAINTENANCE_OWNER")
+                            chat.require_maintenance(b,lease)
+                        host.session.run_current_binding_write(binding,finite_scope)
+                        runtime.require_ready()
+                    report=host.session.run_current_binding_write(binding,maintenance.read)
+                    need({"RAM_LOW","DISK_LOW"}<=set(report["findings"]),"QA_PG_MAINTENANCE_SYNTHETIC_FINDINGS")
+                    result=MaintenanceOllamaProvider(MODEL,BY_ID[MODEL].digest,
+                        guard=guard,deadline=time.monotonic()+60).rank(report)
+                    guard()
+                    need(result["status"]=="prioritized" and result["primary"] in report["findings"]
+                         and result["report_fingerprint"]==report["fingerprint"]
+                         and {p["code"] for p in result["priorities"]}==set(report["findings"]),
+                         "QA_PG_MAINTENANCE_LOCAL_PRIORITY")
+                finally:chat.release_maintenance(binding,lease)
+                need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==saved,
+                     "QA_PG_MAINTENANCE_DATA_CHANGED")
+                print("QA_PG_ACTUAL_MAINTENANCE_PRIORITY_PASS",flush=True)
                 print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
                 collection,target,document_backup=verify_native_knowledge(url,h,source,request,lookup_enabled=True)
                 if selected_qa:
