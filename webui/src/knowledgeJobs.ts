@@ -46,7 +46,22 @@ export async function readKnowledgeJob(value:unknown,ocrEnabled:boolean,pdfOcrEn
       !PHASES.includes(value.phase as Phase)||!(value.error===null||string(value.error,128)))return invalid();
   const base={job_id:value.job_id,sha256:value.sha256,phase:value.phase as Phase,error:value.error};
   if(value.operation==="ingest"||value.operation==="restore"){
-    if(!id(value.collection)||!string(value.name,256)||"result" in value)return invalid();
+    if(!id(value.collection)||!string(value.name,256))return invalid();
+    // @dev-id NOVA10-PDFJOB-001
+    // The actual owner worker emits an exact completion receipt for a
+    // persisted document. Validate it, then project only status metadata.
+    // Do not interpret a document receipt as an OCR result or retain it.
+    if(base.phase==="completed"){
+      const r=value.result;
+      if(!record(r)||Object.keys(r).length!==7||r.sha256!==base.sha256||
+        !string(r.name,256)||!r.name.trim()||!integer(r.pages,1,100)||
+        !integer(r.text_pages,0,r.pages)||r.ocr_performed!==false||base.error!==null||
+        r.state!==(r.text_pages===r.pages?"text_extracted":r.text_pages===0?"no_extractable_text":"partial_text"))return invalid();
+      if(value.operation==="ingest"){
+        // Deduplication may legitimately retain an earlier file name.
+        if(typeof r.deduplicated!=="boolean"||!r.deduplicated&&r.name!==value.name)return invalid();
+      }else if(!integer(r.revisions,0,1600)||r.name!==value.name)return invalid();
+    }else if("result" in value)return invalid();
     return {...base,operation:value.operation,collection:value.collection,name:value.name};
   }
   if(value.operation==="ocr_pdf_preview"){

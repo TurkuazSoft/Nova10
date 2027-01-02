@@ -261,9 +261,16 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                         select_box.select_option(label="Selected PDF OCR QA (0)")
                         collection=select_box.input_value()
                         require(len(collection)==32,phase)
+                        phase="PG_PDF_OCR_BROWSER_INGEST_ACK"
                         admin.get_by_label("PDF dosyası",exact=True).set_input_files({
                             "name":"selected-qa.pdf","mimeType":"application/pdf","buffer":pdf})
-                        admin.get_by_role("button",name="Seçilen PDF'yi işle ve kaydet",exact=True).click()
+                        with page.expect_response(lambda r:r.url==origin+"/api/knowledge/ingest"
+                                                  and r.request.method=="POST",timeout=15000) as pending:
+                            admin.get_by_role("button",name="Seçilen PDF'yi işle ve kaydet",exact=True).click()
+                        reply=pending.value
+                        require(reply.status==202 and reply.json()["operation"]=="ingest"
+                                and reply.json()["sha256"]==SELECTED_PDF_SHA,phase)
+                        phase="PG_PDF_OCR_BROWSER_DOCUMENT_LIST"
                         expect(admin.get_by_text("selected-qa.pdf",exact=True)).to_be_visible(timeout=15000)
                         # Exact selected source and unchanged backup via scoped
                         # repository; no user data and no persistent OCR result.
@@ -273,6 +280,7 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                             return session.run_current_binding_write(binding,
                                 lambda b:getattr(store.bind(b),method)(*args))
                         before=owned("export_document",collection,SELECTED_PDF_SHA)
+                        phase="PG_PDF_OCR_BROWSER_PAGE_SELECT"
                         admin.get_by_role("button",name="Sayfaları aç",exact=True).click()
                         expect(admin.get_by_text("selected-qa.pdf · Sayfa 1/3",exact=True)).to_be_visible()
                         expect(admin.get_by_role("button",name="Seçili PDF sayfasını OCR ile oku",exact=True)).to_have_count(0)

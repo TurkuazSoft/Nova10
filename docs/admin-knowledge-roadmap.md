@@ -1259,3 +1259,18 @@ and on Windows `selected_pdf_owner_browser_native`. Local WebUI build
 and contract tests pass; actual Windows browser gate and the user's
 physical PC are NOT_RUN until verified. The separate runtime preparation
 and product portable packaging/admission remain explicitly gated.
+
+### P0.80 — Belge tamamlanma durumunun arayuz regresyonu
+
+Aday 2753910, Linux/Windows genel contract testlerinde yeni raster
+parametresini icermeyen eski mock beklentisinden FAIL oldu. Ayrica
+Windows PG tarayici testi siniflandirilamamis hata verdi. Gercek
+`KnowledgeOwner` tamamlanan ingest/restore sonucunun arayuzde
+reddedildigi Node ile yeniden uretildi: belge kaydedilse de polling
+durur ve belge listesi yenilenmez. Gercek tamamlanma semasi, kaynak,
+sayfa sayisi, state ve dedup/revizyon alanlari dogrulanir; OCR veya
+ek alanlar reddedilir, gorunume yalniz gorev durumu yansitilir.
+Ayri raster onayli/uyumsuz kok negatif testleri eklendi. PG tarayici
+hata kodlari kapali izin listesine eklendi; ham hata metni yazilmaz.
+Bu duzeltme Windows tarayici kabulunu atlamaz; gercek hata fazinin
+kesin kaniti/yeni CI sonucu bekleniyor.

@@ -71,3 +71,21 @@ test("Selected PDF OCR stays distinct and page/revision/provenance bound",async(
   }
   await assert.rejects(readKnowledgeJob({...final,phase:"cancelled"},true,true));
 });
+
+test("actual completed document ingest and restore receipts refresh the list without exposing result",async()=>{
+  const job={...base,phase:"completed",operation:"ingest",collection:ident,name:"selected-qa.pdf"};
+  const receipt={sha256:sha,name:job.name,deduplicated:false,pages:3,text_pages:1,state:"partial_text",ocr_performed:false};
+  assert.deepEqual(await readKnowledgeJob({...job,result:receipt},true,true),job);
+  assert.deepEqual(await readKnowledgeJob({...job,result:{...receipt,deduplicated:true,name:"prior.pdf"}},true,true),job);
+  const {deduplicated,...rest}=receipt;
+  const restored={...job,operation:"restore"};
+  assert.deepEqual(await readKnowledgeJob({...restored,result:{...rest,revisions:2}},true,true),restored);
+  for(const bad of [{sha256:"0".repeat(64)},{name:"changed.pdf"},{pages:0},{text_pages:4},{state:"text_extracted"},
+    {ocr_performed:true},{deduplicated:0},{owner_id:"leak"},{verified:true}]){
+    await assert.rejects(readKnowledgeJob({...job,result:{...receipt,...bad}},true,true));
+  }
+  await assert.rejects(readKnowledgeJob(job,true,true));
+  await assert.rejects(readKnowledgeJob({...restored,result:receipt},true,true));
+  await assert.rejects(readKnowledgeJob({...job,phase:"running",result:receipt},true,true));
+  await assert.rejects(readKnowledgeJob({...restored,result:{...rest,revisions:1601}},true,true));
+});

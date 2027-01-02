@@ -140,6 +140,12 @@ class CancelOrdering(unittest.TestCase):
         for code in ("PG_OCR_BROWSER_CANCEL_SELECT","PG_OCR_BROWSER_CANCEL_START","PG_OCR_BROWSER_CANCEL_ENTERED","PG_OCR_BROWSER_CANCEL_ACK","PG_OCR_BROWSER_CANCEL_REAP",
                      "PG_OCR_BROWSER_CANCEL_NO_NATIVE","PG_OCR_BROWSER_CANCEL_RENDER"):
             self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
+        for code in ("PG_PDF_OCR_BROWSER_RASTER_STATUS","PG_PDF_OCR_BROWSER_FIXTURE_INGEST",
+                     "PG_PDF_OCR_BROWSER_INGEST_ACK","PG_PDF_OCR_BROWSER_DOCUMENT_LIST","PG_PDF_OCR_BROWSER_PAGE_SELECT",
+                     "PG_PDF_OCR_BROWSER_NATIVE_RESULT","PG_PDF_OCR_BROWSER_PROVENANCE",
+                     "PG_PDF_OCR_BROWSER_DISCARD","PG_PDF_OCR_BROWSER_OWNER_B"):
+            self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
+        self.assertEqual(safe_child_codes("RuntimeError: PG_PDF_OCR_BROWSER_SECRET"),("PG_DIAG_UNCLASSIFIED",))
         for value in (True,0,16,"15"):
             with self.assertRaisesRegex(RuntimeError,"PG_OCR_STALL_BOUND"):
                 FixedOcrBridge(stall_seconds=value)

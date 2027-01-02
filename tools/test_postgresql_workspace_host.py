@@ -52,6 +52,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from types import SimpleNamespace
         from services.pdf_native_bridge import InstalledPdfCandidate
         from services.ocr_native_bridge import InstalledOcrCandidate
+        from services.ocr_raster_native_bridge import InstalledRasterCandidate
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
             h._lock=Lock();h._closed=False;h._controller=None
@@ -78,8 +79,31 @@ class WorkspaceHostContracts(unittest.TestCase):
                  patch("controllers.postgresql_workspace_controller.PostgreSQLWorkspaceController") as controller:
                 h=host()
                 self.assertIs(h.controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr),controller.return_value)
-                owner.assert_called_once_with(h.knowledge,pdf,h.session,ocr_bridge=ocr)
+                owner.assert_called_once_with(h.knowledge,pdf,h.session,ocr_bridge=ocr,raster_bridge=None)
                 self.assertIs(controller.call_args.kwargs["knowledge_owner"],owner.return_value)
+
+            raster=InstalledRasterCandidate(root)
+            wrong=InstalledRasterCandidate(root.parent)
+            with patch.object(InstalledPdfCandidate,"status",return_value=True), \
+                 patch.object(InstalledOcrCandidate,"status",return_value=True), \
+                 patch.object(InstalledRasterCandidate,"status",return_value=True), \
+                 patch("services.knowledge_owner.KnowledgeOwner") as owner, \
+                 patch("controllers.postgresql_workspace_controller.PostgreSQLWorkspaceController") as controller:
+                for options in ({"pdf_bridge":pdf,"raster_bridge":raster},
+                                {"pdf_bridge":pdf,"ocr_bridge":ocr,"raster_bridge":wrong},
+                                {"pdf_bridge":pdf,"ocr_bridge":ocr,"raster_bridge":Mock()}):
+                    with self.assertRaises(PermissionError):
+                        host().controller(None,local_data_only=True,**options)
+                owner.assert_not_called()
+                h=host()
+                self.assertIs(h.controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr,
+                                           raster_bridge=raster),controller.return_value)
+                owner.assert_called_once_with(h.knowledge,pdf,h.session,ocr_bridge=ocr,raster_bridge=raster)
+            with patch.object(InstalledPdfCandidate,"status",return_value=True), \
+                 patch.object(InstalledOcrCandidate,"status",return_value=True), \
+                 patch.object(InstalledRasterCandidate,"status",return_value=False):
+                with self.assertRaises(PermissionError):
+                    host().controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr,raster_bridge=raster)
 
     def test_local_pairing_rejects_nonterminal_and_cancelled_prompt(self):
         host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
