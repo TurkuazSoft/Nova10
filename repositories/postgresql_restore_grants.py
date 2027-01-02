@@ -85,6 +85,12 @@ def _state(c):
     if product_calendar_state(c)=="restore":
         schema,name=TABLE.split(".")
         calendar_columns={(schema,name,k,privilege,False) for k in ("owner_id",*FIELDS) for privilege in ("SELECT","INSERT")}
+    from repositories.postgresql_calendar_series_schema import product_calendar_series_state,PG_SERIES
+    from services.calendar_series import SERIES_FIELDS
+    if product_calendar_series_state(c)=="restore":
+        _require(product_calendar_state(c)=="restore")
+        schema,name=PG_SERIES.split(".")
+        calendar_columns|={(schema,name,k,privilege,False) for k in ("owner_id",*SERIES_FIELDS) for privilege in ("SELECT","INSERT")}
     if not terminal:
         # Calendar-only restore is not legacy restore. Schema usage without
         # exact calendar columns is a partial grant, never adopted.

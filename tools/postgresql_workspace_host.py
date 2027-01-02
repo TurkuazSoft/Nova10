@@ -87,7 +87,7 @@ class PostgreSQLWorkspaceHost:
     exposed. Neither a successful role login nor construction starts a
     session or issues a code.
     """
-    def __init__(self, auth, data, knowledge, *, observe, custody, restore_connection=None, calendar_enabled=False, workspace_restore=True, calendar_restore_enabled=False):
+    def __init__(self, auth, data, knowledge, *, observe, custody, restore_connection=None, calendar_enabled=False, workspace_restore=True, calendar_restore_enabled=False, calendar_series_enabled=False):
         self._resources = (auth,data,knowledge)+((restore_connection,) if restore_connection is not None else ())
         self._custody = custody
         self._observe = observe
@@ -108,7 +108,8 @@ class PostgreSQLWorkspaceHost:
         self.knowledge = PostgreSQLKnowledgeStore(knowledge,self.admission,role="nova10_knowledge")
         self.chat_jobs = PostgreSQLChatJobPort(self.session,self.repository)
         self.backup = PostgreSQLWorkspaceBackupPort(self.session,self.repository)
-        _require(type(workspace_restore) is bool and type(calendar_enabled) is bool and type(calendar_restore_enabled) is bool
+        _require(type(workspace_restore) is bool and type(calendar_enabled) is bool and type(calendar_restore_enabled) is bool and type(calendar_series_enabled) is bool
+                 and (not calendar_series_enabled or calendar_enabled)
                  and (not calendar_restore_enabled or calendar_enabled and restore_connection is not None))
         self.restore=None
         if restore_connection is not None and workspace_restore:
@@ -119,6 +120,10 @@ class PostgreSQLWorkspaceHost:
         if calendar_enabled:
             from repositories.postgresql_calendar_schema import product_calendar_state
             self._custody()
+            from repositories.postgresql_calendar_series_schema import product_calendar_series_state
+            series_state=product_calendar_series_state(data)
+            _require((series_state in ("data","restore") and (not calendar_restore_enabled or series_state=="restore"))
+                     if calendar_series_enabled else series_state=="absent")
             schema_state=product_calendar_state(data)
             _require(schema_state in ("data","restore") and (not calendar_restore_enabled or schema_state=="restore"))
             self._custody()
@@ -127,8 +132,13 @@ class PostgreSQLWorkspaceHost:
             from services.time_context import TimeContext
             calendar_restore=(PostgreSQLCalendarRestoreCandidate(restore_connection,self.admission,role="nova10_restore")
                               if calendar_restore_enabled else None)
-            self.calendar=WorkspaceCalendar(PostgreSQLCalendarRepository(self.repository),session=self.session,
-                                           restore=calendar_restore,clock=TimeContext())
+            calendar_repo=PostgreSQLCalendarRepository(self.repository)
+            series=None
+            if calendar_series_enabled:
+                from repositories.calendar_series_repository import PostgreSQLCalendarSeriesCandidate
+                series=PostgreSQLCalendarSeriesCandidate(calendar_repo,product_schema=True)
+            self.calendar=WorkspaceCalendar(calendar_repo,session=self.session,
+                                           restore=calendar_restore,clock=TimeContext(),series=series)
         self._controller = None
 
     def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
@@ -237,10 +247,10 @@ class PostgreSQLWorkspaceHost:
 
 
 @contextmanager
-def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=False, calendar_enabled=False, calendar_restore_enabled=False):
+def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=False, calendar_enabled=False, calendar_restore_enabled=False, calendar_series_enabled=False):
     """Shared fixed factory; credential callback stays with the trusted host."""
-    _require(type(enable_restore) is bool and type(calendar_enabled) is bool and type(calendar_restore_enabled) is bool
-             and (not calendar_restore_enabled or calendar_enabled))
+    _require(type(enable_restore) is bool and type(calendar_enabled) is bool and type(calendar_restore_enabled) is bool and type(calendar_series_enabled) is bool
+             and (not calendar_series_enabled or calendar_enabled) and (not calendar_restore_enabled or calendar_enabled))
     restore_login=enable_restore or calendar_restore_enabled
     with ExitStack() as stack:
         connections=[]
@@ -251,7 +261,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
             connections.append(connection)
         workspace = PostgreSQLWorkspaceHost(*connections[:3],observe=observe,custody=custody,
                                              restore_connection=connections[3] if restore_login else None,calendar_enabled=calendar_enabled,
-                                             workspace_restore=enable_restore,calendar_restore_enabled=calendar_restore_enabled)
+                                             workspace_restore=enable_restore,calendar_restore_enabled=calendar_restore_enabled,calendar_series_enabled=calendar_series_enabled)
         # On partial opening every connection was registered. On successful
         # opening let the host own the connections through its shutdown.
         stack.pop_all()
@@ -262,7 +272,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -274,7 +284,8 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.postgresql_cluster_layout import PreparedCluster
     _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
              and type(fixture) is bool and type(enable_restore) is bool and type(enable_calendar) is bool
-             and type(enable_calendar_restore) is bool and (not enable_calendar_restore or enable_calendar) and os.name=="nt")
+             and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool
+             and (not enable_calendar_series or enable_calendar) and (not enable_calendar_restore or enable_calendar) and os.name=="nt")
     expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     _require(prepared.bootstrap_role == expected)
     if fixture:
@@ -303,7 +314,17 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     with _connect_fixed(job.port,expected,bootstrap_password,custody) as admin:
         if enable_calendar:
             from repositories.postgresql_calendar_schema import ensure_product_calendar_schema
-            ensure_product_calendar_schema(admin,custody=approved_custody,restore=enable_calendar_restore)
+            from repositories.postgresql_calendar_series_schema import product_calendar_series_state,ensure_product_calendar_series_schema
+            if enable_calendar_series:
+                # Both explicitly approved schema extensions roll back together if
+                # final native custody is lost; do not enable at normal startup.
+                with admin.transaction():
+                    ensure_product_calendar_schema(admin,custody=approved_custody,restore=enable_calendar_restore)
+                    ensure_product_calendar_series_schema(admin,custody=approved_custody,restore=enable_calendar_restore)
+                    approved_custody()
+            else:
+                _require(product_calendar_series_state(admin)=="absent")
+                ensure_product_calendar_schema(admin,custody=approved_custody,restore=enable_calendar_restore)
         if enable_restore:
             from repositories.postgresql_restore_grants import ensure_product_restore_grants
             ensure_product_restore_grants(admin,custody=approved_custody)
@@ -316,7 +337,7 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
         return credentials.pop(role)
     try:
         with _open_workspace_roles(job.port,credential,observe=observe,custody=custody,
-                                   enable_restore=enable_restore,calendar_enabled=enable_calendar,calendar_restore_enabled=enable_calendar_restore) as workspace:
+                                   enable_restore=enable_restore,calendar_enabled=enable_calendar,calendar_restore_enabled=enable_calendar_restore,calendar_series_enabled=enable_calendar_series) as workspace:
             yield workspace
     finally:
         credentials.clear()

@@ -142,6 +142,18 @@ def select_owner_calendar(*,before,source,output):
     return True,restore
 
 
+def select_owner_calendar_series(*,before,source,output,calendar_enabled):
+    """Separate explicit local decision for durable finite-series schema, not a timer."""
+    require(type(calendar_enabled) is bool and read_windows_account()==before,REFUSED)
+    if not calendar_enabled:return False
+    enabled=_confirm(source,output,
+        "Günlük/haftalık sonlu hatırlatma serilerini duraklatma, sürdürme ve ayrı v2 yedeğiyle açmak ister misin? "
+        "Gerekirse ayrı seri tablosu eklenir; önceki tekil kayıtlar değişmez. "
+        "Seri şeması olan takvimi eski modda açmak güvenli değildir. Arka plan çalıştırma kapalı.")
+    require(read_windows_account()==before,REFUSED)
+    return enabled
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
@@ -185,6 +197,7 @@ def run_local_workspace(*, source, output):
         "Yalnız boş çalışma alanında doğrulanmış yedek kullanılabilir; gerekli ayrı restore rolü izinleri etkinleştirilir.")
     require(read_windows_account()==before,REFUSED)
     enable_calendar,enable_calendar_restore=select_owner_calendar(before=before,source=source,output=output)
+    enable_calendar_series=select_owner_calendar_series(before=before,source=source,output=output,calendar_enabled=enable_calendar)
     require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
@@ -195,7 +208,7 @@ def run_local_workspace(*, source, output):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore,
-                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore) as host:
+                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with ExitStack() as scope:

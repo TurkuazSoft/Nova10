@@ -61,6 +61,8 @@ def verify_product_calendar(port,passwords,admin,obs_a,obs_b,owner_a,owner_b,*,c
         except PermissionError:return
         raise RuntimeError("PG_PRODUCT_CALENDAR_REFUSAL")
     need(product_calendar_state(admin)=="absent","PG_PRODUCT_CALENDAR_ABSENT")
+    from repositories.postgresql_calendar_series_schema import ensure_product_calendar_series_schema
+    denied(lambda:ensure_product_calendar_series_schema(admin,custody=custody))
     def absent_host():
         with _open_workspace_roles(port,passwords.__getitem__,observe=lambda:obs_a,custody=custody,calendar_enabled=True):
             raise RuntimeError("PG_PRODUCT_CALENDAR_ABSENT_HOST")

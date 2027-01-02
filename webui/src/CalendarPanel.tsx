@@ -5,7 +5,9 @@
 // Bagimli Oldugu Katman: Workspace API
 import {useEffect,useRef,useState} from "react";
 type RepeatPreview={receipt:string;count:number;occurrences:{local_at:string;zone:string;due_utc:number}[]};
-type Reminder={id:string;title:string;local_at:string;zone:string;due_utc:number;zone_rules:string;state:"scheduled"|"acknowledged"|"cancelled";revision:number;due?:boolean};
+import {checkSeries,isId,validSeries,type Reminder,type Series,type SeriesAction} from "./calendarSeries";
+const seriesLabels={active:"Etkin",paused:"Duraklatıldı",cancelled:"İptal edildi"};
+const seriesActions={pause:"Duraklat",resume:"Sürdür",cancel:"Seriyi iptal et"};
 function valid(row:unknown):row is Reminder{
   if(!row||typeof row!=="object")return false;
   const x=row as Reminder;
@@ -18,7 +20,7 @@ function valid(row:unknown):row is Reminder{
 const labels={scheduled:"Planlandı",acknowledged:"Onaylandı",cancelled:"İptal edildi"};
 export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefresh?:()=>void}){
   const [rows,setRows]=useState<Reminder[]>([]),[title,setTitle]=useState(""),[local,setLocal]=useState(""),[zone,setZone]=useState("");
-  const [repeatEnabled,setRepeatEnabled]=useState(false);
+  const [repeatEnabled,setRepeatEnabled]=useState(false),[seriesEnabled,setSeriesEnabled]=useState(false),[groups,setGroups]=useState<Series[]>([]),[seriesAction,setSeriesAction]=useState<SeriesAction|null>(null);
   const [frequency,setFrequency]=useState<"once"|"daily"|"weekly">("once"),[count,setCount]=useState(7),[repeatPreview,setRepeatPreview]=useState<RepeatPreview|null>(null);
   const [verified,setVerified]=useState(false),[clockAvailable,setClockAvailable]=useState(false);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -29,11 +31,12 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
     const data=await r.json();
     if(!r.ok||data.ok!==true||!["verified","unverified"].includes(data.clock_status)||typeof data.clock_available!=="boolean"||typeof data.repeat_available!=="boolean"||(data.clock_status==="verified"&&!data.clock_available)||data.background_enabled!==false||data.ack_enabled!==(data.clock_status==="verified")||
       !Array.isArray(data.reminders)||data.reminders.length>100||!data.reminders.every((row:unknown)=>valid(row)&&typeof row.due==="boolean"&&(!row.due||(row.state==="scheduled"&&data.ack_enabled))))throw Error();
-    if(!signal.aborted&&live.current){setRows(data.reminders);setVerified(data.clock_status==="verified");setClockAvailable(data.clock_available);setRepeatEnabled(data.repeat_available);setReady(true);}
+    const checkedGroups=checkSeries(data.reminders,data.series,data.series_available);
+    if(!signal.aborted&&live.current){setRows(data.reminders);setGroups(checkedGroups);setSeriesEnabled(data.series_available===true);setSeriesAction(null);setVerified(data.clock_status==="verified");setClockAvailable(data.clock_available);setRepeatEnabled(data.repeat_available);setReady(true);}
   }
   useEffect(()=>{
     live.current=true; const abort=new AbortController();request.current=abort;
-    setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);setRepeatPreview(null);setError("");
+    setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);setSeriesEnabled(false);setGroups([]);setSeriesAction(null);setRepeatPreview(null);setError("");
     void load(abort.signal).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı veya erişim sona erdi.");});
     return ()=>{live.current=false;request.current?.abort();};
   },[csrf]);
@@ -56,7 +59,7 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
       if(created&&live.current&&!abort.signal.aborted){setTitle("");setLocal("");}
       await load(abort.signal);
       if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
-    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);}}
+    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);setSeriesEnabled(false);setGroups([]);setSeriesAction(null);}}
     finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
   }
   async function repeatCall(operation:"inspect"|"create"|"revoke"){
@@ -77,7 +80,7 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
            &&typeof r.zone==="string"&&r.zone===zone&&typeof r.due_utc==="number"&&Number.isSafeInteger(r.due_utc)))throw Error("Tekrar önizlemesi doğrulanamadı.");
         if(live.current&&!abort.signal.aborted)setRepeatPreview(result as RepeatPreview);
       }else if(operation==="create"){
-        if(result.created!==count)throw Error("Kaydedilen hatırlatma sayısı doğrulanamadı.");
+        if(result.created!==count||(seriesEnabled?!isId(result.series_id):result.series_id!==undefined))throw Error("Kaydedilen hatırlatma sayısı doğrulanamadı.");
         if(live.current&&!abort.signal.aborted){setTitle("");setLocal("");setFrequency("once");}
         await load(abort.signal);
         if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
@@ -85,10 +88,25 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
     }catch(e){if(live.current&&!abort.signal.aborted)setError(e instanceof Error?e.message:"Tekrar işlemi başarısız oldu.");}
     finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
   }
+  async function applySeries(){
+    if(lock.current||!ready||!seriesEnabled||!seriesAction)return;
+    const pending=seriesAction;setSeriesAction(null);
+    lock.current=true;setBusy(true);setError("");
+    const abort=new AbortController();request.current=abort;
+    try{
+      const res=await fetch("/api/calendar/series/"+pending.id+"/"+pending.action,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({revision:pending.revision,confirm:true}),signal:abort.signal});
+      const data=await res.json();
+      if(res.status===409){await load(abort.signal);if(live.current&&!abort.signal.aborted)setError("Seri değişmiş. Güncel durumu kontrol edip yeniden onayla.");return;}
+      if(!res.ok||data.ok!==true||!validSeries(data.series,false)||data.series.id!==pending.id)throw Error("Seri işlemi reddedildi.");
+      await load(abort.signal);
+      if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
+    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error?e.message:"Seri işlemi başarısız oldu.");setRows([]);setGroups([]);setReady(false);setSeriesEnabled(false);setRepeatEnabled(false);setVerified(false);setClockAvailable(false);}}
+    finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
+  }
   function refresh(){
     if(lock.current)return;
     request.current?.abort();const abort=new AbortController();request.current=abort;
-    setError("");setReady(false);setRows([]);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);
+    setError("");setReady(false);setRows([]);setGroups([]);setSeriesEnabled(false);setSeriesAction(null);setVerified(false);setClockAvailable(false);setRepeatEnabled(false);
     void load(abort.signal).then(()=>{if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();}).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı.");});
   }
   return <section className="nova-memory-page nova-tasks-page" aria-label="Zamanlanmış görevler">
@@ -117,8 +135,19 @@ export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefres
       <button className="nova-settings-primary" type="button" disabled={busy} onClick={()=>void repeatCall("create")}>Tüm hatırlatmaları kaydet</button>
       <button type="button" disabled={busy} onClick={()=>void repeatCall("revoke")}>Vazgeç</button>
     </section>}
+    {ready&&seriesEnabled&&groups.length>0&&<section aria-label="Hatırlatma serileri" className="settings-card">
+      <h3>Hatırlatma serileri</h3>
+      <p>Duraklatma okunmamış bildirimleri gizler. Sürdürme mevcut tarihleri değiştirmez. İptal, yalnız bekleyen kayıtları iptal eder ve geçmişi korur.</p>
+      <ul className="task-list">{groups.map(g=><li key={g.id}><strong>{g.title}</strong><small>{g.frequency==="daily"?"Her gün":"Her hafta"} · {g.count} hatırlatma · {seriesLabels[g.state]}</small>
+        {g.state!=="cancelled"&&<><button type="button" disabled={busy} onClick={()=>setSeriesAction({id:g.id,revision:g.revision,action:g.state==="active"?"pause":"resume"})}>{g.state==="active"?"Duraklat":"Sürdür"}</button>
+        <button type="button" disabled={busy} onClick={()=>setSeriesAction({id:g.id,revision:g.revision,action:"cancel"})}>Seriyi iptal et</button></>}
+      </li>)}</ul>
+      {seriesAction&&<section className="nova-backup-preview" aria-label="Seri işlem onayı"><p>{groups.find(g=>g.id===seriesAction.id)?.title} · {seriesActions[seriesAction.action]}</p>
+        <button type="button" className="nova-settings-primary" disabled={busy} onClick={()=>void applySeries()}>Seri işlemini onayla</button>
+        <button type="button" disabled={busy} onClick={()=>setSeriesAction(null)}>Vazgeç</button></section>}
+    </section>}
     {ready&&!rows.length&&<p>Henüz kişisel hatırlatma yok.</p>}
-    <ul className="task-list">{rows.map(row=><li key={row.id}><strong>{row.title}</strong><small>{row.local_at.replace("T"," ")} · {row.zone} · {labels[row.state]}</small>
+    <ul className="task-list">{rows.map(row=><li key={row.id}><strong>{row.title}</strong><small>{row.local_at.replace("T"," ")} · {row.zone} · {labels[row.state]}{row.series_id&&groups.find(g=>g.id===row.series_id)?.state==="paused"&&row.state==="scheduled"?" · Seri duraklatıldı":""}</small>
       {ready&&verified&&row.due&&row.state==="scheduled"&&<><small>Zamanı geldi (imzalı saat)</small><button type="button" disabled={busy} onClick={()=>void change("/api/calendar/reminders/"+row.id+"/acknowledge",{revision:row.revision,confirm:true})}>Okudum</button></>}
       {row.state==="scheduled"&&<button type="button" disabled={busy||!ready} onClick={()=>void change("/api/calendar/reminders/"+row.id+"/cancel",{revision:row.revision,confirm:true})}>Hatırlatmayı iptal et</button>}
     </li>)}</ul>

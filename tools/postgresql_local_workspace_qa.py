@@ -136,3 +136,73 @@ def verify_native_calendar_foreground(job,prepared,password,owner):
         request(url,"POST","/api/calendar/backup/inspect",403,raw,{**hb,"Content-Type":"application/json"})
         need(request(url,"GET","/api/calendar/backup/export",200,headers=hb,raw=True)[0]==raw,"PG_NATIVE_CALENDAR_DATA_PERSISTED")
     return "PASS"
+
+
+def verify_native_calendar_series_foreground(job,prepared,password,owner):
+    """Explicit series schema on the same disposable actual Windows Job/vault."""
+    from tools.postgresql_local_model_qa import request,login,need
+    from tools.postgresql_workspace_host import _connect_fixed
+    from tools.postgresql_local_setup import _ensure_owner
+    from repositories.postgresql_calendar_schema import product_calendar_state
+    from repositories.postgresql_calendar_series_schema import product_calendar_series_state
+    from repositories.postgresql_restore_grants import _state as legacy_restore_state
+    from tools.postgresql_calendar_series_access_qa import make_series,upload,restore
+    from services.calendar_series import parse_series_calendar
+    # No real login; follow previous foreground test on the same disposable cluster.
+    other=WindowsAccountObservation("d"*64,(11,12),5);current=[owner]
+    def state(expected):
+        with _connect_fixed(job.port,prepared.bootstrap_role,password,lambda:job.assert_workspace_target(prepared)) as admin:
+            need(product_calendar_state(admin)=="restore" and product_calendar_series_state(admin)==expected
+                 and legacy_restore_state(admin)=="absent","PG_NATIVE_SERIES_GRANT_SCOPE")
+    state("absent")
+    calls=0
+    def revoked():
+        nonlocal calls
+        calls+=1
+        return owner if calls<4 else None
+    try:
+        with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=revoked,
+                                       enable_calendar=True,enable_calendar_series=True):
+            raise RuntimeError("PG_NATIVE_SERIES_REVOKE_NOT_ENFORCED")
+    except PermissionError:pass
+    need(calls==4,"PG_NATIVE_SERIES_REVOKE_BOUNDARY")
+    state("absent")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True,enable_calendar_series=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        gid=make_series(url,h,"Native finite series")
+        request(url,"POST","/api/calendar/series/"+gid+"/pause",200,{"revision":1,"confirm":True},h)
+        raw,_=request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)
+        snap=parse_series_calendar(raw)[0]
+        need(len(snap.series)==1 and snap.series[0].state=="paused","PG_NATIVE_SERIES_EXPORT")
+        request(url,"POST","/api/calendar/backup/inspect",403,raw,{**h,"Content-Type":"application/json"})
+    state("data")
+    try:
+        with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],enable_calendar=True):
+            raise RuntimeError("PG_NATIVE_SERIES_LEGACY_OPEN")
+    except PermissionError:pass
+    need(_ensure_owner(job,prepared,password,observe_now=lambda:other,before=other,approve=lambda:True,fixture=True)=="created","PG_NATIVE_SERIES_NEW_OWNER")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True,enable_calendar_series=True,enable_calendar_restore=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        need(request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)[0]==raw,"PG_NATIVE_SERIES_REOPEN")
+        current[0]=other
+        request(url,"GET","/api/calendar/reminders",403,headers=h)
+        hb=login(url,host)
+        me,_=request(url,"GET","/api/auth/me",200,headers=hb)
+        need("calendar.backup" in me["permissions"] and "workspace.backup" not in me["permissions"],"PG_NATIVE_SERIES_RESTORE_SCOPE")
+        preview,headers=upload(url,hb,raw)
+        need(preview["restore_ready"] and preview["series_count"]==1 and preview["backup_version"]==2,"PG_NATIVE_SERIES_PREVIEW")
+        result=restore(url,headers,raw,preview["receipt"])
+        need(result["series_restored"]==1 and request(url,"GET","/api/calendar/backup/export",200,headers=hb,raw=True)[0]==raw,
+             "PG_NATIVE_SERIES_RESTORE_EXACT")
+    state("restore")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True,enable_calendar_series=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        need(request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)[0]==raw,"PG_NATIVE_SERIES_REOPEN_EXACT")
+        request(url,"POST","/api/calendar/backup/inspect",403,raw,{**h,"Content-Type":"application/json"})
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0]) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        request(url,"GET","/api/calendar/reminders",403,headers=h)
+    return "PASS"

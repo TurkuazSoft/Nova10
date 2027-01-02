@@ -579,6 +579,7 @@ RESET ROLE;
             native_setup_reopen="PASS"
         job_abnormal="NOT_RUN"
         native_calendar_foreground="NOT_RUN"
+        native_calendar_series_foreground="NOT_RUN"
         fresh_database="NOT_RUN"
         fresh_database_refusal="NOT_RUN"
         abort_port_state="NOT_RUN"
@@ -634,8 +635,9 @@ RESET ROLE;
                 require(len(accounts)==1 and enroll(unexpected_approval)=="existing"
                         and count_accounts()==accounts, "PG_QA_SETUP_ENROLLMENT")
                 native_setup_enrollment="PASS"
-                from tools.postgresql_local_workspace_qa import verify_native_calendar_foreground
+                from tools.postgresql_local_workspace_qa import verify_native_calendar_foreground,verify_native_calendar_series_foreground
                 native_calendar_foreground=verify_native_calendar_foreground(abort_job,abnormal,abnormal_password,obs)
+                native_calendar_series_foreground=verify_native_calendar_series_foreground(abort_job,abnormal,abnormal_password,obs)
             finally:
                 abort_job.abort()
             # The owned Job is drained. Require an independent actual refusal
@@ -670,7 +672,7 @@ RESET ROLE;
                       "native_fresh_database_refusal":fresh_database_refusal,
                       "native_setup_reopen":native_setup_reopen,
                       "native_setup_enrollment":native_setup_enrollment,
-                      "native_local_workspace":native_local_workspace,"native_calendar_foreground_fixture":native_calendar_foreground,
+                      "native_local_workspace":native_local_workspace,"native_calendar_foreground_fixture":native_calendar_foreground,"native_calendar_series_foreground_fixture":native_calendar_series_foreground,
                       "product_model_selection_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_knowledge_management_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_selected_context_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",

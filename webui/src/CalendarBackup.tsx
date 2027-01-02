@@ -7,11 +7,13 @@ import {useState} from "react";
 
 const limit=128*1024;
 const route="/api/calendar/backup/";
-type Preview={sha256:string;count:number;restore_ready:boolean;receipt:string|null};
+type Preview={sha256:string;count:number;restore_ready:boolean;receipt:string|null;backup_version?:1|2;series_count?:number};
 function checked(raw:unknown):Preview {
   const r=raw as Preview&{ok:boolean;reason:string|null};
   if(!r||r.ok!==true||typeof r.sha256!=="string"||!/^[a-f0-9]{64}$/.test(r.sha256)
     ||!Number.isSafeInteger(r.count)||r.count<0||r.count>100||typeof r.restore_ready!=="boolean"
+    ||((r.backup_version!==undefined||r.series_count!==undefined)&&((r.backup_version!==1&&r.backup_version!==2)||
+      typeof r.series_count!=="number"||!Number.isSafeInteger(r.series_count)||r.series_count<0||r.series_count>50||r.series_count*2>r.count||(r.backup_version===1&&r.series_count!==0)))
     ||(r.restore_ready?(r.reason!==null||typeof r.receipt!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(r.receipt))
       :(r.receipt!==null||r.reason!=="CALENDAR_TARGET_NOT_EMPTY")))throw Error("Takvim yedeği doğrulanamadı.");
   return r;
@@ -35,7 +37,7 @@ export function CalendarBackup({csrf,restoreEnabled=false,onNoticeRefresh}:{csrf
   };
   return <section className="settings-card nova-backup" aria-label="Takvim yedeği">
     <h3>Hatırlatma yedeği</h3>
-    <p>Planlanmış, iptal edilmiş ve okundu olarak işaretlenmiş kişisel hatırlatmalar ayrı bir JSON dosyasında saklanır. Bu dosya sohbet yedeğinin yerine geçmez. Hesap kimliği, izinler ve saat doğrulaması aktarılmaz. Yedek şifrelenmez; güvenli bir yerde sakla.</p>
+    <p>Planlanmış, iptal edilmiş ve okundu olarak işaretlenmiş kişisel hatırlatmalar ayrı bir JSON dosyasında saklanır. Seri desteği açıldığında sonlu seri ve duraklatma durumu da korunur. Bu dosya sohbet yedeğinin yerine geçmez. Hesap kimliği, izinler ve saat doğrulaması aktarılmaz. Yedek şifrelenmez; güvenli bir yerde sakla.</p>
     <button type="button" className="nova-settings-primary" disabled={busy} onClick={()=>void run(async()=>{
       const res=await fetch(route+"export",{credentials:"same-origin",cache:"no-store",headers});
       if(!res.ok)throw await failure(res);
@@ -57,16 +59,16 @@ export function CalendarBackup({csrf,restoreEnabled=false,onNoticeRefresh}:{csrf
       setPreview(checked(await res.json()));
     })}>Takvim yedeğini doğrula</button>
     {preview&&<div className="nova-backup-preview">
-      <h4>Takvim yedeği doğrulandı</h4><p>Hatırlatma: {preview.count}</p><small>SHA-256: {preview.sha256}</small>
+      <h4>Takvim yedeği doğrulandı</h4><p>Hatırlatma: {preview.count}</p>{preview.backup_version!==undefined&&<p>{preview.backup_version===1?"Eski v1 yedeği: tekil hatırlatmalar olarak geri yüklenir.":`Seri: ${preview.series_count} · v2`}</p>}<small>SHA-256: {preview.sha256}</small>
       {preview.restore_ready?<><p>Boş takvim hazır. Kayıtları geri yüklemek için onayla.</p>
         <button type="button" className="nova-settings-primary" disabled={busy} onClick={()=>void run(async()=>{
           if(!file||!preview.receipt)throw Error("Önce takvim yedeğini doğrula.");
-          const receipt=preview.receipt,count=preview.count;setPreview(null);
+          const receipt=preview.receipt,count=preview.count,groups=preview.series_count;setPreview(null);
           const res=await fetch(route+"restore",{method:"POST",credentials:"same-origin",cache:"no-store",
             headers:{...headers,"Content-Type":"application/json","X-Nova10-Calendar-Receipt":receipt,"X-Nova10-Calendar-Confirm":"true"},body:file});
           if(!res.ok)throw await failure(res);
           const result=await res.json();
-          if(result.ok!==true||result.restored!==count)throw Error("Takvim geri yükleme sonucu doğrulanamadı.");
+          if(result.ok!==true||result.restored!==count||(groups!==undefined&&result.series_restored!==groups))throw Error("Takvim geri yükleme sonucu doğrulanamadı.");
           setFile(null);setSelection(n=>n+1);setNotice("Takvim geri yükleme tamamlandı.");onNoticeRefresh?.();
         })}>Takvim geri yüklemeyi onayla</button></>:<p role="status">Takvim boş değil; geri yükleme engellendi.</p>}
       <button type="button" disabled={busy} onClick={()=>setPreview(null)}>Vazgeç</button>

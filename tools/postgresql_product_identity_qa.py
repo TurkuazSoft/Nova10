@@ -226,6 +226,8 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         calendar_receipt=verify_product_calendar(port,passwords,admin,a,b,owner_a,owner_b,custody=custody)
         require(calendar_receipt["calendar_product_schema_host_fixture"]=="PASS" and
                 calendar_receipt["calendar_product_independent_restore_fixture"]=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
+        from tools.postgresql_product_calendar_series_qa import verify_product_series_schema
+        calendar_receipt.update(verify_product_series_schema(port,passwords,admin,a,b,owner_a,owner_b,custody=custody))
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,

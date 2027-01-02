@@ -278,7 +278,24 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                         if code in ("CALENDAR_INSPECTION_REQUIRED","CALENDAR_TARGET_NOT_EMPTY"):
                             return _json(409,{"ok":False,"error":code})
                         raise
+                    if self._calendar.series_available:
+                        count,groups=restored
+                        return _json(200,{"ok":True,"restored":count,"series_restored":groups})
                     return _json(200,{"ok":True,"restored":restored})
+                match=re.fullmatch(r"/api/calendar/series/([a-f0-9]{32})/(pause|resume|cancel)",path)
+                if method=="POST" and match:
+                    if not self._calendar.series_available:return denied(404)
+                    fields=self._body(headers,body)
+                    def change_series(binding):
+                        try:return _json(200,{"ok":True,"series":self._calendar.update_series(binding,match[1],match[2],fields)})
+                        except ValueError as exc:
+                            if str(exc)=="CALENDAR_SERIES_REVISION_CONFLICT":
+                                return _json(409,{"ok":False,"error":"CALENDAR_SERIES_REVISION_CONFLICT"})
+                            raise
+                        except (PermissionError,self._driver_error):
+                            if self._time_context is not None:self._time_context.revoke()
+                            raise
+                    return self.session.run_bound_write(token,proof,change_series)
                 if method=="GET" and path=="/api/calendar/reminders" and not body:
                     def read_calendar(binding):
                         try:

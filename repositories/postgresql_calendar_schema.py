@@ -19,11 +19,11 @@ def _require(ok):
     if not ok:raise PermissionError(DENIED)
 
 
-def _signature(c):
+def _signature(c,table=TABLE):
     """Catalog only. No data/credentials; search_path must be pg_catalog."""
     result=[]
     def rows(sql):
-        result.append(c.execute(sql,(TABLE,)).fetchall())
+        result.append(c.execute(sql,(table,)).fetchall())
     rows("""SELECT relkind,relpersistence,relrowsecurity,relforcerowsecurity,
         pg_get_userbyid(relowner),relispartition FROM pg_class WHERE oid=%s::regclass""")
     rows("""SELECT a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,

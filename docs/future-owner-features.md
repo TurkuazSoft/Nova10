@@ -309,3 +309,35 @@ kullanılamaz. Ürün entegrasyonunda tam schema/ACL imzası, bütün eski/yeni
 yedek ayrımı, aynı oturumda açık izin, stale revision/late revoke ve
 Windows native/React kabulü zorunludur. Arka plan işçisi, otomatik eylem,
 sonsuz tekrar veya canlı kullanıcı verisi geçişi yoktur.
+
+
+### SCHED-11a: Ürün rol düzeninde seri şema adayı
+
+Mevcut takvim tablosu ve tüm eski veriler aynen korunur. İzinli bootstrap,
+ayrı seri tablosunu aynı transaction ve advisory kilidi ile yalnız önceki
+takvim şeması doğrulandığında ekler. PG17 katalog imzası tablo, kısıtlar,
+RLS, ACL ve revision trigger'ın tanımı, sahipliği ve fonksiyon izinleri ile
+birlikte sabittir; kısmi/oynanmış nesneler reddedilir, onarılmaz. Ayrı seri
+restore grant önceki takvim restore ACL olmadan açılmaz; eski çalışma alanı
+restore yetkisi ile bağımsız kalır. Geçersizleşen custody transaction'ı
+geri alır. Ürün rol düzenine sahip izole QA owner'ları seri oluşturma,
+duraklatma, owner ayrımı ve başka disposable owner için exact v2 export/boş restore ile sınanır. Eski v1 host seri şeması
+mevcutken takvim yetkisini açamaz; mevcut tek-seferlik kayıtlara dokunulmaz.
+Kanonik başlatmada yeni schema aktivasyonu, v2 HTTP/React ve kullanıcı
+verisi geçişi henüz yoktur.
+
+### SCHED-11b: Yerel sahip onaylı seri erişimi (geliştirme adayı)
+
+Var olan PostgreSQL çalışma alanı girişinde takvimden ayrı bir açık seri
+onayı bulunur; normal başlangıçta etkin değildir. Aynı Job/vault, native
+sahip, şema imzası ve transaction kilidi korunur. Gerekli iki şema aynı
+transaction içinde ve son custody kontrolüyle hazırlanır. Eski mod seri
+şemasını açamaz. Var olan Görevler ve Veri ayarlarında günlük/haftalık
+sonlu seri için önizleme, açık onaylı duraklatma/sürdürme/iptal, imzalı
+saatli bekleyen kayıt sayısı (duraklatılan seri sayılmaz), tekil geçmiş ve
+sürüm 2 yedek görünümü vardır. Kanonik v1 yalnız tekil kayıtlar olarak
+açık v1 önizlemesiyle, v2 ise üyelik/durum bilgisi korunarak yalnız boş
+hedefe yüklenebilir. Ayarlanmış saat örneği, sahibi ve revision işlemin
+sonunda yeniden doğrulanır. Arka plan timer, otomatik eylem, gerçek
+kullanıcı verisi taşıma veya normal startup yoktur. Gerçek Windows host,
+tarayıcı ve paket kabul kanıtları ayrı zorunludur.

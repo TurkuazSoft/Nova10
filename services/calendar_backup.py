@@ -96,19 +96,32 @@ class CalendarBackupCandidate:
     def revoke(self):
         self._preview = None
 
+    def _read(self,binding):
+        return self._repository.list_reminders(binding)
+
+    def _encode(self,records):
+        return export_calendar(records)
+
+    def _parse(self,raw):
+        records,digest=parse_calendar(raw)
+        return records,digest,{"count":len(records)}
+
+    def _empty(self,records):
+        return not records
+
     def export(self, token, proof):
         return self._session.run_bound(token, proof,
-            lambda binding: export_calendar(self._repository.list_reminders(binding)))
+            lambda binding: self._encode(self._read(binding)))
 
     def prepare(self, token, proof, raw):
         def bound(binding):
             self._preview = None
-            records,digest = parse_calendar(raw)
-            ready = not self._repository.list_reminders(binding)
+            records,digest,details = self._parse(raw)
+            ready = self._empty(self._read(binding))
             receipt = secrets.token_urlsafe(32) if ready else None
             if ready:
                 self._preview = (binding, receipt, digest, self._clock() + 300)
-            return {"sha256":digest, "count":len(records), "restore_ready":ready,
+            return {"sha256":digest, **details, "restore_ready":ready,
                     "receipt":receipt, "reason":None if ready else "CALENDAR_TARGET_NOT_EMPTY"}
         return self._session.run_bound(token,proof,bound)
 
@@ -131,6 +144,36 @@ class CalendarBackupCandidate:
                     or type(raw) is not bytes or len(raw)>MAX_BYTES
                     or hashlib.sha256(raw).hexdigest()!=preview[2]):
                 raise WorkspaceConflict("CALENDAR_INSPECTION_REQUIRED")
-            records,_ = parse_calendar(raw)
+            records,_,_ = self._parse(raw)
             return self._restore_empty(binding,records)
         return self._session.run_bound_write(token,proof,bound)
+
+
+# @dev-id NOVA10-CALENDAR-017
+# @purpose Use the same owner-bound receipt for a typed, versioned series snapshot.
+# @reason A v1 import is intentionally ungrouped; a v2 export cannot silently lose pause state.
+# @contract Same byte bound, empty target, digest/expiry and final owner lock; no downgrade.
+class CalendarSeriesBackupCandidate(CalendarBackupCandidate):
+    def _read(self,binding):
+        return self._repository.read_snapshot(binding)
+
+    def _encode(self,snapshot):
+        from services.calendar_series import export_series_calendar
+        return export_series_calendar(snapshot)
+
+    def _parse(self,raw):
+        from services.calendar_series import parse_series_calendar,validate_snapshot
+        try:
+            snapshot,digest=parse_series_calendar(raw)
+            version=2
+        except ValueError:
+            # The canonical v1 decoder refuses any v2/extra fields. Do not
+            # infer groups from legacy titles or occurrence identifiers.
+            rows,digest=parse_calendar(raw)
+            snapshot=validate_snapshot(rows,())
+            version=1
+        return snapshot,digest,{"count":len(snapshot.reminders),"series_count":len(snapshot.series),
+                                "backup_version":version}
+
+    def _empty(self,snapshot):
+        return not snapshot.reminders and not snapshot.series

@@ -2,7 +2,7 @@
 # Amac: Var olan takvim tablosunda atomik seri aday islemleri
 # Modul - Python Repository | Version: 0.1.0
 # Bagimli Oldugu Katman: Existing CalendarScheduleRepository | owner transaction
-"""QA-only durable series extension using the existing calendar writer lock.
+"""Durable series candidate using the existing calendar writer lock.
 
 This adapter has no new connection, timer, authority or product activation.
 Until native schema/ACL and v2 backup/HTTP are integrated, do not use it in
@@ -44,34 +44,39 @@ def _qa_admin(admin,qa):
 def create_series_candidate_schema(admin,*,qa=False):
     _qa_admin(admin,qa)
     with admin.transaction():
-        admin.execute("SET LOCAL ROLE nova10_qa_owner")
-        admin.execute(_ddl(PG_SERIES,"uuid REFERENCES system.accounts(id)"))
-        admin.execute(f"ALTER TABLE {PG_SERIES} ADD CHECK(id ~ '^[a-f0-9]{{32}}$'), ADD CHECK(octet_length(title) BETWEEN 1 AND 240)")
-        admin.execute(f"ALTER TABLE {PG_SERIES} ENABLE ROW LEVEL SECURITY")
-        admin.execute(f"ALTER TABLE {PG_SERIES} FORCE ROW LEVEL SECURITY")
-        admin.execute(f"""CREATE POLICY owner_only ON {PG_SERIES} USING
-          (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
-          WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
-        admin.execute(f"CREATE POLICY active_insert ON {PG_SERIES} AS RESTRICTIVE FOR INSERT TO nova10_qa_data WITH CHECK (state='active' AND revision=1)")
-        admin.execute(f"CREATE POLICY active_update ON {PG_SERIES} AS RESTRICTIVE FOR UPDATE TO nova10_qa_data USING (state<>'cancelled') WITH CHECK (revision>1)")
-        # Direct role writes still need the exact predecessor revision and legal edge.
-        # Invoker function has no read or write authority of its own.
-        admin.execute("""CREATE FUNCTION data.calendar_candidate_series_guard() RETURNS trigger
-          LANGUAGE plpgsql SET search_path=pg_catalog AS $$
-          BEGIN
-            IF NEW.revision::bigint<>OLD.revision::bigint+1 OR NOT (
-              (OLD.state='active' AND NEW.state IN ('paused','cancelled')) OR
-              (OLD.state='paused' AND NEW.state IN ('active','cancelled'))) THEN
-              RAISE EXCEPTION 'CALENDAR_SERIES_REVISION_CONFLICT' USING ERRCODE='23514';
-            END IF;
-            RETURN NEW;
-          END;
-          $$""")
-        admin.execute("REVOKE ALL ON FUNCTION data.calendar_candidate_series_guard() FROM PUBLIC")
-        admin.execute(f"""CREATE TRIGGER series_revision_guard BEFORE UPDATE ON {PG_SERIES}
-          FOR EACH ROW EXECUTE FUNCTION data.calendar_candidate_series_guard()""")
-        admin.execute(f"GRANT SELECT,INSERT,UPDATE(state,revision) ON {PG_SERIES} TO nova10_qa_data")
+        _create_series_schema(admin,qa=True)
 
+
+def _create_series_schema(admin,*,qa):
+    if type(qa) is not bool:raise PermissionError("CALENDAR_SERIES_SCHEMA_NOT_ADMITTED")
+    owner,data=("nova10_qa_owner","nova10_qa_data") if qa else ("nova10_owner","nova10_data")
+    admin.execute(f"SET LOCAL ROLE {owner}")
+    admin.execute(_ddl(PG_SERIES,"uuid REFERENCES system.accounts(id)"))
+    admin.execute(f"ALTER TABLE {PG_SERIES} ADD CHECK(id ~ '^[a-f0-9]{{32}}$'), ADD CHECK(octet_length(title) BETWEEN 1 AND 240)")
+    admin.execute(f"ALTER TABLE {PG_SERIES} ENABLE ROW LEVEL SECURITY")
+    admin.execute(f"ALTER TABLE {PG_SERIES} FORCE ROW LEVEL SECURITY")
+    admin.execute(f"""CREATE POLICY owner_only ON {PG_SERIES} USING
+      (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
+      WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
+    admin.execute(f"CREATE POLICY active_insert ON {PG_SERIES} AS RESTRICTIVE FOR INSERT TO {data} WITH CHECK (state='active' AND revision=1)")
+    admin.execute(f"CREATE POLICY active_update ON {PG_SERIES} AS RESTRICTIVE FOR UPDATE TO {data} USING (state<>'cancelled') WITH CHECK (revision>1)")
+    # Direct role writes still need the exact predecessor revision and legal edge.
+    # Invoker function has no read or write authority of its own.
+    admin.execute("""CREATE FUNCTION data.calendar_candidate_series_guard() RETURNS trigger
+      LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN
+        IF NEW.revision::bigint<>OLD.revision::bigint+1 OR NOT (
+          (OLD.state='active' AND NEW.state IN ('paused','cancelled')) OR
+          (OLD.state='paused' AND NEW.state IN ('active','cancelled'))) THEN
+          RAISE EXCEPTION 'CALENDAR_SERIES_REVISION_CONFLICT' USING ERRCODE='23514';
+        END IF;
+        RETURN NEW;
+      END;
+      $$""")
+    admin.execute("REVOKE ALL ON FUNCTION data.calendar_candidate_series_guard() FROM PUBLIC")
+    admin.execute(f"""CREATE TRIGGER series_revision_guard BEFORE UPDATE ON {PG_SERIES}
+      FOR EACH ROW EXECUTE FUNCTION data.calendar_candidate_series_guard()""")
+    admin.execute(f"GRANT SELECT,INSERT,UPDATE(state,revision) ON {PG_SERIES} TO {data}")
 
 def grant_series_restore_candidate(admin,*,qa=False):
     from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
@@ -102,6 +107,18 @@ class _SeriesOperations:
         placeholders=",".join("?" for _ in range(len(fields)+1))
         self._sql(c,f"INSERT INTO {table}(owner_id,{','.join(fields)}) VALUES ({placeholders})",
                   (owner,*(getattr(row,k) for k in fields)))
+
+    def create_single(self,binding,row):
+        if type(row) is not CalendarReminder or row.state!="scheduled" or row.revision!=1:
+            raise ValueError("CALENDAR_RECORD_INVALID")
+        with self._transaction(binding,True) as (c,owner):
+            old=self._snapshot(c,owner)
+            if len(old.reminders)>=LIMIT:raise WorkspaceLimit("CALENDAR_LIMIT")
+            if row.id in {r.id for r in old.reminders}:raise WorkspaceConflict("CALENDAR_ID_EXISTS")
+            expected=validate_snapshot(old.reminders+(row,),old.series)
+            self._insert(c,owner,self._reminders,FIELDS,row)
+            if self._snapshot(c,owner)!=expected:raise WorkspaceConflict("CALENDAR_SERIES_CHANGED")
+            return row
 
     def create_series(self,binding,group):
         if type(group) is not CalendarSeries or group.state!="active" or group.revision!=1:
@@ -198,11 +215,20 @@ class PostgreSQLCalendarSeriesCandidate(_SeriesOperations):
     _placeholder="%s"
     _series=PG_SERIES
     _reminders=PG_REMINDERS
-    def __init__(self,repo):
-        if (type(repo) is not PostgreSQLCalendarRepository or repo._scope._con.closed
-                or repo._scope._con.info.user!="nova10_qa_data"
-                or repo._scope._con.info.dbname!="nova10_qa"):
+    def __init__(self,repo,*,product_schema=False):
+        if type(repo) is not PostgreSQLCalendarRepository or repo._scope._con.closed or type(product_schema) is not bool:
             raise PermissionError("CALENDAR_SCOPE_DENIED")
+        con=repo._scope._con
+        expected=("nova10_data","nova10") if product_schema else ("nova10_qa_data","nova10_qa")
+        if (con.info.user,con.info.dbname)!=expected:
+            raise PermissionError("CALENDAR_SCOPE_DENIED")
+        if product_schema:
+            from repositories.postgresql_calendar_series_schema import product_calendar_series_state
+            from repositories.postgresql_calendar_schema import product_calendar_state
+            state=product_calendar_series_state(con)
+            base=product_calendar_state(con)
+            if state not in ("data","restore") or base not in ("data","restore") or (state=="restore" and base!="restore"):
+                raise PermissionError("CALENDAR_SCOPE_DENIED")
         self._repo=repo
 
     def _transaction(self,binding,write=False):

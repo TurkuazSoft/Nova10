@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser","calendar_series_repository_v2_parity")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser","calendar_series_repository_v2_parity","calendar_product_series_schema_fixture","calendar_product_series_http_fixture","calendar_product_series_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -45,6 +45,26 @@ class LocalWorkspaceTests(unittest.TestCase):
             observe.side_effect=[owner,owner,other]
             confirm.side_effect=[True,True]
             with self.assertRaises(PortablePostgreSQLError):select_owner_calendar(**args)
+
+    def test_calendar_series_foreground_is_separately_opted_in(self):
+        from tools.postgresql_local_workspace import select_owner_calendar_series
+        from services.project_memory_session import WindowsAccountObservation
+        owner=WindowsAccountObservation("a"*64,(1,2),1)
+        other=WindowsAccountObservation("b"*64,(3,4),2)
+        args=dict(before=owner,source=Mock(),output=Mock())
+        with patch("tools.postgresql_local_workspace.read_windows_account",return_value=owner) as observe, \
+                patch("tools.postgresql_local_workspace._confirm",return_value=False) as confirm:
+            self.assertFalse(select_owner_calendar_series(**args,calendar_enabled=False))
+            confirm.assert_not_called()
+            self.assertFalse(select_owner_calendar_series(**args,calendar_enabled=True))
+            confirm.assert_called_once()
+            confirm.reset_mock();confirm.return_value=True
+            self.assertTrue(select_owner_calendar_series(**args,calendar_enabled=True))
+            confirm.assert_called_once()
+            self.assertIn("eski modda",confirm.call_args.args[2])
+            observe.side_effect=[owner,other]
+            with self.assertRaises(PortablePostgreSQLError):
+                select_owner_calendar_series(**args,calendar_enabled=True)
 
     def test_noninteractive_refused(self):
         with self.assertRaises(PortablePostgreSQLError):
@@ -308,6 +328,39 @@ class CalendarContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):parse_series_calendar(bad)
 
 class CalendarBackupContractTests(unittest.TestCase):
+    def test_calendar_series_backup_v1_v2_one_use_bound_receipt(self):
+        from datetime import timezone
+        from types import SimpleNamespace
+        from services.calendar_series import prepare_series,validate_snapshot,export_series_calendar,transition_series
+        from services.calendar_backup import CalendarSeriesBackupCandidate,export_calendar
+        from repositories.workspace_repository import WorkspaceConflict
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone.utc):
+            group=prepare_series("Backup","2027-01-02T09:00","UTC","daily",2,identifier="a"*32)
+            snapshot=validate_snapshot(group.occurrences(),(transition_series(group,"pause",1),))
+            empty=validate_snapshot([],[])
+            state=[empty];bound=[object()];clock=[0.]
+            session=SimpleNamespace(run_bound=lambda t,p,fn:fn(bound[0]),run_bound_write=lambda t,p,fn:fn(bound[0]))
+            repository=Mock();repository.read_snapshot.side_effect=lambda b:state[0]
+            def restore(b,value):
+                if state[0]!=empty:raise WorkspaceConflict("CALENDAR_TARGET_NOT_EMPTY")
+                state[0]=value;return len(value.reminders),len(value.series)
+            backup=CalendarSeriesBackupCandidate(session,repository,restore,monotonic=lambda:clock[0])
+            raw=export_series_calendar(snapshot);p=backup.prepare("token","proof",raw)
+            self.assertEqual((p["count"],p["series_count"],p["backup_version"]),(2,1,2))
+            self.assertTrue(backup.restore_admitted("token","proof",p["receipt"]))
+            bound[0]=object()
+            with self.assertRaises(WorkspaceConflict):backup.apply("token","proof",raw,p["receipt"],confirm=True)
+            p=backup.prepare("token","proof",raw);clock[0]+=301
+            with self.assertRaises(WorkspaceConflict):backup.apply("token","proof",raw,p["receipt"],confirm=True)
+            p=backup.prepare("token","proof",raw)
+            self.assertEqual(backup.apply("token","proof",raw,p["receipt"],confirm=True),(2,1))
+            self.assertEqual(backup.export("token","proof"),raw)
+            self.assertFalse(backup.prepare("token","proof",raw)["restore_ready"])
+            state[0]=empty;legacy=export_calendar(snapshot.reminders);p=backup.prepare("token","proof",legacy)
+            self.assertEqual((p["series_count"],p["backup_version"]),(0,1))
+            self.assertEqual(backup.apply("token","proof",legacy,p["receipt"],confirm=True),(2,0))
+            self.assertFalse(state[0].series)
+
     def test_calendar_backup_http_is_separately_bounded_and_default_denied(self):
         from controllers.web_workspace_controller import (WebWorkspaceController,workspace_body_limit,
             CALENDAR_BACKUP_UPLOAD_PATHS,BACKUP_UPLOAD_PATHS,MAX_BODY)
