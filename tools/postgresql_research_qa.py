@@ -50,6 +50,149 @@ def provider():
         release.set()
         server.shutdown();server.server_close();thread.join(3)
 
+def browser_input():
+    """The existing fixed Windows browser candidate, or explicit Linux QA input."""
+    from pathlib import Path
+    from hashlib import sha256
+    name="NOVA10_OCR_BROWSER_QA" if os.name=="nt" else "NOVA10_RESEARCH_BROWSER_QA"
+    value=os.environ.get(name)
+    if not value:return None
+    path=Path(value).resolve(strict=True)
+    digest=sha256(path.read_bytes()).hexdigest()
+    if os.name=="nt":
+        require(os.environ.get("GITHUB_ACTIONS")=="true" and
+                os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10" and
+                os.environ.get("NOVA10_PG_FIXED_QA")=="synthetic-only" and
+                digest==os.environ.get("NOVA10_OCR_BROWSER_SHA"),"PG_RESEARCH_BROWSER_WINDOWS_SCOPE")
+        version=os.environ.get("NOVA10_OCR_BROWSER_VERSION")
+    else:
+        require(os.geteuid()!=0 and digest==os.environ.get("NOVA10_RESEARCH_BROWSER_SHA"),
+                "PG_RESEARCH_BROWSER_LINUX_SCOPE")
+        version=os.environ.get("NOVA10_RESEARCH_BROWSER_VERSION")
+    require(bool(version),"PG_RESEARCH_BROWSER_VERSION")
+    return path,digest,version
+
+
+def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,browser_config):
+    """Actual React+PG HTTP through the same fixed local protocol fixture."""
+    import re
+    from pathlib import Path
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from tempfile import TemporaryDirectory
+    from unittest.mock import Mock
+    from services.portable_ollama_runtime import PortableOllamaRuntime
+    from services.web_workspace_chat import WorkspaceLocalChat
+    from repositories.postgresql_workspace_chat_port import PostgreSQLChatJobPort
+    from playwright.sync_api import sync_playwright,expect
+    from tools.control_plane_http_server import ControlPlaneHttpServer
+    from tools.webui_assets import load_webui_assets
+    port,entered,release,captures=fixture
+    release.set();captures.clear()
+    chromium,digest,version=browser_config
+    session=WorkspaceSession()
+    repo=PostgreSQLWorkspacePreferences(data,admission)
+    backup=PostgreSQLWorkspaceBackupPort(session,repo)
+    service=WorkspaceResearch(admitted_local_port=port,local_only=True)
+    assets=load_webui_assets(Path(__file__).resolve().parents[1]/"webui/dist")
+    # The data-only pane intentionally hides the composer. Use the existing
+    # model-enabled composition with a real idle portable runtime, no model
+    # acquisition, start or inference in this research fixture.
+    runtime_root=TemporaryDirectory(prefix="nova10-research-idle-runtime-")
+    runtime=PortableOllamaRuntime(Path(runtime_root.name))
+    chat=WorkspaceLocalChat(None,None,job_port=PostgreSQLChatJobPort(session,repo),
+                            selection_guard=runtime.require_ready)
+    controller=PostgreSQLWorkspaceController(session,repo,driver_error,assets=assets,backup=backup,
+        local_admission=admission,portable_runtime=runtime,local_chat=chat,research_access=service)
+    native=Mock()
+    native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
+    server=ControlPlaneHttpServer(native,"127.0.0.1",0,5,16384,web_workspace=controller)
+    host,http_port=server.start();origin=f"http://{host}:{http_port}"
+    try:
+        with sync_playwright() as driver:
+            browser=driver.chromium.launch(executable_path=str(chromium),headless=True,
+                chromium_sandbox=os.name=="nt",
+                args=["--disable-background-networking","--disable-component-update","--no-first-run"])
+            try:
+                require(browser.version==version,"PG_RESEARCH_BROWSER_VERSION")
+                def pair(obs):
+                    set_observation(obs)
+                    code=session.issue(bind=admission.bind)
+                    context=browser.new_context(viewport={"width":1280,"height":900},service_workers="block")
+                    context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                    page=context.new_page();page.set_default_timeout(10000)
+                    with page.expect_response(lambda r:r.url==origin+"/api/auth/login" and r.request.method=="POST") as login:
+                        page.goto(origin+"/#nova10-pair="+code,wait_until="domcontentloaded")
+                    require(login.value.status==200,"PG_RESEARCH_BROWSER_LOGIN")
+                    proof=login.value.json()["csrf"]
+                    expect(page.locator(".app-shell")).to_be_visible()
+                    page.get_by_role("button",name="Web araştırması",exact=True).click()
+                    panel=page.get_by_role("region",name="Web araştırması",exact=True)
+                    expect(panel.get_by_role("button",name="Bu oturum için SearXNG seç")).to_be_visible()
+                    expect(panel.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
+                    return context,page,panel,proof
+                def export(context,proof):
+                    reply=context.request.get(origin+"/api/workspace/backup/export",
+                        headers={"Origin":origin,"X-Nova10-CSRF":proof})
+                    require(reply.status==200,"PG_RESEARCH_BROWSER_BACKUP")
+                    return reply.body()
+                b,_,_,bp=pair(obs_b)
+                before_b=export(b,bp);b.close()
+                a,page,panel,ap=pair(obs_a)
+                before_a=export(a,ap)
+                panel.get_by_role("button",name="Bu oturum için SearXNG seç").click()
+                expect(panel.get_by_label("Arama sorgusu")).to_be_visible()
+                require(not captures,"PG_RESEARCH_BROWSER_UNREQUESTED")
+                def search():
+                    panel.get_by_label("Arama sorgusu").fill(QUERY)
+                    panel.get_by_role("button",name="Sorguyu SearXNG’ye gönder").click()
+                    expect(panel.get_by_role("link",name=SOURCE["title"])).to_be_visible()
+                search()
+                draft=page.get_by_label("Nova10'a soru sor");draft.fill("Taslak korunacak")
+                service.configure(service._binding,SELECT)
+                panel.get_by_role("button",name="Kaynağı taslağa ekle").click(timeout=3000)
+                expect(panel.get_by_role("link",name=SOURCE["title"])).to_have_count(0)
+                expect(draft).to_have_value("Taslak korunacak")
+                require(len(captures)==1,"PG_RESEARCH_BROWSER_STALE_QUERY")
+                search()
+                panel.get_by_role("button",name="Kaynağı taslağa ekle").click()
+                expect(draft).to_have_value(re.compile("Taslak korunacak.*https://example.com/door",re.S))
+                require(len(captures)==2 and all(path=="/search" and
+                    wire=={"q":[QUERY],"format":["json"]} and "Cookie" not in headers and
+                    "Authorization" not in headers for path,headers,wire in captures),"PG_RESEARCH_BROWSER_WIRE")
+                require(export(a,ap)==before_a,"PG_RESEARCH_BROWSER_A_CHANGED")
+                # Destroy the active provider without selecting a cloud default.
+                service.withdraw_local_provider()
+                expect(panel.get_by_text("Sunucu kullanılabilir bir sağlayıcı bildirmedi.",exact=False)).to_be_visible(timeout=10000)
+                expect(panel.get_by_role("link",name=SOURCE["title"])).to_have_count(0)
+                expect(panel.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
+                expect(draft).to_have_value(re.compile("Taslak korunacak.*https://example.com/door",re.S))
+                require(export(a,ap)==before_a,"PG_RESEARCH_BROWSER_A_WITHDRAW_CHANGED")
+                # B gets a new durable binding without sharing A's configuration.
+                a.close();set_observation(obs_b)
+                bc=browser.new_context(service_workers="block")
+                bc.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                code=session.issue(bind=admission.bind)
+                pg=bc.new_page()
+                with pg.expect_response(lambda r:r.url==origin+"/api/auth/login" and r.request.method=="POST") as login:
+                    pg.goto(origin+"/#nova10-pair="+code,wait_until="domcontentloaded")
+                require(login.value.status==200,"PG_RESEARCH_BROWSER_B_LOGIN")
+                expect(pg.locator(".app-shell")).to_be_visible()
+                pg.get_by_role("button",name="Web araştırması",exact=True).click()
+                bp=pg.get_by_role("region",name="Web araştırması",exact=True)
+                expect(bp.get_by_text("Sunucu kullanılabilir bir sağlayıcı bildirmedi.",exact=False)).to_be_visible()
+                expect(bp.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
+                expect(bp.get_by_role("link",name=SOURCE["title"])).to_have_count(0)
+                require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
+                bc.close()
+                require(len(captures)==2,"PG_RESEARCH_BROWSER_EXTRA_QUERY")
+            finally:browser.close()
+    finally:
+        server.stop();runtime_root.cleanup();set_observation(obs_a)
+    require(sha256(chromium.read_bytes()).hexdigest()==digest,"PG_RESEARCH_BROWSER_CHANGED")
+    return "PASS"
+
+
 def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,driver_error):
     def run(port,entered=None,release=None,captures=None):
         session=WorkspaceSession()
@@ -140,6 +283,8 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
     # Windows TCP and process custody in the hosted runner. The synthetic
     # enrollment observer is deliberately separate from the raw OS identity;
     # no service/session-0 process is elevated to physical owner.
+    browser_config=browser_input()
+    browser_result=None
     if os.name=="nt":
         from unittest.mock import patch
         from tools.windows_memory_account import _read_process_identity
@@ -154,14 +299,27 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
                     return search_local(port,query,job,peer=peer)
                 with patch("services.searxng_loopback_candidate.search_local",side_effect=guarded) as calls:
                     run(*fixture)
-                require(calls.call_count>=4,"PG_RESEARCH_NATIVE_TRANSPORT_NOT_USED")
+                    require(calls.call_count>=4,"PG_RESEARCH_NATIVE_TRANSPORT_NOT_USED")
+                    if browser_config:
+                        count=calls.call_count
+                        browser_result=run_browser(data,admission,set_observation,obs_a,obs_b,
+                            driver_error,fixture,browser_config)
+                        require(calls.call_count==count+2,"PG_RESEARCH_BROWSER_NATIVE_TRANSPORT")
                 peer.check_listener()
             finally:peer.close()
     else:
-        with provider() as fixture:run(*fixture)
+        with provider() as fixture:
+            run(*fixture)
+            if browser_config:
+                browser_result=run_browser(data,admission,set_observation,obs_a,obs_b,
+                    driver_error,fixture,browser_config)
     receipt={"research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS"}
     if os.name=="nt":
         receipt["research_native_peer_http_fixture"]="PASS"
+    if browser_result:
+        receipt["research_owner_browser_fixture"]=browser_result
+        if os.name=="nt":
+            receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline
     # upstream fixture. Never read from production startup or a browser.
     if os.name=="posix" and os.environ.get("NOVA10_SEARXNG_PG_QA_PORT"):

@@ -201,6 +201,10 @@ class WorkspaceResearch:
         self._local_only = local_only
         self._local_port = admitted_local_port
         self._local_peer = admitted_local_peer
+        # Only local-aware clients receive this non-authorizing, ephemeral
+        # selection revision. Legacy Ollama-only HTTP shape is unchanged.
+        self._versioned_selection = admitted_local_port is not None
+        self._selection_revision = 0
         self._provider = None
         self._transport=transport  # two-argument synthetic transport contract
         self._timeout=timeout
@@ -212,6 +216,7 @@ class WorkspaceResearch:
 
     def _invalidate(self):
         self._epoch=object()
+        self._selection_revision+=1
         if self._job is not None:
             self._job.cancel()
 
@@ -263,6 +268,8 @@ class WorkspaceResearch:
             state["available_providers"]=["searxng-local"] if self._local_port is not None else []
         elif self._local_port is not None:
             state["available_providers"]=["ollama-web-search","searxng-local"]
+        if self._versioned_selection:
+            state["selection_revision"]=self._selection_revision
         return state
 
     def status(self,binding):
@@ -410,4 +417,6 @@ class WorkspaceResearch:
                     self._invalidate()
                     self._binding=self._key=self._provider=None
                     raise PermissionError("RESEARCH_NOT_CONFIGURED") from None
+            if self._versioned_selection:
+                return {**job.result,"selection_revision":self._selection_revision}
             return job.result

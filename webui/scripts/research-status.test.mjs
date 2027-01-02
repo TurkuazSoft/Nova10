@@ -27,3 +27,14 @@ test("owner revocation, provider switch and withdrawal invalidate visible result
     assert.equal(sameResearchSelection(original,next),false);
   }
 });
+
+test("same-provider selection revision changes invalidate old results",()=>{
+  const read=(selection_revision)=>readResearchStatus({provider:"searxng-local",available_providers:["searxng-local"],configured:true,selection_revision});
+  const original=read(1);
+  assert.equal(original.revision,1);
+  assert.equal(sameResearchSelection(original,read(1)),true);
+  assert.equal(sameResearchSelection(original,read(2)),false);
+  for(const bad of [null,0,-1,1.2,"1",Infinity,Number.MAX_SAFE_INTEGER+1]){
+    assert.deepEqual(read(bad),closedResearchStatus());
+  }
+});

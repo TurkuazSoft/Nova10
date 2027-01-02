@@ -130,6 +130,22 @@ class SearxngWorkspaceTests(unittest.TestCase):
         self.transport.assert_not_called()
         self.assertEqual(baseline,self.repo.backup_snapshot())
 
+    def test_same_provider_refresh_changes_ephemeral_selection_revision(self):
+        initial=self.call("GET","status")[1]["selection_revision"]
+        first=self.call("POST","configure",SELECT)[1]["selection_revision"]
+        result=self.call("POST","search",SEARCH)[1]
+        self.assertGreater(first,initial)
+        self.assertEqual(result["selection_revision"],first)
+        self.assertEqual(self.call("GET","status")[1]["selection_revision"],first)
+        second=self.call("POST","configure",SELECT)[1]["selection_revision"]
+        self.assertGreater(second,first)
+        self.assertEqual(len(self.requests),1)
+        self.service.withdraw_local_provider()
+        state=self.call("GET","status")[1]
+        self.assertGreater(state["selection_revision"],second)
+        self.assertFalse(state["configured"])
+        self.assertEqual(len(self.requests),1)
+
     def test_host_withdraw_and_default_denied(self):
         self.service.withdraw_local_provider()
         self.assertNotIn("available_providers", self.call("GET","status")[1])

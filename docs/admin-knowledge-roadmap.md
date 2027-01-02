@@ -1361,3 +1361,18 @@ was returned by the child but not included in the outer exact allowlist.
 Require `research_native_peer_http_fixture=PASS` explicitly; missing,
 NOT_RUN or unknown fields still fail. No product logic, test step or
 native permission is changed by this receipt correction.
+
+### Web Search — kaynak secimi ve oturum yenileme
+
+Yerel aramaya izinli sunucuda secim revizyonu yalniz ephemeral gorunum
+metadatasidir; kimlik/erisim anahtari degildir, dis saglayiciya gitmez.
+Ayni saglayici yeniden secilse dahi revizyon degisir. Eski sonuc
+gosterilmez; kaynagi taslaga eklemeden once ayni oturumun status sonucu
+tekrar okunur. Kaynak veya taslak degismisse otomatik ekleme yapilmaz.
+Yeni sorgu, sayfa okuma, model cagrisi veya veri yazimi yoktur. Eski
+yalniz Ollama HTTP cevabi aynen kalir.
+Mevcut pinned Windows PostgreSQL browser fixture'i ile local-only
+React/HTTP, gercek TCP/process custody (sentetik enrollment ve saglayici),
+ayni provider revizyonu, kaynak secimi, geri cekme ve iki owner yedegi
+birlikte dogrulanir. Linux developer browser fixture'i istege baglidir;
+fiziksel hesap/harici arama veya sayfa crawler kabulunun yerine gecmez.

@@ -78,7 +78,11 @@ def run(chromium):
                 configure()
                 panel.get_by_label("Arama sorgusu").fill("Slow QA query")
                 panel.get_by_role("button",name="Sorguyu Ollama'ya gönder").click()
-                assert entered.wait(3)
+                # Keep routing callbacks pumping while the blocked request enters.
+                for _ in range(30):
+                    if entered.is_set():break
+                    page.wait_for_timeout(100)
+                assert entered.is_set()
                 revoke=panel.get_by_role("button",name="Web araştırmasını kapat")
                 expect(revoke).to_be_enabled()
                 revoke.click()
@@ -163,6 +167,21 @@ def run_local_candidate(chromium):
                     assert path=="/search" and parse_qs(raw.decode("ascii"))=={"q":[query],"format":["json"]}
                     assert "Cookie" not in headers and "Authorization" not in headers
                     transport.assert_not_called()
+                    # Rotate the same provider in a second trusted session action.
+                    # The old citation must not be appended even before the poll.
+                    draft=page.get_by_label("Nova10'a soru sor")
+                    draft.fill("Keep this draft")
+                    research.configure(research._binding,{"provider":"searxng-local","confirm":True})
+                    panel.get_by_role("button",name="Kaynağı taslağa ekle").click(timeout=3000)
+                    expect(panel.get_by_role("link",name="Synthetic research source")).to_have_count(0)
+                    expect(draft).to_have_value("Keep this draft")
+                    assert len(requests)==1
+                    panel.get_by_label("Arama sorgusu").fill(query)
+                    panel.get_by_role("button",name="Sorguyu SearXNG’ye gönder").click()
+                    expect(panel.get_by_role("link",name="Synthetic research source")).to_be_visible()
+                    panel.get_by_role("button",name="Kaynağı taslağa ekle").click()
+                    expect(draft).to_have_value(re.compile("Keep this draft.*https://example.com/qa",re.S))
+                    assert len(requests)==2
                     # Closing the UI must discard displayed results, not start another search.
                     page.get_by_role("button",name="Web araştırması",exact=True).click()
                     page.get_by_role("button",name="Web araştırması",exact=True).click()
@@ -177,7 +196,7 @@ def run_local_candidate(chromium):
                     expect(panel.get_by_label("Ollama arama API anahtarı")).to_be_visible(timeout=10000)
                     expect(panel.get_by_role("link",name="Synthetic research source")).to_have_count(0)
                     expect(select).to_have_count(0)
-                    assert len(requests)==2 and repo.backup_snapshot()==baseline
+                    assert len(requests)==3 and repo.backup_snapshot()==baseline
                     context.close()
                 finally:
                     browser.close()
