@@ -194,7 +194,7 @@ def exercise_dataset_browser(page):
     finally:page.remove_listener("request",request)
 
 
-def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,browser_config):
+def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,browser_config,*,admin,restore,owner_a):
     """Actual React+PG HTTP through the same fixed local protocol fixture."""
     import re
     from pathlib import Path
@@ -224,8 +224,14 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
     chat=WorkspaceLocalChat(None,None,job_port=PostgreSQLChatJobPort(session,repo),
                             selection_guard=runtime.require_ready)
     from services.web_workspace_calendar import WorkspaceCalendar
-    from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository
-    calendar=WorkspaceCalendar(PostgreSQLCalendarRepository(repo))
+    from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository, PostgreSQLCalendarRestoreCandidate, TABLE
+    calendar_repo=PostgreSQLCalendarRepository(repo)
+    try:WorkspaceCalendar(calendar_repo,session=session,restore=PostgreSQLCalendarRestoreCandidate(data,admission))
+    except PermissionError:pass
+    else:raise RuntimeError("PG_CALENDAR_BACKUP_DATA_ROLE_COMPOSITION")
+    calendar=WorkspaceCalendar(calendar_repo,session=session,restore=PostgreSQLCalendarRestoreCandidate(restore,admission))
+    require(not calendar.scoped_for(repo,admission,WorkspaceSession()),"PG_CALENDAR_BACKUP_WRONG_SESSION")
+
     controller=PostgreSQLWorkspaceController(session,repo,driver_error,assets=assets,backup=backup,
         local_admission=admission,portable_runtime=runtime,local_chat=chat,research_access=service,calendar_access=calendar)
     native=Mock()
@@ -260,8 +266,13 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                         headers={"Origin":origin,"X-Nova10-CSRF":proof})
                     require(reply.status==200,"PG_RESEARCH_BROWSER_BACKUP")
                     return reply.body()
+                def calendar_export(context,proof):
+                    reply=context.request.get(origin+"/api/calendar/backup/export",
+                        headers={"Origin":origin,"X-Nova10-CSRF":proof})
+                    require(reply.status==200,"PG_CALENDAR_BACKUP_BROWSER_EXPORT")
+                    return reply.body()
                 b,_,_,bp=pair(obs_b)
-                before_b=export(b,bp);b.close()
+                before_b=export(b,bp);calendar_b=calendar_export(b,bp);b.close()
                 a,page,panel,ap=pair(obs_a)
                 before_a=export(a,ap)
                 exercise_dataset_browser(page)
@@ -335,8 +346,68 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
 
                 require(a.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/acknowledge",headers=calendar_headers,data={"confirm":True,"revision":2}).status==404,"PG_CALENDAR_BROWSER_ACK_CLOSED")
                 require(export(a,ap)==before_a,"PG_CALENDAR_BROWSER_LEGACY_UNCHANGED")
+                # Use the real user Settings > Data, not the management center.
+                page.get_by_title("Hesap menüsünü aç").click()
+                page.get_by_role("menuitem",name="Ayarlar",exact=True).click()
+                page.get_by_role("button",name="Veriler",exact=False).click()
+                panel_backup=page.get_by_role("region",name="Takvim yedeği",exact=True)
+                expect(panel_backup.get_by_role("button",name="Takvim yedeğini indir")).to_be_visible()
+                calendar_raw=calendar_export(a,ap)
+                from services.calendar_backup import parse_calendar,MAX_BYTES
+                records,calendar_digest=parse_calendar(calendar_raw)
+                require(len(records)==4 and calendar_raw!=calendar_b,"PG_CALENDAR_BACKUP_BROWSER_RECORDS")
+                with page.expect_download() as downloaded:
+                    panel_backup.get_by_role("button",name="Takvim yedeğini indir").click()
+                require(downloaded.value.suggested_filename=="nova10-calendar.json"
+                        and downloaded.value.path().read_bytes()==calendar_raw,"PG_CALENDAR_BACKUP_BROWSER_DOWNLOAD")
+                upload=panel_backup.get_by_label("Takvim JSON yedeği",exact=True)
+                upload.set_input_files({"name":"calendar.json","mimeType":"application/json","buffer":calendar_raw})
+                inspect=panel_backup.get_by_role("button",name="Takvim yedeğini doğrula")
+                with page.expect_response(lambda r:r.url.endswith("/api/calendar/backup/inspect")) as nonempty:
+                    inspect.click()
+                require(nonempty.value.status==200 and nonempty.value.json()["restore_ready"] is False,"PG_CALENDAR_BACKUP_BROWSER_NONEMPTY")
+                expect(panel_backup.get_by_text("Takvim boş değil; geri yükleme engellendi.")).to_be_visible()
+                expect(panel_backup.get_by_role("button",name="Takvim geri yüklemeyi onayla")).to_have_count(0)
+                # No unauthenticated body read: send headers alone, expect
+                # immediate refusal before the five-second transport timeout.
+                import socket
+                with socket.create_connection((host,http_port),timeout=2) as sock:
+                    sock.settimeout(2)
+                    sock.sendall((f"POST /api/calendar/backup/inspect HTTP/1.1\r\nHost: {host}:{http_port}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {MAX_BYTES}\r\nConnection: close\r\n\r\n").encode("ascii"))
+                    with sock.makefile("rb") as response:
+                        require(b" 403 " in response.readline(128),"PG_CALENDAR_BACKUP_PREBODY_DENY")
+                headers={**calendar_headers,"Content-Type":"application/json"}
+                inspect_url=origin+"/api/calendar/backup/inspect"
+                restore_url=origin+"/api/calendar/backup/restore"
+                require(a.request.post(inspect_url,headers=headers,data=calendar_raw+b" ").status==400,"PG_CALENDAR_BACKUP_BROWSER_INVALID")
+                require(a.request.post(inspect_url,headers=headers,data=b" "* (MAX_BYTES+1)).status==403,"PG_CALENDAR_BACKUP_BROWSER_BOUND")
+                require(a.request.post(inspect_url,headers={**headers,"X-Nova10-CSRF":"invalid"},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_CSRF")
+                require(a.request.post(inspect_url,headers={**headers,"Origin":"https://invalid.example"},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_ORIGIN")
+                # Empty ONLY known disposable synthetic owner A's fixture,
+                # then restore the actual downloaded bytes through the UI.
+                require(admin.execute(f"DELETE FROM {TABLE} WHERE owner_id=%s",(owner_a,)).rowcount==4,"PG_CALENDAR_BACKUP_FIXTURE_CLEAR")
+                with page.expect_response(lambda r:r.url.endswith("/api/calendar/backup/inspect")) as ready:
+                    inspect.click()
+                plan=ready.value.json();require(plan["restore_ready"] and plan["sha256"]==calendar_digest and plan["count"]==4,"PG_CALENDAR_BACKUP_BROWSER_PLAN")
+                expect(panel_backup.get_by_text("Hatırlatma: 4",exact=True)).to_be_visible()
+                expect(panel_backup.get_by_text("SHA-256: "+calendar_digest,exact=True)).to_be_visible()
+                restore_headers={**headers,"X-Nova10-Calendar-Receipt":plan["receipt"],"X-Nova10-Calendar-Confirm":"true"}
+                require(a.request.post(restore_url,headers={**restore_headers,"X-Nova10-Calendar-Confirm":"false"},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_CONFIRM")
+                require(a.request.post(restore_url,headers={**restore_headers,"X-Nova10-Calendar-Receipt":"x"*43},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_RECEIPT")
+                require(a.request.post(restore_url,headers=restore_headers,data=calendar_raw+b" ").status==409,"PG_CALENDAR_BACKUP_BROWSER_DIGEST")
+                require(a.request.post(restore_url,headers=restore_headers,data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_REPLAY")
+                require(not parse_calendar(calendar_export(a,ap))[0],"PG_CALENDAR_BACKUP_BROWSER_NO_WRITE")
+                with page.expect_response(lambda r:r.url.endswith("/api/calendar/backup/inspect")) as rechecked:
+                    inspect.click()
+                require(rechecked.value.json()["restore_ready"],"PG_CALENDAR_BACKUP_BROWSER_RECHECK")
+                with page.expect_response(lambda r:r.url.endswith("/api/calendar/backup/restore")) as restored:
+                    panel_backup.get_by_role("button",name="Takvim geri yüklemeyi onayla").click()
+                require(restored.value.status==200 and restored.value.json()["restored"]==4,"PG_CALENDAR_BACKUP_BROWSER_RESTORE")
+                expect(panel_backup.get_by_text("Takvim geri yükleme tamamlandı.")).to_be_visible()
+                require(calendar_export(a,ap)==calendar_raw and export(a,ap)==before_a,"PG_CALENDAR_BACKUP_BROWSER_EXACT")
                 set_observation(obs_b)
                 require(a.request.get(origin+"/api/calendar/reminders",headers=calendar_headers).status==403,"PG_CALENDAR_BROWSER_NATIVE_REVOKE")
+                require(a.request.post(inspect_url,headers=headers,data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_REVOKE")
                 # B gets a new durable binding without sharing A's configuration.
                 a.close();set_observation(obs_b)
                 bc=browser.new_context(service_workers="block")
@@ -367,6 +438,8 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 b_headers={"Origin":origin,"X-Nova10-CSRF":login.value.json()["csrf"]}
                 require(bc.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/cancel",headers=b_headers,data={"revision":2,"confirm":True}).status==404,"PG_CALENDAR_BROWSER_OTHER_OWNER")
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
+                require(calendar_export(bc,login.value.json()["csrf"])==calendar_b,"PG_CALENDAR_BACKUP_BROWSER_B_CHANGED")
+                require(bc.request.post(restore_url,headers={**restore_headers,**b_headers},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_OTHER_OWNER")
                 bc.close()
                 require(len(captures)==2,"PG_RESEARCH_BROWSER_EXTRA_QUERY")
             finally:browser.close()
@@ -376,7 +449,7 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
     return "PASS"
 
 
-def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,driver_error):
+def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,driver_error,*,admin,restore,owner_a):
     def run(port,entered=None,release=None,captures=None):
         session=WorkspaceSession()
         repository=PostgreSQLWorkspacePreferences(data,admission)
@@ -402,6 +475,8 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             plain=_login(request,session)
             call(plain,"GET","/api/research/status",expected=403)
             call(plain,"GET","/api/calendar/reminders",expected=403)
+            call(plain,"GET","/api/calendar/backup/export",expected=403)
+            call(plain,"POST","/api/calendar/backup/inspect",{},403)
             call(plain,"POST","/api/research/configure",SELECT,403)
             b=pair(obs_b);before_b=export(b)
             h=pair(obs_a);before_a=export(h)
@@ -494,7 +569,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
                     if browser_config:
                         count=calls.call_count
                         browser_result=run_browser(data,admission,set_observation,obs_a,obs_b,
-                            driver_error,fixture,browser_config)
+                            driver_error,fixture,browser_config,admin=admin,restore=restore,owner_a=owner_a)
                         require(calls.call_count==count+2,"PG_RESEARCH_BROWSER_NATIVE_TRANSPORT")
                 peer.check_listener()
             finally:peer.close()
@@ -503,7 +578,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             run(*fixture)
             if browser_config:
                 browser_result=run_browser(data,admission,set_observation,obs_a,obs_b,
-                    driver_error,fixture,browser_config)
+                    driver_error,fixture,browser_config,admin=admin,restore=restore,owner_a=owner_a)
     receipt={"research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","research_page_preview_http":"PASS"}
     if os.name=="nt":
         receipt["research_native_peer_http_fixture"]="PASS"
@@ -512,6 +587,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["research_page_preview_browser_fixture"]=browser_result
         receipt["dataset_local_preview_browser"]=browser_result
         receipt["calendar_owner_tasks_browser"]=browser_result
+        receipt["calendar_owner_backup_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

@@ -12,6 +12,7 @@ import { MemoryManager } from "./MemoryManager";
 import { TimeContext } from "./TimeContext";
 import { RecoveryEmailSettings } from "./RecoveryEmailSettings";
 import { WorkspaceBackup } from "./WorkspaceBackup";
+import { CalendarBackup } from "./CalendarBackup";
 import type { AppearanceControls } from "./useAppearance";
 
 export type SettingsTab = "Genel" | "Arayüz" | "Hesap" | "Veriler" | "Kişiselleştirme" | "Hakkında";
@@ -212,6 +213,7 @@ export function SettingsCenter({
             <p>Konuşmaların {(permissions.includes("postgresql.data_only") || permissions.includes("postgresql.local_model")) ? "ayrı yerel PostgreSQL" : "yerel SQLite"} veritabanında saklanır. Sohbet menüsünden tekil JSON dışa aktarabilir, sohbeti arşivleyip geri açabilirsin. Silme onay gerektirir.</p></section>
             <div className="nova-settings-stat"><strong>{conversations}</strong><span>Arşivdekiler dahil listelenen kayıtlı sohbet</span></div>
             {(permissions.includes("workspace.backup") || permissions.includes("workspace.backup.export")) ? <WorkspaceBackup key={csrf} csrf={csrf} onRestored={onBackupRestored} modelBusy={modelBusy} restoreEnabled={permissions.includes("workspace.backup")} /> : <p className="nova-settings-muted">Yedekleme bu oturumda kullanılamıyor.</p>}
+            {permissions.includes("calendar.backup") && <CalendarBackup key={csrf} csrf={csrf} />}
           </div>}
           {tab === "Kişiselleştirme" && <div className="nova-settings-panel">
             <div className="settings-panel-heading"><h2>Kişiselleştirme</h2>

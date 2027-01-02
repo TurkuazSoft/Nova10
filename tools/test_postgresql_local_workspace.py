@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -149,6 +149,18 @@ class CalendarContractTests(unittest.TestCase):
             self.assertEqual(transition_reminder(r,"cancel",1).state,"cancelled")
 
 class CalendarBackupContractTests(unittest.TestCase):
+    def test_calendar_backup_http_is_separately_bounded_and_default_denied(self):
+        from controllers.web_workspace_controller import (WebWorkspaceController,workspace_body_limit,
+            CALENDAR_BACKUP_UPLOAD_PATHS,BACKUP_UPLOAD_PATHS,MAX_BODY)
+        from services.calendar_backup import MAX_BYTES
+        controller=WebWorkspaceController(WorkspaceSession(),{})
+        for path in CALENDAR_BACKUP_UPLOAD_PATHS:
+            self.assertEqual(workspace_body_limit("POST",path),MAX_BYTES)
+            self.assertEqual(workspace_body_limit("GET",path),MAX_BODY)
+            self.assertFalse(controller.calendar_backup_upload_admitted({},None,path))
+        self.assertGreater(workspace_body_limit("POST",BACKUP_UPLOAD_PATHS[0]),MAX_BYTES)
+        self.assertEqual(workspace_body_limit("POST","/api/calendar/reminders"),MAX_BODY)
+
     def test_calendar_backup_strict_canonical_owner_free_format(self):
         from datetime import timezone
         from services.scheduler_calendar import prepare_reminder,transition_reminder

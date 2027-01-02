@@ -13,7 +13,7 @@ import json
 
 from controllers.web_workspace_controller import (
     WebWorkspaceController, WorkspaceResponse, CSRF_HEADER, ME, _read_cookie, _json, denied,
-    BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER)
+    BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER, CALENDAR_BACKUP_UPLOAD_PATHS, CALENDAR_BACKUP_HEADERS)
 from repositories.postgresql_workspace_restore_candidate import PostgreSQLWorkspaceRestoreCandidate
 from repositories.workspace_repository import WorkspaceConflict
 from services.knowledge_owner import KnowledgeOwner
@@ -74,7 +74,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._calendar=None
         if calendar_access is not None:
             if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
-                    or not calendar_access.scoped_for(repository,local_admission)):
+                    or not calendar_access.scoped_for(repository,local_admission,session)):
                 raise ValueError("PG_CALENDAR_SCOPE")
             self._calendar=calendar_access
         if research_access is not None:
@@ -125,7 +125,31 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         except (PermissionError,self._driver_error):
             return False
 
+    # @dev-id NOVA10-CALENDAR-005
+    # @purpose Admit the distinct bounded calendar upload before transport reads bytes.
+    # @reason The legacy large-body route must never confer calendar restore authority.
+    # @contract Same origin and owner session; exact restore receipt/confirmation; recheck digest and owner at commit.
+    def calendar_backup_upload_admitted(self,headers,origin,path):
+        if (self._calendar is None or not self._calendar.backup_available
+                or self._local_admission is None or path not in CALENDAR_BACKUP_UPLOAD_PATHS
+                or origin is None or headers.get("Host")!=origin.removeprefix("http://")
+                or headers.get("Origin")!=origin or headers.get("Sec-Fetch-Site","none") not in ("none","same-origin")
+                or "Authorization" in headers or headers.get("Content-Type")!="application/json"):
+            return False
+        receipt,confirm=CALENDAR_BACKUP_HEADERS
+        if path.endswith("/restore") and (headers.get(confirm)!="true"
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43}",headers.get(receipt,""))):
+            return False
+        if path.endswith("/inspect") and (receipt in headers or confirm in headers):return False
+        try:
+            token,proof=_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER)
+            self.session.run_bound(token,proof,self._local_admission.current_owner)
+            return path.endswith("/inspect") or self._calendar.restore_admitted(token,proof,headers.get(receipt))
+        except (PermissionError,self._driver_error):
+            return False
+
     def stop_chat(self):
+        if self._calendar is not None:self._calendar.revoke_backup()
         if self._restore is not None:self._restore.revoke()
         super().stop_chat()
 
@@ -153,6 +177,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         response=super().handle(method,path,headers,body,origin=origin)
         if self._restore is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
             self._restore.revoke()
+        if self._calendar is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
+            self._calendar.revoke_backup()
         if self._local_admission is None or method!="GET" or path!=ME or body or response.status!=200:
             return response
         status=json.loads(response.body)
@@ -171,6 +197,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),
+                *(["calendar.backup"] if self._calendar is not None and self._calendar.backup_available else []),
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
@@ -191,6 +218,26 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         try:
             if path.startswith("/api/calendar/"):
                 if self._calendar is None or self._local_admission is None:return denied()
+                if path.startswith("/api/calendar/backup/"):
+                    if not self._calendar.backup_available:return denied()
+                    if method=="GET" and path=="/api/calendar/backup/export" and not body:
+                        return WorkspaceResponse(200,"application/json; charset=utf-8",self._calendar.export_backup(token,proof))
+                    if method!="POST" or path not in CALENDAR_BACKUP_UPLOAD_PATHS:return denied(404)
+                    if headers.get("Content-Type")!="application/json":return denied(400)
+                    receipt,confirm=CALENDAR_BACKUP_HEADERS
+                    if path.endswith("/inspect"):
+                        if receipt in headers or confirm in headers:return denied(400)
+                        try:result=self._calendar.inspect_backup(token,proof,body)
+                        except ValueError:return _json(400,{"ok":False,"error":"CALENDAR_BACKUP_INVALID"})
+                        return _json(200,{"ok":True,**result})
+                    try:
+                        restored=self._calendar.restore_backup(token,proof,body,headers.get(receipt),headers.get(confirm)=="true")
+                    except WorkspaceConflict as exc:
+                        code=str(exc)
+                        if code in ("CALENDAR_INSPECTION_REQUIRED","CALENDAR_TARGET_NOT_EMPTY"):
+                            return _json(409,{"ok":False,"error":code})
+                        raise
+                    return _json(200,{"ok":True,"restored":restored})
                 if method=="GET" and path=="/api/calendar/reminders" and not body:
                     return self.session.run_bound(token,proof,lambda b:_json(200,{"ok":True,**self._calendar.list(b)}))
                 if method=="POST" and path=="/api/calendar/reminders":

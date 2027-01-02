@@ -89,6 +89,20 @@ class PostgreSQLCalendarRestoreCandidate:
     def __init__(self, connection, admission):
         self._scope=PostgreSQLWorkspacePreferences(connection,admission)
 
+    # @dev-id NOVA10-CALENDAR-006
+    # @purpose Bind the narrow restore port to the admitted calendar database and enrollment.
+    # @reason Ordinary data role and unrelated databases must not gain terminal-row restore.
+    def scoped_for(self,repository):
+        """Same local database and enrollment, distinct narrow restore login."""
+        from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
+        if (type(repository) is not PostgreSQLCalendarRepository
+                or repository._scope._admission is not self._scope._admission):
+            return False
+        left,right=repository._scope._con,self._scope._con
+        return (left is not right and not left.closed and not right.closed
+                and right.info.user==RESTORE_ROLE
+                and all(getattr(left.info,k)==getattr(right.info,k) for k in ("host","port","dbname")))
+
     def restore_empty_candidate(self,binding,records):
         from repositories.postgresql_workspace_restore_candidate import _check_role
         from services.calendar_backup import validated_records

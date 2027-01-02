@@ -38,6 +38,8 @@ CSRF_HEADER = 'X-Nova10-CSRF'
 MAX_BODY = 16384
 BACKUP_UPLOAD_PATHS = ("/api/workspace/backup/inspect","/api/workspace/backup/restore")
 BACKUP_RECEIPT_HEADER = "X-Nova10-Backup-Receipt"
+CALENDAR_BACKUP_UPLOAD_PATHS = ("/api/calendar/backup/inspect","/api/calendar/backup/restore")
+CALENDAR_BACKUP_HEADERS = ("X-Nova10-Calendar-Receipt","X-Nova10-Calendar-Confirm")
 KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
 KNOWLEDGE_OCR_PREVIEW_PATH = "/api/knowledge/ocr/preview"
 KNOWLEDGE_PDF_OCR_PREVIEW_PATH = "/api/knowledge/ocr/pdf-preview"
@@ -67,6 +69,9 @@ def workspace_body_limit(method, path):
         return CODING_BODY_LIMIT
     if method=="POST" and re.fullmatch(r"/api/conversations/[A-Za-z0-9_-]{32}/coding/bundle/(?:preview|save)",path):
         return BUNDLE_BODY_LIMIT
+    if method=="POST" and path in CALENDAR_BACKUP_UPLOAD_PATHS:
+        from services.calendar_backup import MAX_BYTES
+        return MAX_BYTES
     if method=="POST" and path in BACKUP_UPLOAD_PATHS:
         return BACKUP_MAX
     if method in ("POST","PATCH") and re.fullmatch(r"/api/projects/[A-Za-z0-9_-]{32}/notes(?:/[A-Za-z0-9_-]{32})?",path):
@@ -184,6 +189,10 @@ class WebWorkspaceController:
                 and headers.get("Sec-Fetch-Site","none") in ("none","same-origin")
                 and "Authorization" not in headers and headers.get("Content-Type")=="application/json"
                 and self.session.status(_read_cookie(headers.get("Cookie")),headers.get(CSRF_HEADER))["authenticated"])
+
+    def calendar_backup_upload_admitted(self,headers,origin,path):
+        # Only the explicit scoped PG host may admit calendar backup bodies.
+        return False
 
     def _knowledge_admitted(self,token,proof):
         if self._knowledge is None:return False

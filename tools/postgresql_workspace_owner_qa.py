@@ -116,9 +116,10 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
                 def set_b_research_active(active):
                     admin.execute("UPDATE system.workspace_owner_enrollments SET active=%s,revision=revision+1 WHERE owner_id=%s",
                                   (active,owner_b))
-                prefs.update(exercise_research(data,admission,set_observation,
-                    WindowsAccountObservation(SID_A,(1,2),1),WindowsAccountObservation(SID_B,(3,4),2),
-                    set_b_research_active,psycopg.Error))
+                with psycopg.connect(**params,user=RESTORE_ROLE,password=restore_password) as calendar_restore:
+                    prefs.update(exercise_research(data,admission,set_observation,
+                        WindowsAccountObservation(SID_A,(1,2),1),WindowsAccountObservation(SID_B,(3,4),2),
+                        set_b_research_active,psycopg.Error,admin=admin,restore=calendar_restore,owner_a=owner_a))
                 token,proof=pair()
                 require(ask(token,proof)==a,"PG_OWNER_PREF_BIND")
             def denied(operation):

@@ -112,6 +112,15 @@ class CalendarBackupCandidate:
                     "receipt":receipt, "reason":None if ready else "CALENDAR_TARGET_NOT_EMPTY"}
         return self._session.run_bound(token,proof,bound)
 
+    def restore_admitted(self,token,proof,receipt):
+        """Check the same bound, unexpired receipt before reading upload bytes."""
+        def check(binding):
+            preview=self._preview
+            return (preview is not None and preview[0] is binding and type(receipt) is str
+                    and receipt.isascii() and hmac.compare_digest(receipt,preview[1])
+                    and self._clock()<preview[3])
+        return self._session.run_bound(token,proof,check)
+
     def apply(self, token, proof, raw, receipt, *, confirm):
         def bound(binding):
             preview = self._preview

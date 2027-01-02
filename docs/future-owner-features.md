@@ -163,6 +163,18 @@ Sentetik sahip gercek React+PG HTTP adayi; normal startup
 ve mevcut canli DB'ye eklenmez. Yedek/restore UI ve imzali
 saat entegrasyonu, recurrence ve Gozcu ayri sonraki islerdir.
 
+SCHED-04 takvim yedek UI adayi: mevcut kisisel Ayarlar > Veriler
+icerisinde ayri takvim JSON indirme, exact SHA-256 ve kayit sayisi,
+salt okunur inceleme, bos hedefe acik onayli geri yukleme. Eski
+dokuz tablo yedegi ve format degismez. Yalniz ayni owner/admission,
+session ve ayrilmis restore portu acik baglandiginda calendar.backup
+yetkisi; 128 KiB siniri, Origin/CSRF ve gecerli tek kullanimlik
+makbuz body okunmadan kontrol edilir; bayt/digest/hedef son yazmada
+yeniden dogrulanir. Testte gercek tarayici indirme ve geri yukleme,
+dolu hedef/degismis dosya/tekrar/iptal/yanlis sahip reddi; sentetik
+sahipler ayri, canli DB ve normal urun startup kapali. Imzali saat,
+recurrence ve arka plan bildirimleri sonraki islerdir.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded
