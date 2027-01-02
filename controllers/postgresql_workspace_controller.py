@@ -20,6 +20,7 @@ from services.knowledge_owner import KnowledgeOwner
 from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_research import WorkspaceResearch
+from services.web_workspace_calendar import WorkspaceCalendar
 
 
 def route_mode(method, path):
@@ -57,7 +58,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None,restore=None,research_access=None):
+                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -70,6 +71,12 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._local_admission = local_admission
         self._restore=restore
         self._pull_binding=None
+        self._calendar=None
+        if calendar_access is not None:
+            if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
+                    or not calendar_access.scoped_for(repository,local_admission)):
+                raise ValueError("PG_CALENDAR_SCOPE")
+            self._calendar=calendar_access
         if research_access is not None:
             if (local_admission is None or type(research_access) is not WorkspaceResearch
                     or not research_access.local_only):
@@ -163,6 +170,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             knowledge_ready,ocr_ready,pdf_ocr_ready=self.session.run_bound(token,proof,scoped)
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
+                *(["calendar.local"] if self._calendar is not None else []),
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
@@ -181,6 +189,18 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if path.startswith("/api/calendar/"):
+                if self._calendar is None or self._local_admission is None:return denied()
+                if method=="GET" and path=="/api/calendar/reminders" and not body:
+                    return self.session.run_bound(token,proof,lambda b:_json(200,{"ok":True,**self._calendar.list(b)}))
+                if method=="POST" and path=="/api/calendar/reminders":
+                    fields=self._body(headers,body)
+                    return self.session.run_bound_write(token,proof,lambda b:_json(201,{"ok":True,"reminder":self._calendar.create(b,fields)}))
+                match=re.fullmatch(r"/api/calendar/reminders/([a-f0-9]{32})/cancel",path)
+                if method=="POST" and match:
+                    fields=self._body(headers,body)
+                    return self.session.run_bound_write(token,proof,lambda b:_json(200,{"ok":True,"reminder":self._calendar.cancel(b,match[1],fields)}))
+                return denied(403 if method=="GET" else 404)
             if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search","/api/research/preview"):
                 if self._research is None or self._local_admission is None:return denied()
                 if method=="POST" and path in ("/api/research/search","/api/research/preview"):

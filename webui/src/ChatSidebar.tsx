@@ -379,7 +379,7 @@ export function ChatSidebar({
         <div className="ow-sidebar-scroll">
           <nav className="ow-sidebar-nav" aria-label="Nova10 bölümleri">
             {MENU.filter((item) => (collapsed || item.id !== "Projeler") &&
-              (item.id === "Admin Paneli" ? managementAllowed(canAdmin,permissions) : permissions.includes(NAV_PERMISSION[item.id]))).map((item) =>
+              (item.id === "Admin Paneli" ? managementAllowed(canAdmin,permissions) : (permissions.includes(NAV_PERMISSION[item.id])||(item.id==="Görevler"&&permissions.includes("calendar.local"))))).map((item) =>
               <button type="button" key={item.id}
                 className={section === item.id ? "ow-nav-link active" : "ow-nav-link"}
                 onClick={() => { onNavigate(item.id); onCloseMobile(); }}

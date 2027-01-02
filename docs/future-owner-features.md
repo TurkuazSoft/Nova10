@@ -153,6 +153,16 @@ iki sahip, degisen dosya/hedef, iptal ve rollback testleri olmadan
 urun yukleme yok. Kullanici Veri ayarlariyla entegrasyon, urun
 schema upgrade ve canli aktivasyon sonraki adimdir.
 
+SCHED-03 takvim Tasks yuzeyi adayi: mevcut Gorevler bolumunde
+yalniz acik secilmis native owner PG calendar portu icin kalici
+bir defalik hatirlatma ekleme/listeleme/iptal. Work/model yetkisi
+vermez; ayri ana menu veya timer yok. Acik yerel tarih/dakika/IANA
+bolgesi ve onay; server tarafinda owner, CSRF, tip ve revizyon
+kontrolu. Saat dogrulanmadi, arka plan tetik ve ack kapali.
+Sentetik sahip gercek React+PG HTTP adayi; normal startup
+ve mevcut canli DB'ye eklenmez. Yedek/restore UI ve imzali
+saat entegrasyonu, recurrence ve Gozcu ayri sonraki islerdir.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

@@ -29,6 +29,7 @@ import { startDesktopHandoff } from "./DesktopHandoff";
 import { ChatSidebar } from "./ChatSidebar";
 import {FilesPanel} from "./ProjectFiles";
 import { SkillsPanel } from "./SkillsPanel";
+import {CalendarPanel} from "./CalendarPanel";
 import { TasksPanel } from "./TasksPanel";
 import { MemoryManager } from "./MemoryManager";
 import { AdminPanel } from "./AdminPanel";
@@ -322,11 +323,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
   const settingsGranted = permissions.includes("settings.personal");
   const canManage = managementAllowed(canAdmin,permissions);
   const bilgeGranted = permissions.includes("bilge.tasks");
+  const calendarGranted=permissions.includes("calendar.local");
+  const workGranted=permissions.includes("work.plan");
   const [managementTab,setManagementTab]=useState<ManagementTab>("overview");
   const [managementOpen,setManagementOpen]=useState(false);
   useEffect(() => {
-    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Bilge Görevleri" && !bilgeGranted)) setSection("Sohbet");
-  }, [section, memoryGranted, settingsGranted,bilgeGranted]);
+    if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Bilge Görevleri" && !bilgeGranted) || (section==="Görevler"&&!calendarGranted&&!workGranted)) setSection("Sohbet");
+  }, [section, memoryGranted, settingsGranted,bilgeGranted,calendarGranted,workGranted]);
   useEffect(()=>{ if(!canManage) setManagementOpen(false); },[canManage]);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("Genel");
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -1172,7 +1175,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
             "Görevler":"work.plan","Dosyalar":"files.preview","Skills":"skills.preview","Bilge Görevleri":"bilge.tasks",
             "Ayarlar":"settings.personal","Admin Paneli":"admin.panel.view"};
           if (next === "Admin Paneli") { if (canManage) {setManagementTab("overview");setManagementOpen(true);} }
-          else if (permissions.includes(required[next])) setSection(next);
+          else if (permissions.includes(required[next])||(next==="Görevler"&&calendarGranted)) setSection(next);
         }}
         onProfile={() => { if (permissions.includes("settings.personal")) { setSettingsTab("Hesap"); setSection("Ayarlar"); } }}
         onAppearance={(returnFocus) => { appearanceReturnFocus.current = returnFocus; setAppearanceOpen(true); }}
@@ -1351,13 +1354,13 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         ) : section === "Skills" ? (
           permissions.includes("skills.preview") ? <SkillsPanel key={csrf} csrf={csrf}/> : <div role="alert">Beceri kataloğu erişimi yok.</div>
         ) : section === "Görevler" ? (
-          <TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
+          <>{calendarGranted&&<CalendarPanel key={csrf} csrf={csrf}/>}{workGranted&&<TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
             onCreate={()=>{void createEmptyConversation("", "Work");}}
             onOpen={(id)=>{void readConversationList().then(rows=>{
               const chat=rows.find(row=>row.id===id);
               if(chat) void openConversation(chat);
               else setSidebarNotice("Görev sohbeti bulunamadı.");
-            }).catch(()=>setSidebarNotice("Görev sohbeti okunamadı."));}} />
+            }).catch(()=>setSidebarNotice("Görev sohbeti okunamadı."));}} />}</>
         ) : section === "Bilge Görevleri" ? (
           bilgeGranted ? <BilgeTasks key={csrf} csrf={csrf} onModels={canManage&&permissions.includes("models.providers")?()=>{setManagementTab("providers");setManagementOpen(true);}:undefined}/> : <div role="alert">Bilge görevi erişimi yok.</div>
         ) : section === "Ayarlar" ? (

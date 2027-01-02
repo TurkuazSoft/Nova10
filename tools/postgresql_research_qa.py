@@ -223,8 +223,11 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
     runtime=PortableOllamaRuntime(Path(runtime_root.name))
     chat=WorkspaceLocalChat(None,None,job_port=PostgreSQLChatJobPort(session,repo),
                             selection_guard=runtime.require_ready)
+    from services.web_workspace_calendar import WorkspaceCalendar
+    from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository
+    calendar=WorkspaceCalendar(PostgreSQLCalendarRepository(repo))
     controller=PostgreSQLWorkspaceController(session,repo,driver_error,assets=assets,backup=backup,
-        local_admission=admission,portable_runtime=runtime,local_chat=chat,research_access=service)
+        local_admission=admission,portable_runtime=runtime,local_chat=chat,research_access=service,calendar_access=calendar)
     native=Mock()
     native.handle.return_value=SimpleNamespace(status_code=401,body={"ok":False},request_id="fixture")
     server=ControlPlaneHttpServer(native,"127.0.0.1",0,5,16384,web_workspace=controller)
@@ -298,6 +301,42 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 expect(panel.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
                 expect(draft).to_have_value(re.compile("Taslak korunacak.*https://example.com/door",re.S))
                 require(export(a,ap)==before_a,"PG_RESEARCH_BROWSER_A_WITHDRAW_CHANGED")
+                # Actual Tasks navigation with independent calendar-only permission.
+                page.get_by_role("button",name="Görevler",exact=True).click()
+                calendar_panel=page.get_by_role("region",name="Zamanlanmış görevler",exact=True)
+                expect(calendar_panel.get_by_text("Bir defalık kişisel hatırlatmalar.",exact=False)).to_be_visible()
+                expect(page.get_by_role("button",name="Yeni plan taslağı")).to_have_count(0)
+                calendar_panel.get_by_label("Hatırlatma",exact=True).fill("Synthetic calendar browser A")
+                calendar_panel.get_by_label("Yerel tarih ve saat").fill("2027-01-04T10:00")
+                calendar_panel.get_by_label("Saat dilimi (IANA)").fill("invalid/zone")
+                with page.expect_response(lambda r:r.url==origin+"/api/calendar/reminders" and r.request.method=="POST") as invalid_calendar:
+                    calendar_panel.get_by_role("button",name="Hatırlatmayı kaydet").click()
+                require(invalid_calendar.value.status==400,"PG_CALENDAR_BROWSER_ZONE_REFUSED")
+                expect(calendar_panel.get_by_role("alert")).to_contain_text("Bilgileri kontrol et")
+                expect(calendar_panel.get_by_label("Hatırlatma",exact=True)).to_have_value("Synthetic calendar browser A")
+                expect(calendar_panel.get_by_role("button",name="Hatırlatmayı kaydet")).to_be_enabled()
+                calendar_panel.get_by_label("Saat dilimi (IANA)").fill("Europe/Istanbul")
+                with page.expect_response(lambda r:r.url==origin+"/api/calendar/reminders" and r.request.method=="POST") as made:
+                    calendar_panel.get_by_role("button",name="Hatırlatmayı kaydet").click()
+                require(made.value.status==201,"PG_CALENDAR_BROWSER_CREATE")
+                created=made.value.json()["reminder"]
+                require(created["due_utc"]==1799046000 and created["state"]=="scheduled","PG_CALENDAR_BROWSER_UTC")
+                card=calendar_panel.get_by_role("listitem").filter(has_text="Synthetic calendar browser A")
+                expect(card.get_by_text("Planlandı",exact=False)).to_be_visible()
+                with page.expect_response(lambda r:r.url.endswith("/cancel") and "/api/calendar/" in r.url) as stopped:
+                    card.get_by_role("button",name="Hatırlatmayı iptal et").click()
+                require(stopped.value.status==200,"PG_CALENDAR_BROWSER_CANCEL")
+                expect(card.get_by_text("İptal edildi",exact=False)).to_be_visible()
+                expect(card.get_by_role("button",name="Hatırlatmayı iptal et")).to_have_count(0)
+                calendar_headers={"Origin":origin,"X-Nova10-CSRF":ap}
+                require(a.request.get(origin+"/api/calendar/reminders",headers={**calendar_headers,"X-Nova10-CSRF":"invalid"}).status==403,"PG_CALENDAR_BROWSER_CSRF")
+                require(a.request.post(origin+"/api/calendar/reminders",headers=calendar_headers,data={"title":"Injected owner","local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True,"owner_id":"10000000-0000-0000-0000-000000000002"}).status==400,"PG_CALENDAR_BROWSER_OWNER_INJECTION")
+                require(a.request.post(origin+"/api/calendar/reminders",headers={**calendar_headers,"Origin":"https://invalid.example"},data={"title":"Cross origin","local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True}).status==403,"PG_CALENDAR_BROWSER_ORIGIN")
+
+                require(a.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/acknowledge",headers=calendar_headers,data={"confirm":True,"revision":2}).status==404,"PG_CALENDAR_BROWSER_ACK_CLOSED")
+                require(export(a,ap)==before_a,"PG_CALENDAR_BROWSER_LEGACY_UNCHANGED")
+                set_observation(obs_b)
+                require(a.request.get(origin+"/api/calendar/reminders",headers=calendar_headers).status==403,"PG_CALENDAR_BROWSER_NATIVE_REVOKE")
                 # B gets a new durable binding without sharing A's configuration.
                 a.close();set_observation(obs_b)
                 bc=browser.new_context(service_workers="block")
@@ -321,6 +360,12 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 expect(dataset.get_by_label("JSONL seç",exact=False)).to_have_value("")
                 expect(dataset.get_by_role("button",name="Özet ve SHA-256 indir")).to_have_count(0)
                 pg.keyboard.press("Escape")
+                pg.get_by_role("button",name="Görevler",exact=True).click()
+                b_cal=pg.get_by_role("region",name="Zamanlanmış görevler",exact=True)
+                expect(b_cal.get_by_text("Ayrı hatırlatma B",exact=True)).to_be_visible()
+                expect(b_cal.get_by_text("Synthetic calendar browser A",exact=True)).to_have_count(0)
+                b_headers={"Origin":origin,"X-Nova10-CSRF":login.value.json()["csrf"]}
+                require(bc.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/cancel",headers=b_headers,data={"revision":2,"confirm":True}).status==404,"PG_CALENDAR_BROWSER_OTHER_OWNER")
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
                 bc.close()
                 require(len(captures)==2,"PG_RESEARCH_BROWSER_EXTRA_QUERY")
@@ -356,6 +401,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             set_observation(obs_a)
             plain=_login(request,session)
             call(plain,"GET","/api/research/status",expected=403)
+            call(plain,"GET","/api/calendar/reminders",expected=403)
             call(plain,"POST","/api/research/configure",SELECT,403)
             b=pair(obs_b);before_b=export(b)
             h=pair(obs_a);before_a=export(h)
@@ -465,6 +511,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["research_owner_browser_fixture"]=browser_result
         receipt["research_page_preview_browser_fixture"]=browser_result
         receipt["dataset_local_preview_browser"]=browser_result
+        receipt["calendar_owner_tasks_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline
