@@ -1354,3 +1354,10 @@ fiziksel owner onayi, gercek SearXNG/harici sorgu veya tam browser
 kabulunun yerine gecmez. Native artifact ek kaniti
 `research_native_peer_http_fixture`; Linux kontrat kontrolu bu alan
 icin PASS uretmez.
+
+Windows PG receipt gate (8c1c885, CI 53242248925) stopped at strict
+`PG_QA_PREFERENCES_RECEIPT`: the newly performed native peer HTTP check
+was returned by the child but not included in the outer exact allowlist.
+Require `research_native_peer_http_fixture=PASS` explicitly; missing,
+NOT_RUN or unknown fields still fail. No product logic, test step or
+native permission is changed by this receipt correction.

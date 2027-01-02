@@ -12,6 +12,18 @@ from services.control_plane_contracts import ControlPlaneRequest
 from tools.portable_postgresql import PortablePostgreSQLError
 
 class LocalWorkspaceTests(unittest.TestCase):
+    def test_native_research_receipt_requires_exact_peer_result(self):
+        from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
+        keys=("research_native_peer_http_fixture",)
+        receipt=expected_preferences_receipt()
+        validate_preferences_receipt(receipt)
+        for key in keys:
+            self.assertEqual(receipt[key],"PASS")
+            missing=dict(receipt);del missing[key]
+            for invalid in (missing,dict(receipt,**{key:"NOT_RUN"}),dict(receipt,unexpected="PASS")):
+                with self.assertRaisesRegex(RuntimeError,"PG_QA_PREFERENCES_RECEIPT"):
+                    validate_preferences_receipt(invalid)
+
     def test_noninteractive_refused(self):
         with self.assertRaises(PortablePostgreSQLError):
             run_local_workspace(source=io.StringIO("EVET\n"),output=io.StringIO())

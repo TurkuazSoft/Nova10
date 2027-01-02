@@ -31,6 +31,38 @@ def require(ok, code):
         raise RuntimeError(code)
 
 
+
+def expected_preferences_receipt():
+    """Exact Windows qualification receipt; every performed gate is mandatory."""
+    expected_ocr={"selected_pdf_owner_browser_native":"PASS","selected_pdf_native_cli_transport":"PASS","knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
+    return {**expected_ocr,"selected_pdf_owner_repository_scope":"PASS","selected_pdf_owner_dispatch":"PASS","research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","research_native_peer_http_fixture":"PASS","http_preferences_parity":"PASS","http_preferences_scope":"PASS",
+                "http_preferences_rollback":"PASS","http_preferences_routes":6,
+                "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",
+                "http_resource_routes":26,"http_history_parity":"PASS","http_history_scope":"PASS",
+                "http_history_rollback":"PASS","http_total_routes":30,
+                "http_backup_parity":"PASS","http_backup_scope":"PASS","http_backup_rollback":"PASS","http_backup_routes":3,
+                "http_chat_parity":"PASS","http_chat_scope":"PASS","http_chat_replay":"PASS","http_chat_cancel":"PASS",
+                "http_chat_revoke":"PASS","http_chat_stop_restart":"PASS","http_chat_routes":3, "status":"PASS", "settings_fields":5, "project_limit":100,
+                "owners":2, "writer_lock":"PASS", "revoked_write_rollback":"PASS",
+                "delete_project":"PASS", "delete_attachment_guards":"PASS",
+                "delete_detach_rollback":"PASS", "conversation_metadata":"PASS", "conversation_limit":200,
+                "conversation_cross_owner":"PASS", "conversation_rollback":"PASS", "conversation_read":"PASS",
+                "history_bounds":"PASS", "history_owner_revoke":"PASS", "historical_job_refs":"PASS", "job_reserve_fail":"PASS", "job_replay_owner_rollback":"PASS", "job_finish_atomic":"PASS", "job_finish_owner_rollback":"PASS", "chat_delete_cascade":"PASS", "chat_delete_owner_rollback":"PASS", "job_interrupt_owner":"PASS", "note_crud":"PASS", "note_limits":"PASS", "note_owner_rollback":"PASS", "file_crud":"PASS", "file_limits":"PASS", "file_owner_rollback":"PASS", "selected_attachment_snapshot":"PASS", "selected_attachment_revoke":"PASS", "selected_attachment_metadata":"PASS", "template_crud":"PASS", "template_limits":"PASS", "template_owner_rollback":"PASS", "fixture_receipt_read":"PASS", "fixture_job_exclusion":"PASS", "fixture_owner_rollback":"PASS", "work_job_read":"PASS", "work_job_order_limit":"PASS", "work_job_owner_revoke":"PASS", "message_search_literal":"PASS", "message_search_limit":"PASS", "message_search_owner_revoke":"PASS", "fork_plan_parity":"PASS", "fork_plan_boundary":"PASS", "fork_plan_owner_readonly":"PASS", "fork_write":"PASS", "fork_write_owner_rollback":"PASS", "fork_write_chain":"PASS", "fork_sql_boundary":"PASS", "summary_save_parity":"PASS", "summary_owner_rollback":"PASS", "summary_source_history":"PASS", "data_port_contract":"PASS", "data_port_scope":"PASS", "data_port_service":"PASS", "data_port_methods":27, "job_port_parity":"PASS", "job_port_replay":"PASS", "job_port_fence":"PASS", "job_port_owner_rollback":"PASS", "backup_export_exact":"PASS", "backup_export_scope":"PASS", "backup_export_limits":"PASS", "backup_export_sqlite_restore":"PASS", "backup_inspect_parity":"PASS", "backup_inspect_scope":"PASS", "backup_inspect_digest":"PASS", "backup_inspect_read_only":"PASS", "backup_restore_exact":"PASS", "backup_restore_role":"PASS", "backup_restore_scope":"PASS", "backup_restore_rollback":"PASS", "message_crud":"NOT_RUN",
+                "full_relational_crud":"NOT_RUN",
+                "product_adapter":"NOT_RUN",
+                "knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
+                "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
+                "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
+                "knowledge_owner_writer_lock":"PASS",
+                "knowledge_http_parity":"PASS","knowledge_http_scope":"PASS",
+                "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
+                "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
+                "knowledge_http_storage_failure":"PASS","knowledge_ocr_preview_http_synthetic":"PASS"}
+
+
+def validate_preferences_receipt(preferences):
+    require(preferences == expected_preferences_receipt(), "PG_QA_PREFERENCES_RECEIPT")
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -250,30 +282,7 @@ def main():
                     v == "PASS" or isinstance(v, dict) and v.get("status") == "PASS"
                     for v in receipt["checks"].values()), "PG_QA_NATIVE_RECEIPT")
         preferences = receipt["checks"].get("workspace_preferences_parity", {})
-        expected_ocr={"selected_pdf_owner_browser_native":"PASS","selected_pdf_native_cli_transport":"PASS","knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
-        require(preferences == {**expected_ocr,"selected_pdf_owner_repository_scope":"PASS","selected_pdf_owner_dispatch":"PASS","research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","http_preferences_parity":"PASS","http_preferences_scope":"PASS",
-                "http_preferences_rollback":"PASS","http_preferences_routes":6,
-                "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",
-                "http_resource_routes":26,"http_history_parity":"PASS","http_history_scope":"PASS",
-                "http_history_rollback":"PASS","http_total_routes":30,
-                "http_backup_parity":"PASS","http_backup_scope":"PASS","http_backup_rollback":"PASS","http_backup_routes":3,
-                "http_chat_parity":"PASS","http_chat_scope":"PASS","http_chat_replay":"PASS","http_chat_cancel":"PASS",
-                "http_chat_revoke":"PASS","http_chat_stop_restart":"PASS","http_chat_routes":3, "status":"PASS", "settings_fields":5, "project_limit":100,
-                "owners":2, "writer_lock":"PASS", "revoked_write_rollback":"PASS",
-                "delete_project":"PASS", "delete_attachment_guards":"PASS",
-                "delete_detach_rollback":"PASS", "conversation_metadata":"PASS", "conversation_limit":200,
-                "conversation_cross_owner":"PASS", "conversation_rollback":"PASS", "conversation_read":"PASS",
-                "history_bounds":"PASS", "history_owner_revoke":"PASS", "historical_job_refs":"PASS", "job_reserve_fail":"PASS", "job_replay_owner_rollback":"PASS", "job_finish_atomic":"PASS", "job_finish_owner_rollback":"PASS", "chat_delete_cascade":"PASS", "chat_delete_owner_rollback":"PASS", "job_interrupt_owner":"PASS", "note_crud":"PASS", "note_limits":"PASS", "note_owner_rollback":"PASS", "file_crud":"PASS", "file_limits":"PASS", "file_owner_rollback":"PASS", "selected_attachment_snapshot":"PASS", "selected_attachment_revoke":"PASS", "selected_attachment_metadata":"PASS", "template_crud":"PASS", "template_limits":"PASS", "template_owner_rollback":"PASS", "fixture_receipt_read":"PASS", "fixture_job_exclusion":"PASS", "fixture_owner_rollback":"PASS", "work_job_read":"PASS", "work_job_order_limit":"PASS", "work_job_owner_revoke":"PASS", "message_search_literal":"PASS", "message_search_limit":"PASS", "message_search_owner_revoke":"PASS", "fork_plan_parity":"PASS", "fork_plan_boundary":"PASS", "fork_plan_owner_readonly":"PASS", "fork_write":"PASS", "fork_write_owner_rollback":"PASS", "fork_write_chain":"PASS", "fork_sql_boundary":"PASS", "summary_save_parity":"PASS", "summary_owner_rollback":"PASS", "summary_source_history":"PASS", "data_port_contract":"PASS", "data_port_scope":"PASS", "data_port_service":"PASS", "data_port_methods":27, "job_port_parity":"PASS", "job_port_replay":"PASS", "job_port_fence":"PASS", "job_port_owner_rollback":"PASS", "backup_export_exact":"PASS", "backup_export_scope":"PASS", "backup_export_limits":"PASS", "backup_export_sqlite_restore":"PASS", "backup_inspect_parity":"PASS", "backup_inspect_scope":"PASS", "backup_inspect_digest":"PASS", "backup_inspect_read_only":"PASS", "backup_restore_exact":"PASS", "backup_restore_role":"PASS", "backup_restore_scope":"PASS", "backup_restore_rollback":"PASS", "message_crud":"NOT_RUN",
-                "full_relational_crud":"NOT_RUN",
-                "product_adapter":"NOT_RUN",
-                "knowledge_repository_parity":"PASS","knowledge_owner_scope":"PASS",
-                "knowledge_revision_backup_roundtrip":"PASS","knowledge_final_owner_rollback":"PASS",
-                "knowledge_role_and_context":"PASS","knowledge_reopen":"PASS",
-                "knowledge_owner_writer_lock":"PASS",
-                "knowledge_http_parity":"PASS","knowledge_http_scope":"PASS",
-                "knowledge_http_native_revoke":"PASS","knowledge_http_cancel_logout":"PASS",
-                "knowledge_http_prebody":"PASS","knowledge_http_durable_revoke":"PASS",
-                "knowledge_http_storage_failure":"PASS","knowledge_ocr_preview_http_synthetic":"PASS"}, "PG_QA_PREFERENCES_RECEIPT")
+        validate_preferences_receipt(preferences)
         require(digest(browser)==browser_sha,"PG_OCR_BROWSER_CHANGED")
         receipt["ocr_browser"]={"browser_sha256":browser_sha,"browser_version":browser_version,
                                 "playwright_version":"1.62.0","native_qa_only":True}
