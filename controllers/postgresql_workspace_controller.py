@@ -181,13 +181,14 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
-            if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
+            if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search","/api/research/preview"):
                 if self._research is None or self._local_admission is None:return denied()
-                if method=="POST" and path=="/api/research/search":
+                if method=="POST" and path in ("/api/research/search","/api/research/preview"):
                     fields=self._body(headers,body)
                     def admit(binding,deadline):
                         self._research_owner(binding)
-                        return self._research.admit(binding,fields,session_deadline=deadline,
+                        admission=self._research.admit_page if path.endswith("/preview") else self._research.admit
+                        return admission(binding,fields,session_deadline=deadline,
                             owner_guard=self._research_worker_guard)
                     job=self.session.run_bound_timed(token,proof,admit,on_reject=lambda job:job.cancel())
                     self._research.wait(job)

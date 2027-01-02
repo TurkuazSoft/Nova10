@@ -130,6 +130,51 @@ class SearxngWorkspaceTests(unittest.TestCase):
         self.transport.assert_not_called()
         self.assertEqual(baseline,self.repo.backup_snapshot())
 
+    def test_page_preview_exact_latest_result_and_no_persistence(self):
+        baseline=self.repo.backup_snapshot()
+        self.assertEqual(self.call("POST","configure",SELECT)[0],200)
+        selected=self.call("POST","search",SEARCH)[1]
+        fields={"receipt":selected["preview_receipt"],"index":0,"confirm":True}
+        url=RESULT["results"][0]["url"]
+        data={"url":url,"text":"OEM 9807289880 Türkçe","sha256":"a"*64}
+        with patch("services.research_page_preview.read_page",return_value=data) as reader:
+            for bad in (dict(fields,url="https://example.net/"),dict(fields,confirm=False),dict(fields,index=True),dict(fields,index=1),dict(fields,receipt="x")):
+                self.assertEqual(self.call("POST","preview",bad)[0],400)
+            self.assertEqual(self.request("POST","/api/research/preview",fields,{"Cookie":self.cookie,"Origin":self.origin})[0],403)
+            reader.assert_not_called()
+            code,value=self.call("POST","preview",fields)
+            self.assertEqual(code,200)
+            self.assertEqual(value["page"],data)
+            self.assertEqual(reader.call_args.args[0],url)
+            self.assertEqual(len(self.requests),1)
+            fresh=self.call("POST","search",SEARCH)[1]
+            self.assertNotEqual(selected["preview_receipt"],fresh["preview_receipt"])
+            self.assertEqual(self.call("POST","preview",fields)[0],400)
+            self.assertEqual(reader.call_count,1)
+            self.call("POST","configure",SELECT)
+            self.assertEqual(self.call("POST","preview",dict(fields,receipt=fresh["preview_receipt"]))[0],403)
+        self.assertEqual(baseline,self.repo.backup_snapshot())
+
+    def test_page_preview_revoke_discards_late_result(self):
+        self.call("POST","configure",SELECT)
+        fields={"receipt":self.call("POST","search",SEARCH)[1]["preview_receipt"],"index":0,"confirm":True}
+        entered,release=Event(),Event()
+        def fixture(url,job):
+            entered.set();release.wait(5)
+            return {"url":url,"text":"late","sha256":"b"*64}
+        with patch("services.research_page_preview.read_page",side_effect=fixture):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(self.call,"POST","preview",fields)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    self.assertEqual(self.call("POST","revoke",{"confirm":True})[0],200)
+                    code,payload=future.result(timeout=2)
+                    self.assertEqual(code,403)
+                    self.assertNotIn("page",payload)
+                finally:release.set()
+            self.service._worker.join(2)
+        self.assertFalse(self.service._worker.is_alive())
+
     def test_same_provider_refresh_changes_ephemeral_selection_revision(self):
         initial=self.call("GET","status")[1]["selection_revision"]
         first=self.call("POST","configure",SELECT)[1]["selection_revision"]

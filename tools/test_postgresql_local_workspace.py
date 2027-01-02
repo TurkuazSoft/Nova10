@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:

@@ -9,6 +9,7 @@ import json
 import os
 from threading import Event, Thread
 from urllib.parse import parse_qs
+from unittest.mock import patch
 from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
 from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
 from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBackupPort
@@ -18,6 +19,7 @@ from tools.postgresql_workspace_http_qa import _server, _login
 
 QUERY="Türkçe OEM ön kapı 9807289880"
 SOURCE={"title":"Sentetik kapı","url":"https://example.com/door","snippet":"Ön kapı 9807289880"}
+PAGE={"url":SOURCE["url"],"text":"Sentetik sayfa metni 9807289880 Türkçe","sha256":"c"*64}
 SELECT={"provider":"searxng-local","confirm":True}
 SEARCH={"query":QUERY,"confirm":True}
 
@@ -160,11 +162,18 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(len(captures)==2 and all(path=="/search" and
                     wire=={"q":[QUERY],"format":["json"]} and "Cookie" not in headers and
                     "Authorization" not in headers for path,headers,wire in captures),"PG_RESEARCH_BROWSER_WIRE")
+                with patch("services.research_page_preview.read_page",return_value=PAGE) as reader:
+                    panel.get_by_role("button",name="Bu sayfayı webden oku").click()
+                    expect(panel.get_by_text(PAGE["text"],exact=True)).to_be_visible()
+                    require(reader.call_count==1 and reader.call_args.args[0]==SOURCE["url"],"PG_PAGE_BROWSER_SELECTED")
+                    panel.get_by_role("button",name="Sayfa metnini taslağa ekle").click()
+                    expect(draft).to_have_value(re.compile("Taslak korunacak.*Sentetik sayfa metni",re.S))
                 require(export(a,ap)==before_a,"PG_RESEARCH_BROWSER_A_CHANGED")
                 # Destroy the active provider without selecting a cloud default.
                 service.withdraw_local_provider()
                 expect(panel.get_by_text("Sunucu kullanılabilir bir sağlayıcı bildirmedi.",exact=False)).to_be_visible(timeout=10000)
                 expect(panel.get_by_role("link",name=SOURCE["title"])).to_have_count(0)
+                expect(panel.get_by_text(PAGE["text"],exact=True)).to_have_count(0)
                 expect(panel.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
                 expect(draft).to_have_value(re.compile("Taslak korunacak.*https://example.com/door",re.S))
                 require(export(a,ap)==before_a,"PG_RESEARCH_BROWSER_A_WITHDRAW_CHANGED")
@@ -236,6 +245,13 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
                 release.set()
             result=call(h,"POST","/api/research/search",SEARCH)
             require(result["provider"]=="searxng-local" and result["results"]==[SOURCE],"PG_RESEARCH_RESULT")
+            fields={"receipt":result["preview_receipt"],"index":0,"confirm":True}
+            with patch("services.research_page_preview.read_page",return_value=PAGE) as reader:
+                call(h,"POST","/api/research/preview",dict(fields,url="https://example.net/"),400)
+                call({**h,"X-Nova10-CSRF":"invalid"},"POST","/api/research/preview",fields,403)
+                require(not reader.called,"PG_PAGE_UNREQUESTED")
+                require(call(h,"POST","/api/research/preview",fields)["page"]==PAGE,"PG_PAGE_SELECTED")
+                require(reader.call_count==1 and reader.call_args.args[0]==SOURCE["url"],"PG_PAGE_EXACT")
             if captures is None:
                 require(call(h,"POST","/api/research/search",{"query":"missing fixture","confirm":True})["results"]==[],"PG_RESEARCH_EXACT")
             else:
@@ -259,6 +275,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
                 require(not call(h,"GET","/api/research/status")["configured"],"PG_RESEARCH_OBS_REPLAY")
                 require(export(h)==before_a,"PG_RESEARCH_A_CHANGED")
                 b=pair(obs_b)
+                call(b,"POST","/api/research/preview",fields,403)
                 require(not call(b,"GET","/api/research/status")["configured"],"PG_RESEARCH_B_REPLAY")
                 call(b,"POST","/api/research/configure",SELECT)
                 try:race(b,lambda:set_b_active(False))
@@ -286,7 +303,6 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
     browser_config=browser_input()
     browser_result=None
     if os.name=="nt":
-        from unittest.mock import patch
         from tools.windows_memory_account import _read_process_identity
         from tools.windows_research_listener import _NativePeerCustody
         from services.searxng_loopback_candidate import search_local
@@ -313,11 +329,12 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             if browser_config:
                 browser_result=run_browser(data,admission,set_observation,obs_a,obs_b,
                     driver_error,fixture,browser_config)
-    receipt={"research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS"}
+    receipt={"research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","research_page_preview_http":"PASS"}
     if os.name=="nt":
         receipt["research_native_peer_http_fixture"]="PASS"
     if browser_result:
         receipt["research_owner_browser_fixture"]=browser_result
+        receipt["research_page_preview_browser_fixture"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

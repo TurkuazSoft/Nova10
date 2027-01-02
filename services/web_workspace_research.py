@@ -8,6 +8,7 @@
 import http.client
 import json
 import re
+import secrets
 import socket
 import ssl
 from threading import Event, Lock, Thread, Timer
@@ -213,8 +214,12 @@ class WorkspaceResearch:
         self._key=None
         self._epoch=object()
         self._job=self._worker=None
+        self._page_receipt=None
+        self._page_rows=()
 
     def _invalidate(self):
+        self._page_receipt=None
+        self._page_rows=()
         self._epoch=object()
         self._selection_revision+=1
         if self._job is not None:
@@ -321,7 +326,10 @@ class WorkspaceResearch:
                 raise ResearchError("RESEARCH_BUSY")
             if self._job is not None and not self._job.cancelled.is_set():
                 raise ResearchError("RESEARCH_BUSY")
+            self._page_receipt=None
+            self._page_rows=()
             job=_Search(binding,self._epoch,self._timeout,session_deadline=session_deadline,owner_guard=owner_guard)
+            job.kind="search"
             # Admission already ran under the session lock; the guard runs
             # only on the worker / waiter outside this lock.
             job.check(check_owner=False)
@@ -334,6 +342,55 @@ class WorkspaceResearch:
                 self._job=self._worker=None
                 raise ResearchError("RESEARCH_PROVIDER_UNAVAILABLE") from None
             return job
+
+    # @dev-id NOVA10-RESEARCH-107
+    # @purpose Read only one selected result from the latest live local-aware search.
+    # @contract Same authenticated session, exact receipt/index and explicit consent;
+    # no supplied URL, no stored content, one shared revocable worker.
+    def admit_page(self,binding,fields,*,session_deadline=None,owner_guard=None):
+        if self._local_only and owner_guard is None:
+            raise PermissionError("RESEARCH_NOT_CONFIGURED")
+        with self._lock:
+            self._refresh_local_locked()
+            if (not self._versioned_selection or binding is None or self._binding is not binding
+                    or self._provider is None or self._page_receipt is None):
+                raise PermissionError("RESEARCH_NOT_CONFIGURED")
+            if (set(fields)!={"receipt","index","confirm"} or fields["confirm"] is not True
+                    or type(fields["receipt"]) is not str or fields["receipt"]!=self._page_receipt
+                    or type(fields["index"]) is not int or not 0<=fields["index"]<len(self._page_rows)):
+                raise ValueError("RESEARCH_QUERY_INVALID")
+            if self._worker is not None and self._worker.is_alive() or self._job is not None and not self._job.cancelled.is_set():
+                raise ResearchError("RESEARCH_BUSY")
+            from services.research_page_preview import preview_link
+            url=self._page_rows[fields["index"]]
+            preview_link(url)
+            job=_Search(binding,self._epoch,self._timeout,session_deadline=session_deadline,owner_guard=owner_guard)
+            job.kind="page"
+            job.check(check_owner=False)
+            self._job=job
+            self._worker=Thread(target=self._run_page,args=(job,url),daemon=True,name="nova10-research-page")
+            try:
+                self._worker.start()
+            except RuntimeError:
+                self._job=self._worker=None
+                raise ResearchError("RESEARCH_PAGE_DENIED") from None
+            return job
+
+    def _run_page(self,job,url):
+        try:
+            from services.research_page_preview import read_page
+            job.check()
+            if self._local_peer is not None:
+                self._local_peer.check()
+            value=read_page(url,job)
+            job.check()
+            job.publish(result={"page":value})
+        except PermissionError:
+            job.publish(error="RESEARCH_REVOKED")
+        except ResearchError as exc:
+            job.publish(error="RESEARCH_TIMEOUT" if str(exc)=="RESEARCH_TIMEOUT" else "RESEARCH_PAGE_DENIED")
+        except Exception:
+            job.publish(error="RESEARCH_PAGE_DENIED")
 
     def _run(self,job,provider,key,port,query):
         try:
@@ -418,5 +475,9 @@ class WorkspaceResearch:
                     self._binding=self._key=self._provider=None
                     raise PermissionError("RESEARCH_NOT_CONFIGURED") from None
             if self._versioned_selection:
+                if job.kind=="search":
+                    self._page_rows=tuple(row["url"] for row in job.result["results"])
+                    self._page_receipt=secrets.token_urlsafe(24)
+                    return {**job.result,"selection_revision":self._selection_revision,"preview_receipt":self._page_receipt}
                 return {**job.result,"selection_revision":self._selection_revision}
             return job.result

@@ -1376,3 +1376,21 @@ React/HTTP, gercek TCP/process custody (sentetik enrollment ve saglayici),
 ayni provider revizyonu, kaynak secimi, geri cekme ve iki owner yedegi
 birlikte dogrulanir. Linux developer browser fixture'i istege baglidir;
 fiziksel hesap/harici arama veya sayfa crawler kabulunun yerine gecmez.
+
+### Seçili kamuya açık HTTPS sayfa önizlemesi
+
+Yerel sağlayıcıyı bilen oturumda son aramanın geçici rastgele sonuç makbuzu
+ve sıra numarasıyla, yalnız kullanıcının ayrıca **Bu sayfayı webden oku**
+tıklamasından sonra tek GET yapılır. URL girişi, otomatik sorgu, çerez,
+anahtar, sohbet geçmişi, referer, proxy ve yeniden yönlendirme yok. İlk
+kapsam sorgu/fragment içermeyen ASCII HTTPS bağlantıları, port 443 ve
+public IPv4; DNS A cevaplarının tamamı public olmalı, seçilen sayısal
+peer sabitlenir, TLS sertifikası özgün hostname ile doğrulanır. 128 KiB
+body, 160 KiB wire, 2 KiB UTF-8 metin; yalnız HTML/plain, script/style
+çalıştırılmaz, compressed/download/binary reddedilir. Ham yanıt SHA-256
+ve kaynak URL gösterilir; bu bir doğruluk onayı değildir. Önizleme ve
+makbuz sadece bellek, ortak revocable worker/owner scope; yeni arama,
+reconfigure, revoke ve logout eski makbuzu iptal eder. Taslağa ekleme
+ayrı ve kullanıcı gönderimi olmadan model çağrısı yok. Eski yalnız
+Ollama sözleşmesi değişmez. Native dış web/TLS ve fiziksel PC kabulü
+ayrı; test fixture'ı gerçek kullanıcı verisi veya dış provider kullanmaz.

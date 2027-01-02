@@ -386,13 +386,14 @@ class WebWorkspaceController:
         """Trusted host dispatch; the default SQLite path keeps its session lock."""
         if self._data is None:
             return denied(403 if method == 'GET' else 404)
-        if method == "POST" and path == "/api/research/search":
+        if method == "POST" and path in ("/api/research/search","/api/research/preview"):
             if self._research is None:
                 return denied()
             fields=self._body(headers,body)
             proof=headers.get(CSRF_HEADER)
+            admit=self._research.admit_page if path.endswith("/preview") else self._research.admit
             job=self.session.run_bound_timed(token,proof,lambda binding,deadline:
-                self._research.admit(binding,fields,session_deadline=deadline),on_reject=lambda job:job.cancel())
+                admit(binding,fields,session_deadline=deadline),on_reject=lambda job:job.cancel())
             self._research.wait(job)
             return self.session.run_bound(token,proof,lambda binding:
                 _json(200,{"ok":True,**self._research.finish(binding,job)}))
@@ -572,7 +573,7 @@ class WebWorkspaceController:
                            "cancel-converter":self._model_providers.cancel_converter}
                 return _json(200,{"ok":True,**actions[operation](binding,self._body(headers,body))})
             return denied()
-        if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search"):
+        if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search","/api/research/preview"):
             if self._research is None:return denied()
             if method=="GET" and path=="/api/research/status" and not body:
                 return _json(200,{"ok":True,**self._research.status(binding)})

@@ -261,3 +261,65 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual(len(result[0]["title"].encode()),160)
         self.assertEqual(len(result[0]["snippet"].encode()),640)
         with self.assertRaises(ValueError):parse_results({"results":[{"url":"https://example.com/","title":"x","content":"x","api_key":KEY}]})
+
+
+class SelectedPageTransportTests(unittest.TestCase):
+    def test_private_mixed_and_special_dns_rejected_before_connect(self):
+        import socket
+        from services.research_page_preview import _resolve, preview_link
+        from services.web_workspace_research import _Search, ResearchError
+        job=_Search(None,None,10)
+        def row(ip):return (socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP,'',(ip,443))
+        for ip in ('127.0.0.1','10.0.0.1','169.254.169.254','100.64.0.1','224.0.0.1','0.0.0.0','192.0.2.1','192.0.0.9','192.88.99.1','240.0.0.1'):
+            with self.subTest(ip=ip),patch('services.research_page_preview.socket.getaddrinfo',return_value=[row('8.8.8.8'),row(ip)]):
+                with self.assertRaises(ResearchError):_resolve('example.com',job)
+        for url in ('http://example.com/','https://127.0.0.1/','https://user@example.com/','https://example.com/?token=x','https://example.com/#x','https://example.com:444/','https://example.com/a\r\nHost:evil'):
+            with self.subTest(url=url):
+                with self.assertRaises(ResearchError):preview_link(url)
+
+    def _request(self, raw, expected_error=False, peer=('8.8.8.8',443)):
+        import socket
+        from services.research_page_preview import read_page
+        from services.web_workspace_research import _Search, ResearchError
+        job=_Search(None,None,5)
+        dns=[(socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP,'',('8.8.8.8',443))]
+        with patch('services.research_page_preview.socket.getaddrinfo',return_value=dns) as resolve, \
+             patch('services.research_page_preview.socket.socket') as socket_factory, \
+             patch('services.research_page_preview.ssl.SSLContext') as tls_factory:
+            sock=socket_factory.return_value; sock.getpeername.return_value=peer
+            tls=tls_factory.return_value.wrap_socket.return_value
+            pending=bytearray(raw)
+            def receive(target):
+                size=min(len(target),len(pending));target[:size]=pending[:size];del pending[:size];return size
+            tls.recv_into.side_effect=receive
+            if expected_error:
+                with self.assertRaises(ResearchError):read_page('https://example.com/part',job)
+                result=None
+            else:result=read_page('https://example.com/part',job)
+            resolve.assert_called_once_with('example.com',443,socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP)
+            sock.connect.assert_called_once_with(('8.8.8.8',443))
+            if peer==('8.8.8.8',443):
+                tls_factory.assert_called_once_with(ssl.PROTOCOL_TLS_CLIENT)
+                tls_factory.return_value.load_default_certs.assert_called_once_with()
+                tls_factory.return_value.wrap_socket.assert_called_once_with(sock,server_hostname='example.com')
+                payload=tls.sendall.call_args.args[0]
+                self.assertTrue(payload.startswith(b'GET /part HTTP/1.1\r\nHost: example.com\r\n'))
+                for header in (b'Cookie:',b'Authorization:',b'Referer:'):self.assertNotIn(header,payload)
+            else:tls.sendall.assert_not_called()
+            return result
+
+    def test_pinned_http_tls_framing_passive_text_and_provenance(self):
+        import hashlib
+        body='<head>secret</head><p>Türkçe OEM 9807289880</p><script>active</script><style>hidden</style>'.encode()
+        result=self._request(b'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+        self.assertEqual(result,{'url':'https://example.com/part','text':'Türkçe OEM 9807289880','sha256':hashlib.sha256(body).hexdigest()})
+
+    def test_redirect_binary_compression_duplicate_truncated_and_peer_refused(self):
+        for raw in (b'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\n\r\n',
+                    b'HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\nimage',
+                    b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\n\r\nzip',
+                    b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Type: text/html\r\n\r\ntext',
+                    b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 999999\r\n\r\ntext',
+                    b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\ntext'):
+            self._request(raw,True)
+        self._request(b'',True,peer=('8.8.4.4',443))
