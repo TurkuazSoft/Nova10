@@ -2,11 +2,12 @@
 // Amac: Kisisel ayarlar ve yetki bazli yonetim navigasyonu ayrimi
 // Modul - TypeScript | Version: 0.1.0
 // Aciklama: UI gorunumu; sunucu/native izinleri degistirmez
-export type ManagementTab = "overview" | "users" | "models" | "engine" | "catalog" | "providers" | "knowledge" | "smtp";
+export type ManagementTab = "overview" | "users" | "models" | "engine" | "catalog" | "providers" | "knowledge" | "smtp" | "dataset";
 export function managementTabs(canAdmin:boolean, permissions:readonly string[]):{id:ManagementTab;label:string;icon:string}[] {
   const result:{id:ManagementTab;label:string;icon:string}[]=[];
   if (canAdmin) result.push({id:"users",label:"Kullanıcılar",icon:"◉"},{id:"models",label:"Model Merkezi",icon:"◈"},
-    {id:"smtp",label:"SMTP",icon:"✉"});
+    {id:"smtp",label:"SMTP",icon:"✉"},{id:"dataset",label:"Veri Seti Merkezi",icon:"▤"});
+  if (!canAdmin && permissions.includes("dataset.preview.local")) result.push({id:"dataset",label:"Veri Seti Merkezi",icon:"▤"});
   if (permissions.includes("models.portable")) result.push({id:"engine",label:"Motor",icon:"◈"});
   if (permissions.includes("models.acquire")&&!canAdmin) result.push({id:"catalog",label:"Model Kataloğu",icon:"↓"});
   if (permissions.includes("models.providers")) result.push({id:"providers",label:"Model Sağlayıcıları",icon:"◎"});

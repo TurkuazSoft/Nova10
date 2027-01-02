@@ -50,7 +50,7 @@ def verify_local_workspace(job,prepared,password,*,linux_port=None,linux_credent
             require(status==200 and me["workspace_ready"] is True and me["role"]=="user"
                     and me["desktop_handoff"] is True and set(me["permissions"])=={
                     "chat.use","projects.view","settings.personal","files.preview",
-                    "workspace.backup.export","postgresql.data_only"},
+                    "workspace.backup.export","postgresql.data_only","dataset.preview.local"},
                     "PG_QA_LOCAL_WORKSPACE_SCOPE")
             status,_,raw=request("GET","/api/projects",headers=h)
             require(status==200 and json.loads(raw)["projects"][0]["name"]=="A - Türkçe",

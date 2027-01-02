@@ -162,7 +162,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available()
             knowledge_ready,ocr_ready,pdf_ocr_ready=self.session.run_bound(token,proof,scoped)
             status.update(workspace_ready=True,permissions=[
-                "chat.use","projects.view","settings.personal","files.preview",
+                "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),

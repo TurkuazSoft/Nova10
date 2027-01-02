@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -108,6 +108,7 @@ class LocalWorkspaceTests(unittest.TestCase):
         self.assertIn("workspace.backup.export",raw["permissions"])
         self.assertNotIn("workspace.backup",raw["permissions"])
         self.assertNotIn("admin.panel.view",raw["permissions"])
+        self.assertIn("dataset.preview.local",raw["permissions"])
         self.assertEqual(call("/api/models").status,404)
         admission.current_owner.side_effect=PermissionError()
         self.assertEqual(call("/api/auth/me").status,403)

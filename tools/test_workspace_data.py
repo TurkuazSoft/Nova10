@@ -174,6 +174,7 @@ class WorkspaceDataTests(unittest.TestCase):
             self.assertEqual(self.call("PATCH","/api/settings",payload)[0],400)
         self.assertEqual(self.call("GET","/api/settings")[1]["settings"],expected)
         self.assertNotIn("admin.panel.view",self.call("GET","/api/auth/me")[1]["permissions"])
+        self.assertNotIn("dataset.preview.local",self.call("GET","/api/auth/me")[1]["permissions"])
         self.assertEqual(self.call("GET","/api/admin/users")[0],404)
         self.assertEqual(self.call("POST","/api/auth/password",{"current_password":"test","new_password":"test"})[0],404)
 

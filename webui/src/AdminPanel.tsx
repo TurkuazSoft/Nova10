@@ -11,6 +11,7 @@ import { ModelDownloads } from "./ModelDownloads";
 import { ModelProviders } from "./ModelProviders";
 import { LocalModelSelection } from "./LocalModelSelection";
 import { KnowledgeAdmin } from "./KnowledgeAdmin";
+import { DatasetCenter } from "./DatasetCenter";
 import { SmtpSettings } from "./SmtpSettings";
 import { managementTabs } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
@@ -141,6 +142,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab
         onOpenEngine={permissions.includes("models.portable")?()=>onTab("engine"):undefined} onOpenSelection={onOpenSelection}/>}
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
       {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")} pdfOcrEnabled={permissions.includes("knowledge.ocr.pdf_preview")}/>}
+      {active==="dataset"&&(canAdmin||permissions.includes("dataset.preview.local"))&&<DatasetCenter key={csrf}/>}
       {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}
       {active === "users" && canAdmin && <div className="nova-settings-panel">
         <h3>Kullanıcılar, gruplar ve etkin izinler</h3>

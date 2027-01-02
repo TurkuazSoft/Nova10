@@ -75,6 +75,70 @@ def browser_input():
     return path,digest,version
 
 
+def exercise_dataset_browser(page):
+    """Actual local file preview/download in native-owner admitted React UI."""
+    from pathlib import Path
+    from hashlib import sha256
+    from playwright.sync_api import expect
+    rows=[{"input":f"Synthetic QA private-mark {i}","output":f"Yanıt {i}",
+           "source":"synthetic","license":"CC0","group":f"g{i}","split":split}
+          for i,split in enumerate(("train","validation","test"))]
+    def encoded(values):
+        return ("\n".join(json.dumps(row,ensure_ascii=False,separators=(",",":")) for row in values)+"\n").encode()
+    source=encoded(rows)
+    uploads=[]
+    def request(req):
+        if req.method in ("POST","PUT","PATCH") or "private-mark" in (req.post_data or ""):
+            uploads.append(req.method)
+    page.on("request",request)
+    try:
+        page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+        nav=page.get_by_role("navigation",name="Yönetim bölümleri")
+        expect(nav.get_by_text("Kullanıcılar",exact=True)).to_have_count(0)
+        nav.get_by_text("Veri Seti Merkezi",exact=True).click()
+        panel=page.get_by_role("region",name="Veri Seti Merkezi",exact=True)
+        field=panel.get_by_label("JSONL seç",exact=False)
+        def choose(raw):
+            field.set_input_files({"name":"synthetic.jsonl","mimeType":"application/json","buffer":raw})
+        choose(source)
+        expect(panel.get_by_text("3 kayıt doğrulandı")).to_be_visible()
+        expect(panel.get_by_text(sha256(source).hexdigest(),exact=True)).to_be_visible()
+        for button in panel.get_by_role("button",name="İndir",exact=True).all():
+            expect(button).to_be_disabled()
+        summary=panel.get_by_role("button",name="Özet ve SHA-256 indir")
+        expect(summary).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        outputs={}
+        for i,button in enumerate(panel.get_by_role("button",name="İndir",exact=True).all()):
+            with page.expect_download() as dl:button.click()
+            binary=Path(dl.value.path()).read_bytes()
+            split=rows[i]["split"]
+            require(dl.value.suggested_filename==f"nova10-{split}.jsonl" and binary==encoded([rows[i]]),"PG_DATASET_EXPORT")
+            outputs[split]={"count":1,"sha256":sha256(binary).hexdigest()}
+        with page.expect_download() as dl:summary.click()
+        packet=json.loads(Path(dl.value.path()).read_bytes())
+        require(packet=={"schema":"nova10.dataset.preview.v1","source_sha256":sha256(source).hexdigest(),"count":3,"parts":outputs},"PG_DATASET_MANIFEST")
+        choose(encoded([*rows,dict(rows[0],output="conflict")]))
+        expect(panel.get_by_role("alert")).to_contain_text("Mükerrer")
+        expect(summary).to_have_count(0)
+        choose(source)
+        expect(summary).to_be_disabled()
+        panel.get_by_role("button",name="Temizle",exact=True).click()
+        expect(field).to_have_value("")
+        expect(summary).to_have_count(0)
+        choose(source)
+        expect(summary).to_be_disabled()
+        page.keyboard.press("Escape")
+        expect(panel).to_have_count(0)
+        page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+        nav.get_by_text("Veri Seti Merkezi",exact=True).click()
+        expect(panel.get_by_label("JSONL seç",exact=False)).to_have_value("")
+        expect(summary).to_have_count(0)
+        page.keyboard.press("Escape")
+        require(not uploads,"PG_DATASET_NETWORK_WRITE")
+    finally:page.remove_listener("request",request)
+
+
 def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,browser_config):
     """Actual React+PG HTTP through the same fixed local protocol fixture."""
     import re
@@ -142,6 +206,8 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 before_b=export(b,bp);b.close()
                 a,page,panel,ap=pair(obs_a)
                 before_a=export(a,ap)
+                exercise_dataset_browser(page)
+                require(export(a,ap)==before_a,"PG_DATASET_BACKUP_CHANGED")
                 panel.get_by_role("button",name="Bu oturum için SearXNG seç").click()
                 expect(panel.get_by_label("Arama sorgusu")).to_be_visible()
                 require(not captures,"PG_RESEARCH_BROWSER_UNREQUESTED")
@@ -192,6 +258,14 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 expect(bp.get_by_text("Sunucu kullanılabilir bir sağlayıcı bildirmedi.",exact=False)).to_be_visible()
                 expect(bp.get_by_label("Ollama arama API anahtarı")).to_have_count(0)
                 expect(bp.get_by_role("link",name=SOURCE["title"])).to_have_count(0)
+                pg.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+                nav=pg.get_by_role("navigation",name="Yönetim bölümleri")
+                expect(nav.get_by_text("Kullanıcılar",exact=True)).to_have_count(0)
+                nav.get_by_text("Veri Seti Merkezi",exact=True).click()
+                dataset=pg.get_by_role("region",name="Veri Seti Merkezi",exact=True)
+                expect(dataset.get_by_label("JSONL seç",exact=False)).to_have_value("")
+                expect(dataset.get_by_role("button",name="Özet ve SHA-256 indir")).to_have_count(0)
+                pg.keyboard.press("Escape")
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
                 bc.close()
                 require(len(captures)==2,"PG_RESEARCH_BROWSER_EXTRA_QUERY")
@@ -335,6 +409,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
     if browser_result:
         receipt["research_owner_browser_fixture"]=browser_result
         receipt["research_page_preview_browser_fixture"]=browser_result
+        receipt["dataset_local_preview_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

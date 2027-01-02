@@ -35,7 +35,7 @@ def require(ok, code):
 def expected_preferences_receipt():
     """Exact Windows qualification receipt; every performed gate is mandatory."""
     expected_ocr={"selected_pdf_owner_browser_native":"PASS","selected_pdf_native_cli_transport":"PASS","knowledge_ocr_preview_http_native":"PASS","knowledge_ocr_browser_windows_native":"PASS"}
-    return {**expected_ocr,"selected_pdf_owner_repository_scope":"PASS","selected_pdf_owner_dispatch":"PASS","research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","research_native_peer_http_fixture":"PASS","research_owner_browser_fixture":"PASS","research_native_peer_browser_fixture":"PASS","research_page_preview_http":"PASS","research_page_preview_browser_fixture":"PASS","http_preferences_parity":"PASS","http_preferences_scope":"PASS",
+    return {**expected_ocr,"selected_pdf_owner_repository_scope":"PASS","selected_pdf_owner_dispatch":"PASS","research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS","research_native_peer_http_fixture":"PASS","research_owner_browser_fixture":"PASS","research_native_peer_browser_fixture":"PASS","research_page_preview_http":"PASS","research_page_preview_browser_fixture":"PASS","dataset_local_preview_browser":"PASS","http_preferences_parity":"PASS","http_preferences_scope":"PASS",
                 "http_preferences_rollback":"PASS","http_preferences_routes":6,
                 "http_resources_parity":"PASS","http_resources_scope":"PASS","http_resources_rollback":"PASS",
                 "http_resource_routes":26,"http_history_parity":"PASS","http_history_scope":"PASS",

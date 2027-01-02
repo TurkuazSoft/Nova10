@@ -21,6 +21,17 @@ ve sürüm geri dönüşü. PostgreSQL'in doğrulanmış güncel OEM bilgisi
 eğitim verisiyle karışmaz. Kullanıcı kendi verisini indirme/yükleme
 ayrıca korunur. Eğitim otomatik başlatılmaz.
 
+P0.80 ilk yerel urun adayi: mevcut Yonetim Merkezi > Veri Seti
+Merkezi. Web-admin veya mevcut dogrulanmis yerel PostgreSQL owner
+oturumunun yalniz dataset.preview.local izni. Genel admin veya sunucu
+verisi erisim yetkisi vermez. Acik secilen en fazla 2 MiB / 5000 UTF-8 JSONL kaydi tarayici
+belliginde dogrulanir. Her kayit input/output/source/license/group/split
+icerir; tekrarlanan girdi, gruplar arasi sizinti, eksik bolum ve gecersiz
+girdi reddedilir. Acik hak teyidiyle uc ayri JSONL ve SHA-256 manifesti
+indirilir. Sunucu istegi, veri tabani yazimi, egitim, otomatik hak
+dogrulamasi veya dis aktarim yok. Bu asama yalnizca onizleme/ayirma;
+kalici versioning, duzeltme, Parquet ve private HF sync sonraki asamalardir.
+
 GitHub kaynak kodu/şema/eğitim araçları için; [Hugging Face Dataset
 depoları](https://huggingface.co/docs/hub/datasets-adding) isteğe bağlı
 özel veri seti sürümleri için. Yerel varsayılan, açık izinli fine-grained
