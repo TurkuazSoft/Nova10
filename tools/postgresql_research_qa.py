@@ -224,6 +224,51 @@ def exercise_dataset_browser(page):
         panel.get_by_role("button",name="JSONL dosyası incele",exact=True).click()
         expect(builder).to_have_count(0)
         expect(field).to_have_value("")
+        # Single-file archive is verified against exact imported UTF-8 bytes,
+        # not the normalized preview. Include BOM, CRLF and noncanonical spacing.
+        import base64
+        original_bytes=b"\xef\xbb\xbf"+("\r\n".join(json.dumps(row,ensure_ascii=False) for row in rows)+"\r\n").encode()
+        choose(original_bytes)
+        expect(panel.get_by_text(sha256(original_bytes).hexdigest(),exact=True)).to_be_visible()
+        backup=panel.get_by_role("button",name="Tek dosya yedeğini indir",exact=True)
+        expect(backup).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:full.click()
+        require(Path(dl.value.path()).read_bytes()==original_bytes,"PG_DATASET_ORIGINAL_BYTES")
+        panel.get_by_text("Yanıt düzelt ve sürüm hazırla",exact=True).click()
+        panel.get_by_label("Düzeltilmiş yanıt").fill("Review archived")
+        panel.get_by_label("Düzeltme nedeni").fill("Synthetic backup")
+        panel.get_by_label("Düzeltme kaynağı").fill("Synthetic reference")
+        panel.get_by_role("button",name="Düzeltmeyi uygula").click()
+        expect(revision).to_be_visible()
+        expect(backup).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:backup.click()
+        archive=Path(dl.value.path()).read_bytes()
+        packet=json.loads(archive)
+        require(dl.value.suggested_filename=="nova10-dataset-backup.json" and
+                base64.b64decode(packet["original_base64"],validate=True)==original_bytes and
+                packet["source_sha256"]==sha256(original_bytes).hexdigest(),"PG_DATASET_BACKUP_EXACT")
+        panel.get_by_role("button",name="Tek dosya yedeğini aç",exact=True).click()
+        backup_field=panel.get_by_label("Veri seti yedeği (en fazla 10 MiB)",exact=True)
+        def open_backup(raw):
+            backup_field.set_input_files({"name":"backup.json","mimeType":"application/json","buffer":raw})
+        open_backup(archive.replace(packet["revision_sha256"].encode(),b"0"*64,1))
+        expect(panel.get_by_role("alert")).to_be_visible()
+        expect(backup).to_have_count(0)
+        open_backup(archive)
+        expect(revision).to_be_visible()
+        expect(backup).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:full.click()
+        require(Path(dl.value.path()).read_bytes()==original_bytes,"PG_DATASET_BACKUP_ORIGINAL")
+        with page.expect_download() as dl:revision.click()
+        require(Path(dl.value.path()).read_bytes()==encoded([dict(rows[0],output="Review archived"),*rows[1:]]),"PG_DATASET_BACKUP_REVISION")
+        with page.expect_download() as dl:backup.click()
+        require(Path(dl.value.path()).read_bytes()==archive,"PG_DATASET_BACKUP_REPLAY")
+        panel.get_by_role("button",name="Temizle",exact=True).click()
+        expect(backup).to_have_count(0)
+        panel.get_by_role("button",name="JSONL dosyası incele",exact=True).click()
         choose(source)
         expect(summary).to_be_disabled()
         page.keyboard.press("Escape")
@@ -851,6 +896,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["research_page_preview_browser_fixture"]=browser_result
         receipt["dataset_local_preview_browser"]=browser_result
         receipt["dataset_local_builder_browser"]=browser_result
+        receipt["dataset_local_backup_browser"]=browser_result
         receipt["parts_intake_local_browser"]=browser_result
         receipt["calendar_owner_tasks_browser"]=browser_result
         receipt["calendar_owner_backup_browser"]=browser_result

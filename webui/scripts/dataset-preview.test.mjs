@@ -121,3 +121,37 @@ test("TSV imports exact six columns; all-or-nothing malformed rows and explicit 
    assert.throws(()=>parseDatasetTsv(bad));
  assert.deepEqual(before,[rows[0]]);
 });
+
+test("single archive restores exact noncanonical original and every correction, including BOM and CRLF",async()=>{
+ const {correctDataset,datasetBackupFile,restoreDatasetBackup}=await import("../src/datasetPreview.ts");
+ const source=enc.encode("\ufeff"+rows.map(({output,...r})=>JSON.stringify({output,...r}).replaceAll('":','": ')).join("\r\n")+"\r\n");
+ const original=await previewDataset(source);
+ const a=await correctDataset(original,0,"Düzeltilmiş 1","review","source");
+ const b=await correctDataset(a.preview,0,"Düzeltilmiş 2","review2","source2");
+ const steps=[{...a.correction,output:"Düzeltilmiş 1"},{...b.correction,output:"Düzeltilmiş 2"}];
+ for(const [current,history] of [[original,[]],[b.preview,steps]]){
+   const backup=datasetBackupFile(source,original,current,history);
+   const restored=await restoreDatasetBackup(enc.encode(backup));
+   assert.deepEqual(restored.source,source);
+   assert.deepEqual(restored.original,original);
+   assert.deepEqual(restored.preview,current);
+   assert.deepEqual(restored.steps,history);
+   assert.equal(datasetBackupFile(restored.source,restored.original,restored.preview,restored.steps),backup);
+ }
+});
+test("single archive rejects tampering, stale cancellation, bad base64, duplicate, noncanonical and unbounded packets",async()=>{
+ const {correctDataset,datasetBackupFile,restoreDatasetBackup,DATASET_MAX_BACKUP_BYTES}=await import("../src/datasetPreview.ts");
+ const source=bytes(rows),original=await previewDataset(source);
+ const a=await correctDataset(original,0,"New output","reason","source");
+ const backup=datasetBackupFile(source,original,a.preview,[{...a.correction,output:"New output"}]);
+ const p=JSON.parse(backup),pack=o=>JSON.stringify(o,null,2)+"\n";
+ const alteredReplay=Buffer.from(p.replay_base64,"base64").toString().replace("New output","Other output");
+ for(const bad of [pack({...p,original_base64:Buffer.from(bytes([{...rows[0],input:"changed"},...rows.slice(1)])).toString("base64")}),
+  pack({...p,replay_base64:Buffer.from(alteredReplay).toString("base64")}),pack({...p,replay_base64:null}),pack({...p,source_sha256:"0".repeat(64)}),
+  pack({...p,revision_sha256:"0".repeat(64)}),pack({...p,count:4}),pack({...p,parts:{...p.parts,train:{...p.parts.train,count:2}}}),
+  pack({...p,extra:"unknown"}),backup.replace('"schema":','"schema":"shadow","schema":'),pack({...p,original_base64:"////===="}),"\ufeff"+backup,JSON.stringify(p)]){
+   await assert.rejects(restoreDatasetBackup(enc.encode(bad)));
+ }
+ await assert.rejects(restoreDatasetBackup(new Uint8Array(DATASET_MAX_BACKUP_BYTES+1)));
+ let calls=0;await assert.rejects(restoreDatasetBackup(enc.encode(backup),()=>++calls<3));
+});

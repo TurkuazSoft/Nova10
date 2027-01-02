@@ -152,3 +152,52 @@ export function parseDatasetTsv(text:string):readonly Row[]{
   });
   return validateDatasetDraft(rows);
 }
+
+// @dev-id NOVA10-DATASET-006
+// @purpose A single local archive preserves exact original bytes and every correction.
+// @reason A normalized JSONL export cannot reconstruct a noncanonical source hash.
+// @contract Bounded canonical container; recompute source, replay and split hashes;
+// no rights grant, upload, persistence or training. Original BOM/CRLF/order retained.
+export const DATASET_MAX_BACKUP_BYTES=10*1024*1024;
+function encode64(bytes:Uint8Array<ArrayBuffer>):string{
+  let binary="";
+  for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+  return btoa(binary);
+}
+function decode64(value:unknown,max:number):Uint8Array<ArrayBuffer>{
+  if(typeof value!=="string"||!value.length||value.length>4*Math.ceil(max/3)||value.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/u.test(value))throw Error("Geçersiz yedek içeriği.");
+  const binary=atob(value);
+  if(!binary.length||binary.length>max)throw Error("Yedek içeriği sınırı aşıldı.");
+  const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  if(encode64(bytes)!==value)throw Error("Geçersiz yedek kodlaması.");
+  return bytes;
+}
+export function datasetBackupFile(source:Uint8Array<ArrayBuffer>,original:DatasetPreview,current:DatasetPreview,steps:readonly DatasetReplayStep[]):string{
+  const replay=steps.length?encoder.encode(datasetReplayFile(original,current,steps)):null;
+  if(source.length<1||source.length>DATASET_MAX_BYTES||steps.length>DATASET_MAX_CORRECTIONS||(replay&&replay.length>DATASET_MAX_REPLAY_BYTES))throw Error("Yedek sınırı aşıldı.");
+  const raw=JSON.stringify({schema:"nova10.dataset.backup.v1",original_base64:encode64(source),
+    source_sha256:original.sourceHash,revision_sha256:current.sourceHash,count:current.count,
+    replay_base64:replay?encode64(replay):null,
+    parts:Object.fromEntries(splits.map(s=>[s,{count:current.parts[s].count,sha256:current.parts[s].sha256}]))},null,2)+"\n";
+  if(encoder.encode(raw).length>DATASET_MAX_BACKUP_BYTES)throw Error("Yedek sınırı aşıldı.");
+  return raw;
+}
+export async function restoreDatasetBackup(bytes:Uint8Array<ArrayBuffer>,active=()=>true):Promise<{source:Uint8Array<ArrayBuffer>;original:DatasetPreview;preview:DatasetPreview;steps:DatasetReplayStep[]}>{
+  const reject=()=>{throw Error("Veri seti yedeği doğrulanamadı.");};
+  if(!bytes.length||bytes.length>DATASET_MAX_BACKUP_BYTES)return reject();
+  let raw:string,p:unknown;
+  try{raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);p=JSON.parse(raw);}catch{return reject();}
+  if(!p||typeof p!=="object"||Array.isArray(p))return reject();
+  const packet=p as Record<string,unknown>;
+  if(packet.schema!=="nova10.dataset.backup.v1"||!active())return reject();
+  const source=decode64(packet.original_base64,DATASET_MAX_BYTES);
+  const original=await previewDataset(source);
+  if(original.sourceHash!==packet.source_sha256||!active())return reject();
+  const result=packet.replay_base64===null?{preview:original,steps:[]}:
+    await restoreDataset(original,decode64(packet.replay_base64,DATASET_MAX_REPLAY_BYTES),active);
+  if(!active())return reject();
+  // Exact whole-file canonicalization rejects duplicate/unknown fields, altered
+  // counts/split digests, noncanonical base64 and any changed journal or source.
+  if(raw!==datasetBackupFile(source,original,result.preview,result.steps))return reject();
+  return {source,original,...result};
+}

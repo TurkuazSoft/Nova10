@@ -62,6 +62,15 @@ Görünüm değiştirme/temizleme yerel taslağı siler; sunucuya kayıt, otomat
 eğitim, kaynak hakları doğrulaması veya dış yükleme yoktur. Gerçek owner
 React/browser kabulü ve veri yedeği/sunucu isteği olmaması ayrıca kapıdır.
 
+P0.80e: tek dosyalık 10 MiB yerel JSON yedeği. Orijinal JSONL
+baytları (BOM/CRLF/alan sırası dahil) ve düzeltme günlüğü ayrı kanonik
+base64 alanları içinde tutulur; SHA-256 kaynak, her ara sürüm ve
+final bölüm hashleri tekrar hesaplanır. Fazla/çift alan, bozuk kodlama,
+yanlış sürüm veya iptal edilen geri yükleme kabul edilmez. Açılan paket
+yalnız geçici önizlemedir; indirme için yeni hak teyidi gerekir.
+Orijinal JSONL indirimi artık içe aktarılmış dosyada da birebir bayttır.
+Sunucuya yazma, kalıcı sürüm deposu, eğitim veya dış aktarım yoktur.
+
 GitHub kaynak kodu/şema/eğitim araçları için; [Hugging Face Dataset
 depoları](https://huggingface.co/docs/hub/datasets-adding) isteğe bağlı
 özel veri seti sürümleri için. Yerel varsayılan, açık izinli fine-grained
