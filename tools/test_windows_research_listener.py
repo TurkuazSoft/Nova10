@@ -15,10 +15,10 @@ from threading import Thread
 from unittest.mock import Mock, patch
 
 from services.project_memory_session import WindowsAccountObservation
-from services.web_workspace_research import _Search
+from services.web_workspace_research import WorkspaceResearch, _Search
 from tools.postgresql_local_workspace import select_owner_research
 from tools.portable_postgresql import PortablePostgreSQLError
-from tools.windows_research_listener import (WindowsResearchListener, _ProcessRef,
+from tools.windows_research_listener import (WindowsResearchListener, _NativePeerCustody, _ProcessRef,
     listener_pid, reverse_peer, _LOOP, _tcp_table)
 from tools.windows_memory_account import _read_process_identity
 
@@ -81,6 +81,30 @@ class ParserAndConsent(unittest.TestCase):
             with self.assertRaises(PortablePostgreSQLError):
                 select("9182\n")
             peer.close.assert_called_once()
+
+
+    def test_raw_native_custody_is_not_a_product_owner_grant(self):
+        raw=_NativePeerCustody.__new__(_NativePeerCustody)
+        raw.port=PORT
+        with self.assertRaises(ValueError):
+            WorkspaceResearch(local_only=True,admitted_local_peer=raw)
+
+    def test_second_native_table_failure_disables_optional_service(self):
+        ref=Mock(pid=PID)
+        ref.identity.return_value=(OWNER.sid_sha256,OWNER.authentication_id,OWNER.console_session_id)
+        with patch("tools.postgresql_local_workspace.read_windows_account",return_value=OWNER), \
+             patch("tools.postgresql_local_workspace._confirm",return_value=True), \
+             patch("tools.windows_research_listener.read_windows_account",return_value=OWNER), \
+             patch("tools.windows_research_listener._ProcessRef",return_value=ref), \
+             patch("tools.windows_research_listener._tcp_table",side_effect=[
+                 table(listen()),PortablePostgreSQLError("table-failed")]):
+            # Use a real construction with a fixture observer, not a mocked receipt.
+            with patch("tools.windows_research_listener.WindowsResearchListener",
+                       side_effect=lambda port,before: WindowsResearchListener(port,before,_observe=lambda:OWNER)):
+                output=io.StringIO()
+                self.assertIsNone(select_owner_research(before=OWNER,source=io.StringIO("9182\n"),output=output))
+            ref.close.assert_called_once()
+            self.assertIn("Web Search",output.getvalue())
 
 
 @unittest.skipUnless(os.name=="nt","native Windows socket and process custody")

@@ -104,6 +104,27 @@ class SearxngProtocolTests(unittest.TestCase):
                 service.configure(binding,{"provider":"searxng-local","confirm":True})
             self.assertEqual(len(self.requests),1)
 
+    def test_lost_peer_disappears_before_query_or_reconfiguration(self):
+        from tools.windows_research_listener import WindowsResearchListener
+        peer=WindowsResearchListener.__new__(WindowsResearchListener)
+        peer.port=self.port
+        with patch.object(WindowsResearchListener,"check_listener") as listener:
+            service=WorkspaceResearch(local_only=True,admitted_local_peer=peer)
+            a,b=object(),object()
+            service.configure(a,{"provider":"searxng-local","confirm":True})
+            listener.side_effect=PermissionError("RESEARCH_NOT_CONFIGURED")
+            self.assertEqual(service.status(b)["available_providers"],[])
+            self.assertFalse(service.status(a)["configured"])
+            with self.assertRaises(PermissionError):
+                service.configure(b,{"provider":"searxng-local","confirm":True})
+            with self.assertRaises(PermissionError):
+                service.admit(a,{"query":QUERY,"confirm":True},owner_guard=lambda _:None)
+            self.assertEqual(self.requests,[])
+            listener.side_effect=None
+            self.assertEqual(service.status(a)["available_providers"],[])
+            with self.assertRaises(PermissionError):
+                service.configure(a,{"provider":"searxng-local","confirm":True})
+
     def test_public_citation_filter_dedup_limit_and_provider_metadata(self):
         rows = [
             dict(ROW, url="http://127.0.0.1/secret"),

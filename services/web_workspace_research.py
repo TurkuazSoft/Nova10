@@ -237,10 +237,24 @@ class WorkspaceResearch:
     def withdraw_local_provider(self):
         """Trusted host only; no web route, no enabling or port mutation."""
         with self._lock:
-            self._local_port=None
-            if self._provider=="searxng-local":
-                self._invalidate()
-                self._binding=self._key=self._provider=None
+            self._withdraw_local_locked()
+
+    def _withdraw_local_locked(self):
+        self._local_port=None
+        if self._provider=="searxng-local":
+            self._invalidate()
+            self._binding=self._key=self._provider=None
+
+    # @dev-id NOVA10-RESEARCH-103
+    # @purpose Withdraw a lost local provider before it can be offered or selected.
+    # @reason A stale enabled provider misleads a new owner and permits futile requests.
+    # @contract Read-only native metadata; no search, connect or re-admission.
+    def _refresh_local_locked(self):
+        if self._local_port is not None and self._local_peer is not None:
+            try:
+                self._local_peer.check_listener()
+            except PermissionError:
+                self._withdraw_local_locked()
 
     def _status(self,binding):
         configured=(binding is not None and self._binding is binding and self._provider is not None)
@@ -253,6 +267,7 @@ class WorkspaceResearch:
 
     def status(self,binding):
         with self._lock:
+            self._refresh_local_locked()
             return self._status(binding)
 
     def configure(self,binding,fields):
@@ -269,6 +284,8 @@ class WorkspaceResearch:
         else:
             raise ValueError("RESEARCH_CONFIGURATION_INVALID")
         with self._lock:
+            if provider=="searxng-local":
+                self._refresh_local_locked()
             if provider=="searxng-local" and self._local_port is None:
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
             self._invalidate()  # provider switching and same-provider selection revoke old jobs
@@ -281,6 +298,7 @@ class WorkspaceResearch:
         if self._local_only and owner_guard is None:
             raise PermissionError("RESEARCH_NOT_CONFIGURED")
         with self._lock:
+            self._refresh_local_locked()
             if binding is None or self._binding is not binding or self._provider is None:
                 raise PermissionError("RESEARCH_NOT_CONFIGURED")
             if set(fields)!={"query","confirm"} or fields["confirm"] is not True:

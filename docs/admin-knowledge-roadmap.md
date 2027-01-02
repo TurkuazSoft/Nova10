@@ -1340,3 +1340,17 @@ socket uzerinde stdlib HTTPResponse framing ve 100 ms revocable read
 kullanir; her recv oncesi/sonrasi owner, cancel ve monotonic deadline.
 Erken timeout yeniden kontrol; shutdown uyandirmasa bile bounded polling
 sonlanir. Redirect/reconnect/authority kapsaminda degisiklik yok.
+
+Yerel arama saglayicisi, artik sorgu olusturulmadan once status ve
+configure/admit kapilarinda tekrar salt okunur denetlenir. Kaybolan
+listener/owner lease'i kalici olarak bu oturumdan kaldirilir; ayni portun
+geri gelmesi yetkiyi geri getirmez. TCP tablo ikinci okuma hatasi yalniz
+opsiyonel Web Search'i kapatir, normal workspace'i engellemez.
+Windows CI'daki mevcut gercek PostgreSQL enrolled HTTP fixture'i ayrica
+gercek native socket/primary-token/process handle custodian'ini kullanir.
+Bu test sadece raw Windows process token'ini baglar (service session 0
+dahil); sentetik PostgreSQL owner enrollment ayri kalir. Bu nedenle
+fiziksel owner onayi, gercek SearXNG/harici sorgu veya tam browser
+kabulunun yerine gecmez. Native artifact ek kaniti
+`research_native_peer_http_fixture`; Linux kontrat kontrolu bu alan
+icin PASS uretmez.

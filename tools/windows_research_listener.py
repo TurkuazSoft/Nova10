@@ -113,38 +113,34 @@ class _ProcessRef:
             self.handle = None
 
 
-# @dev-id NOVA10-RESEARCH-101
-# @purpose Bind a local search request to its explicitly admitted Windows listener.
-# @reason Numeric loopback alone cannot prevent port replacement from receiving a query.
-# @contract No provider start/stop, network test or request from admission; same owner and exact socket.
-class WindowsResearchListener:
-    def __init__(self, port, before, *, _observe=read_windows_account):
+# @dev-id NOVA10-RESEARCH-102
+# @purpose Retain and validate the native TCP peer with an external identity guard.
+# @reason Native custody tests can use raw process identity even in a service session.
+# @contract Internal transport only; never grants a physical owner or product access.
+class _NativePeerCustody:
+    def __init__(self, port, identity, guard):
         self.port = validate_port(port)
-        if not isinstance(before, WindowsAccountObservation) or _observe() != before:
-            raise PermissionError(_DENIED)
-        self._before, self._observe = before, _observe
+        self._identity, self._guard = identity, guard
         self._lock = Lock()
         try:
             self._ref = _ProcessRef(listener_pid(_tcp_table(), port))
-        except (OSError,ValueError,PortablePostgreSQLError):
+        except (OSError, ValueError, TypeError, AttributeError, PortablePostgreSQLError):
             raise PermissionError(_DENIED) from None
         try:
             self._check()
             if listener_pid(_tcp_table(), port) != self._ref.pid:
                 raise PermissionError(_DENIED)
             self.label = self._ref.label()
+        except (OSError, ValueError, TypeError, AttributeError, PortablePostgreSQLError):
+            self.close()
+            raise PermissionError(_DENIED) from None
         except BaseException:
             self.close()
             raise
 
     def _check(self):
-        if (self._observe() != self._before or self._ref.identity() != (
-                self._before.sid_sha256, self._before.authentication_id,
-                self._before.console_session_id)):
+        if not self._guard() or self._ref.identity() != self._identity:
             raise PermissionError(_DENIED)
-
-    def matches_owner(self, observation):
-        return isinstance(observation,WindowsAccountObservation) and observation==self._before
 
     def check(self):
         with self._lock:
@@ -196,3 +192,19 @@ class WindowsResearchListener:
     def close(self):
         with self._lock:
             self._ref.close()
+
+
+# @dev-id NOVA10-RESEARCH-101
+# @purpose Bind a local search request to its explicitly admitted Windows listener.
+# @reason Numeric loopback alone cannot prevent port replacement from receiving a query.
+# @contract No provider start/stop, network test or request from admission; same owner and exact socket.
+class WindowsResearchListener(_NativePeerCustody):
+    def __init__(self, port, before, *, _observe=read_windows_account):
+        if not isinstance(before, WindowsAccountObservation) or _observe() != before:
+            raise PermissionError(_DENIED)
+        self._before = before
+        super().__init__(port, (before.sid_sha256, before.authentication_id,
+                              before.console_session_id), lambda: _observe() == before)
+
+    def matches_owner(self, observation):
+        return isinstance(observation, WindowsAccountObservation) and observation == self._before

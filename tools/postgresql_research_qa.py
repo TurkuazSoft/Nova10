@@ -136,8 +136,32 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             b=pair(obs_b)
             require(export(b)==before_b,"PG_RESEARCH_B_CHANGED")
         set_observation(obs_a)
-    with provider() as fixture:run(*fixture)
+    # The existing full enrolled PG/HTTP exercise also passes through real
+    # Windows TCP and process custody in the hosted runner. The synthetic
+    # enrollment observer is deliberately separate from the raw OS identity;
+    # no service/session-0 process is elevated to physical owner.
+    if os.name=="nt":
+        from unittest.mock import patch
+        from tools.windows_memory_account import _read_process_identity
+        from tools.windows_research_listener import _NativePeerCustody
+        from services.searxng_loopback_candidate import search_local
+        raw=_read_process_identity()
+        require(raw is not None,"PG_RESEARCH_NATIVE_PROCESS_IDENTITY")
+        with provider() as fixture:
+            peer=_NativePeerCustody(fixture[0],raw,lambda:_read_process_identity()==raw)
+            try:
+                def guarded(port,query,job):
+                    return search_local(port,query,job,peer=peer)
+                with patch("services.searxng_loopback_candidate.search_local",side_effect=guarded) as calls:
+                    run(*fixture)
+                require(calls.call_count>=4,"PG_RESEARCH_NATIVE_TRANSPORT_NOT_USED")
+                peer.check_listener()
+            finally:peer.close()
+    else:
+        with provider() as fixture:run(*fixture)
     receipt={"research_owner_http":"PASS","research_owner_revoke":"PASS","research_no_persistence":"PASS"}
+    if os.name=="nt":
+        receipt["research_native_peer_http_fixture"]="PASS"
     # Explicit developer-only port from the separately held, pinned offline
     # upstream fixture. Never read from production startup or a browser.
     if os.name=="posix" and os.environ.get("NOVA10_SEARXNG_PG_QA_PORT"):
