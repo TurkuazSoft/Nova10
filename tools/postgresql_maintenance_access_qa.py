@@ -123,7 +123,7 @@ def exercise_browser(open_host,obs,a,b,assets,config):
     return "PASS"
 
 
-def verify_product_maintenance(port,passwords,a,b,custody):
+def verify_product_maintenance(port,passwords,a,b,custody,*,phase=lambda _:None):
     from tools.postgresql_research_qa import browser_input
     from tools.webui_assets import load_webui_assets
     obs=[a]
@@ -137,13 +137,17 @@ def verify_product_maintenance(port,passwords,a,b,custody):
                         return obs[0]==a
                     host._install_owner_maintenance(expected=a,instance_guard=guard,resource_root=Path(root).resolve())
                 yield host
+        phase("MAINTENANCE_HEALTH_HTTP")
         with _maintenance_stage("PG_MAINTENANCE_HTTP_FIXTURE"):
             http=exercise_health(open_host,obs,a,b)
         config=browser_input()
         assets=load_webui_assets(Path(__file__).resolve().parents[1]/"webui/dist") if config else {}
+        phase("MAINTENANCE_HEALTH_BROWSER")
         with _maintenance_stage("PG_MAINTENANCE_BROWSER_SETUP"):
             browser=exercise_browser(open_host,obs,a,b,assets,config)
+        phase("MAINTENANCE_ADVICE_HTTP")
         advice_http=verify_advice_http(open_host,obs,a,b)
+        phase("MAINTENANCE_ADVICE_BROWSER")
         advice_browser=verify_advice_browser(open_host,obs,a,b,assets,config)
     return {"maintenance_owner_http_fixture":http,"maintenance_owner_browser_fixture":browser,
             "maintenance_advice_owner_http_fixture":advice_http,"maintenance_advice_owner_browser_fixture":advice_browser}

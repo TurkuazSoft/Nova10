@@ -429,7 +429,7 @@ RESET ROLE;
                 role_vault_roundtrip,role_vault_negative,product_workspace_host,calendar_receipt=exercise_product_identity(
                     port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
                     cluster_id=prepared.cluster_id if windows else None,
-                    job=owned_job if windows else None,prepared=prepared)
+                    job=owned_job if windows else None,prepared=prepared,phase=mark_phase)
                 product_identity="PASS"
                 if ns.preferences_parity:checks["workspace_preferences_parity"].update(calendar_receipt)
                 checks["durable_native_owner_admission"] = "PASS"

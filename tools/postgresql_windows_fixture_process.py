@@ -19,7 +19,13 @@ from tools.portable_ollama_process import _kernel, _ExtendedLimits, _Startup, _P
 PHASES = frozenset({"POSTGRES_VERSION","INITDB_SHOW","INITDB_INIT","PG_CTL_START",
                     "PG_CTL_STOP","PSQL","PYTHON_DRIVER","WORKSPACE_STAGE",
                     "OWNER_ADMISSION","PREFERENCES_PARITY","PG_DUMP","PG_RESTORE",
-                    "DUMP_RESTORE_VERIFY","TCP_PROBE_CONTROL","TCP_PROBE_ABORT","COMPLETE"})
+                    "DUMP_RESTORE_VERIFY","TCP_PROBE_CONTROL","TCP_PROBE_ABORT","COMPLETE",
+                    "PRODUCT_IDENTITY","PRODUCT_HOST","CALENDAR_PRODUCT","CALENDAR_SERIES",
+                    "MAINTENANCE_HEALTH_HTTP","MAINTENANCE_HEALTH_BROWSER","MAINTENANCE_ADVICE_HTTP","MAINTENANCE_ADVICE_BROWSER"})
+# Fixed total QA supervisor budget. The previously accepted complete suite
+# took nearly 240s on Windows; added owner HTTP/browser gates need headroom.
+# Keep every operation deadline and kill-on-timeout cleanup unchanged.
+FIXTURE_TIMEOUT_MS=360000
 
 
 class _Accounting(c.Structure):
@@ -119,7 +125,7 @@ def invoke_fixed_fixture(base, root, env):
         assigned=True
         if k.ResumeThread(pi.hThread)==0xFFFFFFFF:
             raise RuntimeError("PG_QA_JOB_RESUME")
-        state=k.WaitForSingleObject(pi.hProcess,240000)
+        state=k.WaitForSingleObject(pi.hProcess,FIXTURE_TIMEOUT_MS)
         if state==258:
             timedout=True
         elif state!=0 or not k.GetExitCodeProcess(pi.hProcess,c.byref(code)):

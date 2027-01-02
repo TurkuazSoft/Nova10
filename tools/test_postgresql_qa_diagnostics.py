@@ -105,12 +105,15 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
     def test_owned_fixture_phase_and_scope(self):
         from pathlib import Path
         import tempfile
-        from tools.postgresql_windows_fixture_process import safe_last_phase, fixture_argv
+        from tools.postgresql_windows_fixture_process import safe_last_phase, fixture_argv,FIXTURE_TIMEOUT_MS
         with tempfile.TemporaryDirectory() as t:
             base=Path(t).resolve()
             marker=base/"native-phase.txt"
             marker.write_text("INITDB_SHOW\nPG_CTL_START\n",encoding="ascii")
             self.assertEqual(safe_last_phase(marker),"PG_CTL_START")
+            self.assertEqual(FIXTURE_TIMEOUT_MS,360000)
+            marker.write_text("OWNER_ADMISSION\nPRODUCT_IDENTITY\nMAINTENANCE_ADVICE_BROWSER\n",encoding="ascii")
+            self.assertEqual(safe_last_phase(marker),"MAINTENANCE_ADVICE_BROWSER")
             marker.write_text("INITDB_SHOW\nprivate SQL\n",encoding="ascii")
             self.assertEqual(safe_last_phase(marker),"UNKNOWN")
             self.assertEqual(safe_child_codes("RuntimeError: PG_QA_COMMAND_TIMEOUT_PG_CTL_START"),

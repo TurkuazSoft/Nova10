@@ -10,7 +10,8 @@ from repositories.postgresql_owner_enrollment import PostgreSQLWorkspaceEnrollme
 from repositories.postgresql_product_identity import DATABASE, LOGIN_ROLES, provision_identity, enroll_new_owner
 
 
-def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, cluster_id=None, job=None, prepared=None):
+def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, cluster_id=None, job=None, prepared=None, phase=lambda _:None):
+    phase("PRODUCT_IDENTITY")
     import psycopg
     from postgresql_driver_qa import require
     params=dict(host="127.0.0.1", port=port, dbname=DATABASE,
@@ -247,19 +248,22 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
             raise RuntimeError("PG_QA_PRODUCT_WRONG_PASSWORD")
 
 
+    phase("PRODUCT_HOST")
     host_graph=exercise_workspace_host(port=port,passwords=passwords,observe_a=a,observe_b=b,
         job=job,prepared=prepared,bootstrap_password=bootstrap_password)
     from tools.postgresql_product_calendar_qa import verify_product_calendar
     with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
         custody=(lambda:job.assert_workspace_target(prepared)) if protected else (lambda:None)
+        phase("CALENDAR_PRODUCT")
         calendar_receipt=verify_product_calendar(port,passwords,admin,a,b,owner_a,owner_b,custody=custody)
         require(calendar_receipt["calendar_product_schema_host_fixture"]=="PASS" and
                 calendar_receipt["calendar_product_independent_restore_fixture"]=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
         from tools.postgresql_product_calendar_series_qa import verify_product_series_schema
+        phase("CALENDAR_SERIES")
         calendar_receipt.update(verify_product_series_schema(port,passwords,admin,a,b,owner_a,owner_b,custody=custody))
         calendar_receipt["maintenance_owner_probe_fixture"]=maintenance_receipt
         from tools.postgresql_maintenance_access_qa import verify_product_maintenance
-        calendar_receipt.update(verify_product_maintenance(port,passwords,a,b,custody))
+        calendar_receipt.update(verify_product_maintenance(port,passwords,a,b,custody,phase=phase))
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,
