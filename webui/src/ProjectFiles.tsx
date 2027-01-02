@@ -1,4 +1,5 @@
 import {PartRequestIntake} from "./PartRequestIntake";
+import type {IntakeOcrTransfer} from "./intakeOcr";
 // Dosya Yolu: REPO_ROOT/webui/src/ProjectFiles.tsx
 // Amac: Kullanici secili proje dosya kopyalari
 // Modul - React View | Version: 0.1.0
@@ -114,12 +115,12 @@ export function ProjectFileList({csrf,project}:{csrf:string;project:Project}) {
     </div>}
   </section>;
 }
-export function FilesPanel({csrf,projects}:{csrf:string;projects:Project[]}) {
+export function FilesPanel({csrf,projects,intakeTransfer,onIntakeHandled,intakePng,intakePdf}:{csrf:string;projects:Project[];intakeTransfer?:IntakeOcrTransfer|null;onIntakeHandled?:()=>void;intakePng?:boolean;intakePdf?:boolean}) {
   const [id,setId]=useState("");
   const project=projects.find(p=>p.id===id);
   return <section className="nova-project-home nova-files-page" aria-label="Dosyalar">
     <h2>Dosyalar</h2>
-    <PartRequestIntake key={csrf}/>
+    <PartRequestIntake key={csrf} transfer={intakeTransfer} onTransferHandled={onIntakeHandled} intakePng={intakePng} intakePdf={intakePdf}/>
     <label>Proje <select aria-label="Dosya projesi" value={id} onChange={e=>setId(e.target.value)}>
       <option value="">Proje seç</option>
       {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}

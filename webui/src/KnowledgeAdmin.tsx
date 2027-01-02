@@ -1,10 +1,12 @@
 // Dosya Yolu: REPO_ROOT/webui/src/KnowledgeAdmin.tsx
 // Amac: Ayrı yerel yönetim kapsamında PDF koleksiyon ve sayfa düzeltme.
 // Modul - View React TypeScript | BURAK DEV STANDARD
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KnowledgeLookupGrant } from "./KnowledgeLookup";
 import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob, isOcrJob } from "./knowledgeJobs";
 import type { KnowledgeJob } from "./knowledgeJobs";
+import {selectedOcrTransfer} from "./intakeOcr";
+import type {IntakeOcrTransfer} from "./intakeOcr";
 
 const MAX_PDF = 16 * 1024 * 1024;
 const MAX_BACKUP = 64 * 1024 * 1024;
@@ -64,7 +66,7 @@ function readMatches(value:unknown):Match[] {
   });
 }
 
-export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrEnabled=false}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean;pdfOcrEnabled?:boolean}) {
+export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrEnabled=false,onIntake}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean;pdfOcrEnabled?:boolean;onIntake?:(value:IntakeOcrTransfer)=>void}) {
   const [collections,setCollections]=useState<Collection[]>([]);
   const [collection,setCollection]=useState("");
   const [label,setLabel]=useState("");
@@ -84,6 +86,8 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
   const [version,setVersion]=useState(0);
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const working=serverBusy||job?.phase==="running"||job?.phase==="cancelling";
   const ocrJob=ocrEnabled&&statusReady&&job?.operation==="ocr_preview"?job:null;
   const pdfOcrJob=pdfOcrEnabled&&statusReady&&job?.operation==="ocr_pdf_preview"?job:null;
@@ -197,6 +201,17 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
       throw new Error("PDF OCR kaynağı uyuşmuyor.");
     setJob(next);
   });
+  const openIntake=(current:KnowledgeJob)=>perform(async()=>{
+    if(!onIntake||!statusReady||working||current.phase!=="completed")return;
+    try{
+      // Re-read current owner-bound status before leaving the existing management window.
+      const response=await call("status");
+      if(response.busy!==false)throw Error("OCR görevi hâlâ çalışıyor.");
+      const fresh=await readKnowledgeJob(response.job,ocrEnabled,pdfOcrEnabled);
+      const transfer=selectedOcrTransfer(current,fresh);
+      if(mounted.current)onIntake(transfer);
+    }catch(error){if(mounted.current){setJob(null);setStatusReady(false);}throw error;}
+  });
   const cancelJob=(current:KnowledgeJob)=>perform(async()=>{
     let r;
     try{r=await call("cancel",{job_id:current.job_id,confirm:true});}
@@ -302,6 +317,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
           <dl style={{overflowWrap:"anywhere"}}><dt>Görsel</dt><dd>{ocrJob.result.width} × {ocrJob.result.height} px</dd>
             <dt>Kaynak SHA-256</dt><dd>{ocrJob.result.source_sha256}</dd><dt>Motor SHA-256</dt><dd>{ocrJob.result.engine_sha256}</dd>
             <dt>Metin SHA-256</dt><dd>{ocrJob.result.text_sha256}</dd></dl></details>
+        {onIntake&&ocrJob.result.text.trim()&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void openIntake(ocrJob)}>PNG metnini yerel parça talebine aç</button>}
         <button type="button" className="model-refresh" disabled={busy} onClick={()=>void cancelJob(ocrJob)}>OCR önizlemesini kaldır</button>
       </>}
     </section>}
@@ -347,7 +363,8 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
                 <dt>Raster SHA-256</dt><dd>{pdfResult.raster.sha256}</dd><dt>Raster motoru SHA-256</dt><dd>{pdfResult.raster.renderer_sha256}</dd>
                 <dt>Çözünürlük</dt><dd>{pdfResult.width} × {pdfResult.height} px · {pdfResult.raster.dpi} DPI</dd>
                 <dt>OCR motoru SHA-256</dt><dd>{pdfResult.engine_sha256}</dd><dt>Metin SHA-256</dt><dd>{pdfResult.text_sha256}</dd></dl>
-            </details></>}
+            </details>
+            {onIntake&&pdfResult.text.trim()&&pdfOcrJob&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void openIntake(pdfOcrJob)}>PDF sayfası metnini yerel parça talebine aç</button>}</>}
         </section>}
         <label htmlFor="knowledge-page-edit">Güncel metin · Revizyon {page.revision}</label>
         <textarea id="knowledge-page-edit" rows={8} value={text} onChange={e=>setText(e.target.value)} maxLength={32768}/>

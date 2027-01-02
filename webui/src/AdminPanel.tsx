@@ -11,6 +11,7 @@ import { ModelDownloads } from "./ModelDownloads";
 import { ModelProviders } from "./ModelProviders";
 import { LocalModelSelection } from "./LocalModelSelection";
 import { KnowledgeAdmin } from "./KnowledgeAdmin";
+import type {IntakeOcrTransfer} from "./intakeOcr";
 import { DatasetCenter } from "./DatasetCenter";
 import { OwnerMaintenancePanel } from "./OwnerMaintenancePanel";
 import { SmtpSettings } from "./SmtpSettings";
@@ -24,10 +25,10 @@ type Account = {
 };
 
 export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, ownerMaintenance, ownerMaintenanceAdvice, ownerMaintenanceHistory, ownerMaintenanceScheduler, tab, onTab,
-  onClose, onOpenSelection, modelBusy, returnToChat }: {
+  onClose, onOpenSelection, modelBusy, returnToChat, onIntake }: {
   csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; ownerMaintenanceScheduler:boolean;
   tab: ManagementTab; onTab: (tab:ManagementTab)=>void;
-  onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean; returnToChat:boolean;
+  onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean; returnToChat:boolean; onIntake?:(value:IntakeOcrTransfer)=>void;
 }) {
   const tabs=managementTabs(canAdmin,permissions,ownerMaintenance);
   const active=tabs.some(item=>item.id===tab)?tab:"overview";
@@ -142,7 +143,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, own
       {active==="catalog"&&permissions.includes("models.acquire")&&!canAdmin&&<ModelDownloads csrf={csrf} onInstalled={onModelsInstalled} allowImport={!permissions.includes("models.catalog_pull_only")}
         onOpenEngine={permissions.includes("models.portable")?()=>onTab("engine"):undefined} onOpenSelection={onOpenSelection}/>}
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
-      {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")} pdfOcrEnabled={permissions.includes("knowledge.ocr.pdf_preview")}/>}
+      {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")} pdfOcrEnabled={permissions.includes("knowledge.ocr.pdf_preview")} onIntake={permissions.includes("files.preview")?onIntake:undefined}/>}
       {active==="dataset"&&(canAdmin||permissions.includes("dataset.preview.local"))&&<DatasetCenter key={csrf}/>}
       {active==="maintenance"&&ownerMaintenance&&<OwnerMaintenancePanel key={csrf} csrf={csrf} adviceAllowed={ownerMaintenanceAdvice} historyAllowed={ownerMaintenanceHistory} scheduleAllowed={ownerMaintenanceScheduler}/>}
       {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}

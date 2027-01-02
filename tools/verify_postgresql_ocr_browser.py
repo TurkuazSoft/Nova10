@@ -190,6 +190,42 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                 expect(panel.get_by_label("OCR için PNG")).to_be_enabled()
                 panel.get_by_label("OCR için PNG").set_input_files({"name":"fixture.png","mimeType":"image/png","buffer":PNG})
                 expect(panel.get_by_text("Kaynak SHA-256: "+SOURCE_SHA,exact=True)).to_be_visible()
+            def reopen_knowledge(page):
+                page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+                nav=page.get_by_role("navigation",name="Yönetim bölümleri")
+                nav.get_by_text("Bilgi Tabanı",exact=True).click()
+                return page.get_by_label("Yerel OCR önizleme",exact=True)
+            def intake_handoff(page,button,expected_text,source_sha,kind):
+                import re
+                writes=[]
+                def watch(req):
+                    if req.method in ("POST","PUT","PATCH","DELETE"):writes.append(req.method)
+                page.on("request",watch)
+                try:
+                    with page.expect_response(lambda r:r.url==origin+"/api/knowledge/status" and r.request.method=="GET") as fresh:
+                        button.click()
+                    require(fresh.value.status==200,"PG_OCR_INTAKE_FRESH_STATUS")
+                    intake=page.get_by_role("region",name="Yerel parça talebi",exact=True)
+                    pending=intake.get_by_role("region",name="Seçilen OCR aktarımı",exact=True)
+                    expect(pending).to_be_visible()
+                    expect(pending.locator("pre")).to_have_text(expected_text)
+                    expect(pending.get_by_text(re.compile(source_sha))).to_be_visible()
+                    field=intake.get_by_label("Ruhsat OCR metni (isteğe bağlı)" if kind=="png" else "Parça listesi (her parça ayrı satır)",exact=True)
+                    # Existing manual input cannot be overwritten implicitly.
+                    field.fill("önceki yerel metin")
+                    accept=pending.get_by_role("button",name="Ruhsat alanına al" if kind=="png" else "Parça alanına al",exact=True)
+                    expect(accept).to_be_disabled()
+                    pending.get_by_role("checkbox",name="Dolu hedef alanın metnini değiştirmeyi onaylıyorum.").check()
+                    accept.click()
+                    expect(field).to_have_value(expected_text)
+                    expect(pending).to_have_count(0)
+                    expect(intake.get_by_text(re.compile(source_sha))).to_be_visible()
+                    field.fill("elle düzenlenen metin")
+                    expect(intake.get_by_text(re.compile(source_sha))).to_have_count(0)
+                    intake.get_by_role("button",name="Talebi temizle",exact=True).click()
+                    expect(field).to_have_value("")
+                    require(not writes,"PG_OCR_INTAKE_UNREQUESTED_WRITE")
+                finally:page.remove_listener("request",watch)
             try:
                 context,page,panel=pair(obs_a)
                 try:
@@ -207,6 +243,12 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     phase="PG_OCR_BROWSER_PROVENANCE"
                     panel.get_by_text("OCR kaynak ve motor bilgisi",exact=True).click()
                     expect(panel.get_by_text(native_ocr.engine_sha256,exact=True)).to_be_visible()
+                    phase="PG_OCR_INTAKE_PNG_HANDOFF"
+                    before_text=panel.locator("pre").text_content()
+                    intake_handoff(page,panel.get_by_role("button",name="PNG metnini yerel parça talebine aç",exact=True),before_text,SOURCE_SHA,"png")
+                    panel=reopen_knowledge(page)
+                    expect(panel.locator("pre")).to_have_text(before_text)
+                    require(bridge.actual_calls==1,"PG_OCR_INTAKE_RERUN")
                     phase="PG_OCR_BROWSER_MOBILE"
                     page.set_viewport_size({"width":390,"height":844})
                     require(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"OCR_BROWSER_MOBILE")
@@ -237,6 +279,7 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     expect(panel.locator("pre")).to_contain_text(REQUIRED_TEXT[0],timeout=55000)
                     set_observation(obs_b)
                     expect(panel.locator("pre")).to_have_count(0,timeout=10000)
+                    expect(panel.get_by_role("button",name="PNG metnini yerel parça talebine aç",exact=True)).to_have_count(0)
                     set_observation(obs_a)
                     expect(panel.locator("pre")).to_have_count(0)
                 finally:context.close()
@@ -304,6 +347,18 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                         admin.get_by_text("PDF OCR kaynak ve motor bilgisi",exact=True).click()
                         expect(admin.get_by_text(SELECTED_PDF_SHA,exact=True)).to_be_visible()
                         expect(admin.get_by_text(raster.renderer_sha256,exact=True)).to_be_visible()
+                        phase="PG_OCR_INTAKE_PDF_HANDOFF"
+                        before_text=result.text_content()
+                        intake_handoff(page,admin.get_by_role("button",name="PDF sayfası metnini yerel parça talebine aç",exact=True),before_text,SELECTED_PDF_SHA,"pdf")
+                        panel=reopen_knowledge(page)
+                        admin=page.get_by_label("Yerel PDF bilgi tabanı",exact=True)
+                        admin.get_by_label("Koleksiyon",exact=True).select_option(value=collection)
+                        admin.get_by_role("button",name="Sayfaları aç",exact=True).click()
+                        admin.get_by_label("Sayfa seç",exact=True).fill("2")
+                        admin.get_by_role("button",name="Sayfayı getir",exact=True).click()
+                        result=admin.get_by_label("PDF OCR metni",exact=True)
+                        expect(result).to_have_text(before_text)
+                        require(selected_bridge.selected_calls==1 and owned("export_document",collection,SELECTED_PDF_SHA)==before,phase)
                         phase="PG_PDF_OCR_BROWSER_DISCARD"
                         admin.get_by_role("button",name="PDF OCR önizlemesini kaldır",exact=True).click()
                         expect(result).to_have_count(0)
@@ -321,7 +376,8 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
         phase="PG_OCR_BROWSER_CHANGED"
         require(hashlib.sha256(chromium.read_bytes()).hexdigest()==browser_sha,phase)
         return {"knowledge_ocr_browser_windows_native" if windows else "knowledge_ocr_browser_linux_fixture":"PASS",
-                **({"selected_pdf_owner_browser_native":"PASS"} if windows else {})}
+                "ocr_intake_png_browser":"PASS",
+                **({"selected_pdf_owner_browser_native":"PASS","ocr_intake_pdf_browser":"PASS"} if windows else {})}
     except Exception:
         # Assertion messages can contain response bodies or URLs. Publish only fixed phase.
         if windows:raise RuntimeError(phase) from None

@@ -14,6 +14,7 @@ import { KnowledgeLookup } from "./KnowledgeLookup";
 import type { KnowledgeSelection } from "./KnowledgeLookup";
 import type { FileRef } from "./ChatFilePicker";
 import type { Resource } from "./ProjectFiles";
+import type {IntakeOcrTransfer} from "./intakeOcr";
 import { PromptLibrary } from "./PromptLibrary";
 import { WebResearch } from "./WebResearch";
 import { LocalModelSelection } from "./LocalModelSelection";
@@ -328,6 +329,19 @@ function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ow
   const workGranted=permissions.includes("work.plan");
   const [managementTab,setManagementTab]=useState<ManagementTab>("overview");
   const [managementOpen,setManagementOpen]=useState(false);
+  const [intakeTransfer,setIntakeTransfer]=useState<{session:string;value:IntakeOcrTransfer}|null>(null);
+  const intakeAllowed=permissions.includes("files.preview")&&permissions.includes("knowledge.manage");
+  const intakePng=intakeAllowed&&permissions.includes("knowledge.ocr.preview");
+  const intakePdf=intakeAllowed&&permissions.includes("knowledge.ocr.pdf_preview");
+  const currentIntake=useRef({csrf,intakePng,intakePdf,managementOpen});
+  useLayoutEffect(()=>{currentIntake.current={csrf,intakePng,intakePdf,managementOpen};},[csrf,intakePng,intakePdf,managementOpen]);
+  const allowedTransfer=intakeTransfer?.session===csrf&&(intakeTransfer.value.source.kind==="png"?intakePng:intakePdf)?intakeTransfer.value:null;
+  useEffect(()=>{if(section!=="Dosyalar"||!allowedTransfer)setIntakeTransfer(null);},[section,allowedTransfer]);
+  function openIntake(value:IntakeOcrTransfer){
+    const active=currentIntake.current;
+    if(active.csrf!==csrf||!active.managementOpen||!(value.source.kind==="png"?active.intakePng:active.intakePdf))return;
+    setIntakeTransfer({session:csrf,value});setSection("Dosyalar");setManagementOpen(false);
+  }
   useEffect(() => {
     if ((section === "Hafıza" && !memoryGranted) || (section === "Ayarlar" && !settingsGranted) || (section === "Bilge Görevleri" && !bilgeGranted) || (section==="Görevler"&&!calendarGranted&&!workGranted)) setSection("Sohbet");
   }, [section, memoryGranted, settingsGranted,bilgeGranted,calendarGranted,workGranted]);
@@ -1355,7 +1369,7 @@ function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ow
             <MemoryManager csrf={csrf} onPermissionCheck={onRefreshPermissions} />
           </section> : <div className="empty-page" role="alert">Hafıza izni artık geçerli değil.</div>
         ) : section === "Dosyalar" ? (
-          permissions.includes("files.preview") ? <FilesPanel csrf={csrf} projects={projects}/> : <div role="alert">Dosya erişimi yok.</div>
+          permissions.includes("files.preview") ? <FilesPanel csrf={csrf} projects={projects} intakeTransfer={allowedTransfer} onIntakeHandled={()=>setIntakeTransfer(null)} intakePng={intakePng} intakePdf={intakePdf}/> : <div role="alert">Dosya erişimi yok.</div>
         ) : section === "Skills" ? (
           permissions.includes("skills.preview") ? <SkillsPanel key={csrf} csrf={csrf}/> : <div role="alert">Beceri kataloğu erişimi yok.</div>
         ) : section === "Görevler" ? (
@@ -1385,7 +1399,7 @@ function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ow
         <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} ownerMaintenance={ownerMaintenance} ownerMaintenanceAdvice={ownerMaintenanceAdvice} ownerMaintenanceHistory={ownerMaintenanceHistory} ownerMaintenanceScheduler={ownerMaintenanceScheduler} tab={managementTab}
           onTab={setManagementTab} onClose={()=>setManagementOpen(false)} returnToChat={section==="Sohbet"} modelBusy={sending}
           onOpenSelection={()=>{if(settingsGranted){setManagementOpen(false);setSettingsTab("Genel");setSection("Ayarlar");}}}
-          onModelsInstalled={() => setReloadModels((old) => old + 1)} />
+          onModelsInstalled={() => setReloadModels((old) => old + 1)} onIntake={intakeAllowed?openIntake:undefined} />
       </ManagementDialog>}
       {projectCreateOpen && <ProjectCreateDialog onClose={() => setProjectCreateOpen(false)}
         onCreate={submitProject} />}

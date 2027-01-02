@@ -3,8 +3,13 @@
 import {useRef,useState,useEffect} from "react";
 import {INTAKE_MAX_BYTES,INTAKE_MAX_ROWS,inspectPartRequest,composePartsReply} from "./partRequestDraft";
 import type {IntakePreview,ReviewedPart} from "./partRequestDraft";
+import type {IntakeOcrSource,IntakeOcrTransfer} from "./intakeOcr";
 
-export function PartRequestIntake(){
+export function PartRequestIntake({transfer,onTransferHandled,intakePng=false,intakePdf=false}:{transfer?:IntakeOcrTransfer|null;onTransferHandled?:()=>void;intakePng?:boolean;intakePdf?:boolean}){
+  const [open,setOpen]=useState(!!transfer);
+  const [licenseSource,setLicenseSource]=useState<IntakeOcrSource|null>(null),[partsSource,setPartsSource]=useState<IntakeOcrSource|null>(null);
+  const [replace,setReplace]=useState(false);
+  useEffect(()=>{if(transfer){setOpen(true);setReplace(false);}},[transfer]);
   const [license,setLicense]=useState(""),[parts,setParts]=useState("");
   const [preview,setPreview]=useState<IntakePreview|null>(null);
   const [rows,setRows]=useState<ReviewedPart[]>([]);
@@ -15,7 +20,7 @@ export function PartRequestIntake(){
   useEffect(()=>()=>{generation.current++;},[]);
   function invalidate(){generation.current++;setPreview(null);setRows([]);setVin("");setDraft("");setReviewed(false);setBusy(false);setNotice("");}
   function changeText(kind:"license"|"parts",value:string){
-    invalidate();(kind==="license"?setLicense:setParts)(value);
+    invalidate();setReplace(false);(kind==="license"?setLicense:setParts)(value);(kind==="license"?setLicenseSource:setPartsSource)(null);
   }
   async function file(kind:"license"|"parts",value:File|undefined){
     if(!value)return;
@@ -23,7 +28,7 @@ export function PartRequestIntake(){
     try{
       if(!value.name.toLowerCase().endsWith(".txt")||value.size>INTAKE_MAX_BYTES)throw Error("En fazla 64 KiB düz UTF-8 .txt seç.");
       const text=new TextDecoder("utf-8",{fatal:true}).decode(await value.arrayBuffer());
-      if(token===generation.current)(kind==="license"?setLicense:setParts)(text);
+      if(token===generation.current)changeText(kind,text);
     }catch(e){if(token===generation.current)setNotice(e instanceof Error?e.message:"Dosya okunamadı.");}
     finally{if(token===generation.current)setBusy(false);}
   }
@@ -44,20 +49,45 @@ export function PartRequestIntake(){
     try{setDraft(composePartsReply(rows));setReviewed(false);setNotice("");}
     catch(e){setNotice(e instanceof Error?e.message:"Taslak hazırlanamadı.");}
   }
-  function clear(){invalidate();setLicense("");setParts("");}
+  function clear(){invalidate();setLicense("");setParts("");setLicenseSource(null);setPartsSource(null);setReplace(false);onTransferHandled?.();}
+  function importOcr(kind:"license"|"parts"){
+    if(!transfer||!onTransferHandled||!(transfer.source.kind==="png"?intakePng:intakePdf)||
+        ((kind==="license"?license:parts).length>0&&!replace))return;
+    changeText(kind,transfer.text);(kind==="license"?setLicenseSource:setPartsSource)(transfer.source);
+    setReplace(false);onTransferHandled();
+  }
+  // A removed permission must not retain an imported OCR draft locally.
+  useEffect(()=>{
+    const denied=(source:IntakeOcrSource|null)=>source&&!(source.kind==="png"?intakePng:intakePdf);
+    if(denied(licenseSource)){changeText("license","");}
+    if(denied(partsSource)){changeText("parts","");}
+  },[intakePng,intakePdf,licenseSource,partsSource]);
+  function provenance(source:IntakeOcrSource|null){return source&&<small style={{overflowWrap:"anywhere"}}>Seçili {source.kind==="png"?"PNG":"PDF"} kaynak · Sayfa {source.page}{source.revision!==null?" / Revizyon "+source.revision:""} · SHA-256 {source.sourceSha} · Metin SHA-256 {source.textSha} · Motor SHA-256 {source.engineSha}{source.rasterSha?" · Raster SHA-256 "+source.rasterSha:""} · Doğrulanmamış OCR</small>;}
+
   async function copy(){
     if(!reviewed||!draft)return;
     try{await navigator.clipboard.writeText(draft);setNotice("Kontrol edilen taslak panoya kopyalandı. Mesaj gönderilmedi.");}
     catch{setNotice("Panoya kopyalanamadı; taslağı elle seçebilirsin.");}
   }
-  return <details className="settings-card"><summary>Belge gelen kutusu / Parça talebi</summary>
+  return <details className="settings-card" open={open} onToggle={e=>setOpen(e.currentTarget.open)}><summary>Belge gelen kutusu / Parça talebi</summary>
     <section aria-label="Yerel parça talebi" className="nova-settings-panel">
       <p>WhatsApp Business bağlantısı yok. Yalnız izinli mesaj veya kendi OCR çıktını seç/yapıştır. İçerik bu tarayıcıda kalır; sunucuya, modele veya eğitim verisine gönderilmez, otomatik cevap yoktur.</p>
+      {transfer&&<section className="nova-settings-field" aria-label="Seçilen OCR aktarımı">
+        <p>Yönetim Merkezi'nde seçtiğin geçici OCR sonucu. Hangi alana alınacağını sen seç; henüz hiçbir metin alanı değiştirilmedi.</p>
+        {provenance(transfer.source)}
+        <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{transfer.text}</pre>
+        {(license||parts)&&<label><input type="checkbox" checked={replace} onChange={e=>setReplace(e.target.checked)}/> Dolu hedef alanın metnini değiştirmeyi onaylıyorum.</label>}
+        <button type="button" disabled={!!license&&!replace} onClick={()=>importOcr("license")}>Ruhsat alanına al</button>
+        <button type="button" disabled={!!parts&&!replace} onClick={()=>importOcr("parts")}>Parça alanına al</button>
+        <button type="button" onClick={()=>{setReplace(false);onTransferHandled?.();}}>OCR aktarımını iptal et</button>
+      </section>}
       <label htmlFor="intake-license">Ruhsat OCR metni (isteğe bağlı)</label>
       <textarea id="intake-license" maxLength={INTAKE_MAX_BYTES} value={license} onChange={e=>changeText("license",e.target.value)}/>
+      {provenance(licenseSource)}
       <label htmlFor="intake-license-file">Ruhsat metin dosyası (.txt)</label><input id="intake-license-file" type="file" accept=".txt,text/plain" onChange={e=>{const f=e.target.files?.[0];e.target.value="";void file("license",f);}}/>
       <label htmlFor="intake-parts">Parça listesi (her parça ayrı satır)</label>
       <textarea id="intake-parts" maxLength={INTAKE_MAX_BYTES} value={parts} onChange={e=>changeText("parts",e.target.value)}/>
+      {provenance(partsSource)}
       <label htmlFor="intake-parts-file">Parça metin dosyası (.txt)</label><input id="intake-parts-file" type="file" accept=".txt,text/plain" onChange={e=>{const f=e.target.files?.[0];e.target.value="";void file("parts",f);}}/>
       <button type="button" disabled={busy||!parts.trim()&&!license.trim()} onClick={()=>void inspect()}>Yerel talebi incele</button>
       <button type="button" onClick={clear}>Talebi temizle</button>

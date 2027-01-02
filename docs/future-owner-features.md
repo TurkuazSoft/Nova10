@@ -308,7 +308,12 @@ doğruladığı OEM kodunu açık işaretleyebilir. Yalnız seçili, kontrol edi
 parçalar için yerel cevap taslağı, VIN/müşteri kimliği veya uydurma stok/
 fiyat içermez; yeniden düzenleme onayı iptal eder. Açık kontrol sonrası
 panoya kopyalanabilir; gönderim, model, kayıt, eğitim ve dış aktarım yok.
-İleride seçili native OCR belge köprüsü ve resmi inbound API ayrı kapı.
+Seçili native PNG veya metinsiz PDF sayfası OCR köprüsü: mevcut Yönetim Merkezi
+önizlemesinden yalnız açık tıklama ve yeniden doğrulanan owner kapsamı ile Dosyalar
+alanına geçici aktarım. Ruhsat veya parça hedefi elle seçilir; dolu hedefi değiştirmek
+için ayrıca onay gerekir. Orijinal kaynak/metin/motor ve PDF sayfa/revizyon/raster
+SHA korunur, elle değiştirme bu bağı kaldırır. Yeni API, sunucu yazımı, otomatik
+model, eğitim, dış paylaşım veya gerçek WhatsApp mesajı yok; resmi inbound API ayrı kapı.
 
 03:08 kapsam dondurma: bu mevcut/sonradan açıkça istenen hedefler
 dışında yeni özellik eklenmez; önce hata düzeltme, entegrasyon,
