@@ -65,6 +65,14 @@ class SessionTests(unittest.TestCase):
         rejected.assert_called_once_with(admitted)
         self.assertIsNone(self.session.current_binding())
 
+    def test_native_timed_admission_keeps_exact_monotonic_expiry(self):
+        session=WorkspaceSession()
+        session.start()
+        token, proof=session.login(session.issue())
+        deadline=session.run_bound_timed(token,proof,lambda binding,expiry:expiry,
+                                         on_reject=Mock())
+        self.assertEqual(deadline,session._session_until)
+
     def test_single_use_and_revocation(self):
         code = self.session.issue()
         token, proof = self.session.login(code)

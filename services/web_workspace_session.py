@@ -159,7 +159,11 @@ class WorkspaceSession:
             now = self._now()
             if not self._active(token, now) or not _matches(proof, self._csrf):
                 raise PermissionError("WEB_WORKSPACE_DENIED")
-            deadline = sampled + (self._session_until - now)
+            # The default source and worker share the same monotonic clock.
+            # Keep its exact expiry; translating a second sample can round
+            # early on Windows. Injected clocks retain the conservative map.
+            deadline = (self._session_until if self._clock is time.monotonic
+                        else sampled + (self._session_until - now))
             result = operation(self._binding, deadline)
             if not self._active(token, self._now()) or not _matches(proof, self._csrf):
                 # Admission raced with expiry or a failed clock check.

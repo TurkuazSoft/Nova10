@@ -263,6 +263,45 @@ class ProviderContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):parse_results({"results":[{"url":"https://example.com/","title":"x","content":"x","api_key":KEY}]})
 
 
+class ResearchTimerBoundaryTests(unittest.TestCase):
+    def test_early_event_timeout_rechecks_absolute_deadline(self):
+        from services.web_workspace_research import _Search
+        now=[100.0]
+        with patch("services.web_workspace_research.monotonic",side_effect=lambda:now[0]):
+            job=_Search(object(),object(),8,session_deadline=101.0)
+            event=job.done
+            waits=[]
+            def early_then_ready(timeout):
+                waits.append(timeout)
+                now[0]+=0.2
+                if len(waits)==1:
+                    return False
+                event.set()
+                return True
+            with patch.object(event,"wait",side_effect=early_then_ready):
+                WorkspaceResearch().wait(job)
+            self.assertEqual(len(waits),2)
+            self.assertAlmostEqual(waits[0],1.0)
+            self.assertAlmostEqual(waits[1],0.8)
+            self.assertFalse(job.cancelled.is_set())
+
+    def test_early_event_timeout_still_revokes_at_original_bound(self):
+        from services.web_workspace_research import _Search
+        now=[100.0]
+        with patch("services.web_workspace_research.monotonic",side_effect=lambda:now[0]):
+            job=_Search(object(),object(),8,session_deadline=101.0)
+            waits=[]
+            def early_then_expiry(timeout):
+                waits.append(timeout)
+                now[0]+=0.5
+                return False
+            with patch.object(job.done,"wait",side_effect=early_then_expiry):
+                with self.assertRaises(PermissionError):
+                    WorkspaceResearch().wait(job)
+            self.assertEqual(waits,[1.0,0.5])
+            self.assertTrue(job.cancelled.is_set())
+
+
 class SelectedPageTransportTests(unittest.TestCase):
     def test_private_mixed_and_special_dns_rejected_before_connect(self):
         import socket

@@ -432,13 +432,20 @@ class WorkspaceResearch:
     def wait(self,job):
         # Do not wait under the session lock. Revocation wakes even a blocked DNS
         # or provider call. It cannot subsequently disclose a result.
-        if job.owner_guard is not None:
-            while not job.done.wait(min(0.1,job.remaining())):
-                if not job.remaining():
-                    break
+        # Event.wait may return False before monotonic reaches the deadline
+        # (notably on Windows timer boundaries). Never classify it as expiry
+        # until the same clock is rechecked. Keep the original absolute bound.
+        while not job.done.is_set():
+            remaining=job.remaining()
+            if not remaining:
+                break
+            if job.done.wait(min(0.1,remaining) if job.owner_guard is not None else remaining):
+                break
+            if job.owner_guard is not None and job.remaining():
                 job.owner_guard(job.binding)
+        if job.owner_guard is not None:
             job.owner_guard(job.binding)
-        if not job.done.wait(job.remaining()) or (job.session_limited and not job.remaining()):
+        if not job.done.is_set() or (job.session_limited and not job.remaining()):
             job.cancel()
             if job.session_limited:
                 # Clear only this expired configuration, not a replacement

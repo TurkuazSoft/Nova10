@@ -1394,3 +1394,15 @@ reconfigure, revoke ve logout eski makbuzu iptal eder. Taslağa ekleme
 ayrı ve kullanıcı gönderimi olmadan model çağrısı yok. Eski yalnız
 Ollama sözleşmesi değişmez. Native dış web/TLS ve fiziksel PC kabulü
 ayrı; test fixture'ı gerçek kullanıcı verisi veya dış provider kullanmaz.
+
+Windows Foundation 53251045220: native verify'da mevcut session-expiry
+testi arama reddinden hemen sonra status 200 gozledi (beklenen 403).
+Isin erken reddi, gec credential gonderimi veya sonuc ifsasi demek
+degildir; ancak Windows Event.wait timeout'u monotonic deadline ile
+ayni olamayabilir. Varsayilan ortak monotonic saat icin kesin session
+expiry korunur; injected saatlerde conservative projection kalir.
+Erken False sonucu ayni mutlak deadline ile tekrar kontrol edilir,
+deadline/revoke uzatilmaz. Erken False + success ve erken False +
+exact expiry regresyonlari, native deadline esitligi ve mevcut HTTP
+late-connect testi zorunludur. Onceki CI 5/6, uc artifact dogrulandi;
+overall kabul yok. Duzeltilmis Windows CI yeniden gerekli.
