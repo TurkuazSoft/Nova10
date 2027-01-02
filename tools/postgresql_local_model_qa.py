@@ -61,20 +61,30 @@ def main():
     base=Path.cwd().resolve(strict=True)
     runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     engine=Path(__file__).resolve().parents[2]
+    selected_qa=os.environ.get("NOVA10_PG_PACKAGED_OCR_QA")=="selected-page"
+    inputs={"fixture.pdf"}|({"selected.pdf"} if selected_qa else set())
     need(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true"
          and os.environ.get("GITHUB_REPOSITORY")=="TurkuazSoft/Nova10"
          and os.environ.get("NOVA10_PG_MODEL_QA")=="synthetic-only"
          and base.parent==runner and base.name.startswith("nova10-pg-native-")
-         and {p.name for p in base.iterdir()}=={"fixture.pdf"}
+         and {p.name for p in base.iterdir()}==inputs
          and (engine/"package-manifest.json").is_file(),
          "QA_PG_MODEL_SCOPE")
-    from tools.postgresql_local_knowledge_qa import verify_native_knowledge,SOURCE_SHA
+    from tools.postgresql_local_knowledge_qa import (verify_native_knowledge,SOURCE_SHA,
+        verify_packaged_selected_ocr,SELECTED_PDF_SHA,SELECTED_PDF_BYTES)
     import hashlib
     source=(base/"fixture.pdf").read_bytes()
     need(len(source)==615 and hashlib.sha256(source).hexdigest()==SOURCE_SHA,"QA_PG_KNOWLEDGE_FIXTURE")
     from services.pdf_native_bridge import InstalledPdfCandidate
     bridge=InstalledPdfCandidate(engine)
     need(bridge.status(),"QA_PG_KNOWLEDGE_NATIVE_RUNTIME")
+    manifest=json.loads((engine/"package-manifest.json").read_text(encoding="utf-8"))
+    need(selected_qa==("ocr_packaged_runtime" in manifest),"QA_PG_SELECTED_PACKAGE_MARKER")
+    selected=None
+    if selected_qa:
+        selected=(base/"selected.pdf").read_bytes()
+        need(len(selected)==SELECTED_PDF_BYTES and hashlib.sha256(selected).hexdigest()==SELECTED_PDF_SHA,
+             "QA_PG_SELECTED_SOURCE_PIN")
     # Only our new protected PG paths; reused Ollama store belongs to the
     # package job's prior exact native model acceptance, never downloaded here.
     app=base/"app-root";app.mkdir()
@@ -88,6 +98,22 @@ def main():
     before=WindowsAccountObservation("a"*64,(1,2),1)
     current=[before]
     observe=lambda:current[0]
+    ocr=raster=None
+    if selected_qa:
+        # Real statuses and real existing consent parser; fixture observation
+        # is explicitly synthetic, not a claim of physical owner acceptance.
+        import io
+        from unittest.mock import patch
+        from tools.postgresql_local_workspace import select_installed_ocr,select_installed_raster
+        class FixtureTty(io.StringIO):
+            def isatty(self):return True
+        def consent():
+            return dict(app_root=engine,before=before,source=FixtureTty("EVET\n"),output=FixtureTty())
+        with patch("tools.postgresql_local_workspace.read_windows_account",side_effect=observe):
+            ocr=select_installed_ocr(pdf_bridge=bridge,**consent())
+            raster=select_installed_raster(ocr_bridge=ocr,**consent())
+        need(ocr is not None and raster is not None and ocr.exe==raster.exe==bridge.exe,
+             "QA_PG_SELECTED_NATIVE_ADMISSION")
     question="Say hello in one short sentence."
     with _owned_setup_job(app,prepared,observe_now=observe,before=before,fixture=True) as (job,pw):
         initialize_owned_database(job,prepared,pw,fixture=True)
@@ -95,7 +121,8 @@ def main():
                            approve=lambda:True,fixture=True)=="created","QA_PG_MODEL_ENROLL")
         with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
             runtime=PortableOllamaRuntime(engine)
-            with workspace_listener(host,{},portable_runtime=runtime,pdf_bridge=bridge) as url:
+            with workspace_listener(host,{},portable_runtime=runtime,pdf_bridge=bridge,
+                                    ocr_bridge=ocr,raster_bridge=raster) as url:
                 h=login(url,host)
                 me,_=request(url,"GET","/api/auth/me",200,headers=h)
                 need("postgresql.local_model" in me["permissions"] and
@@ -149,6 +176,9 @@ def main():
                 need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
                 print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
                 collection,target,document_backup=verify_native_knowledge(url,h,source,request,lookup_enabled=True)
+                if selected_qa:
+                    selected_collection,selected_backup,selected_fields=verify_packaged_selected_ocr(
+                        url,h,selected,request,engine_sha=ocr.engine_sha256,renderer_sha=raster.renderer_sha256)
                 from tools.postgresql_local_context_qa import verify_context
                 print("QA_PG_CONTEXT_PHASE_SELECTED_INFERENCE",flush=True)
                 context_cid,context_messages=verify_context(url,h,collection,MODEL)
@@ -163,6 +193,8 @@ def main():
                 request(url,"GET","/api/knowledge/collections",403,headers=h)
                 request(url,"POST","/api/knowledge/backup/export",403,
                         {"collection":collection,"sha256":SOURCE_SHA,"confirm":True},h)
+                if selected_qa:
+                    request(url,"POST","/api/knowledge/ocr/pdf-preview",403,selected_fields,h)
                 current[0]=before
             need(runtime.status()["phase"]=="stopped","QA_PG_MODEL_STOP")
     print("QA_PG_MODEL_PHASE_RESTART",flush=True)
@@ -178,6 +210,15 @@ def main():
                     stored,_=request(url,"POST","/api/knowledge/backup/export",200,
                                       {"collection":ident,"sha256":SOURCE_SHA,"confirm":True},h,raw=True)
                     need(stored==document_backup,"QA_PG_KNOWLEDGE_RESTART")
+                if selected_qa:
+                    # Fresh session has PDF permission only; the original
+                    # stored source survives and temporary OCR does not.
+                    stored,_=request(url,"POST","/api/knowledge/backup/export",200,
+                        {"collection":selected_collection,"sha256":SELECTED_PDF_SHA,"confirm":True},h,raw=True)
+                    need(stored==selected_backup,"QA_PG_SELECTED_RESTART")
+                    request(url,"POST","/api/knowledge/ocr/pdf-preview",403,selected_fields,h)
+                    status,_=request(url,"GET","/api/knowledge/status",200,headers=h)
+                    need(status["job"] is None,"QA_PG_SELECTED_RESTART_PREVIEW")
     print("QA_PG_MODEL_PHASE_RESTORE",flush=True)
     from tools.postgresql_local_restore_qa import restore_http
     other=WindowsAccountObservation("b"*64,(3,4),2)
@@ -198,10 +239,18 @@ def main():
                 current[0]=other
     with _owned_setup_job(app,prepared,observe_now=observe,before=other,fixture=True) as (job,pw):
         with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True,enable_restore=True) as host:
-            with workspace_listener(host,{}) as url:
+            with workspace_listener(host,{},pdf_bridge=bridge if selected_qa else None) as url:
                 hb=login(url,host)
                 restored,_=request(url,"GET","/api/workspace/backup/export",200,headers=hb,raw=True)
                 need(restored==saved,"QA_PG_RESTORE_RESTART")
+                if selected_qa:
+                    rows,_=request(url,"GET","/api/knowledge/collections",200,headers=hb)
+                    need(all(row["id"]!=selected_collection for row in rows["collections"]),
+                         "QA_PG_SELECTED_OTHER_OWNER")
+                    request(url,"POST","/api/knowledge/page",400,
+                        {"collection":selected_collection,"sha256":SELECTED_PDF_SHA,"page":2},hb)
+                    request(url,"POST","/api/knowledge/ocr/pdf-preview",403,selected_fields,hb)
+    if selected_qa:print("QA_PG_ACTUAL_PACKAGED_SELECTED_OCR_PASS",flush=True)
     print("QA_PG_ACTUAL_LOCAL_MODEL_PASS",flush=True)
     print("QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS",flush=True)
     print("QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS",flush=True)

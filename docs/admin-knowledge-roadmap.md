@@ -1291,3 +1291,24 @@ ayri owner onaylari ve varsayilan kapali davranis aynen korunur.
 Windows derleme/paket smoke CI sonucu bekleniyor. Kullaniciya ait
 mevcut kurulumlara otomatik indirme, overwrite veya production gecisi yok.
 Owner etkileşimli fiziksel PC kabulü ayrica gerekli.
+
+### P0.80 — Birlesik pakette PostgreSQL belge akisi kabul kapisi
+
+Mevcut Windows portable paket testinde, sabit uc sayfali sentetik PDF
+(`e2520f94…`) paket disindaki izole QA dizininden acikca verilir.
+Ayni paket EXE'sinin gercek PDF, PNG OCR ve raster status kapilari ile
+mevcut session-only owner onaylari kullanilir (test kimligi sentetik).
+Gercek PostgreSQL ve mevcut HTTP route ile PDF ingest, metin katmani
+ve sayfa 2 secimi, native raster/OCR, TR/EN/OEM metni, kaynak ve motor
+provenance, hatali alan ve CSRF ret, gecici sonucu kaldirma, degismemis
+belge yedegi ve orijinal, restart ve diger owner erisim reddi dogrulanir.
+OCR metni dogrulanmis urun verisine, aramaya veya DB'ye yazilmaz.
+Bu kabul kapisi birlesik portable aday icindir; fiziksel kullanici
+kimligi, production release veya gercek veri migration kabul edilmez.
+Windows exact aday CI sonucu bekleniyor.
+
+Linux gelistirici denemesi (ayri kanit): imza-kontrol edilmis PostgreSQL
+17.12, hash-pinli pypdf 7.4.2, PDFium 5.16.1 ve Tesseract 5.5.0
+ile ayni mevcut HTTP ve RLS akisi sabit kaynakta basarili. Native
+Windows status yerine yalniz bu izole Linux fixture'da test adapterleri
+kullanildi; bu nedenle sonuc Windows paket kabulunun yerine gecmez.

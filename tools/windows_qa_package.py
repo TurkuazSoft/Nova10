@@ -1003,6 +1003,13 @@ except RuntimeError as exc:
                 pg_env=dict(smoke_env,GITHUB_ACTIONS=os.environ["GITHUB_ACTIONS"],
                     GITHUB_REPOSITORY=os.environ["GITHUB_REPOSITORY"],RUNNER_TEMP=str(runner_temp),
                     NOVA10_PG_MODEL_QA="synthetic-only")
+                if self.ocr_artifact is not None:
+                    from tools.postgresql_local_knowledge_qa import SELECTED_PDF_SHA,SELECTED_PDF_BYTES
+                    selected=self.git("cat-file","blob","HEAD:tools/ocr-qa/synthetic-selected-pages.pdf")
+                    need(len(selected)==SELECTED_PDF_BYTES and hashlib.sha256(selected).hexdigest()==SELECTED_PDF_SHA,
+                         "QA_PG_SELECTED_SOURCE_PIN")
+                    (pg_stage/"selected.pdf").write_bytes(selected)
+                    pg_env["NOVA10_PG_PACKAGED_OCR_QA"]="selected-page"
                 model_store=engine_root/"runtime/ollama"/"models"
                 previous_store=self.work/"pre-pg-model-store"
                 pg_store=self.work/"pg-catalog-model-store"
@@ -1028,6 +1035,9 @@ except RuntimeError as exc:
                 self.receipt["native_postgresql_actual_context"]="PASS"
                 need(b"QA_PG_ACTUAL_CATALOG_PULL_PASS" in result,"QA_PG_ACTUAL_CATALOG_PULL")
                 self.receipt["native_postgresql_actual_catalog_pull"]="PASS"
+                if self.ocr_artifact is not None:
+                    need(b"QA_PG_ACTUAL_PACKAGED_SELECTED_OCR_PASS" in result,"QA_PG_ACTUAL_PACKAGED_SELECTED_OCR")
+                    self.receipt["native_postgresql_actual_packaged_selected_ocr"]="PASS"
             # Isolated QA only: move the test model store to a separate source
             # within our run, preserving it; exercise actual imported model.
             source=self.work/"import-source"/"models"

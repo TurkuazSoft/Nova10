@@ -52,6 +52,17 @@ class LocalKnowledgeTests(unittest.TestCase):
         self.assertFalse(c.knowledge_upload_admitted(self.h,self.origin))
         self.assertEqual(c.handle("GET","/api/auth/me",self.h,b"",origin=self.origin).status,403)
 
+    def test_packaged_selected_fixture_pin_before_http(self):
+        from tools.postgresql_local_knowledge_qa import verify_packaged_selected_ocr,SELECTED_PDF_BYTES
+        request=Mock()
+        with self.assertRaisesRegex(RuntimeError,"^QA_PG_SELECTED_SOURCE_PIN$"):
+            verify_packaged_selected_ocr("http://127.0.0.1:1",{},b"%PDF-",
+                request,engine_sha="a"*64,renderer_sha="b"*64)
+        with self.assertRaisesRegex(RuntimeError,"^QA_PG_SELECTED_SOURCE_PIN$"):
+            verify_packaged_selected_ocr("http://127.0.0.1:1",{},b"x"*SELECTED_PDF_BYTES,
+                request,engine_sha="a"*64,renderer_sha="b"*64)
+        request.assert_not_called()
+
     def test_no_pdf_does_not_enable_upload(self):
         c=self.make(None)
         self.assertFalse(c.knowledge_upload_admitted(self.h,self.origin))
