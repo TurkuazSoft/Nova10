@@ -29,6 +29,14 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
         self.assertEqual(safe_child_codes("RuntimeError: PG_DRIVER_LIBPQ_ORIGIN"), ("PG_DRIVER_LIBPQ_ORIGIN",))
         self.assertEqual(safe_child_codes("RuntimeError: PG_QA_ASSERT_data"), ("PG_QA_ASSERT_data",))
 
+    def test_maintenance_browser_stage_is_safe_exact(self):
+        from tools.postgresql_maintenance_access_qa import _maintenance_stage
+        for code in ("PG_MAINTENANCE_BROWSER_RESULT_REGION","PG_MAINTENANCE_NATIVE_FIXTURE","PG_MAINTENANCE_HTTP_FIXTURE"):
+            with self.assertRaisesRegex(RuntimeError,"^"+code+"$"):
+                with _maintenance_stage(code):raise AssertionError("private location")
+            self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
+        self.assertEqual(safe_child_codes("RuntimeError: PG_MAINTENANCE_SECRET"),("PG_DIAG_UNCLASSIFIED",))
+
     def test_loader_receipt_allowlist(self):
         from copy import deepcopy
         from tools.verify_postgresql_windows_qa import BIN_DLLS, PINS, validate_loader_receipt

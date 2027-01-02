@@ -13,6 +13,21 @@ from tools.postgresql_local_model_qa import login,request,need
 HEALTH="/api/maintenance/health"
 
 
+@contextmanager
+def _maintenance_stage(code):
+    # Keep a closed failure stage, never emit a raw Playwright/SQL/native
+    # exception or accidentally report a cleanup phase as the root failure.
+    from tools.postgresql_qa_diagnostics import safe_child_codes
+    try:
+        yield
+    except Exception as exc:
+        if isinstance(exc,RuntimeError):
+            known=safe_child_codes("RuntimeError: "+str(exc))
+            if known!=("PG_DIAG_UNCLASSIFIED",):
+                raise RuntimeError(",".join(known)) from None
+        raise RuntimeError(code) from None
+
+
 def exercise_health(open_host,obs,a,b):
     obs[0]=a
     with open_host(False) as host,workspace_listener(host,{}) as url:
@@ -75,7 +90,9 @@ def exercise_browser(open_host,obs,a,b,assets,config):
                 need(paired.value.status==200,"PG_MAINTENANCE_BROWSER_PAIR")
                 expect(page.locator(".app-shell")).to_be_visible()
                 return context,page,{"Origin":url.removesuffix("/"),"X-Nova10-CSRF":paired.value.json()["csrf"]}
+            stage="PG_MAINTENANCE_BROWSER_PAIR_A"
             ctx,page,h=pair(a)
+            stage="PG_MAINTENANCE_BROWSER_OPEN"
             calls=[]
             page.on("request",lambda r:calls.append(1) if r.url==url+HEALTH.removeprefix("/") else None)
             page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
@@ -83,18 +100,25 @@ def exercise_browser(open_host,obs,a,b,assets,config):
             panel=page.get_by_role("region",name="Nova10 Gözcü",exact=True)
             expect(panel).to_be_visible()
             need(not calls,"PG_MAINTENANCE_BROWSER_NO_IMPLICIT_PROBE")
+            stage="PG_MAINTENANCE_BROWSER_REQUEST"
             with page.expect_response(lambda r:r.url==url+HEALTH.removeprefix("/")) as sampled:
                 panel.get_by_role("button",name="Sağlık raporu al",exact=True).click()
             need(sampled.value.status==200,"PG_MAINTENANCE_BROWSER_SAMPLE")
+            stage="PG_MAINTENANCE_BROWSER_RESULT_REGION"
             expect(panel.get_by_role("region",name="Yerel sağlık sonucu")).to_be_visible()
             expect(panel.get_by_text("Kullanılabilir RAM",exact=True)).to_be_visible()
             need(len(calls)==1,"PG_MAINTENANCE_BROWSER_ONE_CLICK")
             ctx.close()
+            stage="PG_MAINTENANCE_BROWSER_OTHER_OWNER"
             ctx,page,h=pair(b)
             page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
             expect(page.get_by_role("button",name="Gözcü",exact=True)).to_have_count(0)
             need(ctx.request.get(url+HEALTH.removeprefix("/"),headers=h).status==403,"PG_MAINTENANCE_BROWSER_SCOPE")
             ctx.close()
+        except Exception as exc:
+            from tools.postgresql_qa_diagnostics import safe_child_codes
+            known=safe_child_codes("RuntimeError: "+str(exc)) if isinstance(exc,RuntimeError) else ("PG_DIAG_UNCLASSIFIED",)
+            raise RuntimeError(",".join(known) if known!=("PG_DIAG_UNCLASSIFIED",) else locals().get("stage","PG_MAINTENANCE_BROWSER_SETUP")) from None
         finally:browser.close()
     return "PASS"
 
@@ -113,10 +137,12 @@ def verify_product_maintenance(port,passwords,a,b,custody):
                         return obs[0]==a
                     host._install_owner_maintenance(expected=a,instance_guard=guard,resource_root=Path(root).resolve())
                 yield host
-        http=exercise_health(open_host,obs,a,b)
+        with _maintenance_stage("PG_MAINTENANCE_HTTP_FIXTURE"):
+            http=exercise_health(open_host,obs,a,b)
         config=browser_input()
         assets=load_webui_assets(Path(__file__).resolve().parents[1]/"webui/dist") if config else {}
-        browser=exercise_browser(open_host,obs,a,b,assets,config)
+        with _maintenance_stage("PG_MAINTENANCE_BROWSER_SETUP"):
+            browser=exercise_browser(open_host,obs,a,b,assets,config)
     return {"maintenance_owner_http_fixture":http,"maintenance_owner_browser_fixture":browser}
 
 
@@ -129,4 +155,5 @@ def verify_native_maintenance(job,prepared,password,a):
     def open_host(enabled):
         return open_owned_vault_workspace(job,prepared,password,fixture=True,
             observe=lambda:obs[0],enable_maintenance=enabled)
-    return exercise_health(open_host,obs,a,b)
+    with _maintenance_stage("PG_MAINTENANCE_NATIVE_FIXTURE"):
+        return exercise_health(open_host,obs,a,b)

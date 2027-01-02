@@ -26,6 +26,9 @@ const inventory = read("src/ModelCenter.tsx");
 const downloads = read("src/ModelDownloads.tsx");
 const hub = read("src/ModelHub.tsx");
 const admin = read("src/AdminPanel.tsx");
+const maintenancePanel = read("src/OwnerMaintenancePanel.tsx");
+// The named result must be a real region, not a generic div with a name.
+assert.match(maintenancePanel, /<div role="region" className="settings-card" aria-label="Yerel sağlık sonucu">/);
 const icons = read("src/NavIcon.tsx");
 const discovery = read("src/HuggingFaceExplorer.tsx");
 const appearance = read("src/AppearanceSettings.tsx");

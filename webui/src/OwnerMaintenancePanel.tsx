@@ -35,7 +35,7 @@ export function OwnerMaintenancePanel({csrf}:{csrf:string}) {
     <button type="button" className="nova-settings-primary" disabled={busy} onClick={()=>void refresh()}>Sağlık raporu al</button>
     {busy&&<p role="status">Yerel ölçüm alınıyor…</p>}
     {notice&&<p role="alert">{notice}</p>}
-    {report&&<div className="settings-card" aria-label="Yerel sağlık sonucu">
+    {report&&<div role="region" className="settings-card" aria-label="Yerel sağlık sonucu">
       <h3>{report.findings.length?"Dikkat gerektiren ölçümler":"Ölçülen kapsamda sorun saptanmadı"}</h3>
       {report.metrics?<dl>
         <dt>CPU (kısa örnek)</dt><dd>%{report.metrics.cpu_percent} · {report.metrics.logical_cpus} mantıksal işlemci</dd>
