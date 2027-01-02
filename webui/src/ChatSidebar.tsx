@@ -36,6 +36,7 @@ type Props = {
   csrf: string;
   canAdmin: boolean;
   permissions: string[];
+  calendarDue:number;
   entries: ConversationSummary[];
   loading: boolean;
   unavailable: boolean;
@@ -97,7 +98,7 @@ const MENU = [
 ] as const;
 
 export function ChatSidebar({
-  selected, csrf, canAdmin, permissions, entries, loading, unavailable, busy, collapsed, mobileOpen,
+  selected, csrf, canAdmin, permissions, calendarDue, entries, loading, unavailable, busy, collapsed, mobileOpen,
   onToggle, onCloseMobile, onNew, onOpen, onRename, onTogglePin, onArchive, onExport, onDelete, onMoveToProject, onEditSummary,
   projects, projectsLoading, projectsError, selectedProjectId, onSelectProject, onNewProject,
   onNewProjectChat, onProjectAction, onProjectPin, onNavigate, section, username, onProfile,
@@ -383,9 +384,11 @@ export function ChatSidebar({
               <button type="button" key={item.id}
                 className={section === item.id ? "ow-nav-link active" : "ow-nav-link"}
                 onClick={() => { onNavigate(item.id); onCloseMobile(); }}
-                title={item.name} aria-current={section === item.id ? "page" : undefined}>
+                title={item.name} aria-current={section === item.id ? "page" : undefined}
+                aria-description={item.id==="Görevler"&&calendarDue>0?`Son kontrolde zamanı gelen ${calendarDue} hatırlatma`:undefined}>
                 <span className="ow-nav-glyph" aria-hidden="true"><NavIcon name={item.id} /></span>
                 {!collapsed && item.name}
+                {item.id==="Görevler"&&calendarDue>0&&<span className="nova-calendar-badge" aria-hidden="true">{calendarDue}</span>}
               </button>,
             )}
           </nav>

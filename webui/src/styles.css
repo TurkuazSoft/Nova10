@@ -1409,3 +1409,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   }
   .nova-management-dialog .settings-back{white-space:normal;flex-shrink:1;min-width:0}
 }
+
+/* Owner-bound, read-only reminder notice; no background or OS authority. */
+.nova-calendar-notice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 16px;padding:8px 12px;border:1px solid var(--nova-accent-border);border-radius:10px;background:var(--nova-card);color:var(--nova-text);font-size:13px}
+.nova-calendar-notice button{color:var(--nova-accent-text);background:transparent;border:1px solid var(--nova-accent-border);border-radius:8px;padding:6px 10px;white-space:nowrap}
+.nova-calendar-badge{margin-left:auto;min-width:20px;padding:2px 6px;text-align:center;border:1px solid var(--nova-accent-border);background:var(--nova-card);color:var(--nova-accent-text);border-radius:10px;font-size:11px;font-weight:700}
+.ow-sidebar.is-collapsed .ow-nav-link:has(.nova-calendar-badge){position:relative}
+.ow-sidebar.is-collapsed .nova-calendar-badge{position:absolute;top:2px;right:2px;min-width:15px;padding:1px 3px}

@@ -68,6 +68,22 @@ class WorkspaceCalendar:
     def restore_backup(self,token,proof,raw,receipt,confirm):
         return self._backup.apply(token,proof,raw,receipt,confirm=confirm)
 
+    # @dev-id NOVA10-CALENDAR-010
+    # @purpose Project a local unread due count on the existing session status poll.
+    # @reason The UI can notify without another worker, network refresh or model/action authority.
+    # @contract Only a current bound signed sample; no titles/IDs, no writes, no unverified DB scan.
+    def due_notice(self,binding):
+        sample=self._clock.calendar_signed_sample(binding) if self._clock is not None else None
+        if signed_lower_bound(sample) is None:
+            return {"clock_status":"unverified","due_count":0}
+        rows=self._repository.list_reminders(binding)
+        # After the read, sample again so a query waiting on the database
+        # cannot present stale or revoked time.
+        sample=self._clock.calendar_signed_sample(binding)
+        if signed_lower_bound(sample) is None:
+            return {"clock_status":"unverified","due_count":0}
+        return {"clock_status":"verified","due_count":sum(calendar_due(row,sample) for row in rows)}
+
     def list(self, binding):
         rows=self._repository.list_reminders(binding)
         sample=self._clock.calendar_signed_sample(binding) if self._clock is not None else None

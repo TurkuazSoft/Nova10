@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -138,6 +138,27 @@ class LocalWorkspaceTests(unittest.TestCase):
 
 
 class CalendarContractTests(unittest.TestCase):
+    def test_calendar_notice_only_count_resamples_and_skips_unverified_read(self):
+        from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository
+        from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
+        from services.web_workspace_calendar import WorkspaceCalendar
+        from services.time_context import TimeContext
+        from services.scheduler_calendar import prepare_reminder
+        repo=PostgreSQLCalendarRepository(PostgreSQLWorkspacePreferences(Mock(),Mock()))
+        clock=TimeContext()
+        calendar=WorkspaceCalendar(repo,session=WorkspaceSession(),clock=clock)
+        row=prepare_reminder("Private title","2027-01-04T10:00","Europe/Istanbul")
+        due=("verified",(row.due_utc,row.due_utc+2),1)
+        stale=("verified",(row.due_utc,row.due_utc+2),301)
+        binding=object()
+        with patch.object(repo,"list_reminders",return_value=[row]) as read, \
+                patch.object(clock,"calendar_signed_sample",side_effect=[None,due,stale,due,due]) as sample:
+            self.assertEqual(calendar.due_notice(binding),{"clock_status":"unverified","due_count":0})
+            read.assert_not_called()
+            self.assertEqual(calendar.due_notice(binding),{"clock_status":"unverified","due_count":0})
+            self.assertEqual(calendar.due_notice(binding),{"clock_status":"verified","due_count":1})
+            self.assertEqual(read.call_count,2)
+            self.assertTrue(all(c.args==(binding,) for c in sample.call_args_list))
     def test_calendar_clock_sample_is_bound_signed_fresh_and_read_only(self):
         from services.time_context import TimeContext
         from services.roughtime_chain import Assertion,Measurement

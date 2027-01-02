@@ -5,6 +5,7 @@
 // Aciklama: yerel veritabanı sohbetleri, Ask/Reason/Work ve Nova10 acik/koyu tema; OWNER cagrisi yapmaz
 // Bagimli Oldugu Katman: View
 
+import { calendarNoticeCount } from "./calendarNotice";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChatNotePicker,parseNoteRefs } from "./ProjectNotes";
 import type { NoteMeta, NoteRef } from "./ProjectNotes";
@@ -311,7 +312,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   );
 }
 
-function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
+function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; calendarDue:number; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
   const theme = appearance.effective.theme;
   const onThemeChange = appearance.selectTheme;
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -1146,7 +1147,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 
   return (
     <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && studio.wide && studio.open ? " ow-with-studio" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
-      <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions}
+      <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions} calendarDue={calendarGranted?calendarDue:0}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
         collapsed={sidebarCollapsed} mobileOpen={mobileSidebarOpen}
@@ -1186,6 +1187,10 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
       }}/>}
       <main className={`main-area ow-main${section === "Sohbet" && messages.length === 0 ? " ow-home-active" : ""}`}>
         {(pgDataOnly || pgModel) && <p className="composer-caption" role="status">Ayrı PostgreSQL deneme alanı · Mevcut SQLite verilerine dokunulmaz. {pgDataOnly ? "Model ve sistem yönetimi kapalı." : "Yerel model seçimi açık; sistem yönetimi kapalı."} {permissions.includes("knowledge.manage") ? "PDF bilgi tabanı Yönetim Merkezi’nde kullanılabilir." : "PDF bilgi tabanı kapalı."} {permissions.includes("knowledge.ocr.preview") ? "Seçili PNG için yerel OCR önizlemesi açık." : "OCR kapalı."} {permissions.includes("knowledge.ocr.pdf_preview") ? " Seçili metinsiz PDF sayfası için OCR açık." : ""} {permissions.includes("workspace.backup") ? "Boş çalışma alanına onaylı yedek geri yükleme açık." : "Çalışma alanı geri yükleme kapalı."}</p>}
+        {calendarGranted&&calendarDue>0&&section!=="Görevler"&&section!=="Ayarlar"&&<div className="nova-calendar-notice" role="region" aria-label="Hatırlatma bildirimi">
+          <span role="status">Son kontrolde zamanı gelen {calendarDue} hatırlatma var.</span>
+          <button type="button" onClick={()=>{setSection("Görevler");setMobileSidebarOpen(false);}}>Görevleri aç</button>
+        </div>}
         {section === "Sohbet" && messages.length === 0 && !pgDataOnly && (
           <div className="nova-home-modes" role="group" aria-label="Sohbet veya çalışma">
             <button type="button" className={mode === "Work" ? "" : "active"}
@@ -1354,7 +1359,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
         ) : section === "Skills" ? (
           permissions.includes("skills.preview") ? <SkillsPanel key={csrf} csrf={csrf}/> : <div role="alert">Beceri kataloğu erişimi yok.</div>
         ) : section === "Görevler" ? (
-          <>{calendarGranted&&<CalendarPanel key={csrf} csrf={csrf}/>}{workGranted&&<TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
+          <>{calendarGranted&&<CalendarPanel key={csrf} csrf={csrf} onNoticeRefresh={onRefreshPermissions}/>}{workGranted&&<TasksPanel csrf={csrf} canCreate={workSupported && !sending} canOpen={!sending}
             onCreate={()=>{void createEmptyConversation("", "Work");}}
             onOpen={(id)=>{void readConversationList().then(rows=>{
               const chat=rows.find(row=>row.id===id);
@@ -1448,7 +1453,7 @@ function Workspace({ username, csrf, canAdmin, permissions, onLogout, onReauthRe
 type Auth =
   | { state: "loading" }
   | { state: "signed-out"; setupRequired: boolean; desktopHandoff: boolean }
-  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean }
+  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean; calendarDue:number }
   | { state: "unavailable" };
 
 export function App() {
@@ -1507,6 +1512,7 @@ export function App() {
             raw.permissions.every((item) => typeof item === "string" && item.length <= 64)) {
           if (active) setAuth({ state: "signed-in", username: raw.username,
             csrf: raw.csrf, role: raw.role, permissions: raw.permissions,
+            calendarDue:calendarNoticeCount("calendar_notice" in raw?raw.calendar_notice:null,raw.permissions),
             workspaceReady: "workspace_ready" in raw && raw.workspace_ready === true });
         } else if ("authenticated" in raw && raw.authenticated === false) {
           if (active) setAuth({ state: "signed-out", setupRequired:
@@ -1570,7 +1576,7 @@ export function App() {
   }
   return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
     canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}
-    permissions={auth.permissions}
+    permissions={auth.permissions} calendarDue={auth.calendarDue}
     appearance={appearance}
     onLogout={() => { void logout(); }}
     onRefreshPermissions={refreshPermissions}

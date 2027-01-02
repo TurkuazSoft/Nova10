@@ -217,6 +217,17 @@ native Windows fixture'inda fresh schema/grant/reopen/revoke;
 fiziksel owner/attended makine ve normal startup kabul degildir.
 Background ve recurrence sonraki adimdir.
 
+SCHED-08 oturum acikken hatirlatma bildirimi: var olan 30 saniyelik
+`/api/auth/me` kontrolune yalniz mevcut owner baglaminda imzali,
+guncel lower-bound ile hesaplanan sinirli due_count eklenir.
+Saat dogrulanmadiysa DB taramasi yok; okuma sonu yeniden tazelik
+ve native sahip kontrolu. Yalniz sayi (baslik/ID yok), veritabanina
+yazma, ag saati yenilemesi, model, isletim sistemi bildirimi ve
+arka plan action yok. Mevcut Gorevler rozetinde ve sohbet akisinda
+son kontrol bildirimi; ack/iptal/restore/saat revoke sonrasi var olan
+oturum kontrolunu yenile. Gercek tarayicida auto-poll ve stale/owner
+reddi test edilir. Recurrence ve arka plan notification ayri adim.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

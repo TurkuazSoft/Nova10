@@ -194,8 +194,13 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             def scoped(binding):
                 self._research_owner(binding)
                 ready=self._knowledge is not None and self._knowledge.admitted(binding)
-                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available()
-            knowledge_ready,ocr_ready,pdf_ocr_ready=self.session.run_bound(token,proof,scoped)
+                notice=None
+                if self._calendar is not None:
+                    notice=self._calendar.due_notice(binding)
+                    self._research_owner(binding)
+                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice
+            knowledge_ready,ocr_ready,pdf_ocr_ready,notice=self.session.run_bound(token,proof,scoped)
+            if notice is not None:status["calendar_notice"]=notice
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),

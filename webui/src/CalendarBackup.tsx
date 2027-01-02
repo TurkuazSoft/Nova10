@@ -23,7 +23,7 @@ async function failure(res:Response):Promise<Error>{
   if(code==="CALENDAR_INSPECTION_REQUIRED")return Error("Onay süresi doldu veya dosya değişti. Yeniden doğrula.");
   return Error("Takvim yedeği işlemi başarısız oldu. Dosyayı ve oturumunu kontrol et.");
 }
-export function CalendarBackup({csrf,restoreEnabled=false}:{csrf:string;restoreEnabled?:boolean}){
+export function CalendarBackup({csrf,restoreEnabled=false,onNoticeRefresh}:{csrf:string;restoreEnabled?:boolean;onNoticeRefresh?:()=>void}){
   const [file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<Preview|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
   const [selection,setSelection]=useState(0);
@@ -67,7 +67,7 @@ export function CalendarBackup({csrf,restoreEnabled=false}:{csrf:string;restoreE
           if(!res.ok)throw await failure(res);
           const result=await res.json();
           if(result.ok!==true||result.restored!==count)throw Error("Takvim geri yükleme sonucu doğrulanamadı.");
-          setFile(null);setSelection(n=>n+1);setNotice("Takvim geri yükleme tamamlandı.");
+          setFile(null);setSelection(n=>n+1);setNotice("Takvim geri yükleme tamamlandı.");onNoticeRefresh?.();
         })}>Takvim geri yüklemeyi onayla</button></>:<p role="status">Takvim boş değil; geri yükleme engellendi.</p>}
       <button type="button" disabled={busy} onClick={()=>setPreview(null)}>Vazgeç</button>
     </div>}</>:<p>Bu oturum yalnız yedek indirmeye izin veriyor. Geri yükleme için sonraki açılışta takvim geri yükleme iznini ayrı olarak aç.</p>}

@@ -464,6 +464,11 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                     require(reply.status==200,"PG_CALENDAR_TIME_LIST")
                     return reply.json()
                 require(cal_status()["clock_status"]=="unverified","PG_CALENDAR_TIME_NTP_NOT_SIGNED")
+                def notice_status():
+                    reply=a.request.get(origin+"/api/auth/me",headers=calendar_headers)
+                    require(reply.status==200,"PG_CALENDAR_NOTICE_ME")
+                    return reply.json()["calendar_notice"]
+                require(notice_status()=={"clock_status":"unverified","due_count":0},"PG_CALENDAR_NOTICE_NTP_DENIED")
                 require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).status==400,"PG_CALENDAR_TIME_NTP_ACK_DENIED")
                 with page.expect_response(lambda r:r.url.endswith("/api/time-context/sync")) as sync:
                     time_panel.get_by_role("button",name="İmzalı ağ saatini bu oturumda aç").click()
@@ -479,14 +484,34 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 expect(due_card.get_by_text("Planlandı",exact=False)).to_be_visible()
                 expect(due_card.get_by_role("button",name="Okudum",exact=True)).to_have_count(0)
                 require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).status==400,"PG_CALENDAR_TIME_EARLY_DENIED")
-                tick[0]+=5.0
-                due_panel.get_by_role("button",name="Yenile",exact=True).click()
+                # Existing auth/me 30s polling is the only automatic read.
+                # Show a notice while the user is in chat, no new timer or action.
+                raw_before_notice=calendar_export(a,ap)
+                early_count=sum(r["due"] for r in cal_status()["reminders"])
+                require(notice_status()=={"clock_status":"verified","due_count":early_count},"PG_CALENDAR_NOTICE_EARLY")
+                page.get_by_role("button",name="Sohbetler",exact=True).click()
+                polled=[]
+                def count_poll(req):
+                    if req.url==origin+"/api/auth/me" and req.method=="GET":polled.append(True)
+                page.on("request",count_poll)
+                try:
+                    tick[0]+=5.0
+                    due_count=sum(r["due"] for r in cal_status()["reminders"])
+                    require(due_count==early_count+2,"PG_CALENDAR_NOTICE_DUE_COUNT")
+                    banner=page.get_by_role("region",name="Hatırlatma bildirimi")
+                    expect(banner.get_by_text(f"Son kontrolde zamanı gelen {due_count} hatırlatma var.",exact=True)).to_be_visible(timeout=35000)
+                    require(polled and notice_status()=={"clock_status":"verified","due_count":due_count},"PG_CALENDAR_NOTICE_EXISTING_POLL")
+                finally:page.remove_listener("request",count_poll)
+                require(calendar_export(a,ap)==raw_before_notice and len(signed_calls)==1 and len(ntp_calls)==2,"PG_CALENDAR_NOTICE_READ_ONLY")
+                expect(page.get_by_role("button",name="Görevler",exact=True).locator(".nova-calendar-badge")).to_have_text(str(due_count))
+                banner.get_by_role("button",name="Görevleri aç").click()
                 expect(due_card.get_by_text("Zamanı geldi (imzalı saat)")).to_be_visible()
                 require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True,"signed_sample":[1,2]}).status==400,"PG_CALENDAR_TIME_CLIENT_SAMPLE_DENIED")
                 with page.expect_response(lambda r:r.url==ack_url) as acknowledged:
                     due_card.get_by_role("button",name="Okudum",exact=True).click()
                 require(acknowledged.value.status==200 and acknowledged.value.json()["reminder"]["state"]=="acknowledged","PG_CALENDAR_TIME_MANUAL_ACK")
                 expect(due_card.get_by_text("Onaylandı",exact=False)).to_be_visible()
+                expect(page.get_by_role("button",name="Görevler",exact=True).locator(".nova-calendar-badge")).to_have_text(str(due_count-1))
                 require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).json()["reminder"]["revision"]==2,"PG_CALENDAR_TIME_ACK_IDEMPOTENT")
                 expect(stale_card.get_by_role("button",name="Okudum",exact=True)).to_be_enabled()
                 tick[0]+=301.0
@@ -496,6 +521,8 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(stale.value.status==400,"PG_CALENDAR_TIME_STALE_DENIED")
                 expect(due_panel.get_by_text("Saat doğrulanmadı.",exact=False)).to_be_visible()
                 expect(stale_card.get_by_role("button",name="Okudum",exact=True)).to_have_count(0)
+                expect(page.get_by_role("button",name="Görevler",exact=True).locator(".nova-calendar-badge")).to_have_count(0)
+                require(notice_status()=={"clock_status":"unverified","due_count":0},"PG_CALENDAR_NOTICE_STALE")
                 require(cal_status()["background_enabled"] is False and len(signed_calls)==1 and len(ntp_calls)==2
                         and export(a,ap)==before_a,"PG_CALENDAR_TIME_NO_BACKGROUND_OR_LEGACY_CHANGE")
                 revoke=a.request.post(origin+"/api/time-context/revoke",headers=calendar_headers,data={"confirm":True})
@@ -536,6 +563,9 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
                 require(calendar_export(bc,login.value.json()["csrf"])==calendar_b,"PG_CALENDAR_BACKUP_BROWSER_B_CHANGED")
                 require(bc.request.post(restore_url,headers={**restore_headers,**b_headers},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_OTHER_OWNER")
+                b_notice=bc.request.get(origin+"/api/auth/me",headers=b_headers)
+                require(b_notice.status==200 and b_notice.json()["calendar_notice"]=={"clock_status":"unverified","due_count":0},"PG_CALENDAR_NOTICE_OTHER_OWNER")
+                expect(pg.get_by_role("button",name="Görevler",exact=True).locator(".nova-calendar-badge")).to_have_count(0)
                 b_time=bc.request.get(origin+"/api/time-context/status",headers=b_headers)
                 require(b_time.status==200 and not b_time.json()["configured"] and b_time.json()["source"]=="unavailable","PG_CALENDAR_TIME_OTHER_OWNER")
                 require(bc.request.post(ack_url,headers=b_headers,data={"revision":1,"confirm":True}).status==404,"PG_CALENDAR_TIME_OTHER_OWNER_ACK")
@@ -689,6 +719,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["calendar_owner_tasks_browser"]=browser_result
         receipt["calendar_owner_backup_browser"]=browser_result
         receipt["calendar_owner_signed_time_browser"]=browser_result
+        receipt["calendar_owner_notice_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

@@ -25,7 +25,7 @@ function inputProfile(profile:Profile,change:(p:Profile)=>void,machine:boolean,b
   </fieldset>;
 }
 function payload(p:Profile){return {location:p.location.trim(),timezone_kind:p.timezone_kind,zone:p.timezone_kind==="iana"?p.zone:null,offset_minutes:p.timezone_kind==="fixed"?p.offset_minutes:null};}
-export function TimeContext({csrf,sessionOnly=false}:{csrf:string;sessionOnly?:boolean}) {
+export function TimeContext({csrf,sessionOnly=false,onNoticeRefresh}:{csrf:string;sessionOnly?:boolean;onNoticeRefresh?:()=>void}) {
   const [state,setState]=useState<Context>({configured:false,source:"unavailable"});
   const [user,setUser]=useState<Profile>(blank());
   const [machine,setMachine]=useState<Profile>(blank(true));
@@ -45,7 +45,7 @@ export function TimeContext({csrf,sessionOnly=false}:{csrf:string;sessionOnly?:b
     let active=true;
     const version=requestVersion.current;
     const timer=globalThis.setInterval(()=>{request("status").then(r=>{
-      if(active&&requestVersion.current===version)setState(r);
+      if(active&&requestVersion.current===version){setState(r);if(r.measurement_status!=="measuring")onNoticeRefresh?.();}
     }).catch(()=>{if(active&&requestVersion.current===version)setError("Zaman ölçüm durumu okunamadı.");});},900);
     return()=>{active=false;globalThis.clearInterval(timer);};
   },[state.measurement_status,csrf]);
@@ -54,7 +54,7 @@ export function TimeContext({csrf,sessionOnly=false}:{csrf:string;sessionOnly?:b
     setBusy(true);setError("");
     try{const r=await request(action,body);if(requestVersion.current!==version)return;setState(r);if(action==="revoke"){setUser(blank());setMachine(blank(true));setRemember(false);}}
     catch{setError("Bağlam işlemi doğrulanamadı. IANA bölgesini ve yerel profil depolamasını kontrol et.");}
-    finally{setBusy(false);}
+    finally{setBusy(false);onNoticeRefresh?.();}
   }
   return <section className="settings-card" aria-label="Konum ve zaman bağlamı">
     <h3>Konum ve zaman bağlamı</h3>

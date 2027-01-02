@@ -15,7 +15,7 @@ function valid(row:unknown):row is Reminder{
     x.revision===(x.state==="scheduled"?1:2);
 }
 const labels={scheduled:"Planlandı",acknowledged:"Onaylandı",cancelled:"İptal edildi"};
-export function CalendarPanel({csrf}:{csrf:string}){
+export function CalendarPanel({csrf,onNoticeRefresh}:{csrf:string;onNoticeRefresh?:()=>void}){
   const [rows,setRows]=useState<Reminder[]>([]),[title,setTitle]=useState(""),[local,setLocal]=useState(""),[zone,setZone]=useState("");
   const [verified,setVerified]=useState(false),[clockAvailable,setClockAvailable]=useState(false);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -44,6 +44,7 @@ export function CalendarPanel({csrf}:{csrf:string}){
       if(r.status===400){
         if(path.endsWith("/acknowledge")){
           await load(abort.signal);
+          if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
           if(live.current&&!abort.signal.aborted)setError("İmzalı saat güncel değil veya hatırlatma henüz gelmedi. Yenile ve yeniden kontrol et.");
         }else if(live.current&&!abort.signal.aborted)setError("Bilgileri kontrol et. Saat dilimi veya yaz/kış saati geçişi belirsiz olabilir.");
         return; // Rejected form keeps its draft and previously admitted rows.
@@ -51,6 +52,7 @@ export function CalendarPanel({csrf}:{csrf:string}){
       if(!r.ok||data.ok!==true||!valid(data.reminder))throw Error("Görev işlemi reddedildi; yeniden açıp durumu kontrol et.");
       if(created&&live.current&&!abort.signal.aborted){setTitle("");setLocal("");}
       await load(abort.signal);
+      if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();
     }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);}}
     finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
   }
@@ -58,11 +60,11 @@ export function CalendarPanel({csrf}:{csrf:string}){
     if(lock.current)return;
     request.current?.abort();const abort=new AbortController();request.current=abort;
     setError("");setReady(false);setRows([]);setVerified(false);setClockAvailable(false);
-    void load(abort.signal).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı.");});
+    void load(abort.signal).then(()=>{if(live.current&&!abort.signal.aborted)onNoticeRefresh?.();}).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı.");});
   }
   return <section className="nova-memory-page nova-tasks-page" aria-label="Zamanlanmış görevler">
     <h2>Zamanlanmış görevler</h2>
-    <p>Bir defalık kişisel hatırlatmalar. Arka plan bildirimi etkin değil; hiçbir görev otomatik çalıştırılmaz.</p>
+    <p>Bir defalık kişisel hatırlatmalar. Oturum açıkken zamanı gelenler Görevler sayacında gösterilir. Arka plan veya işletim sistemi bildirimi yok; hiçbir görev otomatik çalıştırılmaz.</p>
     <p role="status">{verified?"Son yenilemede imzalı ağ saati doğrulandı. Onay sırasında yeniden kontrol edilir.":clockAvailable?"Saat doğrulanmadı. Ayarlar → Kişiselleştirme → Konum ve zaman bağlamından imzalı ağ saatini açıp yenile.":"Bu oturumda imzalı saat yapılandırılmadı."}</p>
     <button type="button" onClick={refresh} disabled={busy}>Yenile</button>
     {error&&<p role="alert">{error}</p>}
