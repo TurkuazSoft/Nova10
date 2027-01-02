@@ -188,6 +188,23 @@ def select_owner_maintenance_scheduler(*,before,source,output,history_enabled,ca
     return enabled
 
 
+def select_owner_maintenance_system_run(*,before,source,output,scheduler_enabled):
+    require(type(scheduler_enabled) is bool and read_windows_account()==before,REFUSED)
+    if not scheduler_enabled:return False,False
+    enabled=_confirm(source,output,
+        "Gözcü planları tarayıcı oturumu kapalıyken de bu yerel uygulama açık kaldığı sürece çalışsın mı? "
+        "Yalnız kurulum sahibinin yerel sistem ölçümleri; kapatınca veya sahiplik sona erince durur. "
+        "Otomatik açılış, model, güncelleme veya dış rapor gönderimi yok.")
+    require(read_windows_account()==before,REFUSED)
+    if not enabled:return False,False
+    signed=_confirm(source,output,
+        "Yalnız etkin ölçüm planı varken doğrulanmış UTC için mevcut sabit imzalı zaman kaynaklarına "
+        "ağ isteği gönderilmesine ayrıca izin veriyor musun? Yerel saat kullanılmaz; kişisel veri gönderilmez.")
+    require(read_windows_account()==before,REFUSED)
+    # A declined second permission means the independent runner stays off.
+    return signed,signed
+
+
 def foreground_maintenance_loop(host,*,read_key,monotonic,sleep):
     """Existing foreground console lifetime; no new timer/thread or HTTP tick."""
     next_tick=None
@@ -249,6 +266,8 @@ def run_local_workspace(*, source, output):
     enable_maintenance=select_owner_maintenance(before=before,source=source,output=output)
     enable_maintenance_history=select_owner_maintenance_history(before=before,source=source,output=output,maintenance_enabled=enable_maintenance)
     enable_maintenance_scheduler=select_owner_maintenance_scheduler(before=before,source=source,output=output,history_enabled=enable_maintenance_history,calendar_enabled=enable_calendar)
+    enable_maintenance_system_run,enable_maintenance_signed_time=select_owner_maintenance_system_run(
+        before=before,source=source,output=output,scheduler_enabled=enable_maintenance_scheduler)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -258,7 +277,8 @@ def run_local_workspace(*, source, output):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore,
-                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance,enable_maintenance_history=enable_maintenance_history,enable_maintenance_scheduler=enable_maintenance_scheduler) as host:
+                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance,enable_maintenance_history=enable_maintenance_history,enable_maintenance_scheduler=enable_maintenance_scheduler,
+                                        enable_maintenance_system_run=enable_maintenance_system_run,enable_maintenance_signed_time=enable_maintenance_signed_time) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with ExitStack() as scope:

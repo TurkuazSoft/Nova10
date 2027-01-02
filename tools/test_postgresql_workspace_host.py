@@ -55,7 +55,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from services.ocr_raster_native_bridge import InstalledRasterCandidate
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None;h._maintenance_system_run=None;h._maintenance_system_status="idle"
             h._custody=Mock();h.knowledge=Mock();h.session=Mock();h.repository=Mock()
             h.backup=Mock();h.admission=Mock();h.restore=Mock();h.calendar=None
             return h
@@ -115,7 +115,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from tools.windows_research_listener import WindowsResearchListener
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None;h._maintenance_system_run=None;h._maintenance_system_status="idle"
             h._custody=Mock();h.chat_jobs=Mock();h.knowledge=Mock()
             h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None;h.calendar=None
             h._observe=Mock(return_value=owner)
@@ -151,7 +151,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from types import SimpleNamespace
         def host(factory,history=None):
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=factory;h._maintenance_history_factory=history;h._maintenance_scheduler_factory=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=factory;h._maintenance_history_factory=history;h._maintenance_scheduler_factory=None;h._maintenance_system_run=None;h._maintenance_system_status="idle"
             h._custody=Mock();h.session=Mock();h.repository=Mock();h.backup=Mock()
             h.admission=Mock();h.restore=None;h.calendar=None
             return h
@@ -197,6 +197,18 @@ class WorkspaceHostContracts(unittest.TestCase):
         with self.assertRaises(PermissionError):
             host._issue_pairing(approve=lambda:True)
         host.session.issue.assert_not_called()
+
+
+    def test_system_runner_terminal_never_falls_back_to_browser_tick(self):
+        from tools.postgresql_workspace_host import PostgreSQLWorkspaceHost
+        host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+        host._closed=False;host._controller=Mock();host._maintenance_scheduler_factory=Mock()
+        host._maintenance_system_run=Mock();host._maintenance_system_run.tick.return_value="stopped"
+        self.assertEqual(host.maintenance_schedule_tick(),"stopped")
+        host._controller.maintenance_schedule_tick.assert_not_called()
+        host._closed=True
+        self.assertIsNone(host.maintenance_schedule_tick())
+        host._maintenance_system_run.tick.assert_called_once()
 
 
 if __name__=="__main__":

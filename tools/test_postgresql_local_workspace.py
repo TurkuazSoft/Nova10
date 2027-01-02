@@ -116,6 +116,23 @@ class LocalWorkspaceTests(unittest.TestCase):
             with self.assertRaises(PortablePostgreSQLError):
                 select_owner_maintenance_scheduler(**args,history_enabled=True,calendar_enabled=True)
 
+    def test_system_run_requires_separate_native_and_network_consent(self):
+        from tools.postgresql_local_workspace import select_owner_maintenance_system_run
+        from services.project_memory_session import WindowsAccountObservation
+        owner=WindowsAccountObservation("a"*64,(1,2),1)
+        other=WindowsAccountObservation("b"*64,(3,4),2)
+        args=dict(before=owner,source=Mock(),output=Mock())
+        with patch("tools.postgresql_local_workspace.read_windows_account",return_value=owner) as observe,patch("tools.postgresql_local_workspace._confirm",return_value=False) as confirm:
+            self.assertEqual(select_owner_maintenance_system_run(**args,scheduler_enabled=False),(False,False))
+            confirm.assert_not_called()
+            self.assertEqual(select_owner_maintenance_system_run(**args,scheduler_enabled=True),(False,False))
+            confirm.side_effect=[True,False]
+            self.assertEqual(select_owner_maintenance_system_run(**args,scheduler_enabled=True),(False,False))
+            confirm.side_effect=[True,True]
+            self.assertEqual(select_owner_maintenance_system_run(**args,scheduler_enabled=True),(True,True))
+            confirm.side_effect=[True,True];observe.side_effect=[owner,owner,other]
+            with self.assertRaises(PortablePostgreSQLError):select_owner_maintenance_system_run(**args,scheduler_enabled=True)
+
     def test_foreground_tick_rate_and_enter_stop(self):
         from tools.postgresql_local_workspace import foreground_maintenance_loop
         host=Mock();now=[0.];keys=iter([None,None,None,None,"\r"])

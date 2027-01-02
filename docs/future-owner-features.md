@@ -560,3 +560,27 @@ işlemini beklemez, ek timer/işçi yetkisi yoktur. İmzalı saat doğrulanmadı
 oturum kapalı/sona erdiğinde veya sahiplik kaybedildiğinde ölçüm yapılmaz.
 Kayıtlar saklanır; kapanınca çalışma durur. 24/7 bağımsız yönetici onayı,
 sürüm hazırlama veya dış gönderim bu adayın kapsamı değildir.
+
+### Gözcü: web oturumundan bağımsız çalışma adayı (04g)
+Yalnız mevcut native kurulum sahibinin ayrı açık onayı ve imzalı saat
+kaynaklarına ayrı açık ağ izni ile özel bir sistem binding'i hazırlanır.
+Bu binding web token, kullanıcı çalışma alanı, hafıza veya sohbet deposuna
+verilmez. Mevcut sabit zamanlama rolü ve ölçüm işlemi kullanılır; ayrı
+yetkisiz bir döngü oluşturulmaz. Aktif plan yoksa imzalı ağ örneği
+başlatılmaz, varsa mevcut tek imzalı zaman örnekleyicisinin hız sınırı
+uygulanır. Native kimlik/enrollment değişirse bu oturum izni sona erer,
+kapanış ve iptal geç ölçüm kaydını engeller. Bu adayda ürünün normal
+açılışı veya taşıma/değiştirme yetkisi yok; native sahip yaşam döngüsü,
+opt-in ekranı ve gerçek Windows kabulü sonraki adım.
+
+### Gözcü: bağımsız yerel yaşam döngüsü (04h)
+Mevcut native kurulum sahibi iki ayrı onay verirse Gözcü planı açık
+uygulama boyunca tarayıcı oturumundan bağımsız çalışır. Onaylardan biri
+yoksa bağımsız runner kurulmaz. Kullanıcı/sistem verisi karışmaz; bağımsız
+runner ayrı enrollment ve dar zamanlama SQL bağlantılarını kullanır,
+private binding HTTP'ye verilmez. İmzalı zaman kaynakları yalnız etkin plan
+varken ve ayrı ağ izniyle kullanılır. Yönetim Merkezi çalışma biçimini,
+ölçüm durumunu ve yalnız yetkili sahibin terminal durdurma seçeneğini
+gösterir. Durdurma sonrası bu uygulama ömründe paired ölçüme geri dönüş
+yoktur; planlar silinmez. Otomatik açılış, sürekli yeniden başlatma izni,
+model kullanma, telemetri dış gönderimi veya güncelleme yetkisi yoktur.

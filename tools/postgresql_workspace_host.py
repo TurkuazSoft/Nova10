@@ -147,6 +147,8 @@ class PostgreSQLWorkspaceHost:
         self._maintenance_factory = None
         self._maintenance_history_factory = None
         self._maintenance_scheduler_factory = None
+        self._maintenance_system_run = None
+        self._maintenance_system_status = "idle"
 
     def _install_owner_maintenance(self, *, expected, instance_guard, resource_root):
         # Trusted host only; no route or client can install this grant.
@@ -187,8 +189,41 @@ class PostgreSQLWorkspaceHost:
             self.admission,maintenance,repository,approved=True,signed_sample=self.calendar.clock.calendar_signed_sample)
         self._resources+=(connection,)
 
+    def _install_owner_maintenance_system_run(self,auth,connection,*,expected,instance_guard,resource_root,
+                                               approved,signed_time_approved,fixture=False):
+        _require(self._controller is None and self._maintenance_scheduler_factory is not None
+                 and self._maintenance_system_run is None and instance_guard() is True
+                 and approved is True and signed_time_approved is True)
+        from repositories.maintenance_schedule_repository import PostgreSQLMaintenanceSchedule
+        from services.owner_maintenance_system_run import OwnerMaintenanceSystemRun
+        from tools.maintenance_resource_probe import capture_maintenance_metrics
+        reader=PostgreSQLWorkspaceEnrollmentReader(auth)
+        def repository(guard):
+            return PostgreSQLMaintenanceSchedule(connection,guard,fixture=fixture,role_candidate=True,owner_foreground=True)
+        repository(instance_guard)
+        self._maintenance_system_run=OwnerMaintenanceSystemRun(reader,expected=expected,observe=self._observe,
+            instance_guard=instance_guard,metrics_probe=lambda:capture_maintenance_metrics(resource_root),
+            db_probe=reader.probe_connection,repository_factory=repository,
+            approved=approved,signed_time_approved=signed_time_approved)
+        self._resources+=(auth,connection)
+
+    def _system_run_status(self):
+        if self._maintenance_system_run is None:raise PermissionError(DENIED)
+        if self._maintenance_system_run.stopped:return "system-stopped",self._maintenance_system_run.stop_reason
+        return "system-lifetime",self._maintenance_system_status
+
+    def _stop_system_run(self):
+        if self._maintenance_system_run is None:raise PermissionError(DENIED)
+        self._maintenance_system_run.stop()
+        self._maintenance_system_status="stopped"
+
     def maintenance_schedule_tick(self):
         # Called only by the existing foreground owner lifecycle, not HTTP.
+        if self._closed:return None
+        if self._maintenance_system_run is not None:
+            # Once system consent is admitted, never fall back to paired ticks, even after Stop.
+            self._maintenance_system_status=self._maintenance_system_run.tick()
+            return self._maintenance_system_status
         if self._controller is not None and self._maintenance_scheduler_factory is not None:
             return self._controller.maintenance_schedule_tick()
         return None
@@ -249,7 +284,9 @@ class PostgreSQLWorkspaceHost:
                 research_access=research,calendar_access=self.calendar if local_data_only else None,
                 maintenance_access=self._maintenance_factory(portable_runtime) if local_data_only and self._maintenance_factory is not None else None,
                 maintenance_history_factory=self._maintenance_history_factory if local_data_only else None,
-                maintenance_scheduler_factory=self._maintenance_scheduler_factory if local_data_only else None)
+                maintenance_scheduler_factory=self._maintenance_scheduler_factory if local_data_only else None,
+                maintenance_system_status=self._system_run_status if local_data_only and self._maintenance_system_run is not None else None,
+                maintenance_system_stop=self._stop_system_run if local_data_only and self._maintenance_system_run is not None else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -289,6 +326,7 @@ class PostgreSQLWorkspaceHost:
                 return
             self._closed = True
             try:
+                if self._maintenance_system_run is not None:self._stop_system_run()
                 # Invalidate the session before draining workers. They cannot
                 # commit after the session stop. Never access a different DB.
                 self.session.stop()
@@ -327,7 +365,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False, enable_maintenance=False,enable_maintenance_history=False,enable_maintenance_scheduler=False):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False, enable_maintenance=False,enable_maintenance_history=False,enable_maintenance_scheduler=False,enable_maintenance_system_run=False,enable_maintenance_signed_time=False):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -340,7 +378,9 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
              and type(fixture) is bool and type(enable_restore) is bool and type(enable_calendar) is bool
              and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool and type(enable_maintenance) is bool and type(enable_maintenance_history) is bool
-             and type(enable_maintenance_scheduler) is bool
+             and type(enable_maintenance_scheduler) is bool and type(enable_maintenance_system_run) is bool and type(enable_maintenance_signed_time) is bool
+             and (enable_maintenance_system_run==enable_maintenance_signed_time)
+             and (not enable_maintenance_system_run or enable_maintenance_scheduler)
              and (not enable_maintenance_scheduler or (enable_maintenance_history and enable_calendar))
              and (not enable_maintenance_history or enable_maintenance)
              and (not enable_calendar_series or enable_calendar) and (not enable_calendar_restore or enable_calendar) and os.name=="nt")
@@ -383,7 +423,7 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.portable_postgresql_driver import require_loaded_driver
     require_loaded_driver(job.assert_workspace_target(prepared))
     credentials = {}
-    history_password=None;scheduler_password=None
+    history_password=None;scheduler_password=None;system_auth_password=None;system_scheduler_password=None
     def approved_custody():
         _require(observe() is not None)
         custody()
@@ -415,6 +455,9 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
             scheduler_password=open_scheduler_password(admin,prepared.cluster_id,custody=history_custody,fixture=fixture,approved=True)
         for role in WORKSPACE_ROLES+(("nova10_restore",) if enable_restore or enable_calendar_restore else ()):
             credentials[role] = read_role_password(admin,prepared.cluster_id,role,fixture=fixture)
+        if enable_maintenance_system_run:
+            system_auth_password=credentials["nova10_workspace_auth"]
+            system_scheduler_password=scheduler_password
     bootstrap_password = None
     # Bootstrap is closed before the normal login and no plaintext is held
     # in the returned graph. Python strings cannot promise zeroization.
@@ -442,7 +485,17 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
                 except BaseException:
                     connection.close()
                     raise
+            if enable_maintenance_system_run:
+                _require(maintenance_guard() is True)
+                with ExitStack() as system_connections:
+                    auth=_connect_fixed(job.port,"nova10_workspace_auth",system_auth_password,history_custody)
+                    system_connections.callback(auth.close);system_auth_password=None
+                    scheduler=_connect_fixed(job.port,"nova10_maintenance_scheduler",system_scheduler_password,history_custody,scheduler_candidate=True)
+                    system_connections.callback(scheduler.close);system_scheduler_password=None
+                    workspace._install_owner_maintenance_system_run(auth,scheduler,expected=maintenance_owner,
+                        instance_guard=maintenance_guard,resource_root=prepared.root,approved=True,signed_time_approved=True,fixture=fixture)
+                    system_connections.pop_all()
             yield workspace
     finally:
-        history_password=None;scheduler_password=None
+        history_password=None;scheduler_password=None;system_auth_password=None;system_scheduler_password=None
         credentials.clear()

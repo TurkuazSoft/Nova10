@@ -206,10 +206,10 @@ def verify_maintenance_role_restart(job,prepared,bootstrap_password):
         need(request(url,"POST",path+"/record",200,{"confirm":True,"ticket":ticket},h)[0]["sequence"]==2,CODE)
         need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==before,CODE)
     from tools.postgresql_maintenance_scheduler_role_qa import verify_scheduler_restart
-    scheduler=verify_scheduler_restart(job,prepared,bootstrap_password)
+    scheduler,system=verify_scheduler_restart(job,prepared,bootstrap_password)
     with _connect_fixed(job.port,"nova10_qa_bootstrap",bootstrap_password,custody) as admin:
         _cleanup(admin,custody)
-    return "PASS",scheduler
+    return "PASS",scheduler,system
 
 
 def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):

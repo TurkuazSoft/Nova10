@@ -47,3 +47,28 @@ Ayrıntılar: [PostgreSQL](postgresql-migration.md),
 [Admin/OCR](admin-knowledge-roadmap.md), [Open WebUI farkları](openwebui-feature-gap.md),
 [Önceki işlevler](remaining-features-roadmap.md),
 [Sonraki sahip özellikleri](future-owner-features.md).
+
+## 2 Ocak 2027 — doğrulanmış durum ve kalan işler
+
+Son kabul edilen kaynak: `31258f333f75c1779603a3785f9722ca5098bb1e`,
+[Foundation 53303047617](https://github.com/TurkuazSoft/Nova10/actions/runs/53303047617).
+Altı CI işi, üç tam artifact, Windows genel 525 test (521 başarılı, dört
+atlanan), native PostgreSQL 17.12 + PDF/OCR + portable model + Gözcü
+geçmişi ve gerçek React fixture kabul edildi. Bu sonuç sentetik hesap ve
+disposable veriyle doğrulanmış Windows QA'dır; gerçek kullanıcı bilgisayarı,
+production varsayılanı, gerçek kişisel veri migration'ı veya release değildir.
+
+| İş grubu | Son durumda kalan |
+|---|---|
+| PostgreSQL / sahiplik | Ayrı yerel native çalışma alanı, model kataloğu, gerçek native belge/OCR ve scoped backup/restore QA mevcut. Normal ürün açılışı ve production varsayılanına geçiş, mevcut kullanıcı verisinin açık onaylı doğrulanmış migration/rollback'i ve tam sistem adaptör kapsaması ayrı. SQLite test ve geri dönüş adaptörü kalır. |
+| Belge / bilgi tabanı | Native PDF text + seçili raster/OCR + source/OEM/correction/owner scope doğrulandı. DOCX/XLSX ve karmaşık tablo/yerleşim, opt-in indeksleme/RAG ve fiziksel kabul açık. |
+| Web Search | Yerel owned peer ve seçili HTTPS kaynak okuma fixture/React kabulü mevcut. Gerçek dış arama sağlayıcısı, Windows paket içinde kendi SearXNG hizmeti ve canlı dış web kabulü ayrı; varsayılan kapalı. |
+| Hafıza / bağlam | Yerel owned kayıt ve seçili kaynak sınırları korunur. Tam PostgreSQL semantic/index ve gerçek Nemotron kullanım senaryosu ayrı. |
+| Multimodal | Görüntü/STT/TTS ve gerçek portable model kabulü açık. |
+| AURA / iş alanı | WASI kod ve dosya çalışma alanı var. Gerçek dar native AURA worker grant ve fiziksel pilot ayrı. |
+| Yönetim/UI | Yetkili native çalışma alanında mevcut modal ve Gözcü geçmişi gerçek React/Windows fixture kabulü. Her yeni görünür menü gerçek izin ve paket kabulüne bağlı. |
+| Veri Seti Merkezi | Yerel JSONL önizleme/split, düzeltme, hash zincirli replay ve indirme var. Yeni veri oluşturma/import kolaylığı, kalıcı version store, Parquet ve ayrı onaylı private sync açık. |
+| Scheduler + telemetri | İmzalı UTC plan, ayrı rol ve foreground/bağımsız native yaşam döngüsü geliştirme adayları; kabul edilene kadar yalnız aday. Dış telemetri varsayılan kapalı; merkez ve açık onay ayrı. |
+| Gözcü | Yerel sağlık, seçili model önerisi ve sistem ölçüm geçmişi kabul edildi. Zamanlanmış ölçümler sırada; izole sürüm hazırlama, performans kıyaslama, hata bildirimi siyaseti ve kullanıcı onaylı güvenli geçiş açık. |
+| WhatsApp / modeller | Yerel modeli, PDF/OCR ve exact OEM sorgusu birleştiren QA mevcut. İş emri/ruhsat/tedarik listesi için yerel yapılandırılmış intake, insan onaylı yanıt taslakları; gerçek WhatsApp Business API ve gated Bilge fiziksel kabulü ayrı. |
+| Son Windows kabul | Tek EXE, tray, logo, portable dependencies QA; ayrı kullanıcı/makine ve nihai gerçek Windows test/migration/paket seçimi açık. |

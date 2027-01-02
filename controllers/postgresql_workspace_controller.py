@@ -59,7 +59,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None,maintenance_access=None,maintenance_history_factory=None,maintenance_scheduler_factory=None):
+                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None,maintenance_access=None,maintenance_history_factory=None,maintenance_scheduler_factory=None,maintenance_system_status=None,maintenance_system_stop=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -95,6 +95,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             from services.owner_maintenance_scheduler import OwnerMaintenanceScheduler
             self._maintenance_scheduler=maintenance_scheduler_factory(self._maintenance)
             if type(self._maintenance_scheduler) is not OwnerMaintenanceScheduler or not self._maintenance_scheduler.scoped_for(local_admission,self._maintenance):raise ValueError("PG_MAINTENANCE_SCOPE")
+        if (maintenance_system_status is None)!=(maintenance_system_stop is None) or (maintenance_system_status is not None and
+                (self._maintenance_scheduler is None or not callable(maintenance_system_status) or not callable(maintenance_system_stop))):
+            raise ValueError("PG_MAINTENANCE_SCOPE")
+        self._maintenance_system_status=maintenance_system_status
+        self._maintenance_system_stop=maintenance_system_stop
         self._calendar=None
         if calendar_access is not None:
             if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
@@ -176,7 +181,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             return False
 
     def maintenance_schedule_tick(self):
-        if self._maintenance_scheduler is None:return None
+        if self._maintenance_scheduler is None or self._maintenance_system_status is not None:return None
         from services.maintenance_telemetry import TelemetryFull
         from services.scheduler_maintenance import ScheduleConflict
         try:
@@ -186,6 +191,34 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         except TelemetryFull:self._schedule_tick_status="capacity"
         except (PermissionError,ScheduleConflict,ValueError,self._driver_error):self._schedule_tick_status="blocked"
         return None
+
+    def _schedule_status(self,binding,check):
+        data=self._maintenance_scheduler.status(binding,check)
+        if self._maintenance_system_status is None:return {**data,"tick_status":self._schedule_tick_status}
+        mode,status=self._maintenance_system_status()
+        if mode not in ("system-lifetime","system-stopped") or status not in ("idle","processed","blocked","capacity","waiting","clock-unverified","busy","stopped"):
+            raise PermissionError("PG_MAINTENANCE_SCOPE")
+        return {**data,"execution":mode,"tick_status":status}
+
+    def _stop_maintenance_system(self,binding,check):
+        check()
+        if self._maintenance_system_stop is None or not self._maintenance_scheduler.available(binding):
+            raise PermissionError("PG_MAINTENANCE_SCOPE")
+        check()
+        self._maintenance_system_stop()
+        return _json(200,{"ok":True})
+
+    def _schedule_create(self,binding,fields,check):
+        from dataclasses import asdict
+        if self._maintenance_system_status is not None and self._maintenance_system_status()[0]=="system-stopped":
+            raise PermissionError("PG_MAINTENANCE_SCOPE")
+        return _json(200,{"ok":True,"plan":asdict(self._maintenance_scheduler.create_after(binding,fields,check))})
+
+    def _schedule_transition(self,binding,key,fields,check):
+        from dataclasses import asdict
+        if fields["action"]=="resume" and self._maintenance_system_status is not None and self._maintenance_system_status()[0]=="system-stopped":
+            raise PermissionError("PG_MAINTENANCE_SCOPE")
+        return _json(200,{"ok":True,"plan":asdict(self._maintenance_scheduler.transition(binding,key,fields["action"],fields["revision"],check))})
 
     def stop_chat(self):
         if self._maintenance_history is not None:self._maintenance_history.revoke()
@@ -279,24 +312,25 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                     return self.session.run_bound(token,proof,lambda binding:
                         _json(200,{"ok":True,"report":self._maintenance.read(binding)}))
                 if path.startswith("/api/maintenance/schedule"):
-                    from dataclasses import asdict
                     from services.scheduler_maintenance import ScheduleConflict
                     access=self._maintenance_scheduler
                     if access is None:return denied()
                     try:
                         if method=="GET" and path=="/api/maintenance/schedule" and not body:
                             return self.session.run_bound_checked_write(token,proof,lambda b,check:
-                                _json(200,{"ok":True,**access.status(b,check),"tick_status":self._schedule_tick_status}))
+                                _json(200,{"ok":True,**self._schedule_status(b,check)}))
                         if method!="POST" or len(body)>256:return denied(404)
                         fields=self._body(headers,body)
+                        if path=="/api/maintenance/schedule/system-stop":
+                            if type(fields) is not dict or set(fields)!={"confirm"} or fields["confirm"] is not True:return denied(400)
+                            return self.session.run_bound_checked_write(token,proof,self._stop_maintenance_system)
                         if path=="/api/maintenance/schedule":
-                            return self.session.run_bound_checked_write(token,proof,lambda b,check:
-                                _json(200,{"ok":True,"plan":asdict(access.create_after(b,fields,check))}))
+                            return self.session.run_bound_checked_write(token,proof,lambda b,check:self._schedule_create(b,fields,check))
                         match=re.fullmatch(r"/api/maintenance/schedule/([a-f0-9]{32})/transition",path)
                         if not match:return denied(404)
                         if type(fields) is not dict or set(fields)!={"confirm","action","revision"} or fields["confirm"] is not True or fields["action"] not in ("pause","resume","cancel"):return denied(400)
                         return self.session.run_bound_checked_write(token,proof,lambda b,check:
-                            _json(200,{"ok":True,"plan":asdict(access.transition(b,match.group(1),fields["action"],fields["revision"],check))}))
+                            self._schedule_transition(b,match.group(1),fields,check))
                     except ScheduleConflict:return denied(409)
                     except ValueError:return denied(400)
                 if path.startswith("/api/maintenance/history"):
