@@ -11,7 +11,7 @@ from ctypes import wintypes as W
 import os
 import sys
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, get_native_id
 
 CLASS_NAME = "Nova10DesktopTrayWindow"
 WINDOW_NAME = "Nova10"
@@ -50,8 +50,8 @@ def load_brand_icon(user32, shell32=None):
                 W.UINT, C.c_int, C.c_int, W.UINT)(None, str(source), 1, size(49), size(50), 0x10)
 
 
-def hide_owned_console():
-    """Never hide a PowerShell/cmd window shared with an unrelated process."""
+def _set_owned_console_visible(visible):
+    """Never change a PowerShell/cmd window shared with an unrelated process."""
     if sys.platform != "win32":
         return False
     k = C.WinDLL("kernel32", use_last_error=True)
@@ -61,8 +61,16 @@ def hide_owned_console():
     count = _api(k, "GetConsoleProcessList", W.DWORD, C.POINTER(W.DWORD), W.DWORD)(ids, 8)
     if not hwnd or not 1 <= count <= 8 or set(ids[:count]) != {os.getpid(), os.getppid()}:
         return False
-    _api(u, "ShowWindow", W.BOOL, W.HWND, C.c_int)(hwnd, 0)
-    return not _api(u, "IsWindowVisible", W.BOOL, W.HWND)(hwnd)
+    _api(u, "ShowWindow", W.BOOL, W.HWND, C.c_int)(hwnd, 5 if visible else 0)
+    return bool(_api(u, "IsWindowVisible", W.BOOL, W.HWND)(hwnd))==visible
+
+
+def hide_owned_console():
+    return _set_owned_console_visible(False)
+
+
+def show_owned_console():
+    return _set_owned_console_visible(True)
 
 
 class WindowsTray:
@@ -268,3 +276,79 @@ class WindowsTray:
             self._ready.set()
             self._closed.set()
             self._quit()
+
+# KillTimer does not remove a previously queued WM_TIMER. Keep the one
+# callback alive for the process and remove its per-dialog handler before
+# Killing the timer. A stale callback cannot touch freed ctypes state.
+_PG_TIMER_CALLBACK=None
+_PG_TIMER_HANDLERS={}
+
+
+def _pg_timer_callback():
+    global _PG_TIMER_CALLBACK
+    if _PG_TIMER_CALLBACK is None:
+        @C.WINFUNCTYPE(None,W.HWND,W.UINT,C.c_size_t,W.DWORD)
+        def dispatch(_hwnd,_message,timer_id,_tick):
+            handler=_PG_TIMER_HANDLERS.get((get_native_id(),timer_id))
+            if handler is not None:handler()
+        _PG_TIMER_CALLBACK=dispatch
+    return _PG_TIMER_CALLBACK
+
+
+# @dev-id NOVA10-TRAY-001
+# @purpose An explicit, cancelable native approval for re-pairing the running PG owner.
+# @reason Shell messages merely queue an intent; they cannot authorize a data session.
+# @contract No password or pairing code in the dialog. Only this calling thread's
+# fixed-caption dialog may be canceled; no synthetic affirmative input.
+def _confirm_pg_reopen_dialog(stop, *, seconds=30):
+    import time
+    if sys.platform!="win32" or stop.is_set() or not 0<seconds<=30:
+        return False,False
+    u=C.WinDLL("user32",use_last_error=True)
+    k=C.WinDLL("kernel32",use_last_error=True)
+    title="Nova10 - PostgreSQL"
+    thread_id=_api(k,"GetCurrentThreadId",W.DWORD)()
+    deadline=time.monotonic()+seconds
+    cancelled=False
+    enum_proc=C.WINFUNCTYPE(W.BOOL,W.HWND,W.LPARAM)
+    get_class=_api(u,"GetClassNameW",C.c_int,W.HWND,W.LPWSTR,C.c_int)
+    get_text=_api(u,"GetWindowTextW",C.c_int,W.HWND,W.LPWSTR,C.c_int)
+    get_tid=_api(u,"GetWindowThreadProcessId",W.DWORD,W.HWND,C.POINTER(W.DWORD))
+    post=_api(u,"PostMessageW",W.BOOL,W.HWND,W.UINT,W.WPARAM,W.LPARAM)
+    @enum_proc
+    def cancel_dialog(hwnd,_):
+        nonlocal cancelled
+        name=C.create_unicode_buffer(32);caption=C.create_unicode_buffer(64);pid=W.DWORD()
+        if (get_tid(hwnd,C.byref(pid))==thread_id and pid.value==os.getpid()
+                and get_class(hwnd,name,len(name)) and name.value=="#32770"
+                and get_text(hwnd,caption,len(caption)) and caption.value==title
+                and post(hwnd,WM_COMMAND,2,0)):
+            cancelled=True
+            return False
+        return True
+
+    enumerate_windows=_api(u,"EnumThreadWindows",W.BOOL,W.DWORD,enum_proc,W.LPARAM)
+    def timer_tick():
+        if stop.is_set() or time.monotonic()>=deadline:
+            enumerate_windows(thread_id,cancel_dialog,0)
+
+    callback=_pg_timer_callback()
+    timer=_api(u,"SetTimer",C.c_size_t,W.HWND,C.c_size_t,W.UINT,type(callback))(None,0,200,callback)
+    if not timer:
+        return False,False
+    key=(thread_id,timer)
+    _PG_TIMER_HANDLERS[key]=timer_tick
+    try:
+        # OK/Cancel, default Cancel. No automatic affirmative result.
+        result=_api(u,"MessageBoxW",C.c_int,W.HWND,W.LPCWSTR,W.LPCWSTR,W.UINT)(
+            None,"Bu çalışan PostgreSQL kullanıcı alanını tarayıcıda yeniden açmak istiyor musun? "
+                 "Önceki tarayıcı oturumu kapanır. Yeni izin verilmez.",title,
+            0x1|0x40|0x100|0x10000)
+        return result==1 and not cancelled and not stop.is_set() and time.monotonic()<deadline,cancelled
+    finally:
+        _PG_TIMER_HANDLERS.pop(key,None)
+        _api(u,"KillTimer",W.BOOL,W.HWND,C.c_size_t)(None,timer)
+
+
+def confirm_pg_tray_reopen(stop):
+    return _confirm_pg_reopen_dialog(stop)[0]

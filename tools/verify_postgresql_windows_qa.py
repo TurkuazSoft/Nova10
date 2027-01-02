@@ -282,6 +282,7 @@ def main():
                 and receipt["native_setup_reopen"]=="PASS"
                 and receipt["native_setup_enrollment"]=="PASS"
                 and receipt["native_local_workspace"]=="PASS"
+                and receipt["native_tray_owner_continuity_fixture"]=="PASS"
                 and receipt["native_calendar_foreground_fixture"]=="PASS"
                 and receipt["native_calendar_series_foreground_fixture"]=="PASS"
                 and receipt["native_maintenance_foreground_fixture"]=="PASS"

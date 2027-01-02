@@ -101,6 +101,20 @@ class PostgreSQLWorkspaceEnrollmentReader:
                 (sid_sha256,)).fetchone()
             return None if row is None else WorkspaceOwnerEnrollment(*row)
 
+    # @dev-id NOVA10-PGTRAY-001
+    # @purpose Read the foreground owner's enrollment without disturbing a held
+    # repository transaction or inverting its admission lock.
+    # @reason Busy is distinct from revoked, never a positive continuity result.
+    def try_lookup(self, sid_sha256):
+        if not self._lock.acquire(blocking=False):
+            return False,None
+        try:
+            if self._held:
+                return False,None
+            return True,self.lookup(sid_sha256)
+        finally:
+            self._lock.release()
+
     @contextmanager
     def hold(self, expected):
         if not isinstance(expected, WorkspaceOwnerEnrollment) or not expected.active:

@@ -933,6 +933,25 @@ except RuntimeError as exc:
                     [python,"-E","-s","-B","-c",tray_probe],cwd=extracted,env=smoke_env,timeout=25)
         need(b"NOVA10_TRAY_BRANDING_PREFLIGHT_PASS" in tray_output,"QA_DESKTOP_TRAY_BRANDING_PREFLIGHT")
         self.receipt["native_tray_branding_preflight"]="PASS"
+        # Real embedded Win32 dialog cancellation, not synthetic affirmative
+        # approval or physical owner admission. No PostgreSQL role is opened.
+        modal_probe="""from tools.windows_tray import _confirm_pg_reopen_dialog,_PG_TIMER_HANDLERS
+from threading import Event
+from time import monotonic
+for _ in range(2):
+    start=monotonic()
+    approved,cancelled=_confirm_pg_reopen_dialog(Event(),seconds=1)
+    assert approved is False and cancelled is True and monotonic()-start<10
+    assert not _PG_TIMER_HANDLERS
+stop=Event();stop.set()
+assert _confirm_pg_reopen_dialog(stop)==(False,False)
+print("NOVA10_PG_TRAY_MODAL_CANCEL_PASS")
+"""
+        modal_output=self.command("embedded-pg-tray-modal-cancel",
+                    [python,"-E","-s","-B","-c",modal_probe],cwd=extracted,env=smoke_env,timeout=25)
+        need(b"NOVA10_PG_TRAY_MODAL_CANCEL_PASS" in modal_output,"QA_PG_TRAY_MODAL_CANCEL")
+        self.receipt["native_pg_tray_modal_cancel"]="PASS"
+
         from tools.verify_windows_console_session import verify_native_tray
         tray_local=state/"TrayLocal"
         tray_local.mkdir()

@@ -1640,3 +1640,19 @@ SQLite ve mevcut kullanıcı verileri değişmez. Gerçek native Windows QA
 modeli gerçek katalog HTTP rotasından indirir ve doğrulanmış model
 ile mevcut PG+PDF context akışını çalıştırır; iki test deposu korunur.
 Gerçek kullanıcı PC kabulü ayrı.
+
+### Yerel PostgreSQL sistem tepsisi adayı
+
+Mevcut `nova10.exe --postgresql-workspace` girişinde tüm gerçek yerel
+onaylar ve ilk güvenli tarayıcı eşlemesi korunur. İsteğe bağlı tepsi
+modu aynı süreç, Job ve dinleyiciyi sürdürür; ikon başarısızsa konsol
+görünür kalır. Yalnız uygulamaya ait konsol gizlenir. Aç komutu yeni
+yerel varsayılan-İptal native pencere onayı gerektirir. Eşleme kodu
+gösterilmez; aynı Windows hesap gözlemi ve orijinal kayıt revizyonu
+yeniden doğrulanır, eski web bağlamı iptal edilir. Onay, kapanış veya
+süre dolumu ile iptal edilebilir. Yetki okunamazsa yeni eşleme yok;
+uzayan belirsizlik ve sahiplik iptali yerel işlemi kapatır. Gözcünün
+önceden izinli tek foreground döngüsü korunur, otomatik servis/başlatma
+yoktur. Çıkış dinleyiciyi ve Job kaynaklarını kapatır. SQLite varsayılanı
+ve gerçek kullanıcı verileri değişmez. Native aday, gerçek sahibiyle
+fiziksel masaüstü kabulünden önce production değildir.

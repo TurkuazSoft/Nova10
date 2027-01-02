@@ -276,7 +276,7 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,
-                                      linux_credentials=passwords.__getitem__)=="PASS",
+                                      linux_credentials=passwords.__getitem__,report=calendar_receipt)=="PASS",
                 "PG_QA_LOCAL_WORKSPACE_SCOPE")
         from tools.postgresql_local_model_qa import verify_selectable_model_linux
         require(verify_selectable_model_linux(port,passwords)=="PASS","PG_QA_LOCAL_MODEL_SCOPE")

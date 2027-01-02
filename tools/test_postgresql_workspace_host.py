@@ -199,6 +199,32 @@ class WorkspaceHostContracts(unittest.TestCase):
         host.session.issue.assert_not_called()
 
 
+    def test_tray_expected_enrollment_cannot_be_replaced_before_pairing(self):
+        from threading import Lock
+        host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+        host._lock=Lock();host._closed=False;host._custody=Mock();host._reader=Mock();host.session=Mock()
+        a=WindowsAccountObservation("a"*64,(1,2),1)
+        original=WorkspaceOwnerEnrollment("10000000-0000-4000-8000-000000000000","a"*64,1,True)
+        host._observe=Mock(return_value=a)
+        host._reader.lookup.return_value=WorkspaceOwnerEnrollment(original.owner_id,original.sid_sha256,2,True)
+        approve=Mock(return_value=True)
+        with self.assertRaises(PermissionError):
+            host._issue_pairing(approve=approve,expected_observation=a,expected_enrollment=original)
+        approve.assert_not_called();host.session.issue.assert_not_called()
+
+    def test_tray_owner_snapshot_distinguishes_busy_and_revoke(self):
+        from threading import Lock
+        host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+        host._lock=Lock();host._closed=False;host._custody=Mock();host._reader=Mock()
+        a=WindowsAccountObservation("a"*64,(1,2),1)
+        host._observe=Mock(return_value=a);host._reader.try_lookup.return_value=(False,None)
+        self.assertEqual(host.tray_owner_snapshot(a),(False,None))
+        host._reader.try_lookup.return_value=(True,None)
+        with self.assertRaises(PermissionError):host.tray_owner_snapshot(a)
+        original=WorkspaceOwnerEnrollment("10000000-0000-4000-8000-000000000000","a"*64,1,True)
+        host._reader.try_lookup.return_value=(True,original)
+        self.assertEqual(host.tray_owner_snapshot(a),(True,original))
+
     def test_system_runner_terminal_never_falls_back_to_browser_tick(self):
         from tools.postgresql_workspace_host import PostgreSQLWorkspaceHost
         host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)

@@ -11,7 +11,7 @@ from tools.postgresql_workspace_host import open_owned_vault_workspace, _open_wo
 from postgresql_driver_qa import require
 
 
-def verify_local_workspace(job,prepared,password,*,linux_port=None,linux_credentials=None):
+def verify_local_workspace(job,prepared,password,*,linux_port=None,linux_credentials=None,report=None):
     owner=WindowsAccountObservation("a"*64,(1,2),1)
     current=[owner]
     if job is not None:
@@ -62,10 +62,56 @@ def verify_local_workspace(job,prepared,password,*,linux_port=None,linux_credent
                     and request("GET","/api/system/settings",headers=h)[0] in (403,404)
                     and request("GET","/api/projects",headers={**h,"Origin":"https://invalid.example"})[0]==403,
                     "PG_QA_LOCAL_WORKSPACE_SCOPE")
-            current[0]=WindowsAccountObservation("b"*64,(3,4),2)
+            # Actual backend/HTTP re-pair, same native job and enrolled owner.
+            # Dialog clicks are synthetic fixture decisions, not physical consent.
+            from threading import Event
+            from tools.postgresql_local_workspace import foreground_tray_loop
+            checked,snapshot=host.tray_owner_snapshot(owner)
+            require(checked,"PG_QA_TRAY_OWNER_SNAPSHOT")
+            from concurrent.futures import ThreadPoolExecutor
+            # Read-only role already holding a real enrollment transaction:
+            # the tray may not interrupt or block it.
+            with host._reader.hold(snapshot) as granted:
+                require(granted and host.tray_owner_snapshot(owner)==(False,None),"PG_QA_TRAY_OWNER_BUSY")
+                with ThreadPoolExecutor(max_workers=1) as worker:
+                    require(worker.submit(host.tray_owner_snapshot,owner).result(timeout=5)==(False,None),
+                            "PG_QA_TRAY_OWNER_BUSY")
+            require(host.tray_owner_snapshot(owner)==(True,snapshot),"PG_QA_TRAY_OWNER_BUSY")
+            def exercise(approval,open_handoff):
+                stop,reopen=Event(),Event();reopen.set()
+                keys=iter([None,"\r"])
+                foreground_tray_loop(host,before=owner,enrollment=snapshot,url=url,stop=stop,reopen=reopen,
+                    maintenance_enabled=False,read_key=lambda:next(keys),monotonic=lambda:0.,sleep=lambda _:None,
+                    confirm=approval,open_handoff=open_handoff)
+                require(stop.is_set(),"PG_QA_TRAY_OWNER_STOP")
+            def forbidden(*_):
+                raise RuntimeError("PG_QA_TRAY_OWNER_UNAPPROVED")
+            exercise(lambda _:False,forbidden)
+            require(request("GET","/api/projects",headers=h)[0]==200,"PG_QA_TRAY_OWNER_DECLINE")
+            opened=[]
+            def handoff(target,new_code):
+                require(target==url and new_code!=code,"PG_QA_TRAY_OWNER_HANDOFF")
+                st,hd,body=request("POST","/api/auth/login",{"code":new_code})
+                require(st==200,"PG_QA_TRAY_OWNER_HANDOFF")
+                fresh={"Cookie":hd["Set-Cookie"].split(";",1)[0],CSRF_HEADER:json.loads(body)["csrf"]}
+                require(request("POST","/api/auth/login",{"code":new_code})[0]!=200,"PG_QA_TRAY_OWNER_REPLAY")
+                opened.append(fresh)
+                return True
+            exercise(lambda _:True,handoff)
+            require(len(opened)==1 and request("GET","/api/projects",headers=h)[0]==403
+                    and request("GET","/api/projects",headers=opened[0])[0]==200,
+                    "PG_QA_TRAY_OWNER_ROTATION")
+            h=opened[0]
+            def revoked(_):
+                current[0]=WindowsAccountObservation("b"*64,(3,4),2)
+                return True
+            try:exercise(revoked,forbidden)
+            except PermissionError:pass
+            else:raise RuntimeError("PG_QA_TRAY_OWNER_REVOKE")
             require(request("GET","/api/auth/me",headers=h)[0]==403 and
                     request("GET","/api/projects",headers=h)[0]==403,
                     "PG_QA_LOCAL_WORKSPACE_REVOKE")
+    if report is not None:report["tray_owner_continuity_fixture"]="PASS"
     return "PASS"
 
 

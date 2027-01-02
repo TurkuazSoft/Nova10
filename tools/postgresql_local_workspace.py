@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 import sys
+from threading import Event
+import time
 
 from services.control_plane_contracts import ControlPlaneRenderedResponse
 from services.project_memory_session import WindowsAccountObservation
@@ -218,6 +220,103 @@ def foreground_maintenance_loop(host,*,read_key,monotonic,sleep):
         sleep(.2)
 
 
+# @dev-id NOVA10-PGTRAY-003
+# @purpose One foreground PG session with optional native tray lifetime.
+# @reason Reopening requires fresh local approval and the original enrollment;
+# concurrent or expired proofs cannot restore authority.
+# @contract One existing listener and maintenance loop. No startup service,
+# no SQLite fallback, no code printed, no extra grant or automatic model.
+def foreground_tray_loop(host,*,before,enrollment,url,stop,reopen,maintenance_enabled,
+                         read_key,monotonic,sleep,confirm,open_handoff):
+    last_valid=monotonic()
+    next_probe=last_valid
+    next_tick=None
+    verified=False
+    def check():
+        checked,current=host.tray_owner_snapshot(before)
+        if checked and current!=enrollment:
+            raise PermissionError(REFUSED)
+        return checked
+    while not stop.is_set():
+        if read_key() in ("\r","\n"):
+            break
+        now=monotonic()
+        if now>=next_probe:
+            verified=check()
+            if verified:
+                last_valid=monotonic()
+            elif now-last_valid>=8:
+                break
+            next_probe=monotonic()+2
+        if reopen.is_set():
+            reopen.clear()
+            if check() and not stop.is_set() and confirm(stop):
+                if not stop.is_set() and check():
+                    code=host._issue_pairing(approve=lambda:not stop.is_set(),
+                        expected_observation=before,expected_enrollment=enrollment)
+                    if not stop.is_set() and check():
+                        # If handing the exact code off fails, fail closed. Do not
+                        # print it, retry implicitly or leave new authority alive.
+                        require(open_handoff(url,code),REFUSED)
+                    else:
+                        break
+            # Coalesce any Open messages while the modal dialog was active.
+            reopen.clear()
+        if stop.is_set():
+            break
+        now=monotonic()
+        if verified and maintenance_enabled and (next_tick is None or now>=next_tick):
+            host.maintenance_schedule_tick()
+            next_tick=monotonic()+30
+        sleep(.2)
+    stop.set()
+
+
+def run_workspace_tray(host,*,before,enrollment,url,maintenance_enabled,source,output):
+    """Called only after the initial actual console consent and handoff."""
+    require(os.name=="nt" and source.isatty() and output.isatty(),REFUSED)
+    import msvcrt
+    from tools.windows_tray import WindowsTray, hide_owned_console, show_owned_console, confirm_pg_tray_reopen
+    stop,reopen=Event(),Event()
+    def request_open():
+        if stop.is_set():return False
+        reopen.set()
+        return True
+    tray=WindowsTray(request_open,stop.set)
+    try:
+        tray.start()
+    except RuntimeError:
+        # No console hidden, no grants changed. Existing console path remains.
+        tray.close()
+        print("Sistem tepsisi açılamadı; konsol açık kalacak.",file=output,flush=True)
+        return False
+    hidden=False
+    try:
+        print("PostgreSQL deneme alanı sistem tepsisinde. Aç: yeniden yerel onay. Çıkış: sunucuyu kapat.",file=output,flush=True)
+        hidden=hide_owned_console()
+        tray.mark_startup_complete()
+        foreground_tray_loop(host,before=before,enrollment=enrollment,url=url,stop=stop,reopen=reopen,
+            maintenance_enabled=maintenance_enabled,read_key=lambda:msvcrt.getwch() if msvcrt.kbhit() else None,
+            monotonic=time.monotonic,sleep=time.sleep,confirm=confirm_pg_tray_reopen,open_handoff=open_local_handoff)
+        return True
+    except PermissionError:
+        # Owner or custody loss closes this app-lifetime session normally.
+        # Do not leave a hidden diagnostic process waiting for Enter.
+        print("Yerel sahiplik veya bağlantı doğrulanamadı; çalışma alanı kapanıyor.",file=output,flush=True)
+        return True
+    except BaseException:
+        # Rust diagnostic exit can wait for Enter; never leave its owned
+        # console hidden on a failed tray session.
+        if hidden:show_owned_console()
+        raise
+    finally:
+        stop.set()
+        try:tray.close()
+        except RuntimeError:
+            if hidden:show_owned_console()
+            raise
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
@@ -268,6 +367,10 @@ def run_local_workspace(*, source, output):
     enable_maintenance_scheduler=select_owner_maintenance_scheduler(before=before,source=source,output=output,history_enabled=enable_maintenance_history,calendar_enabled=enable_calendar)
     enable_maintenance_system_run,enable_maintenance_signed_time=select_owner_maintenance_system_run(
         before=before,source=source,output=output,scheduler_enabled=enable_maintenance_scheduler)
+    tray_requested=_confirm(source,output,"Bu çalışma alanı sistem tepsisinde çalışsın mı? "
+        "İlk yerel onaydan sonra yalnız kendi konsolu gizlenir. Aç seçeneği yeni yerel onay ister; "
+        "Çıkış mevcut PostgreSQL işlemini ve tarayıcı erişimini kapatır.")
+    require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -287,9 +390,23 @@ def run_local_workspace(*, source, output):
                     scope.callback(peer.close)
                 url=scope.enter_context(workspace_listener(host,assets,portable_runtime=runtime,
                     pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge,raster_bridge=raster_bridge,research_peer=peer))
-                code=host.issue_local_pairing(source=source,output=output)
+                enrollment=None
+                if tray_requested:
+                    checked,enrollment=host.tray_owner_snapshot(before)
+                    require(checked,REFUSED)
+                    code=host.issue_local_pairing(source=source,output=output,
+                        expected_observation=before,expected_enrollment=enrollment)
+                else:
+                    code=host.issue_local_pairing(source=source,output=output)
                 require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
                 code=None
+                if tray_requested:
+                    try:
+                        if run_workspace_tray(host,before=before,enrollment=enrollment,url=url,
+                                maintenance_enabled=enable_maintenance_scheduler,source=source,output=output):
+                            return "closed"
+                    except KeyboardInterrupt:
+                        return "closed"
                 print("PostgreSQL deneme alanı açık. Kapatmak için Enter'a bas.",file=output,flush=True)
                 try:
                     if enable_maintenance_scheduler:

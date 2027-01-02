@@ -563,6 +563,7 @@ RESET ROLE;
         native_setup_reopen="NOT_RUN"
         native_setup_enrollment="NOT_RUN"
         native_local_workspace="NOT_RUN"
+        native_tray_owner_continuity="NOT_RUN"
         if windows:
             from services.project_memory_session import WindowsAccountObservation
             from tools.postgresql_local_setup import _owned_setup_job, _ensure_owner
@@ -579,7 +580,9 @@ RESET ROLE;
                                      approve=unexpected_approval,fixture=True)=="existing",
                         "PG_QA_SETUP_EXISTING")
                 from tools.postgresql_local_workspace_qa import verify_local_workspace
-                native_local_workspace=verify_local_workspace(setup_job,prepared,setup_password)
+                tray_report={}
+                native_local_workspace=verify_local_workspace(setup_job,prepared,setup_password,report=tray_report)
+                native_tray_owner_continuity=tray_report["tray_owner_continuity_fixture"]
             require(open_prepared_cluster(root)==prepared,"PG_QA_SETUP_EXISTING")
             native_setup_reopen="PASS"
         job_abnormal="NOT_RUN"
@@ -680,7 +683,7 @@ RESET ROLE;
                       "native_fresh_database_refusal":fresh_database_refusal,
                       "native_setup_reopen":native_setup_reopen,
                       "native_setup_enrollment":native_setup_enrollment,
-                      "native_local_workspace":native_local_workspace,"native_calendar_foreground_fixture":native_calendar_foreground,"native_calendar_series_foreground_fixture":native_calendar_series_foreground,
+                      "native_local_workspace":native_local_workspace,"native_tray_owner_continuity_fixture":native_tray_owner_continuity,"native_calendar_foreground_fixture":native_calendar_foreground,"native_calendar_series_foreground_fixture":native_calendar_series_foreground,
                       "native_maintenance_foreground_fixture":native_maintenance_foreground,
                       "product_model_selection_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_knowledge_management_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",

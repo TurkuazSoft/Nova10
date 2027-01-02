@@ -144,6 +144,125 @@ class LocalWorkspaceTests(unittest.TestCase):
         foreground_maintenance_loop(host,read_key=lambda:"\r",monotonic=lambda:0.,sleep=Mock())
         host.maintenance_schedule_tick.assert_not_called()
 
+    def test_tray_open_requires_fresh_consent_and_preserves_original_enrollment(self):
+        from threading import Event
+        from tools.postgresql_local_workspace import foreground_tray_loop
+        host=Mock();owner=object();snapshot=object()
+        host.tray_owner_snapshot.return_value=(True,snapshot)
+        host._issue_pairing.return_value="one-use"
+        for consent in (False,True):
+            host.reset_mock();stop=Event();reopen=Event();reopen.set()
+            keys=iter([None,"\r"]);handoff=Mock(return_value=True)
+            foreground_tray_loop(host,before=owner,enrollment=snapshot,url="http://127.0.0.1:1234/",
+                stop=stop,reopen=reopen,maintenance_enabled=False,read_key=lambda:next(keys),monotonic=lambda:0.,
+                sleep=Mock(),confirm=lambda _:consent,open_handoff=handoff)
+            self.assertTrue(stop.is_set())
+            host.maintenance_schedule_tick.assert_not_called()
+            if consent:
+                self.assertIs(host._issue_pairing.call_args.kwargs["expected_observation"],owner)
+                self.assertIs(host._issue_pairing.call_args.kwargs["expected_enrollment"],snapshot)
+                handoff.assert_called_once_with("http://127.0.0.1:1234/","one-use")
+            else:
+                host._issue_pairing.assert_not_called();handoff.assert_not_called()
+
+    def test_tray_revocation_or_exit_while_modal_never_issues(self):
+        from threading import Event
+        from tools.postgresql_local_workspace import foreground_tray_loop
+        host=Mock();owner=object();snapshot=object()
+        for revoke in (True,False):
+            host.reset_mock()
+            host.tray_owner_snapshot.side_effect=[(True,snapshot),(True,snapshot),(True,object())]
+            stop=Event();reopen=Event();reopen.set();handoff=Mock()
+            def consent(_):
+                if not revoke:stop.set()
+                return True
+            args=dict(before=owner,enrollment=snapshot,url="http://127.0.0.1:1234/",stop=stop,
+                reopen=reopen,maintenance_enabled=True,read_key=lambda:None,monotonic=lambda:0.,sleep=Mock(),
+                confirm=consent,open_handoff=handoff)
+            if revoke:
+                with self.assertRaises(PermissionError):foreground_tray_loop(host,**args)
+            else:
+                foreground_tray_loop(host,**args)
+            host._issue_pairing.assert_not_called()
+            host.maintenance_schedule_tick.assert_not_called()
+            handoff.assert_not_called()
+
+    def test_tray_owner_probe_busy_expires_without_pair_or_measurement(self):
+        from threading import Event
+        from tools.postgresql_local_workspace import foreground_tray_loop
+        host=Mock();owner=object();snapshot=object()
+        host.tray_owner_snapshot.return_value=(False,None)
+        stop=Event();reopen=Event();reopen.set();now=[0.];confirm=Mock();handoff=Mock()
+        def sleep(_):now[0]+=2.
+        foreground_tray_loop(host,before=owner,enrollment=snapshot,url="http://127.0.0.1:1234/",
+            stop=stop,reopen=reopen,maintenance_enabled=True,read_key=lambda:None,monotonic=lambda:now[0],
+            sleep=sleep,confirm=confirm,open_handoff=handoff)
+        self.assertTrue(stop.is_set())
+        self.assertEqual(now[0],8.)
+        confirm.assert_not_called();handoff.assert_not_called();host._issue_pairing.assert_not_called()
+        host.maintenance_schedule_tick.assert_not_called()
+
+    def test_tray_existing_foreground_tick_and_no_reopen_without_click(self):
+        from threading import Event
+        from tools.postgresql_local_workspace import foreground_tray_loop
+        host=Mock();owner=object();snapshot=object()
+        host.tray_owner_snapshot.return_value=(True,snapshot)
+        stop=Event();reopen=Event();now=[0.];confirm=Mock();handoff=Mock()
+        keys=iter([None,None,None,None,"\r"])
+        def sleep(_):now[0]+=15.
+        foreground_tray_loop(host,before=owner,enrollment=snapshot,url="http://127.0.0.1:1234/",
+            stop=stop,reopen=reopen,maintenance_enabled=True,read_key=lambda:next(keys),monotonic=lambda:now[0],
+            sleep=sleep,confirm=confirm,open_handoff=handoff)
+        self.assertEqual(host.maintenance_schedule_tick.call_count,2)
+        confirm.assert_not_called();handoff.assert_not_called();host._issue_pairing.assert_not_called()
+
+    def test_tray_registration_failure_keeps_original_console(self):
+        from types import SimpleNamespace
+        from tools.postgresql_local_workspace import run_workspace_tray
+        host,source,output=Mock(),Mock(),Mock()
+        source.isatty.return_value=True;output.isatty.return_value=True
+        tray=Mock();tray.start.side_effect=RuntimeError("unavailable")
+        with patch("tools.postgresql_local_workspace.os",SimpleNamespace(name="nt")), \
+             patch.dict("sys.modules",{"msvcrt":Mock()}), \
+             patch("tools.windows_tray.WindowsTray",return_value=tray), \
+             patch("tools.windows_tray.hide_owned_console") as hide, \
+             patch("tools.postgresql_local_workspace.foreground_tray_loop") as loop:
+            self.assertFalse(run_workspace_tray(host,before=object(),enrollment=object(),
+                url="http://127.0.0.1:1234/",maintenance_enabled=False,source=source,output=output))
+        tray.close.assert_called_once_with();hide.assert_not_called();loop.assert_not_called()
+
+    def test_tray_lifetime_hides_then_closes_and_restores_on_failed_diagnostic(self):
+        from types import SimpleNamespace
+        from tools.postgresql_local_workspace import run_workspace_tray
+        host,source,output=Mock(),Mock(),Mock()
+        source.isatty.return_value=True;output.isatty.return_value=True
+        for failure in (None,PermissionError("revoked"),RuntimeError("failure")):
+            tray=Mock();ops=Mock()
+            with patch("tools.postgresql_local_workspace.os",SimpleNamespace(name="nt")), \
+                 patch.dict("sys.modules",{"msvcrt":Mock()}), \
+                 patch("tools.windows_tray.WindowsTray",return_value=tray), \
+                 patch("tools.windows_tray.hide_owned_console",return_value=True) as hide, \
+                 patch("tools.windows_tray.show_owned_console") as show, \
+                 patch("tools.postgresql_local_workspace.foreground_tray_loop",side_effect=failure) as loop:
+                ops.attach_mock(tray.start,"start");ops.attach_mock(hide,"hide")
+                ops.attach_mock(tray.mark_startup_complete,"marker");ops.attach_mock(loop,"loop")
+                ops.attach_mock(tray.close,"close")
+                args=dict(before=object(),enrollment=object(),url="http://127.0.0.1:1234/",
+                          maintenance_enabled=False,source=source,output=output)
+                if isinstance(failure,RuntimeError):
+                    with self.assertRaises(RuntimeError):run_workspace_tray(host,**args)
+                    show.assert_called_once_with()
+                else:
+                    self.assertTrue(run_workspace_tray(host,**args));show.assert_not_called()
+                self.assertEqual([c[0] for c in ops.mock_calls],["start","hide","marker","loop","close"])
+                self.assertTrue(loop.call_args.kwargs["stop"].is_set())
+
+    def test_pg_modal_pre_cancel_never_opens_native_dialog(self):
+        from threading import Event
+        from tools.windows_tray import _confirm_pg_reopen_dialog
+        stop=Event();stop.set()
+        self.assertEqual(_confirm_pg_reopen_dialog(stop),(False,False))
+
     def test_noninteractive_refused(self):
         with self.assertRaises(PortablePostgreSQLError):
             run_local_workspace(source=io.StringIO("EVET\n"),output=io.StringIO())

@@ -20,7 +20,7 @@ from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBac
 from repositories.postgresql_workspace_chat_port import PostgreSQLChatJobPort
 from repositories.postgresql_knowledge import PostgreSQLKnowledgeStore
 from services.project_memory_session import WindowsAccountObservation
-from services.workspace_owner_admission import WorkspaceOwnerAdmission
+from services.workspace_owner_admission import WorkspaceOwnerAdmission, WorkspaceOwnerEnrollment
 from services.web_workspace_session import WorkspaceSession
 from tools.postgresql_role_vault import read_role_password
 
@@ -289,7 +289,7 @@ class PostgreSQLWorkspaceHost:
                 maintenance_system_stop=self._stop_system_run if local_data_only and self._maintenance_system_run is not None else None)
             return self._controller
 
-    def issue_local_pairing(self, *, source, output):
+    def issue_local_pairing(self, *, source, output, expected_observation=None, expected_enrollment=None):
         """Foreground console confirmation, separate from ordinary web pairing."""
         _require(source.isatty() and output.isatty())
         def approve():
@@ -299,18 +299,38 @@ class PostgreSQLWorkspaceHost:
                   file=output)
             print("Bu oturumu açmak için EVET yaz: ",end="",file=output,flush=True)
             return source.readline(16) in ("EVET\n","EVET\r\n")
-        return self._issue_pairing(approve=approve)
+        if expected_observation is None and expected_enrollment is None:
+            return self._issue_pairing(approve=approve)
+        return self._issue_pairing(approve=approve,expected_observation=expected_observation,expected_enrollment=expected_enrollment)
 
-    def _issue_pairing(self, *, approve):
+    # @dev-id NOVA10-PGTRAY-002
+    # @purpose Inspect the original local owner while the tray process lives.
+    # @reason The tray may remain open without a browser binding; no re-enrollment.
+    def tray_owner_snapshot(self, expected):
+        with self._lock:
+            _require(not self._closed and isinstance(expected,WindowsAccountObservation))
+            self._custody()
+            _require(self._observe()==expected)
+            checked,enrollment=self._reader.try_lookup(expected.sid_sha256)
+            self._custody()
+            _require(self._observe()==expected)
+            if not checked:return False,None
+            _require(isinstance(enrollment,WorkspaceOwnerEnrollment) and enrollment.active
+                     and enrollment.sid_sha256==expected.sid_sha256)
+            return True,enrollment
+
+    def _issue_pairing(self, *, approve, expected_observation=None, expected_enrollment=None):
         """Trusted local confirmation; approval is not derived from pairing."""
         with self._lock:
-            _require(not self._closed)
+            _require(not self._closed and ((expected_observation is None and expected_enrollment is None) or
+                     (isinstance(expected_observation,WindowsAccountObservation) and isinstance(expected_enrollment,WorkspaceOwnerEnrollment))))
             self._custody()
             before = self._observe()
             _require(isinstance(before,WindowsAccountObservation))
             enrollment = self._reader.lookup(before.sid_sha256)
             _require(enrollment is not None and enrollment.active
-                     and enrollment.sid_sha256 == before.sid_sha256)
+                     and enrollment.sid_sha256 == before.sid_sha256
+                     and (expected_observation is None or (before==expected_observation and enrollment==expected_enrollment)))
             _require(approve() is True and self._observe() == before)
             self._custody()
             def bind(binding):
