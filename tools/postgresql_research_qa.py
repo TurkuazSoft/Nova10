@@ -237,6 +237,44 @@ def exercise_dataset_browser(page):
     finally:page.remove_listener("request",request)
 
 
+def exercise_parts_intake_browser(page):
+    """Actual user Files panel, bounded local text and reviewed reply only."""
+    from playwright.sync_api import expect
+    writes=[]
+    def request(req):
+        if req.method in ("POST","PUT","PATCH","DELETE") or "private-mark" in (req.post_data or ""):writes.append(req.method)
+    page.on("request",request)
+    try:
+        page.get_by_role("button",name="Dosyalar",exact=True).click()
+        page.get_by_text("Belge gelen kutusu / Parça talebi",exact=True).click()
+        panel=page.get_by_role("region",name="Yerel parça talebi",exact=True)
+        panel.get_by_label("Ruhsat OCR metni").fill("Ad Soyad: private-mark synthetic\nVIN: VF3ABCD1234567890")
+        panel.get_by_label("Parça listesi (her parça ayrı satır)").fill("2 adet Yağ filtresi\nTermostat x3\nTC: 12345678901")
+        panel.get_by_role("button",name="Yerel talebi incele").click()
+        panel.get_by_label("Şasi adayı").select_option("VF3ABCD1234567890")
+        expect(panel.get_by_text("Parça listesi satırı 1",exact=True)).to_be_visible()
+        expect(panel.get_by_text("Şüpheli veya geçersiz parça satırları atlandı",exact=False)).to_be_visible()
+        checked=panel.get_by_role("checkbox",name="Parçayı kontrol ettim, taslağa ekle",exact=True)
+        checked.nth(0).check()
+        panel.get_by_role("button",name="Seçili parçalardan cevap taslağı").click()
+        draft=panel.get_by_label("Cevap taslağı (gönderilmez)")
+        text=draft.input_value()
+        require("2 adet Yağ filtresi" in text and "VF3ABCD" not in text and "private-mark" not in text and "Termostat" not in text and "12345678901" not in text,"PG_PARTS_DRAFT_SCOPE")
+        copy=panel.get_by_role("button",name="Taslağı kopyala")
+        expect(copy).to_be_disabled()
+        panel.get_by_role("checkbox",name="Taslağı ve paylaşılacak bilgileri kontrol ettim.").check()
+        expect(copy).to_be_enabled()
+        panel.get_by_label("Parça",exact=True).nth(0).fill("Yağ filtresi kontrol")
+        expect(draft).to_have_count(0)
+        expect(checked.nth(0)).not_to_be_checked()
+        panel.get_by_role("button",name="Talebi temizle").click()
+        expect(panel.get_by_label("Ruhsat OCR metni")).to_have_value("")
+        expect(draft).to_have_count(0)
+        page.get_by_role("button",name="Sohbetler",exact=True).click()
+        require(not writes,"PG_PARTS_UNREQUESTED_NETWORK_WRITE")
+    finally:page.remove_listener("request",request)
+
+
 def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,browser_config,*,admin,restore,owner_a):
     """Actual React+PG HTTP through the same fixed local protocol fixture."""
     import re
@@ -338,6 +376,11 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 before_a=export(a,ap)
                 exercise_dataset_browser(page)
                 require(export(a,ap)==before_a,"PG_DATASET_BACKUP_CHANGED")
+                exercise_parts_intake_browser(page)
+                require(export(a,ap)==before_a,"PG_PARTS_BACKUP_CHANGED")
+                # Leaving the chat unmounts its research popover. Reopen
+                # the existing transient panel explicitly, no query/grant.
+                page.get_by_role("button",name="Web araştırması",exact=True).click()
                 panel.get_by_role("button",name="Bu oturum için SearXNG seç").click()
                 expect(panel.get_by_label("Arama sorgusu")).to_be_visible()
                 require(not captures,"PG_RESEARCH_BROWSER_UNREQUESTED")
@@ -808,6 +851,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["research_page_preview_browser_fixture"]=browser_result
         receipt["dataset_local_preview_browser"]=browser_result
         receipt["dataset_local_builder_browser"]=browser_result
+        receipt["parts_intake_local_browser"]=browser_result
         receipt["calendar_owner_tasks_browser"]=browser_result
         receipt["calendar_owner_backup_browser"]=browser_result
         receipt["calendar_owner_signed_time_browser"]=browser_result

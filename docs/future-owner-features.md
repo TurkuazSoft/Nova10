@@ -297,6 +297,19 @@ ve genel AI sohbeti kapsam dışı. Mevcut account/app eligibility
 henüz doğrulanmadı; gerçek müşteri belgelerine erişim veya gönderim
 yapılmadı. Telegram yalnız alternatif fikir, onaylı kapsam değil.
 
+İlk kullanıcı arayüzü adayı: mevcut Dosyalar > Belge gelen kutusu /
+Parça talebi. Açık seçilen düz UTF-8 metin veya yapıştırılmış OCR çıktısı
+(ayrı ayrı en fazla 64 KiB) tarayıcı belleğinde incelenir; doğrudan
+fotoğraf/PDF tarama veya WhatsApp bağlantısı değildir. 17 karakterli şasi
+biçimi yalnız aday, araç/uyum kanıtı değil. Parça satırları ve açık adet
+ifadeleri ayrılır; bilinmeyen miktar boş, olası kişisel satırlar atlanır,
+maskeleme garantisi yoktur. İnsan düzenleyebilir, kendi kaynağında
+doğruladığı OEM kodunu açık işaretleyebilir. Yalnız seçili, kontrol edilmiş
+parçalar için yerel cevap taslağı, VIN/müşteri kimliği veya uydurma stok/
+fiyat içermez; yeniden düzenleme onayı iptal eder. Açık kontrol sonrası
+panoya kopyalanabilir; gönderim, model, kayıt, eğitim ve dış aktarım yok.
+İleride seçili native OCR belge köprüsü ve resmi inbound API ayrı kapı.
+
 03:08 kapsam dondurma: bu mevcut/sonradan açıkça istenen hedefler
 dışında yeni özellik eklenmez; önce hata düzeltme, entegrasyon,
 kararlılık ve gerçek testler.

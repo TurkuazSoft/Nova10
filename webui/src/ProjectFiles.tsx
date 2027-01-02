@@ -1,3 +1,4 @@
+import {PartRequestIntake} from "./PartRequestIntake";
 // Dosya Yolu: REPO_ROOT/webui/src/ProjectFiles.tsx
 // Amac: Kullanici secili proje dosya kopyalari
 // Modul - React View | Version: 0.1.0
@@ -118,6 +119,7 @@ export function FilesPanel({csrf,projects}:{csrf:string;projects:Project[]}) {
   const project=projects.find(p=>p.id===id);
   return <section className="nova-project-home nova-files-page" aria-label="Dosyalar">
     <h2>Dosyalar</h2>
+    <PartRequestIntake key={csrf}/>
     <label>Proje <select aria-label="Dosya projesi" value={id} onChange={e=>setId(e.target.value)}>
       <option value="">Proje seç</option>
       {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
