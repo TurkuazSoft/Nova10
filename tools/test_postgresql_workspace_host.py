@@ -57,7 +57,7 @@ class WorkspaceHostContracts(unittest.TestCase):
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
             h._lock=Lock();h._closed=False;h._controller=None
             h._custody=Mock();h.knowledge=Mock();h.session=Mock();h.repository=Mock()
-            h.backup=Mock();h.admission=Mock();h.restore=Mock()
+            h.backup=Mock();h.admission=Mock();h.restore=Mock();h.calendar=None
             return h
         with TemporaryDirectory() as td, patch.dict("sys.modules",{"psycopg":SimpleNamespace(Error=RuntimeError)}):
             root=Path(td).resolve()
@@ -81,6 +81,7 @@ class WorkspaceHostContracts(unittest.TestCase):
                 self.assertIs(h.controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr),controller.return_value)
                 owner.assert_called_once_with(h.knowledge,pdf,h.session,ocr_bridge=ocr,raster_bridge=None)
                 self.assertIs(controller.call_args.kwargs["knowledge_owner"],owner.return_value)
+                self.assertIsNone(controller.call_args.kwargs["calendar_access"])
 
             raster=InstalledRasterCandidate(root)
             wrong=InstalledRasterCandidate(root.parent)
@@ -116,7 +117,7 @@ class WorkspaceHostContracts(unittest.TestCase):
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
             h._lock=Lock();h._closed=False;h._controller=None
             h._custody=Mock();h.chat_jobs=Mock();h.knowledge=Mock()
-            h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None
+            h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None;h.calendar=None
             h._observe=Mock(return_value=owner)
             return h
         owner=WindowsAccountObservation("a"*64,(1,2),1)

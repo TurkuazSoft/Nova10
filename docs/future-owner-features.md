@@ -187,6 +187,19 @@ durum kontrolu; terminal idempotent. Sentetik sabit signer fixture
 gercek PG/React ile; yeni canli imzali ag ve fiziksel PC kabul
 edilmedi. Background, recurrence ve otomatik eylem kapali.
 
+SCHED-06 urun rol yapisi adayi: mevcut sahip baglama ve sabit
+PostgreSQL host factory ile ayri calendar tablosu; ayni SQL
+QA/urun layout icin kullanilir. Yeni tablo icin acik custody,
+transaction/advisory lock, exact PostgreSQL 17 catalog+ACL
+fingerprint; eksik/degismis sema benimsenmez veya duzeltilmez.
+Urun data rolu yalniz planli ekler, state/revision degistirir;
+mevcut ayri restore rolu yalniz takvim kolonlarini SELECT/INSERT
+eder. Legacy restore ACL envanteri yalniz exact calendar uzantisini
+tanir. Gercek ayri A/B synthetic product-layout host HTTP, opt-in
+calendar, terminal yedek ve yeniden acilis, legacy dokuz tablo
+degismeden. Native foreground komutuna ve gercek DB'ye otomatik
+activation yok; acik kurulum/upgrade kabul sonraki adim.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

@@ -15,8 +15,15 @@ def create_calendar_candidate_schema(admin, *, qa=False):
     if qa is not True:
         raise PermissionError("CALENDAR_SCHEMA_NOT_ADMITTED")
     with admin.transaction():
-        admin.execute("SET LOCAL ROLE nova10_qa_owner")
-        admin.execute(f"""CREATE TABLE {TABLE} (
+        _create_calendar_schema(admin,qa=True)
+
+
+def _create_calendar_schema(admin,*,qa):
+    """Single fixed DDL for the QA and product-layout schema."""
+    if type(qa) is not bool:raise PermissionError("CALENDAR_SCHEMA_NOT_ADMITTED")
+    owner,data=("nova10_qa_owner","nova10_qa_data") if qa else ("nova10_owner","nova10_data")
+    admin.execute(f"SET LOCAL ROLE {owner}")
+    admin.execute(f"""CREATE TABLE {TABLE} (
             owner_id uuid NOT NULL REFERENCES system.accounts(id),
             id text NOT NULL CHECK(id ~ '^[a-f0-9]{{32}}$'),
             title text NOT NULL CHECK(octet_length(title) BETWEEN 1 AND 240),
@@ -25,14 +32,14 @@ def create_calendar_candidate_schema(admin, *, qa=False):
             due_utc bigint NOT NULL,zone_rules text NOT NULL CHECK(zone_rules='2026.6'),state text NOT NULL CHECK(state IN ('scheduled','acknowledged','cancelled')),
             revision bigint NOT NULL CHECK((state='scheduled' AND revision=1) OR
                (state<>'scheduled' AND revision=2)),PRIMARY KEY(owner_id,id))""")
-        admin.execute(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
-        admin.execute(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
-        admin.execute(f"""CREATE POLICY owner_only ON {TABLE} USING
+    admin.execute(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
+    admin.execute(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
+    admin.execute(f"""CREATE POLICY owner_only ON {TABLE} USING
             (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
             WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
-        admin.execute(f"CREATE POLICY scheduled_insert ON {TABLE} AS RESTRICTIVE FOR INSERT TO nova10_qa_data WITH CHECK (state='scheduled' AND revision=1)")
-        admin.execute(f"CREATE POLICY scheduled_update ON {TABLE} AS RESTRICTIVE FOR UPDATE TO nova10_qa_data USING (state='scheduled' AND revision=1) WITH CHECK (state IN ('acknowledged','cancelled') AND revision=2)")
-        admin.execute(f"GRANT SELECT,INSERT,UPDATE(state,revision) ON {TABLE} TO nova10_qa_data")
+    admin.execute(f"CREATE POLICY scheduled_insert ON {TABLE} AS RESTRICTIVE FOR INSERT TO {data} WITH CHECK (state='scheduled' AND revision=1)")
+    admin.execute(f"CREATE POLICY scheduled_update ON {TABLE} AS RESTRICTIVE FOR UPDATE TO {data} USING (state='scheduled' AND revision=1) WITH CHECK (state IN ('acknowledged','cancelled') AND revision=2)")
+    admin.execute(f"GRANT SELECT,INSERT,UPDATE(state,revision) ON {TABLE} TO {data}")
 
 
 class PostgreSQLCalendarRepository:
@@ -93,7 +100,10 @@ def grant_calendar_restore_candidate(admin, *, qa=False):
 
 class PostgreSQLCalendarRestoreCandidate:
     """Reuse existing owner transaction and exact restore role; no live activation."""
-    def __init__(self, connection, admission):
+    def __init__(self, connection, admission, *, role=None):
+        from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
+        self._role=RESTORE_ROLE if role is None else role
+        if self._role not in (RESTORE_ROLE,"nova10_restore"):raise PermissionError("CALENDAR_RESTORE_SCOPE_DENIED")
         self._scope=PostgreSQLWorkspacePreferences(connection,admission)
 
     # @dev-id NOVA10-CALENDAR-006
@@ -101,13 +111,13 @@ class PostgreSQLCalendarRestoreCandidate:
     # @reason Ordinary data role and unrelated databases must not gain terminal-row restore.
     def scoped_for(self,repository):
         """Same local database and enrollment, distinct narrow restore login."""
-        from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
         if (type(repository) is not PostgreSQLCalendarRepository
                 or repository._scope._admission is not self._scope._admission):
             return False
         left,right=repository._scope._con,self._scope._con
         return (left is not right and not left.closed and not right.closed
-                and right.info.user==RESTORE_ROLE
+                and right.info.user==self._role
+                and left.info.user==("nova10_data" if self._role=="nova10_restore" else "nova10_qa_data")
                 and all(getattr(left.info,k)==getattr(right.info,k) for k in ("host","port","dbname")))
 
     def restore_empty_candidate(self,binding,records):
@@ -115,7 +125,7 @@ class PostgreSQLCalendarRestoreCandidate:
         from services.calendar_backup import validated_records
         records=validated_records(records)
         with self._scope._transaction(binding,write=True) as (c,owner):
-            _check_role(c)
+            _check_role(c,self._role)
             if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s LIMIT 1",(owner,)).fetchone():
                 raise WorkspaceConflict("CALENDAR_TARGET_NOT_EMPTY")
             for row in records:

@@ -234,6 +234,10 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         from tools.postgresql_local_restore_qa import verify_restore_linux
         with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
             require(verify_restore_linux(port,passwords,admin)=="PASS","PG_QA_LOCAL_RESTORE_SCOPE")
+    from tools.postgresql_product_calendar_qa import verify_product_calendar
+    with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
+        custody=(lambda:job.assert_workspace_target(prepared)) if protected else (lambda:None)
+        require(verify_product_calendar(port,passwords,admin,a,b,custody=custody)=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
     return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
 
 

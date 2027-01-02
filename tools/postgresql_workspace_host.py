@@ -87,7 +87,7 @@ class PostgreSQLWorkspaceHost:
     exposed. Neither a successful role login nor construction starts a
     session or issues a code.
     """
-    def __init__(self, auth, data, knowledge, *, observe, custody, restore_connection=None):
+    def __init__(self, auth, data, knowledge, *, observe, custody, restore_connection=None, calendar_enabled=False):
         self._resources = (auth,data,knowledge)+((restore_connection,) if restore_connection is not None else ())
         self._custody = custody
         self._observe = observe
@@ -113,6 +113,21 @@ class PostgreSQLWorkspaceHost:
             from repositories.postgresql_workspace_restore_candidate import PostgreSQLWorkspaceRestoreCandidate
             self.restore=PostgreSQLWorkspaceRestoreCandidate(self.session,restore_connection,
                 self.admission,role="nova10_restore")
+        _require(type(calendar_enabled) is bool)
+        self.calendar=None
+        if calendar_enabled:
+            from repositories.postgresql_calendar_schema import product_calendar_state
+            self._custody()
+            schema_state=product_calendar_state(data)
+            _require(schema_state in ("data","restore") and (restore_connection is None or schema_state=="restore"))
+            self._custody()
+            from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository,PostgreSQLCalendarRestoreCandidate
+            from services.web_workspace_calendar import WorkspaceCalendar
+            from services.time_context import TimeContext
+            calendar_restore=(PostgreSQLCalendarRestoreCandidate(restore_connection,self.admission,role="nova10_restore")
+                              if restore_connection is not None else None)
+            self.calendar=WorkspaceCalendar(PostgreSQLCalendarRepository(self.repository),session=self.session,
+                                           restore=calendar_restore,clock=TimeContext())
         self._controller = None
 
     def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
@@ -168,7 +183,7 @@ class PostgreSQLWorkspaceHost:
                 local_admission=self.admission if local_data_only else None,
                 portable_runtime=portable_runtime,knowledge_owner=knowledge_owner,
                 restore=self.restore if local_data_only else None,
-                research_access=research)
+                research_access=research,calendar_access=self.calendar if local_data_only else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -221,7 +236,7 @@ class PostgreSQLWorkspaceHost:
 
 
 @contextmanager
-def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=False):
+def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=False, calendar_enabled=False):
     """Shared fixed factory; credential callback stays with the trusted host."""
     with ExitStack() as stack:
         connections=[]
@@ -231,7 +246,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
             stack.callback(connection.close)
             connections.append(connection)
         workspace = PostgreSQLWorkspaceHost(*connections[:3],observe=observe,custody=custody,
-                                             restore_connection=connections[3] if enable_restore else None)
+                                             restore_connection=connections[3] if enable_restore else None,calendar_enabled=calendar_enabled)
         # On partial opening every connection was registered. On successful
         # opening let the host own the connections through its shutdown.
         stack.pop_all()

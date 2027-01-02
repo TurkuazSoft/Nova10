@@ -431,6 +431,7 @@ RESET ROLE;
                     cluster_id=prepared.cluster_id if windows else None,
                     job=owned_job if windows else None,prepared=prepared)
                 product_identity="PASS"
+                if ns.preferences_parity:checks["workspace_preferences_parity"]["calendar_product_schema_host_fixture"]="PASS"
                 checks["durable_native_owner_admission"] = "PASS"
             else:
                 checks["durable_native_owner_admission"] = "NOT_RUN"

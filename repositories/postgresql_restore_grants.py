@@ -81,7 +81,13 @@ def _state(c):
         else:_require(not other)
     if not schemas and not columns and not terminal:
         return "absent"
-    _require(schemas=={("data","USAGE",False)} and columns==_columns() and len(terminal)==1)
+    expected_columns=_columns()
+    from repositories.postgresql_calendar_schema import product_calendar_state,TABLE
+    from services.scheduler_calendar import FIELDS
+    if product_calendar_state(c)=="restore":
+        schema,name=TABLE.split(".")
+        expected_columns|={(schema,name,k,privilege,False) for k in ("owner_id",*FIELDS) for privilege in ("SELECT","INSERT")}
+    _require(schemas=={("data","USAGE",False)} and columns==expected_columns and len(terminal)==1)
     name,permissive,roles,cmd,qual,check=terminal[0]
     _require((name,permissive,roles,cmd,qual)==("restore_terminal_only","RESTRICTIVE","{nova10_restore}","INSERT",None)
              and "".join(check.split())=="(status=ANY(ARRAY['completed'::text,'failed'::text]))")
