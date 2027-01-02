@@ -426,3 +426,33 @@ paketinin gerçek, pinli küçük yerel modelinden aynı ürün HTTP yolu
 ayrı kapılardır. QA ölçüm girdileri sentetik; kullanıcı bilgisayarı,
 gerçek verisi, Nemotron ağırlıkları, otomatik rapor ve version
 geçişi bu aşamada kullanılmaz.
+
+### GÖZCÜ-04a: Yerel sistem telemetry kaydı ve ayrı role aday deposu
+
+Önce yalnız sabit kaynak ölçümlerinin yerel tarihçesi hazırlanır. Her
+kayıtta opaque işlem ID'si, doğrulanmış signed UTC alt/üst aralığı veya
+iki NULL (saat doğrulanmadı), CPU/RAM/disk sayısal alanları, DB sabit
+durumu/gecikmesi, motor sabit fazı ve doğrulanmış bulgu fingerprint'i
+var. Kullanıcı kimliği, model metni, prompt, müşteri, yol, ham hata
+veya sohbet yoktur. PC saatinden tarih üretilmez. Aynı ID'nin birebir
+tekrarı idempotent, farklı veri çakışması reddedilir. Ölçümler ayrı
+saklanır; yalnız fingerprint değişimi ileride bildirim için kullanılabilir,
+otomatik eylem değildir. 256 kayıt sabit limitinde yeni kayıt reddedilir;
+eskiler otomatik silinmez. İleride açık retention/rotate seçimi ayrı.
+Mevcut kullanıcı yedeğine girmez.
+
+SQLite yalnız ayrı boş ve tam şema eşleşen sistem dosyası adayı.
+PostgreSQL aynı instance'ının ayrı `system` semasında dar ve geçici
+QA login rolü, SELECT/INSERT alan grant'i, UPDATE/DELETE yok; mevcut
+beş login rolü telemetry tablosuna, telemetry rolü hesap/ayar/kişisel
+verilere erişemez. Gerçek sahip enrollment guard, işlem öncesi ve
+commit öncesi kontrol, sabit ayrı writer advisory lock; eşzamanlı
+tekrar ve late revoke rollback kabulü. A/B ve mevcut kullanıcı yedeği
+değişmez. QA rolü/tabloları disposable fixture sonunda kaldırılır.
+
+Ürün bootstrap/vault rol genişletmesi, exact SQL katalog/ACL kapısı,
+native protected root owner onayı ve Yönetim Merkezi tarihçe/retention
+kapsamı henüz yoktur. Bunlar ayrı aşamada, mevcut sistem kimlik rolünü
+Gözcü'ye vermeden tamamlanacak. Gerçek scheduler ile owner-only
+periyodik sağlık örneği henüz çalışmaz; yeni timer yok, external telemetry
+kapalı. Windows gerçek fixture kabulü ayrıca zorunludur.

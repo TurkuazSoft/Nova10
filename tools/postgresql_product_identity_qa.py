@@ -264,6 +264,9 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         calendar_receipt["maintenance_owner_probe_fixture"]=maintenance_receipt
         from tools.postgresql_maintenance_access_qa import verify_product_maintenance
         calendar_receipt.update(verify_product_maintenance(port,passwords,a,b,custody,phase=phase))
+        phase("MAINTENANCE_TELEMETRY")
+        from tools.postgresql_maintenance_telemetry_qa import verify_maintenance_telemetry_candidate
+        calendar_receipt.update(verify_maintenance_telemetry_candidate(admin,port,passwords,a,b,custody))
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,

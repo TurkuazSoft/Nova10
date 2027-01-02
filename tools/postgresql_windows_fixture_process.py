@@ -21,7 +21,7 @@ PHASES = frozenset({"POSTGRES_VERSION","INITDB_SHOW","INITDB_INIT","PG_CTL_START
                     "OWNER_ADMISSION","PREFERENCES_PARITY","PG_DUMP","PG_RESTORE",
                     "DUMP_RESTORE_VERIFY","TCP_PROBE_CONTROL","TCP_PROBE_ABORT","COMPLETE",
                     "PRODUCT_IDENTITY","PRODUCT_HOST","CALENDAR_PRODUCT","CALENDAR_SERIES",
-                    "MAINTENANCE_HEALTH_HTTP","MAINTENANCE_HEALTH_BROWSER","MAINTENANCE_ADVICE_HTTP","MAINTENANCE_ADVICE_BROWSER"})
+                    "MAINTENANCE_HEALTH_HTTP","MAINTENANCE_HEALTH_BROWSER","MAINTENANCE_ADVICE_HTTP","MAINTENANCE_ADVICE_BROWSER","MAINTENANCE_TELEMETRY"})
 # Fixed total QA supervisor budget. The previously accepted complete suite
 # took nearly 240s on Windows; added owner HTTP/browser gates need headroom.
 # Keep every operation deadline and kill-on-timeout cleanup unchanged.
