@@ -7,7 +7,7 @@ import time
 import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 
 from services.maintenance_model_advice import MaintenanceOllamaProvider,report_projection,REFUSED
 from services.owner_maintenance import MaintenanceMetrics,ADVICE
@@ -127,6 +127,21 @@ class MaintenanceModelAdviceTests(unittest.TestCase):
             time.sleep(.06)
             with self.assertRaises(PermissionError):p.rank(self.report())
             self.assertEqual(calls,[])
+    def test_absolute_admission_boundary_same_clock_tick(self):
+        # Windows monotonic samples may be equal across admission and worker
+        # construction. Float subtraction across a binary exponent boundary
+        # can report 60.000000000000114 for the exact 60s server deadline.
+        from math import nextafter,inf
+        now=1000.1234567
+        deadline=now+60
+        self.assertGreater(deadline-now,60)
+        with patch("services.maintenance_model_advice.monotonic",return_value=now):
+            p=self.provider(11434,deadline=deadline)
+            self.assertEqual(p._deadline,deadline)
+            for invalid in (now,nextafter(deadline,inf),float("inf"),float("nan")):
+                with self.assertRaises(PermissionError):
+                    self.provider(11434,deadline=invalid)
+
     def test_absolute_deadline_aborts_actual_slow_loopback(self):
         report=self.report()
         with server(bad="stall") as (port,calls):

@@ -85,10 +85,13 @@ def _validate_primary(output,codes):
 # operation separately and supplies the absolute monotonic deadline/guard.
 class MaintenanceOllamaProvider(LocalOllamaProvider):
     def __init__(self,model,digest,*,guard,deadline,port=11434,bind_abort=None):
+        now=monotonic()
+        # Compare absolute times, not the rounded subtraction across a
+        # binary exponent boundary. Exact server deadline remains unchanged.
         if (model_identity(model) is None or specialized_model(model) or type(digest) is not str
                 or not re.fullmatch("[a-f0-9]{64}",digest) or not callable(guard)
                 or type(deadline) not in (int,float) or not math.isfinite(deadline)
-                or not 0<deadline-monotonic()<=MAX_SECONDS
+                or not now<deadline<=now+MAX_SECONDS
                 or (bind_abort is not None and not callable(bind_abort))):
             raise PermissionError(REFUSED)
         self._deadline=deadline
