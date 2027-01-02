@@ -137,3 +137,36 @@ class OwnerScheduleTickTests(unittest.TestCase):
             return "already committed result"
         self.assertEqual(session.run_current_binding_checked_write(binding,work),"already committed result")
         with self.assertRaises(PermissionError):session.run_current_binding_checked_write(binding,work)
+
+
+    def test_busy_session_skips_without_wait_and_revoked_session_never_runs(self):
+        from services.web_workspace_session import WorkspaceSession
+        from unittest.mock import Mock
+        now=[1.];session=WorkspaceSession(clock=lambda:now[0]);session.start()
+        code=session.issue();token,proof=session.login(code)
+        operation=Mock(return_value="ran")
+        with session._lock:
+            self.assertIsNone(session.try_current_binding_checked_write(operation))
+        operation.assert_not_called()
+        self.assertEqual(session.try_current_binding_checked_write(operation),"ran")
+        self.assertTrue(session.logout(token,proof))
+        self.assertIsNone(session.try_current_binding_checked_write(operation))
+        self.assertEqual(operation.call_count,1)
+
+    def test_relative_plan_uses_only_verified_clock(self):
+        from tools import test_owner_maintenance
+        from services.owner_maintenance_scheduler import OwnerMaintenanceScheduler
+        fixture=test_owner_maintenance.MaintenanceTests();fixture.setUp()
+        clock=[None];binding=fixture.binding;expiry=lambda:None
+        with closing(sqlite3.connect(":memory:",isolation_level=None)) as c:
+            initialize_sqlite_schedule_fixture(c)
+            core=OwnerMaintenanceScheduler(fixture.admission,fixture.service(),
+                lambda guard:SQLiteMaintenanceSchedule(c,guard,fixture=True),approved=True,signed_sample=lambda _:clock[0])
+            fields={"confirm":True,"delay_seconds":60,"interval_seconds":300,"count":1}
+            self.assertEqual(core.status(binding,expiry)["clock_status"],"unverified")
+            with self.assertRaises(PermissionError):core.create_after(binding,fields,expiry)
+            clock[0]=sample(START)
+            with self.assertRaises(ValueError):core.create_after(binding,{**fields,"first_utc":START},expiry)
+            p=core.create_after(binding,fields,expiry)
+            self.assertEqual(p.first_utc,START+62)
+            self.assertEqual(core.status(binding,expiry)["plans"][0]["schedule_id"],p.schedule_id)

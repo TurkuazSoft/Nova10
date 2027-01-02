@@ -61,7 +61,7 @@ def _digest(admin,table):
                                      separators=(",",":")).encode("ascii")).hexdigest()
 
 
-def _scope(admin):
+def _scope(admin,role=ROLE,*,allowed_relations=(PG_TABLE,)):
     """Actual effective privileges, including PUBLIC and column ACLs.
 
     Catalog access is intended; this role must not access contents of other
@@ -69,39 +69,39 @@ def _scope(admin):
     """
     _require(admin.execute("""SELECT rolcanlogin,rolsuper,rolinherit,rolcreaterole,rolcreatedb,
         rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil IS NULL
-        FROM pg_roles WHERE rolname=%s""",(ROLE,)).fetchone()==(True,False,False,False,False,False,False,-1,True))
+        FROM pg_roles WHERE rolname=%s""",(role,)).fetchone()==(True,False,False,False,False,False,False,-1,True))
     _require(admin.execute("""SELECT count(*) FROM pg_auth_members m JOIN pg_roles r
-        ON r.oid=m.member OR r.oid=m.roleid WHERE r.rolname=%s""",(ROLE,)).fetchone()==(0,))
+        ON r.oid=m.member OR r.oid=m.roleid WHERE r.rolname=%s""",(role,)).fetchone()==(0,))
     _require(admin.execute("""SELECT count(*) FROM pg_db_role_setting s JOIN pg_roles r
-        ON r.oid=s.setrole WHERE r.rolname=%s""",(ROLE,)).fetchone()==(0,))
+        ON r.oid=s.setrole WHERE r.rolname=%s""",(role,)).fetchone()==(0,))
     _require(admin.execute("""SELECT has_database_privilege(%s,current_database(),'CONNECT'),
-        has_database_privilege(%s,current_database(),'CREATE,TEMPORARY')""",(ROLE,ROLE)).fetchone()==(True,False))
+        has_database_privilege(%s,current_database(),'CREATE,TEMPORARY')""",(role,role)).fetchone()==(True,False))
     _require(admin.execute("""SELECT nspname,has_schema_privilege(%s,n.oid,'USAGE'),
         has_schema_privilege(%s,n.oid,'CREATE') FROM pg_namespace n
         WHERE nspname NOT LIKE 'pg_%%' AND nspname<>'information_schema'
-        ORDER BY nspname COLLATE "C" """,(ROLE,ROLE)).fetchall()==[
+        ORDER BY nspname COLLATE "C" """,(role,role)).fetchall()==[
             ("data",False,False),("public",False,False),("system",True,False)])
     # All relations except telemetry; no table or column permission. A
     # relation in data remains forbidden even if schema USAGE is absent.
     _require(admin.execute("""WITH relations AS MATERIALIZED (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname NOT LIKE 'pg_%%' AND n.nspname<>'information_schema'
-        AND c.relkind IN ('r','p','v','m','f') AND c.oid<>%s::regclass)
+        AND c.relkind IN ('r','p','v','m','f') AND NOT (c.oid::regclass::text=ANY(%s)))
         SELECT count(*) FROM relations c WHERE
         (has_table_privilege(%s,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
         OR has_any_column_privilege(%s,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))""",
-        (PG_TABLE,ROLE,ROLE)).fetchone()==(0,))
+        (list(allowed_relations),role,role)).fetchone()==(0,))
     _require(admin.execute("""WITH sequences AS MATERIALIZED (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname NOT LIKE 'pg_%%' AND n.nspname<>'information_schema' AND c.relkind='S')
-        SELECT count(*) FROM sequences c WHERE has_sequence_privilege(%s,c.oid,'USAGE,SELECT,UPDATE')""",(ROLE,)).fetchone()==(0,))
+        SELECT count(*) FROM sequences c WHERE has_sequence_privilege(%s,c.oid,'USAGE,SELECT,UPDATE')""",(role,)).fetchone()==(0,))
     _require(admin.execute("""SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
         WHERE n.nspname NOT LIKE 'pg_%%' AND n.nspname<>'information_schema'
-        AND has_function_privilege(%s,p.oid,'EXECUTE')""",(ROLE,)).fetchone()==(0,))
+        AND has_function_privilege(%s,p.oid,'EXECUTE')""",(role,)).fetchone()==(0,))
     # No explicit or PUBLIC default ACL giving future application objects to
     # this role. Existing default function EXECUTE is checked above for every
     # actual application routine; no global defaults are changed.
     _require(admin.execute("""SELECT count(*) FROM pg_default_acl d
         CROSS JOIN LATERAL aclexplode(d.defaclacl) a JOIN pg_roles r ON r.rolname=%s
-        WHERE a.grantee IN (0,r.oid)""",(ROLE,)).fetchone()==(0,))
+        WHERE a.grantee IN (0,r.oid)""",(role,)).fetchone()==(0,))
     for old in LOGIN_ROLES:
         _require(admin.execute("""SELECT has_table_privilege(%s,%s,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'),
             has_any_column_privilege(%s,%s,'SELECT,INSERT,UPDATE,REFERENCES'),
@@ -115,9 +115,14 @@ def _state(admin):
                           "EXISTS(SELECT 1 FROM pg_roles WHERE rolname=%s),"
                           "EXISTS(SELECT 1 FROM pg_roles WHERE rolname=%s)",
                           (PG_TABLE,VAULT,ROLE,QA_ROLE)).fetchone()
-    if present==(False,False,False,False):return "absent"
+    from tools.postgresql_maintenance_scheduler_vault import layout_state
+    extension=layout_state(admin)
+    if present==(False,False,False,False):
+        _require(extension=="absent")
+        return "absent"
     _require(present==(True,True,True,False))
-    _require(_digest(admin,PG_TABLE)==TABLE_SHA and _digest(admin,VAULT)==VAULT_SHA)
+    _require(_digest(admin,VAULT)==VAULT_SHA)
+    if extension=="absent":_require(_digest(admin,PG_TABLE)==TABLE_SHA)
     _scope(admin)
     return "ready"
 

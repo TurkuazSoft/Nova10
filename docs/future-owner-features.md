@@ -537,3 +537,26 @@ ayrı HTTP timer eklemek yerine scheduler host lifecycle ile açık
 bağlantı tasarla. Standart startup ve OBSERVING worker yetkisi kapalı
 kalır. Gerçek ürün host/browser kabulü olmadan otomatik Gözcü hazır
 olarak gösterilmez.
+
+### Gözcü: bağımsız zamanlama rolü adayı (04e)
+Telemetri geçmişi ve plan yürütme aynı local sistem ölçüm tablosunu kullanır,
+ancak ikinci yetki ayrı `nova10_maintenance_scheduler` SCRAM rolü ve DPAPI
+kasasıyla sınırlandırılır. Mevcut beş rolün kasası ve geçmiş rolünün kasası
+değişmez; yeni rol yalnız ölçüm SELECT/INSERT ve plan SELECT/INSERT ile
+durum/kursor sütunlarına UPDATE alır. Kullanıcı konuşmaları, kimlikler,
+parolalar, silme ve dış gönderim yetkisi yoktur. Tam şema ve ACL doğrulaması
+başarısızsa kısmi kurulum benimsenmez veya onarılmaz. Plan tablosu yalnız
+açık yerel sahip izniyle oluşturulabilir; normal açılışta kurulmaz.
+Linux izole PostgreSQL testi sentetik DPAPI ile; gerçek Windows aynı
+cluster yeniden açılış kabulü ayrıca zorunludur. Bu paket tek başına
+üründeki zamanlayıcıyı kendi başına açmaz.
+
+### Gözcü: mevcut yerel sahip oturumunda ölçüm planı (04f)
+Takvimdeki açık imzalı UTC izni ve ölçüm geçmişi yetkisiyle, ayrıca
+Gözcü planları ayrı yerel konsol onayı gerektirir. Mevcut Yönetim Merkezi
+altında plan oluşturma, duraklatma, sürdürme, iptal ve durum listesi bulunur.
+Kanonik ön plan yaşam döngüsü 30 saniyede bir kontrol yapar; aktif HTTP
+işlemini beklemez, ek timer/işçi yetkisi yoktur. İmzalı saat doğrulanmadığında,
+oturum kapalı/sona erdiğinde veya sahiplik kaybedildiğinde ölçüm yapılmaz.
+Kayıtlar saklanır; kapanınca çalışma durur. 24/7 bağımsız yönetici onayı,
+sürüm hazırlama veya dış gönderim bu adayın kapsamı değildir.

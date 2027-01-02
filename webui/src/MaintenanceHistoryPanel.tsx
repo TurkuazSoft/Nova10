@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from "react";
 import {parseMaintenanceHistory} from "./maintenanceReport";
 import type {MaintenanceHistoryRow} from "./maintenanceReport";
 
-export function MaintenanceHistoryPanel({csrf,disabled}:{csrf:string;disabled:boolean}) {
+export function MaintenanceHistoryPanel({csrf,disabled,scheduleAllowed=false}:{csrf:string;disabled:boolean;scheduleAllowed?:boolean}) {
   const [rows,setRows]=useState<MaintenanceHistoryRow[]|null>(null);
   const [notice,setNotice]=useState("");
   const [busy,setBusy]=useState(false);
@@ -56,7 +56,7 @@ export function MaintenanceHistoryPanel({csrf,disabled}:{csrf:string;disabled:bo
   }
   return <div role="region" className="settings-card" aria-label="Yerel ölçüm geçmişi">
     <h3>Yerel ölçüm geçmişi</h3>
-    <p>En çok 256 sistem ölçümü. Sohbet veya kullanıcı verisi kaydedilmez; dış gönderim ve otomatik kayıt kapalı.</p>
+    <p>En çok 256 sistem ölçümü. Sohbet veya kullanıcı verisi kaydedilmez; dış gönderim kapalı. {scheduleAllowed?"Yalnız açık yerel plan ayrıca ölçüm kaydedebilir.":"Otomatik kayıt kapalı."}</p>
     <button type="button" disabled={disabled||busy} onClick={()=>void run(true)}>{ticket?"Aynı kaydı tekrar doğrula":"Yeni ölçüm kaydet"}</button>
     <button type="button" disabled={disabled||busy} onClick={()=>void run(false)}>Geçmişi göster</button>
     {busy&&<p role="status">Yerel geçmiş işlemi sürüyor…</p>}

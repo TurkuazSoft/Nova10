@@ -312,7 +312,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   );
 }
 
-function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ownerMaintenanceAdvice, ownerMaintenanceHistory, calendarDue, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; calendarDue:number; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
+function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ownerMaintenanceAdvice, ownerMaintenanceHistory, ownerMaintenanceScheduler, calendarDue, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; ownerMaintenanceScheduler:boolean; calendarDue:number; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
   const theme = appearance.effective.theme;
   const onThemeChange = appearance.selectTheme;
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -1382,7 +1382,7 @@ function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ow
         ) : null}
       </main>
       {managementOpen&&canManage&&<ManagementDialog onDismiss={()=>setManagementOpen(false)}>
-        <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} ownerMaintenance={ownerMaintenance} ownerMaintenanceAdvice={ownerMaintenanceAdvice} ownerMaintenanceHistory={ownerMaintenanceHistory} tab={managementTab}
+        <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} ownerMaintenance={ownerMaintenance} ownerMaintenanceAdvice={ownerMaintenanceAdvice} ownerMaintenanceHistory={ownerMaintenanceHistory} ownerMaintenanceScheduler={ownerMaintenanceScheduler} tab={managementTab}
           onTab={setManagementTab} onClose={()=>setManagementOpen(false)} returnToChat={section==="Sohbet"} modelBusy={sending}
           onOpenSelection={()=>{if(settingsGranted){setManagementOpen(false);setSettingsTab("Genel");setSection("Ayarlar");}}}
           onModelsInstalled={() => setReloadModels((old) => old + 1)} />
@@ -1453,7 +1453,7 @@ function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, ow
 type Auth =
   | { state: "loading" }
   | { state: "signed-out"; setupRequired: boolean; desktopHandoff: boolean }
-  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; calendarDue:number }
+  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; ownerMaintenanceScheduler:boolean; calendarDue:number }
   | { state: "unavailable" };
 
 export function App() {
@@ -1513,6 +1513,7 @@ export function App() {
           if (active) setAuth({ state: "signed-in", username: raw.username,
             csrf: raw.csrf, role: raw.role, permissions: raw.permissions,
             ownerMaintenance:"owner_maintenance" in raw && raw.owner_maintenance === true,
+            ownerMaintenanceScheduler:"owner_maintenance" in raw && raw.owner_maintenance===true && "owner_maintenance_scheduler" in raw && raw.owner_maintenance_scheduler===true,
             ownerMaintenanceHistory:"owner_maintenance" in raw && raw.owner_maintenance === true && "owner_maintenance_history" in raw && raw.owner_maintenance_history === true,
             ownerMaintenanceAdvice:"owner_maintenance" in raw && raw.owner_maintenance === true && "owner_maintenance_advice" in raw && raw.owner_maintenance_advice === true,
             calendarDue:calendarNoticeCount("calendar_notice" in raw?raw.calendar_notice:null,raw.permissions),
@@ -1579,7 +1580,7 @@ export function App() {
   }
   return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
     canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}
-    permissions={auth.permissions} ownerMaintenance={auth.ownerMaintenance} ownerMaintenanceAdvice={auth.ownerMaintenanceAdvice} ownerMaintenanceHistory={auth.ownerMaintenanceHistory} calendarDue={auth.calendarDue}
+    permissions={auth.permissions} ownerMaintenance={auth.ownerMaintenance} ownerMaintenanceAdvice={auth.ownerMaintenanceAdvice} ownerMaintenanceHistory={auth.ownerMaintenanceHistory} ownerMaintenanceScheduler={auth.ownerMaintenanceScheduler} calendarDue={auth.calendarDue}
     appearance={appearance}
     onLogout={() => { void logout(); }}
     onRefreshPermissions={refreshPermissions}

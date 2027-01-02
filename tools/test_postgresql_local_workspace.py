@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser","calendar_series_repository_v2_parity","calendar_product_series_schema_fixture","calendar_product_series_http_fixture","calendar_product_series_browser","maintenance_owner_probe_fixture","maintenance_owner_http_fixture","maintenance_owner_browser_fixture","maintenance_advice_owner_http_fixture","maintenance_advice_owner_browser_fixture","maintenance_telemetry_repository_fixture","maintenance_telemetry_role_scope_fixture")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser","calendar_series_repository_v2_parity","calendar_product_series_schema_fixture","calendar_product_series_http_fixture","calendar_product_series_browser","maintenance_owner_probe_fixture","maintenance_owner_http_fixture","maintenance_owner_browser_fixture","maintenance_advice_owner_http_fixture","maintenance_advice_owner_browser_fixture","maintenance_telemetry_repository_fixture","maintenance_telemetry_role_scope_fixture","maintenance_scheduler_role_vault_fixture","maintenance_scheduler_role_acl_fixture","maintenance_scheduler_owner_http_fixture","maintenance_scheduler_owner_browser_fixture")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -98,6 +98,34 @@ class LocalWorkspaceTests(unittest.TestCase):
             observe.side_effect=[owner,other]
             with self.assertRaises(PortablePostgreSQLError):
                 select_owner_maintenance_history(**args,maintenance_enabled=True)
+
+    def test_scheduler_foreground_consent_requires_history_and_clock(self):
+        from tools.postgresql_local_workspace import select_owner_maintenance_scheduler
+        from services.project_memory_session import WindowsAccountObservation
+        owner=WindowsAccountObservation("a"*64,(1,2),1)
+        other=WindowsAccountObservation("b"*64,(3,4),2)
+        args=dict(before=owner,source=Mock(),output=Mock())
+        with patch("tools.postgresql_local_workspace.read_windows_account",return_value=owner) as observe,patch("tools.postgresql_local_workspace._confirm",return_value=False) as confirm:
+            for h,c in ((False,False),(True,False),(False,True)):
+                self.assertFalse(select_owner_maintenance_scheduler(**args,history_enabled=h,calendar_enabled=c))
+            confirm.assert_not_called()
+            self.assertFalse(select_owner_maintenance_scheduler(**args,history_enabled=True,calendar_enabled=True))
+            confirm.return_value=True
+            self.assertTrue(select_owner_maintenance_scheduler(**args,history_enabled=True,calendar_enabled=True))
+            observe.side_effect=[owner,other]
+            with self.assertRaises(PortablePostgreSQLError):
+                select_owner_maintenance_scheduler(**args,history_enabled=True,calendar_enabled=True)
+
+    def test_foreground_tick_rate_and_enter_stop(self):
+        from tools.postgresql_local_workspace import foreground_maintenance_loop
+        host=Mock();now=[0.];keys=iter([None,None,None,None,"\r"])
+        def sleep(seconds):
+            self.assertEqual(seconds,.2);now[0]+=15
+        foreground_maintenance_loop(host,read_key=lambda:next(keys),monotonic=lambda:now[0],sleep=sleep)
+        self.assertEqual(host.maintenance_schedule_tick.call_count,2)
+        host.reset_mock()
+        foreground_maintenance_loop(host,read_key=lambda:"\r",monotonic=lambda:0.,sleep=Mock())
+        host.maintenance_schedule_tick.assert_not_called()
 
     def test_noninteractive_refused(self):
         with self.assertRaises(PortablePostgreSQLError):

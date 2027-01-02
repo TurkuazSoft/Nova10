@@ -55,7 +55,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from services.ocr_raster_native_bridge import InstalledRasterCandidate
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None
             h._custody=Mock();h.knowledge=Mock();h.session=Mock();h.repository=Mock()
             h.backup=Mock();h.admission=Mock();h.restore=Mock();h.calendar=None
             return h
@@ -115,7 +115,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from tools.windows_research_listener import WindowsResearchListener
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None;h._maintenance_history_factory=None;h._maintenance_scheduler_factory=None
             h._custody=Mock();h.chat_jobs=Mock();h.knowledge=Mock()
             h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None;h.calendar=None
             h._observe=Mock(return_value=owner)
@@ -151,7 +151,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from types import SimpleNamespace
         def host(factory,history=None):
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=factory;h._maintenance_history_factory=history
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=factory;h._maintenance_history_factory=history;h._maintenance_scheduler_factory=None
             h._custody=Mock();h.session=Mock();h.repository=Mock();h.backup=Mock()
             h.admission=Mock();h.restore=None;h.calendar=None
             return h

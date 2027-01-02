@@ -138,14 +138,15 @@ class SQLiteMaintenanceTelemetry(_TelemetryRepository):
 class PostgreSQLMaintenanceTelemetry(_TelemetryRepository):
     """Dedicated QA or explicitly admitted native owner candidate, no normal startup."""
     table=PG_TABLE;param="%s"
-    def __init__(self,c,guard,*,fixture=False,role_candidate=False,owner_foreground=False):
+    def __init__(self,c,guard,*,fixture=False,role_candidate=False,owner_foreground=False,_schedule_candidate=False):
         from psycopg.pq import TransactionStatus
         super().__init__(c,guard)
         self._status=TransactionStatus
-        _require((fixture is True or (owner_foreground is True and role_candidate is True)) and type(role_candidate) is bool and c.info.dbname=="nova10" and c.autocommit and c.info.transaction_status==TransactionStatus.IDLE)
+        _require((fixture is True or (owner_foreground is True and role_candidate is True)) and type(role_candidate) is bool and type(_schedule_candidate) is bool
+                 and (not _schedule_candidate or role_candidate is True) and c.info.dbname=="nova10" and c.autocommit and c.info.transaction_status==TransactionStatus.IDLE)
         _require(c.execute("""SELECT current_user,session_user,rolcanlogin,rolsuper,rolinherit,
             rolcreaterole,rolcreatedb,rolreplication,rolbypassrls FROM pg_catalog.pg_roles
-            WHERE rolname=current_user""").fetchone()==(("nova10_maintenance",)*2 if role_candidate else (QA_ROLE,QA_ROLE))+(True,False,False,False,False,False,False))
+            WHERE rolname=current_user""").fetchone()==(("nova10_maintenance_scheduler",)*2 if _schedule_candidate else ("nova10_maintenance",)*2 if role_candidate else (QA_ROLE,QA_ROLE))+(True,False,False,False,False,False,False))
         _require(c.execute("""SELECT count(*) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r
             ON r.oid=m.member OR r.oid=m.roleid WHERE r.rolname=current_user""").fetchone()==(0,))
 

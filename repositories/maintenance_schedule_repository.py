@@ -155,9 +155,8 @@ class SQLiteMaintenanceSchedule(_Schedules,SQLiteMaintenanceTelemetry):
 
 class PostgreSQLMaintenanceSchedule(_Schedules,PostgreSQLMaintenanceTelemetry):
     schedule_table=PG_SCHEDULE
-    def __init__(self,c,guard,*,fixture=False):
-        _require(fixture is True)
-        super().__init__(c,guard,fixture=True)
-        # No real installation credential accepted; this fixture role must
-        # be explicitly granted only schedule state and telemetry fields.
+    def __init__(self,c,guard,*,fixture=False,role_candidate=False,owner_foreground=False):
+        _require(type(role_candidate) is bool and (fixture is True or (owner_foreground is True and role_candidate is True)))
+        super().__init__(c,guard,fixture=fixture,role_candidate=role_candidate,owner_foreground=owner_foreground,_schedule_candidate=role_candidate)
+        # Separate explicitly admitted schedule role, never a history login.
         _require(c.execute("SELECT to_regclass(%s) IS NOT NULL",(PG_SCHEDULE,)).fetchone()==(True,))

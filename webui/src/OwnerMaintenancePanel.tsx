@@ -4,9 +4,10 @@
 import {useEffect,useRef,useState} from "react";
 import {parseMaintenanceReport,parseMaintenanceModels,parseMaintenanceAdvice,type MaintenanceReport,type MaintenanceModel} from "./maintenanceReport";
 
+import {MaintenanceSchedulePanel} from "./MaintenanceSchedulePanel";
 import {MaintenanceHistoryPanel} from "./MaintenanceHistoryPanel";
 
-export function OwnerMaintenancePanel({csrf,adviceAllowed,historyAllowed=false}:{csrf:string;adviceAllowed:boolean;historyAllowed?:boolean}) {
+export function OwnerMaintenancePanel({csrf,adviceAllowed,historyAllowed=false,scheduleAllowed=false}:{csrf:string;adviceAllowed:boolean;historyAllowed?:boolean;scheduleAllowed?:boolean}) {
   const [report,setReport]=useState<MaintenanceReport|null>(null);
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
@@ -74,7 +75,8 @@ export function OwnerMaintenancePanel({csrf,adviceAllowed,historyAllowed=false}:
         </select>
         <button type="button" className="nova-settings-primary" disabled={busy||!selected} onClick={()=>void run("advice")}>Yeniden ölç ve seçili modelle öneri al</button></>}
     </div>}
-    {historyAllowed&&<MaintenanceHistoryPanel csrf={csrf} disabled={busy}/>}
+    {scheduleAllowed&&historyAllowed&&<MaintenanceSchedulePanel csrf={csrf} disabled={busy}/>}
+    {historyAllowed&&<MaintenanceHistoryPanel csrf={csrf} disabled={busy} scheduleAllowed={scheduleAllowed}/>}
     {busy&&<p role="status">Yerel işlem sürüyor…</p>}
     {notice&&<p role="alert">{notice}</p>}
     {report&&<div role="region" className="settings-card" aria-label="Yerel sağlık sonucu">

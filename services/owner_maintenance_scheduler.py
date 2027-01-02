@@ -5,7 +5,7 @@
 from services.owner_maintenance import OwnerMaintenanceCandidate
 from services.workspace_owner_admission import WorkspaceOwnerAdmission
 from services.scheduler_maintenance import prepare,due,ScheduleConflict,DENIED
-from services.maintenance_telemetry import from_report
+from services.maintenance_telemetry import from_report,clock_bounds
 
 
 # @dev-id NOVA10-SYSTEM-SCHEDULE-003
@@ -22,6 +22,9 @@ class OwnerMaintenanceScheduler:
         self._maintenance=maintenance
         self._repository=repository_factory
         self._clock=signed_sample
+
+    def scoped_for(self,admission,maintenance):
+        return self._admission is admission and self._maintenance is maintenance
 
     def available(self,binding):
         return self._maintenance.available(binding)
@@ -55,11 +58,31 @@ class OwnerMaintenanceScheduler:
                      count=fields["count"],signed_sample=sample)
         return self._store(binding,check_expiry,lambda repo:repo.create_schedule(plan,signed_sample=self._clock(binding)))
 
+    def status(self,binding,check_expiry):
+        from dataclasses import asdict
+        rows=self.plans(binding,check_expiry)
+        self._guard(binding,check_expiry)
+        lo,hi=clock_bounds(self._clock(binding))
+        return {"plans":[asdict(p) for p in rows],"clock_status":"verified" if lo is not None else "unverified",
+                "execution":"foreground-only","limit":16}
+
+    def create_after(self,binding,fields,check_expiry):
+        if (type(fields) is not dict or set(fields)!={"confirm","delay_seconds","interval_seconds","count"}
+                or fields["confirm"] is not True or type(fields["delay_seconds"]) is not int
+                or not 60<=fields["delay_seconds"]<=86400):raise ValueError(DENIED)
+        self._guard(binding,check_expiry)
+        lo,hi=clock_bounds(self._clock(binding))
+        if lo is None:raise PermissionError(DENIED)
+        return self.create(binding,{"confirm":True,"first_utc":hi+fields["delay_seconds"],
+                                    "interval_seconds":fields["interval_seconds"],"count":fields["count"]},check_expiry)
+
     def transition(self,binding,identifier,action,revision,check_expiry):
         return self._store(binding,check_expiry,lambda repo:repo.transition_schedule(identifier,action,revision))
 
     def tick(self,binding,check_expiry):
         """One bounded scheduler pass. Never samples without a verified slot."""
+        self._guard(binding,check_expiry)
+        if clock_bounds(self._clock(binding))[0] is None:return None
         active=[p for p in self.plans(binding,check_expiry) if p.state=="scheduled"]
         if not active:return None
         if len(active)!=1:raise PermissionError(DENIED)

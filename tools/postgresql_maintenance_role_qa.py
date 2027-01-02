@@ -169,8 +169,10 @@ def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster
             # the original exact same-cluster restart assertion stays valid.
             admin.execute(f"DELETE FROM {PG_TABLE} WHERE seq>1")
             if protected:need(admin.execute("SELECT role,sha256 FROM system.role_vault ORDER BY role").fetchall()==before,CODE)
+            from tools.postgresql_maintenance_scheduler_role_qa import verify_scheduler_role
+            schedule=verify_scheduler_role(admin,port,passwords,pw,cid,custody,protected=protected,a=a,b=b)
             success=True
-            return {"maintenance_role_vault_fixture":"PASS","maintenance_role_acl_fixture":"PASS",
+            return {**schedule,"maintenance_role_vault_fixture":"PASS","maintenance_role_acl_fixture":"PASS",
                     "maintenance_history_owner_http_fixture":http,"maintenance_history_owner_browser_fixture":browser}
         finally:
             # Native fixture remains only until the existing actual same-
@@ -203,9 +205,11 @@ def verify_maintenance_role_restart(job,prepared,bootstrap_password):
         ticket=request(url,"POST",path+"/reserve",200,{"confirm":True},h)[0]["ticket"]
         need(request(url,"POST",path+"/record",200,{"confirm":True,"ticket":ticket},h)[0]["sequence"]==2,CODE)
         need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==before,CODE)
+    from tools.postgresql_maintenance_scheduler_role_qa import verify_scheduler_restart
+    scheduler=verify_scheduler_restart(job,prepared,bootstrap_password)
     with _connect_fixed(job.port,"nova10_qa_bootstrap",bootstrap_password,custody) as admin:
         _cleanup(admin,custody)
-    return "PASS"
+    return "PASS",scheduler
 
 
 def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):
@@ -234,7 +238,8 @@ def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):
         with opened(False) as host,workspace_listener(host,{}) as url:
             h=login(url,host)
             me,_=request(url,"GET","/api/auth/me",200,headers=h)
-            need("owner_maintenance_history" not in me,CODE)
+            need("owner_maintenance_history" not in me and "owner_maintenance_scheduler" not in me,CODE)
+            request(url,"GET","/api/maintenance/schedule",403,headers=h)
             request(url,"GET",path,403,headers=h)
         with opened(True) as host,workspace_listener(host,{}) as url:
             h=login(url,host)

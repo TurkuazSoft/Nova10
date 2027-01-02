@@ -206,6 +206,20 @@ class WorkspaceSession:
             check()
             return operation(binding,check)
 
+    def try_current_binding_checked_write(self,operation):
+        """Foreground polling skips an active request; it never queues behind one."""
+        if not self._lock.acquire(blocking=False):return None
+        try:
+            now=self._now()
+            binding=self._binding
+            if binding is None or now is None or now>=self._session_until or self._session is None:return None
+            def check():
+                now=self._now()
+                if now is None or now>=self._session_until or self._binding is not binding or self._session is None:
+                    raise PermissionError("WEB_WORKSPACE_DENIED")
+            return operation(binding,check)
+        finally:self._lock.release()
+
     def run_current_binding_write(self, binding, operation):
         """Trusted in-process async worker only; serialize final data commit.
 

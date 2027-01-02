@@ -140,6 +140,7 @@ def main():
     product_workspace_host_restart="NOT_RUN"
     role_vault_roundtrip=role_vault_negative=role_vault_restart="NOT_RUN"
     maintenance_role_restart="NOT_RUN"
+    maintenance_scheduler_role_restart="NOT_RUN"
 
     def mark_phase(label):
         if windows:
@@ -546,7 +547,7 @@ RESET ROLE;
                 product_workspace_host_restart=verify_workspace_host_restart(job=owned_job,prepared=prepared,
                     bootstrap_password=passwords["bootstrap"])
                 from tools.postgresql_maintenance_role_qa import verify_maintenance_role_restart
-                maintenance_role_restart=verify_maintenance_role_restart(owned_job,prepared,passwords["bootstrap"])
+                maintenance_role_restart,maintenance_scheduler_role_restart=verify_maintenance_role_restart(owned_job,prepared,passwords["bootstrap"])
             cluster_restart="PASS"
         finally:
             if windows:
@@ -688,6 +689,7 @@ RESET ROLE;
                       "native_product_role_vault_roundtrip":role_vault_roundtrip,
                       "native_product_role_vault_negative":role_vault_negative,
                       "native_maintenance_role_restart_fixture":maintenance_role_restart,
+                      "native_maintenance_scheduler_role_restart_fixture":maintenance_scheduler_role_restart,
                       "native_product_role_vault_restart":role_vault_restart}, ensure_ascii=False))
 
 

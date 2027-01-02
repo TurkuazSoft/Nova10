@@ -177,6 +177,30 @@ def select_owner_maintenance_history(*,before,source,output,maintenance_enabled)
     return enabled
 
 
+def select_owner_maintenance_scheduler(*,before,source,output,history_enabled,calendar_enabled):
+    require(type(history_enabled) is bool and type(calendar_enabled) is bool and read_windows_account()==before,REFUSED)
+    if not history_enabled or not calendar_enabled:return False
+    enabled=_confirm(source,output,
+        "Gözcü için yerel ölçüm planlarını açmak ister misin? İlk açık onayda ayrı zamanlama rolü oluşturulur. "
+        "Planlar yalnız bu izinli, oturum açık ve imzalı saat doğrulanmışken çalışır. "
+        "Kapanınca ölçüm durur; eski planlar korunur. Model, güncelleme ve dış gönderim yok.")
+    require(read_windows_account()==before,REFUSED)
+    return enabled
+
+
+def foreground_maintenance_loop(host,*,read_key,monotonic,sleep):
+    """Existing foreground console lifetime; no new timer/thread or HTTP tick."""
+    next_tick=None
+    while True:
+        key=read_key()
+        if key in ("\r","\n"):return
+        now=monotonic()
+        if next_tick is None or now>=next_tick:
+            host.maintenance_schedule_tick()
+            next_tick=monotonic()+30
+        sleep(.2)
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
@@ -224,6 +248,7 @@ def run_local_workspace(*, source, output):
     require(read_windows_account()==before,REFUSED)
     enable_maintenance=select_owner_maintenance(before=before,source=source,output=output)
     enable_maintenance_history=select_owner_maintenance_history(before=before,source=source,output=output,maintenance_enabled=enable_maintenance)
+    enable_maintenance_scheduler=select_owner_maintenance_scheduler(before=before,source=source,output=output,history_enabled=enable_maintenance_history,calendar_enabled=enable_calendar)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -233,7 +258,7 @@ def run_local_workspace(*, source, output):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore,
-                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance,enable_maintenance_history=enable_maintenance_history) as host:
+                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance,enable_maintenance_history=enable_maintenance_history,enable_maintenance_scheduler=enable_maintenance_scheduler) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with ExitStack() as scope:
@@ -247,7 +272,10 @@ def run_local_workspace(*, source, output):
                 code=None
                 print("PostgreSQL deneme alanı açık. Kapatmak için Enter'a bas.",file=output,flush=True)
                 try:
-                    source.readline(16)
+                    if enable_maintenance_scheduler:
+                        import msvcrt,time
+                        foreground_maintenance_loop(host,read_key=lambda:msvcrt.getwch() if msvcrt.kbhit() else None,monotonic=time.monotonic,sleep=time.sleep)
+                    else:source.readline(16)
                 except KeyboardInterrupt:
                     pass
     return "closed"

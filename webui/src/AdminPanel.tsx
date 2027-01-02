@@ -23,9 +23,9 @@ type Account = {
   permissions: string[];
 };
 
-export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, ownerMaintenance, ownerMaintenanceAdvice, ownerMaintenanceHistory, tab, onTab,
+export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, ownerMaintenance, ownerMaintenanceAdvice, ownerMaintenanceHistory, ownerMaintenanceScheduler, tab, onTab,
   onClose, onOpenSelection, modelBusy, returnToChat }: {
-  csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean;
+  csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; ownerMaintenanceAdvice:boolean; ownerMaintenanceHistory:boolean; ownerMaintenanceScheduler:boolean;
   tab: ManagementTab; onTab: (tab:ManagementTab)=>void;
   onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean; returnToChat:boolean;
 }) {
@@ -144,7 +144,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, own
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
       {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")} pdfOcrEnabled={permissions.includes("knowledge.ocr.pdf_preview")}/>}
       {active==="dataset"&&(canAdmin||permissions.includes("dataset.preview.local"))&&<DatasetCenter key={csrf}/>}
-      {active==="maintenance"&&ownerMaintenance&&<OwnerMaintenancePanel key={csrf} csrf={csrf} adviceAllowed={ownerMaintenanceAdvice} historyAllowed={ownerMaintenanceHistory}/>}
+      {active==="maintenance"&&ownerMaintenance&&<OwnerMaintenancePanel key={csrf} csrf={csrf} adviceAllowed={ownerMaintenanceAdvice} historyAllowed={ownerMaintenanceHistory} scheduleAllowed={ownerMaintenanceScheduler}/>}
       {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}
       {active === "users" && canAdmin && <div className="nova-settings-panel">
         <h3>Kullanıcılar, gruplar ve etkin izinler</h3>
