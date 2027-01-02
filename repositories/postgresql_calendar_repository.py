@@ -1,0 +1,74 @@
+# Dosya Yolu: REPO_ROOT/repositories/postgresql_calendar_repository.py
+# Amac: Takvim kayitlari icin PostgreSQL sahip kapsamli aday
+# Modul - Python Repository | Version: 0.1.0
+# Aciklama: FORCE RLS, var olan enrollment transaction; urun aktivasyonu yok.
+# Bagimli Oldugu Katman: PostgreSQLWorkspacePreferences | CalendarScheduleRepository
+from repositories.postgresql_workspace_preferences import PostgreSQLWorkspacePreferences
+from repositories.workspace_repository import WorkspaceMissing, WorkspaceLimit, WorkspaceConflict
+from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT, transition_reminder
+
+TABLE = "data.calendar_candidate_reminders"
+
+
+def create_calendar_candidate_schema(admin, *, qa=False):
+    # Separate QA-only table until migration AND user backup/restore cover it.
+    if qa is not True:
+        raise PermissionError("CALENDAR_SCHEMA_NOT_ADMITTED")
+    with admin.transaction():
+        admin.execute("SET LOCAL ROLE nova10_qa_owner")
+        admin.execute(f"""CREATE TABLE {TABLE} (
+            owner_id uuid NOT NULL REFERENCES system.accounts(id),
+            id text NOT NULL CHECK(id ~ '^[a-f0-9]{{32}}$'),
+            title text NOT NULL CHECK(octet_length(title) BETWEEN 1 AND 240),
+            local_at text NOT NULL CHECK(length(local_at)=16),
+            zone text NOT NULL CHECK(length(zone) BETWEEN 1 AND 96),
+            due_utc bigint NOT NULL,zone_rules text NOT NULL CHECK(zone_rules='2026.6'),state text NOT NULL CHECK(state IN ('scheduled','acknowledged','cancelled')),
+            revision bigint NOT NULL CHECK((state='scheduled' AND revision=1) OR
+               (state<>'scheduled' AND revision=2)),PRIMARY KEY(owner_id,id))""")
+        admin.execute(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
+        admin.execute(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
+        admin.execute(f"""CREATE POLICY owner_only ON {TABLE} USING
+            (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)
+            WITH CHECK (owner_id=NULLIF(current_setting('nova10.owner_id',true),'')::uuid)""")
+        admin.execute(f"CREATE POLICY scheduled_insert ON {TABLE} AS RESTRICTIVE FOR INSERT TO nova10_qa_data WITH CHECK (state='scheduled' AND revision=1)")
+        admin.execute(f"CREATE POLICY scheduled_update ON {TABLE} AS RESTRICTIVE FOR UPDATE TO nova10_qa_data USING (state='scheduled' AND revision=1) WITH CHECK (state IN ('acknowledged','cancelled') AND revision=2)")
+        admin.execute(f"GRANT SELECT,INSERT,UPDATE(state,revision) ON {TABLE} TO nova10_qa_data")
+
+
+class PostgreSQLCalendarRepository:
+    """Uses the existing guarded workspace transaction, no new authority/connection."""
+    def __init__(self, preferences):
+        if type(preferences) is not PostgreSQLWorkspacePreferences:
+            raise PermissionError("CALENDAR_SCOPE_DENIED")
+        self._scope=preferences
+
+    def create_reminder(self,binding,record):
+        if type(record) is not CalendarReminder or record.state!="scheduled":
+            raise ValueError("CALENDAR_RECORD_INVALID")
+        with self._scope._transaction(binding,write=True) as (c,owner):
+            if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=LIMIT:
+                raise WorkspaceLimit("CALENDAR_LIMIT")
+            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,record.id)).fetchone():
+                raise WorkspaceConflict("CALENDAR_ID_EXISTS")
+            c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                      (owner,*(getattr(record,k) for k in FIELDS)))
+            return record
+
+    def list_reminders(self,binding):
+        with self._scope._transaction(binding) as (c,owner):
+            rows=c.execute(f'SELECT {",".join(FIELDS)} FROM {TABLE} WHERE owner_id=%s ORDER BY due_utc,id COLLATE "C" LIMIT %s',
+                           (owner,LIMIT+1)).fetchall()
+            if len(rows)>LIMIT:raise WorkspaceLimit("CALENDAR_LIMIT")
+            return [CalendarReminder(*r) for r in rows]
+
+    def transition_reminder(self,binding,identifier,action,expected_revision,*,signed_sample=None):
+        with self._scope._transaction(binding,write=True) as (c,owner):
+            row=c.execute(f"SELECT {','.join(FIELDS)} FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,identifier)).fetchone()
+            if row is None:raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
+            old=CalendarReminder(*row)
+            new=transition_reminder(old,action,expected_revision,signed_sample=signed_sample)
+            if new!=old:
+                if c.execute(f"UPDATE {TABLE} SET state=%s,revision=%s WHERE owner_id=%s AND id=%s AND revision=%s",
+                             (new.state,new.revision,owner,identifier,old.revision)).rowcount!=1:
+                    raise WorkspaceConflict("CALENDAR_REVISION_CONFLICT")
+            return new

@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -113,5 +113,39 @@ class LocalWorkspaceTests(unittest.TestCase):
         admission.current_owner.side_effect=PermissionError()
         self.assertEqual(call("/api/auth/me").status,403)
         self.assertEqual(call("/api/models").status,403)
+
+
+class CalendarContractTests(unittest.TestCase):
+    def test_calendar_conservative_due_and_idempotent_transition(self):
+        from datetime import timezone,timedelta
+        from services.scheduler_calendar import prepare_reminder,calendar_due,transition_reminder
+        # Real pinned IANA and DST tested in PG fixed QA (Windows and Linux).
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone(timedelta(hours=3))):
+            r=prepare_reminder("Hatırlatma","2027-01-02T10:00","Europe/Istanbul",identifier="f"*32)
+            self.assertEqual(r.due_utc,1798873200)
+            for sample in (None,("stale",(r.due_utc,r.due_utc+1),1),("verified",(r.due_utc-1,r.due_utc+1),1),
+                           ("verified",(r.due_utc,r.due_utc+1),301),("verified",(r.due_utc,r.due_utc+121),1),
+                           ("verified",(r.due_utc,r.due_utc+1),float("nan"))):
+                self.assertFalse(calendar_due(r,sample))
+                with self.assertRaises(ValueError):transition_reminder(r,"acknowledge",1,signed_sample=sample)
+            sample=("verified",(r.due_utc,r.due_utc+1),1)
+            self.assertTrue(calendar_due(r,sample))
+            ack=transition_reminder(r,"acknowledge",1,signed_sample=sample)
+            self.assertEqual(transition_reminder(ack,"acknowledge",1),ack)
+            with self.assertRaises(ValueError):transition_reminder(ack,"cancel",1)
+            self.assertFalse(calendar_due(ack,sample))
+
+    def test_calendar_input_and_no_authority(self):
+        from datetime import timezone
+        from services.scheduler_calendar import prepare_reminder,transition_reminder
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone.utc):
+            for title,stamp in (("", "2027-01-02T00:00"),("ş"*121,"2027-01-02T00:00"),
+                                ("test\n","2027-01-02T00:00"),("test","2027-01-02T00:00:00"),
+                                ("test","2027-02-30T00:00"),("test","2100-01-01T00:00")):
+                with self.assertRaises(ValueError):prepare_reminder(title,stamp,"UTC")
+            r=prepare_reminder("Hatırlatma","2027-01-02T00:00","UTC")
+            with self.assertRaises(ValueError):transition_reminder(r,"execute",1)
+            with self.assertRaises(ValueError):transition_reminder(r,"cancel",True)
+            self.assertEqual(transition_reminder(r,"cancel",1).state,"cancelled")
 
 if __name__=="__main__": unittest.main()

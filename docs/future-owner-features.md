@@ -128,6 +128,19 @@ ve Linux'ta timezone/DST, aynı tetik, crash/restart, iki kullanıcı ve
 owner-only denemeleri. Gözcü read-only kontrolleri sınırında çalışır;
 yeni sürüm veya harici veri gönderimi kendi kendine başlamaz.
 
+SCHED-01 (takvim veri temeli adayi): mevcut scheduler repository
+kontratinin ayri tipli kullanici-verisi portu. Bir defalik hatirlatma
+icin UUID, yerel dakika, pinli IANA bolgesi, tzdata surumu ve UTC epoch; DST gap/fold
+otomatik secilmez. Zaman sorgusu mevcut imzali oturum orneginin alt
+sinirini kullanir; gecersiz/eski ornek erken onaya izin vermez. Acik
+kullanici onayi/iptal atomik ve idempotent; terminal kayit degismez.
+Ayri SQLite/PG aday tablolarinda iki sahip ve yeniden acilis testi,
+PG mevcut enrollment transaction + FORCE RLS + sinirli update grant.
+Bu asama yalniz sentetik veri adapteri; canli schema migration, kisisel
+yedekleme entegrasyonu, tekrarlama, arka plan tetik, HTTP/UI ve Gozcu
+yetkileri henüz etkin degildir. Mevcut OBSERVING/worker kapisi ve
+resource placement tick korunur; ikinci timer/execution yok.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

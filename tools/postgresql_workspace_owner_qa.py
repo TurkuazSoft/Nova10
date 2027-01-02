@@ -106,6 +106,11 @@ def exercise_owner(*, port, bootstrap_role, bootstrap_password, data_role, data_
                     set_observation=set_observation,obs_a=WindowsAccountObservation(SID_A,(1,2),1),
                     obs_b=WindowsAccountObservation(SID_B,(3,4),2),owner_a=owner_a,owner_b=owner_b,
                     set_final_observation_loss=set_final_observation_loss))
+                from tools.postgresql_calendar_qa import exercise_calendar
+                prefs.update(exercise_calendar(admin=admin,data=data,params=params,data_role=data_role,data_password=data_password,
+                    admission=admission,session=session,pair=pair,set_observation=set_observation,
+                    obs_a=WindowsAccountObservation(SID_A,(1,2),1),obs_b=WindowsAccountObservation(SID_B,(3,4),2),
+                    set_final_observation_loss=set_final_observation_loss,owner_a=owner_a,owner_b=owner_b))
                 from tools.postgresql_research_qa import exercise_research
                 def set_b_research_active(active):
                     admin.execute("UPDATE system.workspace_owner_enrollments SET active=%s,revision=revision+1 WHERE owner_id=%s",

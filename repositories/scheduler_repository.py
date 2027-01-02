@@ -8,7 +8,10 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from services.scheduler_calendar import CalendarReminder
 
 from services.scheduler_contracts import (
     SchedulingRequestRecord,
@@ -54,3 +57,12 @@ class SchedulerRepository(ABC):
         states: Sequence[SchedulingState],
     ) -> Sequence[SchedulingRequestRecord]:
         raise NotImplementedError
+
+
+# Calendar data port extends the scheduler domain; this is not a second timer.
+# User records remain in user data storage, not the global resource queue.
+class CalendarScheduleRepository(Protocol):
+    def create_reminder(self, binding, record: "CalendarReminder") -> "CalendarReminder": ...
+    def list_reminders(self, binding) -> list["CalendarReminder"]: ...
+    def transition_reminder(self, binding, identifier, action, expected_revision,
+                            *, signed_sample=None) -> "CalendarReminder": ...
