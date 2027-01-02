@@ -41,6 +41,16 @@ indirilir. Orijinale don veya temizle gecici durumu siler. Sunucuya
 yazma, kalici versiyon deposu veya egitim yok; kaynak haklari otomatik
 dogrulanmaz.
 
+P0.80c: ayri yerel geri yukleme dosyasi (en fazla 5 MiB JSON)
+her duzeltmenin yanitini ve hash zincirini icerir; ozel veri olabilir.
+Birebir orijinal JSONL ve bu dosya secilerek tum ara adimlar,
+son dosya ve uc bolum hashleri yeniden hesaplanir. Hatali/orijinali
+farkli/duplicate/ek alan/kanonik olmayan dosya reddedilir. Mevcut
+hash-only manifest degismez; geri yukleme sonrasi hak teyidi yeniden
+gerekir. Hash zinciri gercek kaynak hakki, gerekcenin dogrulugu veya
+yazarin kimligi icin imza degildir. Kayitlar tarayici disina cikmaz; otomatik egitim veya kalici
+veri deposu yoktur.
+
 GitHub kaynak kodu/şema/eğitim araçları için; [Hugging Face Dataset
 depoları](https://huggingface.co/docs/hub/datasets-adding) isteğe bağlı
 özel veri seti sürümleri için. Yerel varsayılan, açık izinli fine-grained

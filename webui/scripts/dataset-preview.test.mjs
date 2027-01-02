@@ -56,3 +56,32 @@ test("dataset corrections reject invalid rows, unchanged responses, empty proven
  }
  assert.deepEqual(original.rows,rows);
 });
+
+test("replay journal rebuilds every correction, exact revised bytes and legacy partition hashes from immutable original",async()=>{
+ const {correctDataset,datasetReplayFile,restoreDataset,datasetJsonl}=await import("../src/datasetPreview.ts");
+ const original=await previewDataset(bytes(rows));
+ const a=await correctDataset(original,0,"Düzeltme 1","review one","ref-1");
+ const b=await correctDataset(a.preview,0,"Düzeltme 2","review two","ref-2");
+ const steps=[{...a.correction,output:"Düzeltme 1"},{...b.correction,output:"Düzeltme 2"}];
+ const journal=datasetReplayFile(original,b.preview,steps);
+ const restored=await restoreDataset(original,enc.encode(journal));
+ assert.deepEqual(restored.steps,steps);
+ assert.deepEqual(restored.preview,b.preview);
+ assert.equal(datasetJsonl(restored.preview),datasetJsonl(b.preview));
+ assert.deepEqual(original.rows,rows);
+});
+test("replay rejects tampered intermediate, duplicate and unknown fields, mismatched original, size, BOM and cancellation",async()=>{
+ const {correctDataset,datasetReplayFile,restoreDataset,DATASET_MAX_REPLAY_BYTES}=await import("../src/datasetPreview.ts");
+ const original=await previewDataset(bytes(rows));
+ const a=await correctDataset(original,0,"Düzeltme 1","reason","ref");
+ const b=await correctDataset(a.preview,0,"Düzeltme 2","reason","ref");
+ const steps=[{...a.correction,output:"Düzeltme 1"},{...b.correction,output:"Düzeltme 2"}];
+ const journal=datasetReplayFile(original,b.preview,steps);
+ const bad=[journal.replace("Düzeltme 1","Değiştirilmiş"),journal.replace('"schema":','"schema":"shadow","schema":'),journal.replace('"count": 3','"count": 3,"extra":true'),journal.replace(a.correction.revision_sha256,"0".repeat(64)),journal.replace('"steps": [','"steps": [null,'),"\ufeff"+journal];
+ for(const text of bad)await assert.rejects(restoreDataset(original,enc.encode(text)));
+ await assert.rejects(restoreDataset(await previewDataset(bytes([{...rows[0],input:"different"},...rows.slice(1)])),enc.encode(journal)));
+ await assert.rejects(restoreDataset(original,new Uint8Array(DATASET_MAX_REPLAY_BYTES+1)));
+ let calls=0;
+ await assert.rejects(restoreDataset(original,enc.encode(journal),()=>++calls<2));
+ assert.deepEqual(original.rows,rows);
+});

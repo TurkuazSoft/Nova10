@@ -57,6 +57,8 @@ export async function previewDataset(bytes:Uint8Array<ArrayBuffer>):Promise<Data
 
 export type DatasetCorrection={row:number;before_sha256:string;after_sha256:string;parent_sha256:string;revision_sha256:string;reason:string;reference:string};
 export const DATASET_MAX_CORRECTIONS=100;
+export const DATASET_MAX_REPLAY_BYTES=5*1024*1024;
+export type DatasetReplayStep=DatasetCorrection&{output:string};
 const rowHash=(row:Row)=>sha(encoder.encode(JSON.stringify(row)));
 export function datasetJsonl(data:DatasetPreview):string{return data.rows.map(row=>JSON.stringify(row)).join("\n")+"\n";}
 // @dev-id NOVA10-DATASET-002
@@ -72,4 +74,42 @@ export async function correctDataset(current:DatasetPreview,index:number,output:
   const revised=current.rows.map((row,i)=>i===index?after:row).map(row=>JSON.stringify(row)).join("\n")+"\n";
   const preview=await previewDataset(encoder.encode(revised));
   return {preview,correction:{row:index+1,before_sha256:await rowHash(before),after_sha256:await rowHash(after),parent_sha256:current.sourceHash,revision_sha256:preview.sourceHash,reason:reason.trim(),reference:reference.trim()}};
+}
+
+// @dev-id NOVA10-DATASET-003
+// @purpose Export an explicitly selected local revision journal that can be replayed.
+// @reason Hash-only manifests cannot reconstruct intermediate outputs or prove their chain.
+// @contract Canonical JSON; no implicit upload or persistence. The journal contains answer text.
+export function datasetReplayFile(original:DatasetPreview,current:DatasetPreview,steps:readonly DatasetReplayStep[]):string{
+  return JSON.stringify({schema:"nova10.dataset.replay.v1",source_sha256:original.sourceHash,
+    revision_sha256:current.sourceHash,count:current.count,steps,parts:Object.fromEntries(splits.map(s=>[s,{count:current.parts[s].count,sha256:current.parts[s].sha256}]))},null,2)+"\n";
+}
+// @dev-id NOVA10-DATASET-004
+// @purpose Verify and reconstruct a revision from its exact original and local journal.
+// @reason Do not trust a claimed digest, changed rights or a hash-only audit record.
+// @contract Recompute every step; reject noncanonical, duplicate or unknown fields and stale selection.
+export async function restoreDataset(original:DatasetPreview,bytes:Uint8Array<ArrayBuffer>,active=()=>true):Promise<{preview:DatasetPreview;steps:DatasetReplayStep[]}>{
+  const reject=()=>{throw Error("Geri yükleme dosyası bu kaynakla doğrulanamadı.");};
+  if(!bytes.length||bytes.length>DATASET_MAX_REPLAY_BYTES)reject();
+  const object=(value:unknown):value is Record<string,unknown>=>typeof value==="object"&&value!==null&&!Array.isArray(value);
+  let raw:string,packet:unknown;
+  try{raw=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);packet=JSON.parse(raw);}catch{return reject();}
+  if(!object(packet)||packet.schema!=="nova10.dataset.replay.v1"||packet.source_sha256!==original.sourceHash||packet.count!==original.count||
+    !Array.isArray(packet.steps)||packet.steps.length<1||packet.steps.length>DATASET_MAX_CORRECTIONS)return reject();
+  let preview=original;
+  const steps:DatasetReplayStep[]=[];
+  for(const supplied of packet.steps){
+    if(!active())throw Error("Geri yükleme iptal edildi.");
+    if(!object(supplied)||typeof supplied.row!=="number"||!Number.isSafeInteger(supplied.row)||supplied.parent_sha256!==preview.sourceHash||
+      typeof supplied.output!=="string"||typeof supplied.reason!=="string"||typeof supplied.reference!=="string")return reject();
+    const next=await correctDataset(preview,supplied.row-1,supplied.output,supplied.reason,supplied.reference);
+    const step={...next.correction,output:supplied.output};
+    // Only compare bounded known fields; unknown and duplicate keys are
+    // also rejected by the exact canonical whole-file check below.
+    if(step.before_sha256!==supplied.before_sha256||step.after_sha256!==supplied.after_sha256||step.revision_sha256!==supplied.revision_sha256)return reject();
+    preview=next.preview;steps.push(step);
+  }
+  if(!active())throw Error("Geri yükleme iptal edildi.");
+  if(raw!==datasetReplayFile(original,preview,steps))return reject();
+  return {preview,steps};
 }

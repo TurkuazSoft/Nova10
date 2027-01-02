@@ -5,8 +5,8 @@
 // Aciklama: Yonetim gorunumu, gecici tarayici bellegi
 // Bagimli Oldugu Katman: datasetPreview | AdminPanel
 import {useRef,useState,useEffect} from "react";
-import {DATASET_MAX_BYTES,DATASET_MAX_CORRECTIONS,previewDataset,correctDataset,datasetJsonl} from "./datasetPreview";
-import type {DatasetPreview,DatasetCorrection,Split} from "./datasetPreview";
+import {DATASET_MAX_BYTES,DATASET_MAX_CORRECTIONS,DATASET_MAX_REPLAY_BYTES,previewDataset,correctDataset,datasetJsonl,datasetReplayFile,restoreDataset} from "./datasetPreview";
+import type {DatasetPreview,DatasetReplayStep,Split} from "./datasetPreview";
 const splitNames:Record<Split,string>={train:"Eğitim",validation:"Doğrulama",test:"Test"};
 function download(name:string,data:string){
   const url=URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}));
@@ -15,7 +15,7 @@ function download(name:string,data:string){
 }
 export function DatasetCenter(){
   const [result,setResult]=useState<DatasetPreview|null>(null),[error,setError]=useState("");
-  const [original,setOriginal]=useState<DatasetPreview|null>(null),[history,setHistory]=useState<DatasetCorrection[]>([]);
+  const [original,setOriginal]=useState<DatasetPreview|null>(null),[history,setHistory]=useState<DatasetReplayStep[]>([]);
   const [row,setRow]=useState("1"),[answer,setAnswer]=useState(""),[reason,setReason]=useState(""),[reference,setReference]=useState("");
   const selected=Number(row)-1;
   const currentRow=result?.rows[Number.isSafeInteger(selected)&&selected>=0?selected:-1];
@@ -39,8 +39,19 @@ export function DatasetCenter(){
     const token=++generation.current;setAllowed(false);setError("");setBusy(true);
     try{
       const next=await correctDataset(result,selected,answer,reason,reference);
-      if(token===generation.current){setResult(next.preview);setHistory([...history,next.correction]);setAnswer("");setReason("");setReference("");}
+      if(token===generation.current){setResult(next.preview);setHistory([...history,{...next.correction,output:answer}]);setAnswer("");setReason("");setReference("");}
     }catch(e){if(token===generation.current)setError(e instanceof Error?e.message:"Düzeltme doğrulanamadı.");}
+    finally{if(token===generation.current)setBusy(false);}
+  }
+  async function selectReplay(file:File|undefined){
+    if(!file||!original||busy||history.length)return;
+    const token=++generation.current;
+    setAllowed(false);setError("");setBusy(true);
+    try{
+      if(!file.name.toLowerCase().endsWith(".json")||file.size>DATASET_MAX_REPLAY_BYTES)throw Error("En fazla 5 MiB geri yükleme JSON dosyası seç.");
+      const data=await restoreDataset(original,new Uint8Array(await file.arrayBuffer()),()=>token===generation.current);
+      if(token===generation.current){setResult(data.preview);setHistory(data.steps);resetEditor();}
+    }catch(e){if(token===generation.current)setError(e instanceof Error?e.message:"Geri yükleme doğrulanamadı.");}
     finally{if(token===generation.current)setBusy(false);}
   }
   function restoreOriginal(){
@@ -71,11 +82,20 @@ export function DatasetCenter(){
         {history.length>0&&<><p role="status">{history.length} düzeltme hazır. Yeni SHA-256: <code style={{overflowWrap:"anywhere"}}>{result.sourceHash}</code></p>
           <button type="button" disabled={busy} onClick={restoreOriginal}>Orijinale dön</button></>}
       </details>
+      {!history.length&&<div className="nova-settings-field">
+        <label htmlFor="dataset-replay">Düzeltme sürümünü geri yükle (JSON)</label>
+        <p>Önce birebir orijinal JSONL dosyasını seç. Sonra daha önce burada indirdiğin geri yükleme dosyasını seç; tüm düzeltmelerin veri bütünlüğü yerelde doğrulanır. SHA-256, gerekçenin doğruluğunu veya dosyayı kimin hazırladığını kanıtlamaz.</p>
+        <input id="dataset-replay" type="file" accept=".json" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value="";void selectReplay(file);}}/>
+      </div>}
       <label><input type="checkbox" checked={allowed} disabled={busy} onChange={e=>setAllowed(e.target.checked)}/> Bu verileri kullanma hakkım var; kişisel ve gizli bilgileri kontrol ettim.</label>
       <p>Bu kontrol lisans veya anonimlik garantisi değildir. Eğitim başlatılmaz.</p>
       {(Object.keys(splitNames) as Split[]).map(s=><p key={s}>{splitNames[s]}: {result.parts[s].count} kayıt <button type="button" disabled={!allowed||busy} onClick={()=>download(`nova10-${s}.jsonl`,result.parts[s].jsonl)}>İndir</button></p>)}
       {history.length>0&&<button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-revision.jsonl",datasetJsonl(result))}>Düzeltilmiş JSONL indir</button>}
-      <button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-manifest.json",JSON.stringify({schema:history.length?"nova10.dataset.revision.v1":"nova10.dataset.preview.v1",source_sha256:original?.sourceHash,count:result.count,...(history.length?{revision_sha256:result.sourceHash,corrections:history}:{}),parts:Object.fromEntries((Object.keys(splitNames) as Split[]).map(s=>[s,{count:result.parts[s].count,sha256:result.parts[s].sha256}]))},null,2)+"\n")}>Özet ve SHA-256 indir</button>
+      {original&&history.length>0&&<div className="nova-settings-field">
+        <p>Geri yükleme dosyası düzeltilmiş yanıtları ve gerekçeleri içerir. Yerel olarak sakla; orijinal JSONL ayrıca gereklidir.</p>
+        <button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-replay.json",datasetReplayFile(original,result,history))}>Geri yükleme dosyasını indir</button>
+      </div>}
+      <button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-manifest.json",JSON.stringify({schema:history.length?"nova10.dataset.revision.v1":"nova10.dataset.preview.v1",source_sha256:original?.sourceHash,count:result.count,...(history.length?{revision_sha256:result.sourceHash,corrections:history.map(({output:_,...entry})=>entry)}:{}),parts:Object.fromEntries((Object.keys(splitNames) as Split[]).map(s=>[s,{count:result.parts[s].count,sha256:result.parts[s].sha256}]))},null,2)+"\n")}>Özet ve SHA-256 indir</button>
     </div>}
   </section>;
 }
