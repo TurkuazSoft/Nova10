@@ -59,7 +59,7 @@ def _parse(raw):
         raise ResearchError("RESEARCH_RESPONSE_INVALID") from None
 
 
-def search_local(port, query, job):
+def search_local(port, query, job, *, peer=None):
     """Submit the one user-approved query through a fixed local HTTP endpoint.
 
     The supplied job is the existing revocable _Search lifecycle. The instance
@@ -71,6 +71,8 @@ def search_local(port, query, job):
             or re.search(r"[\x00-\x1f\x7f]", query)):
         raise ValueError("RESEARCH_QUERY_INVALID")
     job.check()
+    if peer is not None:
+        peer.check_listener()
     connection = http.client.HTTPConnection(LOOPBACK, port, timeout=job.remaining())
     timer = None
     try:
@@ -90,8 +92,14 @@ def search_local(port, query, job):
         timer = Timer(job.remaining(), abort)
         timer.daemon = True
         timer.start()
+        # Never permit a second connection after the native peer was checked.
+        connection.auto_open = 0
+        if peer is not None:
+            peer.bind_peer(sock, job)
         body = urlencode({"q": query, "format": "json"}).encode("ascii")
         job.check()
+        if peer is not None:
+            peer.check()
         connection.request("POST", SEARCH_PATH, body=body, headers={
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close",
@@ -117,6 +125,8 @@ def search_local(port, query, job):
         if length is not None and len(raw) != int(length):
             raise ResearchError("RESEARCH_RESPONSE_INVALID")
         result = _parse(raw)
+        if peer is not None:
+            peer.check()
         job.check()
         return result
     except (ResearchError, PermissionError):

@@ -1312,3 +1312,22 @@ Linux gelistirici denemesi (ayri kanit): imza-kontrol edilmis PostgreSQL
 ile ayni mevcut HTTP ve RLS akisi sabit kaynakta basarili. Native
 Windows status yerine yalniz bu izole Linux fixture'da test adapterleri
 kullanildi; bu nedenle sonuc Windows paket kabulunun yerine gecmez.
+
+
+### Web Search — mevcut servis icin oturum izni
+
+GOAL: mevcut PostgreSQL owner workspace ve WebResearch akisinda sahibinin
+zaten calistirdigi ayri yerel SearXNG hizmetini secilebilir yapmak. Yalniz
+model akisinin acik oldugu kanonik foreground oturumunda iki onay; port
+sabit IPv4 loopback, ayni Windows oturumunun birincil process token'i ve
+elde tutulan query-limited/SYNCHRONIZE handle ile sinirli. Hizmetin kendi
+dis arama motorlarina sorgu aktarabilecegi onayda belirtilir. Her sorgu
+ayrica acikca secilir; gizli baglam, key, belge, hafiza veya otomatik probe
+yok. Exact ters TCP tuple/PID kontrolu veri gondermeden once; yeni
+baglanti veya redirect yok; oturum/lease kaybi sonucu iptal eder.
+Yalniz mevcut process sorgulanir; memory read, process termination,
+firewall/AppContainer exception, admin grant ve servis kurulumu yok.
+Windows native fixture'da gerçek sockets/process handles ve replacement
+negatifleri ayri; fiziksel owner ve gercek dis arama NOT_RUN. Mevcut
+Windows native SearXNG isolation qualification ayri BLOCKED kalir;
+bu aday mevcut sahibinin yonettigi hizmeti acikca kabul eder.

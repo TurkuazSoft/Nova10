@@ -184,9 +184,15 @@ def _live_search(key, query, job=None):
 
 class WorkspaceResearch:
     """Short authenticated admission and disclosure; no network under session lock."""
-    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS, admitted_local_port=None, local_only=False):
+    def __init__(self, transport=None, *, timeout=SEARCH_SECONDS, admitted_local_port=None, local_only=False, admitted_local_peer=None):
         # Only trusted host construction may supply a pre-admitted local
         # provider. HTTP fields cannot select a port or enable this option.
+        if admitted_local_peer is not None:
+            from tools.windows_research_listener import WindowsResearchListener
+            if (type(admitted_local_peer) is not WindowsResearchListener or
+                    admitted_local_port is not None or not local_only):
+                raise ValueError("RESEARCH_CONFIGURATION_INVALID")
+            admitted_local_port=admitted_local_peer.port
         if admitted_local_port is not None:
             from services.searxng_loopback_candidate import validate_port
             admitted_local_port = validate_port(admitted_local_port)
@@ -194,6 +200,7 @@ class WorkspaceResearch:
             raise ValueError("RESEARCH_CONFIGURATION_INVALID")
         self._local_only = local_only
         self._local_port = admitted_local_port
+        self._local_peer = admitted_local_peer
         self._provider = None
         self._transport=transport  # two-argument synthetic transport contract
         self._timeout=timeout
@@ -310,7 +317,7 @@ class WorkspaceResearch:
                 # Local adapter is only reachable through the admitted host
                 # policy, never from request fields or provider metadata.
                 from services.searxng_loopback_candidate import search_local
-                rows=search_local(port,query,job)
+                rows=search_local(port,query,job,peer=self._local_peer) if self._local_peer is not None else search_local(port,query,job)
             else:
                 raw=(_live_search(key,query,job) if self._transport is None
                      else self._transport(key,query))
@@ -321,6 +328,13 @@ class WorkspaceResearch:
             job.check()
             job.publish(result={"provider":provider,"results":rows})
         except PermissionError:
+            if provider=="searxng-local" and self._local_peer is not None:
+                # A canceled request alone need not disable an intact lease.
+                # Physical owner or listener custody loss does.
+                try:
+                    self._local_peer.check_listener()
+                except PermissionError:
+                    self.withdraw_local_provider()
             job.publish(error="RESEARCH_REVOKED")
         except ResearchError as exc:
             code=str(exc)
@@ -370,4 +384,12 @@ class WorkspaceResearch:
                 raise ResearchError(job.error)
             if job.result is None:
                 raise ResearchError("RESEARCH_PROVIDER_UNAVAILABLE")
+            if self._provider=="searxng-local" and self._local_peer is not None:
+                try:
+                    self._local_peer.check()
+                except PermissionError:
+                    self._local_port=None
+                    self._invalidate()
+                    self._binding=self._key=self._provider=None
+                    raise PermissionError("RESEARCH_NOT_CONFIGURED") from None
             return job.result

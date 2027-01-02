@@ -105,6 +105,46 @@ class WorkspaceHostContracts(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     host().controller(None,local_data_only=True,pdf_bridge=pdf,ocr_bridge=ocr,raster_bridge=raster)
 
+    def test_owner_research_only_exact_foreground_model_host(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Lock
+        from types import SimpleNamespace
+        from services.portable_ollama_runtime import PortableOllamaRuntime
+        from tools.windows_research_listener import WindowsResearchListener
+        def host():
+            h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+            h._lock=Lock();h._closed=False;h._controller=None
+            h._custody=Mock();h.chat_jobs=Mock();h.knowledge=Mock()
+            h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None
+            h._observe=Mock(return_value=owner)
+            return h
+        owner=WindowsAccountObservation("a"*64,(1,2),1)
+        peer=WindowsResearchListener.__new__(WindowsResearchListener)
+        peer.port=9182;peer._before=owner
+        with TemporaryDirectory() as td, patch.dict("sys.modules",{"psycopg":SimpleNamespace(Error=RuntimeError)}), \
+             patch("controllers.postgresql_workspace_controller.PostgreSQLWorkspaceController") as build, \
+             patch.object(WindowsResearchListener,"check_listener") as admit:
+            runtime=PortableOllamaRuntime(Path(td))
+            for opts in ({"research_peer":peer},
+                         {"research_peer":peer,"local_data_only":True},
+                         {"research_peer":9182,"local_data_only":True,"portable_runtime":runtime}):
+                with self.assertRaises(PermissionError):
+                    host().controller(None,**opts)
+            other=host();other._observe.return_value=WindowsAccountObservation("b"*64,(3,4),2)
+            with self.assertRaises(PermissionError):
+                other.controller(None,local_data_only=True,portable_runtime=runtime,research_peer=peer)
+            admit.assert_not_called()
+            build.assert_not_called()
+            host().controller(None,local_data_only=True,portable_runtime=runtime,research_peer=peer)
+            admit.assert_called_once()
+            service=build.call_args.kwargs["research_access"]
+            self.assertTrue(service.local_only)
+            self.assertEqual(service.status(object())["available_providers"],["searxng-local"])
+            self.assertFalse(service.status(object())["configured"])
+            with self.assertRaises(ValueError):
+                service.configure(object(),{"api_key":"not-a-real-api-key","confirm":True})
+
     def test_local_pairing_rejects_nonterminal_and_cancelled_prompt(self):
         host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
         host._issue_pairing=Mock(side_effect=lambda *,approve:approve())

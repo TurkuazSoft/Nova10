@@ -44,7 +44,7 @@ def _api(library, name, arguments, result):
     return call
 
 
-def _read_process_identity():
+def _read_process_identity(process_handle=None):
     # System32-only DLL lookup; no external executable, env username or client PID.
     kernel = ctypes.WinDLL('kernel32.dll', use_last_error=True, winmode=0x800)
     security = ctypes.WinDLL('advapi32.dll', use_last_error=True, winmode=0x800)
@@ -81,7 +81,8 @@ def _read_process_identity():
     if ctypes.get_last_error() != ERROR_NO_TOKEN:
         return None
     token = handle()
-    if not open_process(process(), TOKEN_QUERY, ctypes.byref(token)):
+    if not open_process(process() if process_handle is None else process_handle,
+                        TOKEN_QUERY, ctypes.byref(token)):
         return None
     try:
         session = dword.from_buffer_copy(query(token, TOKEN_SESSION_ID, ctypes.sizeof(dword))).value

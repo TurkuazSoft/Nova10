@@ -2,8 +2,9 @@
 # Amac: Kurulu ayri PostgreSQL kullanici alanini kanonik Windows girisinden ac.
 # Modul - Python Host | BURAK DEV STANDARD
 """Explicit owner-local candidate; no SQLite fallback, setup, migration or admin."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -34,10 +35,11 @@ class _NoControlPlane:
 
 
 @contextmanager
-def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None):
+def workspace_listener(host, assets, *, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
     """Actual existing HTTP transport with no native/admin control plane."""
     controller=host.controller(assets, local_data_only=True,portable_runtime=portable_runtime,
-                               pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge,raster_bridge=raster_bridge)
+                               pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge,raster_bridge=raster_bridge,
+                               **({"research_peer":research_peer} if research_peer is not None else {}))
     server=ControlPlaneHttpServer(_NoControlPlane(),"127.0.0.1",0,5,16384,
                                   web_workspace=controller)
     try:
@@ -80,6 +82,48 @@ def select_installed_raster(*, app_root, ocr_bridge, before, source, output):
         "Orijinal veya düzeltmeler değişmez. Yeni motor indirilmez.")
     require(read_windows_account()==before,REFUSED)
     return candidate if selected else None
+
+
+def select_owner_research(*, before, source, output):
+    """Optional existing local provider. No probe, query, startup or installation."""
+    require(read_windows_account()==before,REFUSED)
+    selected=_confirm(source,output,"Bu oturumda kendi çalıştırdığın yerel SearXNG arama hizmetini seçmek ister misin? "
+                    "Yalnız açıkça gönderdiğin arama sorgusu iletilir; hizmet kendi ayarına göre "
+                    "sorguyu dış arama motorlarına gönderebilir. Otomatik arama veya kurulum yapılmaz.")
+    require(read_windows_account()==before,REFUSED)
+    if not selected:
+        return None
+    print("Yerel SearXNG portu (127.0.0.1, iptal için Enter): ",end="",file=output,flush=True)
+    value=source.readline(8)
+    require(not value or value.endswith("\n"),REFUSED)
+    if not re.fullmatch(r"[1-9][0-9]{3,4}\r?\n",value) or not 1024<=int(value)<=65535:
+        return None
+    require(read_windows_account()==before,REFUSED)
+    from tools.windows_research_listener import WindowsResearchListener
+    try:
+        peer=WindowsResearchListener(int(value),before)
+    except (PermissionError,OSError,ValueError,TypeError,AttributeError):
+        print("Yerel arama hizmeti doğrulanamadı; Web Search kapalı.",file=output,flush=True)
+        return None
+    accepted=False
+    try:
+        approved=_confirm(source,output,
+            f"Bu oturumda {peer.label} tarafından dinlenen 127.0.0.1:{peer.port} hizmetine "
+            "yalnız ayrıca onayladığın sorguları göndermeyi kabul ediyor musun? "
+            "Sohbet geçmişi, belgeler, hafıza ve kimlik bilgileri gönderilmez.")
+        require(read_windows_account()==before,REFUSED)
+        if not approved:
+            return None
+        try:
+            peer.check_listener()
+        except PermissionError:
+            print("Yerel arama hizmeti değişti; Web Search kapalı.",file=output,flush=True)
+            return None
+        accepted=True
+        return peer
+    finally:
+        if not accepted:
+            peer.close()
 
 
 def run_local_workspace(*, source, output):
@@ -135,7 +179,12 @@ def run_local_workspace(*, source, output):
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
-            with workspace_listener(host,assets,portable_runtime=runtime,pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge,raster_bridge=raster_bridge) as url:
+            with ExitStack() as scope:
+                peer=select_owner_research(before=before,source=source,output=output) if runtime is not None else None
+                if peer is not None:
+                    scope.callback(peer.close)
+                url=scope.enter_context(workspace_listener(host,assets,portable_runtime=runtime,
+                    pdf_bridge=pdf_bridge,ocr_bridge=ocr_bridge,raster_bridge=raster_bridge,research_peer=peer))
                 code=host.issue_local_pairing(source=source,output=output)
                 require(read_windows_account()==before and open_local_handoff(url,code),REFUSED)
                 code=None

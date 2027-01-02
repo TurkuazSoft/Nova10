@@ -115,7 +115,7 @@ class PostgreSQLWorkspaceHost:
                 self.admission,role="nova10_restore")
         self._controller = None
 
-    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None):
+    def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
         import psycopg
         from controllers.postgresql_workspace_controller import PostgreSQLWorkspaceController
@@ -126,7 +126,8 @@ class PostgreSQLWorkspaceHost:
                      and (portable_runtime is None or (local_data_only and provider is None))
                      and (pdf_bridge is None or local_data_only)
                      and (ocr_bridge is None or (local_data_only and pdf_bridge is not None))
-                     and (raster_bridge is None or (local_data_only and ocr_bridge is not None)))
+                     and (raster_bridge is None or (local_data_only and ocr_bridge is not None))
+                     and (research_peer is None or (local_data_only and portable_runtime is not None)))
             self._custody()
             if portable_runtime is not None:
                 from services.portable_ollama_runtime import PortableOllamaRuntime
@@ -149,12 +150,25 @@ class PostgreSQLWorkspaceHost:
                              and raster_bridge.root == ocr_bridge.root == pdf_bridge.root)
                 knowledge_owner=KnowledgeOwner(self.knowledge,pdf_bridge,self.session,
                     ocr_bridge=ocr_bridge,raster_bridge=raster_bridge)
+            research=None
+            if research_peer is not None:
+                from tools.windows_research_listener import WindowsResearchListener
+                from services.web_workspace_research import WorkspaceResearch
+                _require(type(research_peer) is WindowsResearchListener
+                         and research_peer.matches_owner(self._observe()))
+                try:
+                    research_peer.check_listener()
+                except PermissionError:
+                    research_peer.close()
+                else:
+                    research=WorkspaceResearch(local_only=True,admitted_local_peer=research_peer)
             self._controller = PostgreSQLWorkspaceController(
                 self.session,self.repository,psycopg.Error,assets=assets,
                 local_chat=chat,backup=self.backup,
                 local_admission=self.admission if local_data_only else None,
                 portable_runtime=portable_runtime,knowledge_owner=knowledge_owner,
-                restore=self.restore if local_data_only else None)
+                restore=self.restore if local_data_only else None,
+                research_access=research)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):

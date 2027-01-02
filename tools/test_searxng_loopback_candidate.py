@@ -8,9 +8,10 @@ import json
 from threading import Event, Thread
 import unittest
 from urllib.parse import parse_qs
+from unittest.mock import Mock, patch
 
 from services.searxng_loopback_candidate import search_local
-from services.web_workspace_research import MAX_RESPONSE, ResearchError, _Search
+from services.web_workspace_research import MAX_RESPONSE, ResearchError, WorkspaceResearch, _Search
 
 QUERY = "Türkçe OEM parça 9807289880 & ön kapı"
 ROW = {"title": "OEM QA", "url": "https://example.com/part", "content": "Ön kapı", "score": 1}
@@ -64,6 +65,44 @@ class SearxngProtocolTests(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "application/x-www-form-urlencoded")
         self.assertNotIn("Authorization", headers)
         self.assertNotIn("Cookie", headers)
+
+    def test_guarded_actual_http_no_bytes_before_exact_peer_and_late_revoke(self):
+        peer=Mock()
+        peer.bind_peer.side_effect=PermissionError("RESEARCH_NOT_CONFIGURED")
+        with self.assertRaises(PermissionError):
+            search_local(self.port,QUERY,_Search(None,None,2),peer=peer)
+        self.assertFalse(self.entered.is_set())
+        self.assertEqual(self.requests,[])
+        peer.bind_peer.side_effect=None
+        peer.check.side_effect=[None,PermissionError("RESEARCH_NOT_CONFIGURED")]
+        with self.assertRaises(PermissionError):
+            search_local(self.port,QUERY,_Search(None,None,2),peer=peer)
+        self.assertEqual(len(self.requests),1)
+        peer.check.side_effect=None
+        self.assertEqual(search_local(self.port,QUERY,_Search(None,None,2),peer=peer)[0]["title"],"OEM QA")
+        self.assertEqual(len(self.requests),2)
+
+    def test_exact_host_lease_result_cannot_disclose_after_peer_loss(self):
+        from tools.windows_research_listener import WindowsResearchListener
+        peer=WindowsResearchListener.__new__(WindowsResearchListener)
+        peer.port=self.port
+        binding=object()
+        with patch.object(WindowsResearchListener,"check_listener"), \
+             patch.object(WindowsResearchListener,"bind_peer"), \
+             patch.object(WindowsResearchListener,"check") as check:
+            service=WorkspaceResearch(local_only=True,admitted_local_peer=peer)
+            self.assertFalse(service.status(binding)["configured"])
+            service.configure(binding,{"provider":"searxng-local","confirm":True})
+            job=service.admit(binding,{"query":QUERY,"confirm":True},owner_guard=lambda _:None)
+            service.wait(job)
+            self.assertEqual(len(self.requests),1)
+            check.side_effect=PermissionError("RESEARCH_NOT_CONFIGURED")
+            with self.assertRaises(PermissionError):
+                service.finish(binding,job)
+            self.assertEqual(service.status(binding)["available_providers"],[])
+            with self.assertRaises(PermissionError):
+                service.configure(binding,{"provider":"searxng-local","confirm":True})
+            self.assertEqual(len(self.requests),1)
 
     def test_public_citation_filter_dedup_limit_and_provider_metadata(self):
         rows = [
