@@ -113,6 +113,9 @@ class SyntheticOllama:
                     result["done_reason"] = {"unexpected":True}
                 if outer.behavior == "thinking":
                     result["message"].update(content="", thinking="private synthetic reasoning")
+                if outer.behavior == "default_thinking" and data.get("think") is not False:
+                    result["done_reason"]="length"
+                    result["message"].update(content="",thinking="private synthetic reasoning")
                 if outer.behavior == "tool":
                     result["message"]["tool_calls"] = [{"function":{"name":"never_execute"}}]
                 if outer.behavior == "redirect":
@@ -578,6 +581,45 @@ class LocalChatTests(unittest.TestCase):
         self.assertNotIn("scratchpad",json.dumps(reopened.read_conversation(self.cid)))
         self.assertEqual(self.call("POST","/api/chat",self.fields("b"*32))[0],409)
         self.assertEqual(self.call("POST","/api/chat",{**self.fields("c"*32),"mode":"Work"})[0],409)
+
+    def test_ask_uses_explicit_off_only_when_advertised_and_persists_final(self):
+        self.ollama.show={"capabilities":["completion","thinking"],
+                          "thinking":{"values":[False,True],"default":True}}
+        self.ollama.behavior="default_thinking"
+        fields=self.fields()
+        self.assertEqual(self.call("POST","/api/chat",fields)[0],202)
+        answer=self.wait_result("a"*32)
+        self.assertEqual(answer["status"],"completed")
+        self.assertIs(self.ollama.requests[0]["think"],False)
+        self.assertEqual(self.ollama.requests[0]["options"]["num_predict"],512)
+        history=self.repo.read_conversation(self.cid)[1]
+        self.assertEqual(len(history),2)
+        self.assertNotIn("thinking",answer)
+        self.assertNotIn("private synthetic reasoning",json.dumps(history))
+
+    def test_ask_does_not_invent_off_switch_for_missing_or_effort_only_descriptor(self):
+        provider=LocalOllamaProvider(MODEL,port=self.provider_port)
+        for show in ({},{"capabilities":["completion"]},
+            {"capabilities":["completion","thinking"],"thinking":{"values":["low","medium","high"],"default":"medium"}},
+            {"capabilities":["completion","thinking"],"thinking":{"values":[0,True],"default":True}},
+            {"capabilities":["completion","thinking"],"thinking":{"values":[True],"default":True}}):
+            self.ollama.show=show
+            self.assertIn("Sentetik",provider.respond([{"role":"user","content":"Test"}]))
+            self.assertNotIn("think",self.ollama.requests[-1])
+        # No fallback or thinking persistence on a genuine no-final response.
+        self.ollama.behavior="default_thinking"
+        with self.assertRaisesRegex(LocalModelError,"MODEL_NO_FINAL_ANSWER"):
+            provider.respond([{"role":"user","content":"Test"}])
+
+    def test_ask_descriptor_digest_change_is_denied_before_inference(self):
+        from unittest.mock import patch
+        provider=LocalOllamaProvider(MODEL)
+        shown={"capabilities":["completion","thinking"],"thinking":{"values":[False,True],"default":True}}
+        with patch.object(provider,"_installed",side_effect=["a"*64,"a"*64,"b"*64]), \
+                patch.object(provider,"_request",return_value=shown) as request:
+            with self.assertRaisesRegex(LocalModelError,"MODEL_NOT_INSTALLED"):
+                provider.respond([{"role":"user","content":"Test"}])
+            request.assert_called_once_with("POST","/api/show",{"model":MODEL},timeout=3)
 
     def _qualified_work(self):
         self.ollama.model = QUALIFIED_MODEL.id

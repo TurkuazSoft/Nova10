@@ -541,3 +541,30 @@ Delivered QA package; physical PC and actual AURA admission not verified.
 Next owner request 29 Aralik 15:56 TRT: [Open WebUI feature gap and staged
 development plan](openwebui-feature-gap.md). P0.37–45 extend existing
 canonical product only; no new authority, release or parallel pipeline.
+
+### P0.80 native paket regresyonu — Ask ve Reason ayrimi
+
+6efa71e Windows paket adayi model varyanti kabulunde
+`QA_DESKTOP_VARIANT_MODEL_FAILED_MODEL_NO_FINAL_ANSWER` ile durdu
+(53223265138; PostgreSQL, native OCR, Linux/Windows genel ve dependency
+kapilari basarili). Qwen3 1.7B / Ollama 0.40.26 varsayilan thinking
+etkin oldugunda Ask token butcesi final metin olmadan bitebilir.
+Kanonik yerel provider, kurulu digest ile bagli dogrulanmis `/api/show`
+descriptor'inda yalniz gercek boolean false secenegi varsa Ask (Auto
+normal sohbet dahil) icin `think:false` kullanir. Reason ayni
+dogrulanmis on/effort kontrolunu, Work mevcut yapilandirilmis sonucu
+korur. Eski, desteklemeyen veya effort-only motor icin off uydurulmaz.
+Gercek final alamama hatasi, uzunluk siniri, digest degisimi/no-final
+persist etmeme ve ham thinking gizliligi degismez. Yeni model veya
+runtime varsayilan indirilmez. Windows exact paket CI yeniden
+kosulacak; fiziksel kullanici kabulü ve production release degil.
+
+Exact resmi Linux CPU archive ve registry modeli ile ayni sentetik
+variant girdisinde kontrollu eski/yeni karsilastirma: 128 token /
+temperature 0, eski implicit thinking `done_reason=length`,
+128 token ve sifir final karakter, MODEL_NO_FINAL_ANSWER (86.38 s).
+Yeni dogrulanmis false secenegi, ayni girdi/butce: stop, 2 token,
+bos olmayan final (2.09 s). Varsayilan 512 token variant, Nova10
+kimlik, proje ozeti ve profil tercihi icin ayri gercek final kabul
+testleri de Linux'ta basarili; Windows exact paket kapisi ayri.
+Bu sabit fixture olcumleri genel hiz garantisi degildir.

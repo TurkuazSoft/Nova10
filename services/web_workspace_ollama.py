@@ -128,8 +128,10 @@ class LocalOllamaProvider:
     # @dev-id NOVA10-OLLAMA-REASON-001
     # Pinned Ollama v0.40.26 ShowResponse.capabilities/Thinking descriptor.
     # Unknown, remote or malformed contracts do not enable Reason.
-    def _reason_control(self):
+    def _thinking_descriptor(self, expected_digest=None):
         digest = self._installed()
+        if expected_digest is not None and digest != expected_digest:
+            raise LocalModelError("MODEL_NOT_INSTALLED")
         try:
             shown = self._request("POST", "/api/show", {"model":self.model}, timeout=3)
         except LocalModelError:
@@ -148,6 +150,10 @@ class LocalOllamaProvider:
                 or len({(type(x),x) for x in values}) != len(values)
                 or not any(type(x) is type(default) and x == default for x in values)):
             raise LocalModelError("MODEL_REASON_UNSUPPORTED")
+        return values, default
+
+    def _reason_control(self, expected_digest=None):
+        values, default = self._thinking_descriptor(expected_digest)
         # Only qualified on/off or standard named effort controls; no arbitrary
         # provider-supplied strings as commands or capability grants.
         if any(x is True for x in values):
@@ -155,6 +161,20 @@ class LocalOllamaProvider:
         if type(default) is str and default in ("low","medium","high"):
             return default
         raise LocalModelError("MODEL_REASON_UNSUPPORTED")
+
+    # @dev-id NOVA10-ASK-001
+    # @purpose Separate normal Ask from explicit Reason using the model descriptor.
+    # @reason A thinking-by-default model can exhaust Ask's bounded budget before
+    # producing a final answer. Only an advertised boolean off switch is used;
+    # ordinary/older or effort-only models keep their existing provider default.
+    def _ask_thinking_control(self, expected_digest):
+        try:
+            values, _ = self._thinking_descriptor(expected_digest)
+        except LocalModelError as exc:
+            if str(exc) != "MODEL_REASON_UNSUPPORTED":
+                raise
+            return None
+        return False if any(x is False for x in values) else None
 
     def reason_supported(self):
         try:
@@ -234,7 +254,11 @@ class LocalOllamaProvider:
             payload["options"].update(generation_options)
         if reason:
             # Re-qualify with current digest and current descriptor before any inference.
-            payload["think"] = self._reason_control()
+            payload["think"] = self._reason_control(selected_digest)
+        elif not work:
+            control = self._ask_thinking_control(selected_digest)
+            if control is False:
+                payload["think"] = False
         if work:
             if not self.work_supported():
                 raise LocalModelError("MODEL_WORK_UNSUPPORTED")
