@@ -7,6 +7,7 @@
 import {useRef,useState,useEffect} from "react";
 import {DATASET_MAX_BYTES,DATASET_MAX_CORRECTIONS,DATASET_MAX_REPLAY_BYTES,previewDataset,correctDataset,datasetJsonl,datasetReplayFile,restoreDataset} from "./datasetPreview";
 import type {DatasetPreview,DatasetReplayStep,Split} from "./datasetPreview";
+import {DatasetDraftBuilder} from "./DatasetDraftBuilder";
 const splitNames:Record<Split,string>={train:"Eğitim",validation:"Doğrulama",test:"Test"};
 function download(name:string,data:string){
   const url=URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}));
@@ -14,6 +15,7 @@ function download(name:string,data:string){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 export function DatasetCenter(){
+  const [mode,setMode]=useState<"import"|"create">("import"),[builderKey,setBuilderKey]=useState(0);
   const [result,setResult]=useState<DatasetPreview|null>(null),[error,setError]=useState("");
   const [original,setOriginal]=useState<DatasetPreview|null>(null),[history,setHistory]=useState<DatasetReplayStep[]>([]);
   const [row,setRow]=useState("1"),[answer,setAnswer]=useState(""),[reason,setReason]=useState(""),[reference,setReference]=useState("");
@@ -33,7 +35,17 @@ export function DatasetCenter(){
     }catch(e){if(token===generation.current)setError(e instanceof Error?e.message:"Dosya okunamadı.");}
     finally{if(token===generation.current)setBusy(false);}
   }
-  function clear(){generation.current++;setResult(null);setOriginal(null);setHistory([]);resetEditor();setAllowed(false);setError("");setBusy(false);if(fileRef.current)fileRef.current.value="";}
+  function clear(){setBuilderKey(v=>v+1);clearPreview();}
+  function clearPreview(){generation.current++;setResult(null);setOriginal(null);setHistory([]);resetEditor();setAllowed(false);setError("");setBusy(false);if(fileRef.current)fileRef.current.value="";}
+  function setBuildPreview(data:DatasetPreview){
+    clearPreview();
+    setResult(data);setOriginal(data);
+  }
+  function switchMode(next:"import"|"create"){
+    if(next===mode)return;
+    clear();
+    setMode(next);
+  }
   async function applyCorrection(){
     if(!result||!currentRow||busy||history.length>=DATASET_MAX_CORRECTIONS)return;
     const token=++generation.current;setAllowed(false);setError("");setBusy(true);
@@ -59,11 +71,17 @@ export function DatasetCenter(){
   }
   return <section className="nova-settings-panel" aria-label="Veri Seti Merkezi">
     <h2>Veri Seti Merkezi</h2>
-    <p>Yerel JSONL dosyanı incele. Dosya sunucuya, modele veya Hugging Face'e gönderilmez; kaydedilmez. Yalnızca seçtiğin dosya okunur.</p>
+    <p>Yerel JSONL dosyanı incele veya yeni veri seti hazırla. İçerik sunucuya, modele veya Hugging Face'e gönderilmez; kaydedilmez.</p>
     <p>Her satırda input, output, source, license, group ve split alanları olmalı. Bölümler: train, validation, test. Aynı grup farklı bölümlere giremez.</p>
-    <div className="nova-settings-field"><label htmlFor="dataset-file">JSONL seç (en fazla 2 MiB)</label>
+    <div className="nova-settings-field">
+      <button type="button" aria-pressed={mode==="import"} onClick={()=>switchMode("import")}>JSONL dosyası incele</button>
+      <button type="button" aria-pressed={mode==="create"} onClick={()=>switchMode("create")}>Yeni veri seti oluştur</button>
+      <small>Görünüm değiştirmek veya temizlemek kaydedilmemiş taslağı ve önizlemeyi sıfırlar.</small>
+      <button type="button" onClick={clear}>Temizle</button>
+    </div>
+    {mode==="import"?<div className="nova-settings-field"><label htmlFor="dataset-file">JSONL seç (en fazla 2 MiB)</label>
       <input id="dataset-file" ref={fileRef} type="file" accept=".jsonl" onChange={e=>void select(e.target.files?.[0])}/>
-      <button type="button" onClick={clear}>Temizle</button></div>
+    </div>:<DatasetDraftBuilder key={builderKey} onPreview={setBuildPreview} onEdit={clearPreview}/>}
     {busy&&<p role="status">Yerelde doğrulanıyor…</p>}
     {error&&<p role="alert">{error}</p>}
     {result&&<div className="settings-card"><h3>{result.count} kayıt doğrulandı</h3>
@@ -90,6 +108,7 @@ export function DatasetCenter(){
       <label><input type="checkbox" checked={allowed} disabled={busy} onChange={e=>setAllowed(e.target.checked)}/> Bu verileri kullanma hakkım var; kişisel ve gizli bilgileri kontrol ettim.</label>
       <p>Bu kontrol lisans veya anonimlik garantisi değildir. Eğitim başlatılmaz.</p>
       {(Object.keys(splitNames) as Split[]).map(s=><p key={s}>{splitNames[s]}: {result.parts[s].count} kayıt <button type="button" disabled={!allowed||busy} onClick={()=>download(`nova10-${s}.jsonl`,result.parts[s].jsonl)}>İndir</button></p>)}
+      {original&&mode==="create"&&<button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-original.jsonl",datasetJsonl(original))}>Tam orijinal JSONL indir</button>}
       {history.length>0&&<button type="button" disabled={!allowed||busy} onClick={()=>download("nova10-dataset-revision.jsonl",datasetJsonl(result))}>Düzeltilmiş JSONL indir</button>}
       {original&&history.length>0&&<div className="nova-settings-field">
         <p>Geri yükleme dosyası düzeltilmiş yanıtları ve gerekçeleri içerir. Yerel olarak sakla; orijinal JSONL ayrıca gereklidir.</p>

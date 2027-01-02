@@ -20,7 +20,7 @@ function fail(line:number,code:string):never{throw new Error(`Satır ${line}: ${
 // @purpose Validate explicit dataset rows and isolate evaluation groups.
 // @reason Avoid cross-split leakage or silent conflicting examples.
 // @contract No inferred rights, no auto correction, no network, no source writes.
-export async function previewDataset(bytes:Uint8Array<ArrayBuffer>):Promise<DatasetPreview>{
+function parseDatasetRows(bytes:Uint8Array<ArrayBuffer>,requireAllSplits:boolean):{rows:Row[];parts:Record<Split,Row[]>}{
   if(!bytes.length||bytes.length>DATASET_MAX_BYTES)throw Error("Dosya sınırı: 2 MiB.");
   const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   const lines=text.split(/\r?\n/u);if(lines.at(-1)==="")lines.pop();
@@ -46,13 +46,17 @@ export async function previewDataset(bytes:Uint8Array<ArrayBuffer>):Promise<Data
     const row={input:r.input,output:r.output,source:r.source,license:r.license,group:r.group,split:r.split};
     rows.push(row);parts[r.split].push(row);
   }
-  if(splits.some(s=>!parts[s].length))throw Error("Her bölümde en az bir ayrı grup olmalı.");
+  if(requireAllSplits&&splits.some(s=>!parts[s].length))throw Error("Her bölümde en az bir ayrı grup olmalı.");
+  return {rows,parts};
+}
+export async function previewDataset(bytes:Uint8Array<ArrayBuffer>):Promise<DatasetPreview>{
+  const {rows,parts}=parseDatasetRows(bytes,true);
   const result={} as DatasetPreview["parts"];
   for(const s of splits){
     const jsonl=parts[s].map(row=>JSON.stringify(row)).join("\n")+"\n";
     result[s]={count:parts[s].length,jsonl,sha256:await sha(encoder.encode(jsonl))};
   }
-  return {sourceHash:await sha(bytes),count:lines.length,rows,parts:result};
+  return {sourceHash:await sha(bytes),count:rows.length,rows,parts:result};
 }
 
 export type DatasetCorrection={row:number;before_sha256:string;after_sha256:string;parent_sha256:string;revision_sha256:string;reason:string;reference:string};
@@ -112,4 +116,39 @@ export async function restoreDataset(original:DatasetPreview,bytes:Uint8Array<Ar
   if(!active())throw Error("Geri yükleme iptal edildi.");
   if(raw!==datasetReplayFile(original,preview,steps))return reject();
   return {preview,steps};
+}
+
+// @dev-id NOVA10-DATASET-005
+// @purpose Create/edit a bounded local dataset without weakening final split validation.
+// @contract Draft can be incomplete; export always uses strict previewDataset.
+// No inferred licence, network, automatic training or persistence.
+export const DATASET_BUILDER_MAX_ROWS=1000;
+const DRAFT_KEYS=["input","output","source","license","group","split"] as const;
+export function validateDatasetDraft(rows:readonly Row[]):readonly Row[]{
+  if(!Array.isArray(rows)||rows.length>DATASET_BUILDER_MAX_ROWS)throw Error("En fazla 1000 taslak kayıt oluşturulabilir.");
+  if(!rows.length)return [];
+  // Exact own keys; do not project away undefined/extra fields.
+  if(rows.some(r=>!r||typeof r!=="object"||Array.isArray(r)||Object.keys(r).length!==DRAFT_KEYS.length||!DRAFT_KEYS.every(k=>Object.hasOwn(r,k)&&typeof r[k]==="string")))throw Error("Altı alan gerekli.");
+  const bytes=encoder.encode(rows.map(r=>JSON.stringify(r)).join("\n")+"\n");
+  return parseDatasetRows(bytes,false).rows;
+}
+export async function previewDatasetDraft(rows:readonly Row[]):Promise<DatasetPreview>{
+  const validated=validateDatasetDraft(rows);
+  return previewDataset(encoder.encode(validated.map(r=>JSON.stringify(r)).join("\n")+"\n"));
+}
+// Excel'den düz TSV: kesin başlık, altı sütun; alıntı/satır içi sekme
+// varsayılmaz. Çok satırlı metin için normal kayıt düzenleyicisini kullan.
+export function parseDatasetTsv(text:string):readonly Row[]{
+  if(typeof text!=="string"||encoder.encode(text).length>DATASET_MAX_BYTES)throw Error("Yapıştırma sınırı: 2 MiB.");
+  const lines=text.replace(/^\uFEFF/u,"").split(/\r?\n/u);
+  if(lines.at(-1)==="")lines.pop();
+  if(lines.shift()!==DRAFT_KEYS.join("\t"))throw Error("Başlık sırası: input, output, source, license, group, split (sekme ayrılmış).");
+  if(!lines.length||lines.length>DATASET_BUILDER_MAX_ROWS)throw Error("1–1000 kayıt gerekli.");
+  const rows=lines.map((line,index)=>{
+    const fields=line.split("\t");
+    if(fields.length!==6)fail(index+2,"Altı sekme ayrılmış alan gerekli");
+    const [input,output,source,license,group,split]=fields;
+    return {input,output,source,license,group,split:split as Split};
+  });
+  return validateDatasetDraft(rows);
 }

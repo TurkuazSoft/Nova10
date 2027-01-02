@@ -51,6 +51,17 @@ gerekir. Hash zinciri gercek kaynak hakki, gerekcenin dogrulugu veya
 yazarin kimligi icin imza degildir. Kayitlar tarayici disina cikmaz; otomatik egitim veya kalici
 veri deposu yoktur.
 
+P0.80d: aynı Veri Seti Merkezi içinde yeni yerel taslak oluşturma.
+Elle kayıt ekleme/düzenleme/çıkarma veya kesin altı sütun başlığı ile
+Excel düz TSV yapıştırma. En çok 1000 taslak/2 MiB, açık kaynak ve kullanım
+hakkı, normalize mükerrer girdi ve grup sızıntısı reddi; taslak geçici
+eksik olabilir ama üç bölüm eksiksiz değilse final önizleme/indirme yok.
+Tam orijinal JSONL, mevcut bölüm dosyaları ve SHA manifesti açık hak
+teyidiyle indirilir. Düzenleme önceki önizleme ve teyidi iptal eder.
+Görünüm değiştirme/temizleme yerel taslağı siler; sunucuya kayıt, otomatik
+eğitim, kaynak hakları doğrulaması veya dış yükleme yoktur. Gerçek owner
+React/browser kabulü ve veri yedeği/sunucu isteği olmaması ayrıca kapıdır.
+
 GitHub kaynak kodu/şema/eğitim araçları için; [Hugging Face Dataset
 depoları](https://huggingface.co/docs/hub/datasets-adding) isteğe bağlı
 özel veri seti sürümleri için. Yerel varsayılan, açık izinli fine-grained

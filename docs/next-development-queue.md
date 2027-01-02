@@ -67,7 +67,7 @@ production varsayılanı, gerçek kişisel veri migration'ı veya release değil
 | Multimodal | Görüntü/STT/TTS ve gerçek portable model kabulü açık. |
 | AURA / iş alanı | WASI kod ve dosya çalışma alanı var. Gerçek dar native AURA worker grant ve fiziksel pilot ayrı. |
 | Yönetim/UI | Yetkili native çalışma alanında mevcut modal ve Gözcü geçmişi gerçek React/Windows fixture kabulü. Her yeni görünür menü gerçek izin ve paket kabulüne bağlı. |
-| Veri Seti Merkezi | Yerel JSONL önizleme/split, düzeltme, hash zincirli replay ve indirme var. Yeni veri oluşturma/import kolaylığı, kalıcı version store, Parquet ve ayrı onaylı private sync açık. |
+| Veri Seti Merkezi | Yerel JSONL önizleme/split, düzeltme, hash zincirli replay ve indirme var. Yeni yerel elle kayıt/Excel TSV taslak adayı geliştiriliyor; kalıcı version store, Parquet ve ayrı onaylı private sync açık. |
 | Scheduler + telemetri | İmzalı UTC plan, ayrı rol ve foreground/bağımsız native yaşam döngüsü geliştirme adayları; kabul edilene kadar yalnız aday. Dış telemetri varsayılan kapalı; merkez ve açık onay ayrı. |
 | Gözcü | Yerel sağlık, seçili model önerisi ve sistem ölçüm geçmişi kabul edildi. Zamanlanmış ölçümler sırada; izole sürüm hazırlama, performans kıyaslama, hata bildirimi siyaseti ve kullanıcı onaylı güvenli geçiş açık. |
 | WhatsApp / modeller | Yerel modeli, PDF/OCR ve exact OEM sorgusu birleştiren QA mevcut. İş emri/ruhsat/tedarik listesi için yerel yapılandırılmış intake, insan onaylı yanıt taslakları; gerçek WhatsApp Business API ve gated Bilge fiziksel kabulü ayrı. |

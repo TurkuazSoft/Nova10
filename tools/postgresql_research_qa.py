@@ -181,6 +181,49 @@ def exercise_dataset_browser(page):
         panel.get_by_role("button",name="Temizle",exact=True).click()
         expect(field).to_have_value("")
         expect(summary).to_have_count(0)
+        # New local dataset: incomplete draft cannot export, exact source
+        # and split checks survive both manual entry and pasted TSV.
+        panel.get_by_role("button",name="Yeni veri seti oluştur",exact=True).click()
+        builder=panel.get_by_role("region",name="Yeni yerel veri seti")
+        builder.get_by_label("Girdi / soru").fill(rows[0]["input"])
+        builder.get_by_label("Doğrulanmış yanıt").fill(rows[0]["output"])
+        builder.get_by_label("Kaynak ve dayanak").fill(rows[0]["source"])
+        builder.get_by_label("Kullanım hakkı / lisans").fill(rows[0]["license"])
+        builder.get_by_label("Grup (aynı araç / aynı örnek ailesi)").fill(rows[0]["group"])
+        builder.get_by_role("button",name="Kaydı ekle",exact=True).click()
+        builder.get_by_role("button",name="Taslağı doğrula ve önizle").click()
+        expect(builder.get_by_role("alert")).to_contain_text("Her bölüm")
+        expect(summary).to_have_count(0)
+        builder.get_by_text("Excel'den kayıt yapıştır (TSV)",exact=True).click()
+        keys=("input","output","source","license","group","split")
+        tsv="\t".join(keys)+"\n"+"\n".join("\t".join(row[key] for key in keys) for row in rows[1:])
+        paste=builder.get_by_label("Sekme ayrılmış kayıtlar")
+        paste.fill(tsv+"\n"+"\t".join(rows[1][key] for key in keys))
+        builder.get_by_role("button",name="Yapıştırılan kayıtları ekle").click()
+        expect(builder.get_by_role("alert")).to_contain_text("Mükerrer")
+        expect(builder.get_by_text("1/1000 kayıt",exact=False)).to_be_visible()
+        paste.fill(tsv)
+        builder.get_by_role("button",name="Yapıştırılan kayıtları ekle").click()
+        expect(builder.get_by_text("3/1000 kayıt",exact=False)).to_be_visible()
+        builder.get_by_role("button",name="Taslağı doğrula ve önizle").click()
+        expect(panel.get_by_text("3 kayıt doğrulandı")).to_be_visible()
+        full=panel.get_by_role("button",name="Tam orijinal JSONL indir")
+        expect(full).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:full.click()
+        require(Path(dl.value.path()).read_bytes()==source,"PG_DATASET_BUILDER_EXACT_EXPORT")
+        builder.get_by_label("Mevcut kayıt").select_option("0")
+        builder.get_by_label("Doğrulanmış yanıt").fill("Reviewed locally")
+        expect(full).to_have_count(0)
+        builder.get_by_role("button",name="Kaydı düzenle").click()
+        builder.get_by_role("button",name="Taslağı doğrula ve önizle").click()
+        expect(full).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:full.click()
+        require(Path(dl.value.path()).read_bytes()==encoded([dict(rows[0],output="Reviewed locally"),*rows[1:]]),"PG_DATASET_BUILDER_EDIT_EXPORT")
+        panel.get_by_role("button",name="JSONL dosyası incele",exact=True).click()
+        expect(builder).to_have_count(0)
+        expect(field).to_have_value("")
         choose(source)
         expect(summary).to_be_disabled()
         page.keyboard.press("Escape")
@@ -764,6 +807,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["research_owner_browser_fixture"]=browser_result
         receipt["research_page_preview_browser_fixture"]=browser_result
         receipt["dataset_local_preview_browser"]=browser_result
+        receipt["dataset_local_builder_browser"]=browser_result
         receipt["calendar_owner_tasks_browser"]=browser_result
         receipt["calendar_owner_backup_browser"]=browser_result
         receipt["calendar_owner_signed_time_browser"]=browser_result

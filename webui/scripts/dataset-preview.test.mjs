@@ -85,3 +85,39 @@ test("replay rejects tampered intermediate, duplicate and unknown fields, mismat
  await assert.rejects(restoreDataset(original,enc.encode(journal),()=>++calls<2));
  assert.deepEqual(original.rows,rows);
 });
+
+test("manual draft permits incomplete splits but final preview stays strict",async()=>{
+ const {validateDatasetDraft,previewDatasetDraft}=await import("../src/datasetPreview.ts");
+ const first=validateDatasetDraft([rows[0]]);
+ assert.deepEqual(first,[rows[0]]);
+ await assert.rejects(previewDatasetDraft(first),/Her bölüm/);
+ const complete=validateDatasetDraft([...first,...rows.slice(1)]);
+ const result=await previewDatasetDraft(complete);
+ assert.equal(result.sourceHash,createHash("sha256").update(bytes(rows)).digest("hex"));
+ assert.deepEqual(result.rows,rows);
+ assert.deepEqual(first,[rows[0]]);
+});
+test("draft rejects duplicate and conflicting groups before complete",async()=>{
+ const {validateDatasetDraft}=await import("../src/datasetPreview.ts");
+ for(const bad of [
+  [rows[0],{...rows[0],input:" SORU  0 ",output:"new"}],
+  [rows[0],{...rows[1],group:" GROUP 0 "}],
+  [{...rows[0],license:""}],
+  [{...rows[0],extra:"secret"}],
+  [{...rows[0],input:{toJSON:()=>"ignored"}}],
+  [{...rows[0],split:"other"}]
+ ])assert.throws(()=>validateDatasetDraft(bad));
+ assert.throws(()=>validateDatasetDraft(Array(1001).fill(rows[0])));
+});
+test("TSV imports exact six columns; all-or-nothing malformed rows and explicit rights",async()=>{
+ const {parseDatasetTsv,validateDatasetDraft,previewDatasetDraft}=await import("../src/datasetPreview.ts");
+ const keys=["input","output","source","license","group","split"];
+ const tsv=keys.join("\t")+"\r\n"+rows.slice(1).map(r=>keys.map(k=>r[k]).join("\t")).join("\r\n")+"\r\n";
+ assert.deepEqual(parseDatasetTsv(tsv),rows.slice(1));
+ assert.deepEqual(parseDatasetTsv("\uFEFF"+tsv),rows.slice(1));
+ const before=validateDatasetDraft([rows[0]]);
+ assert.deepEqual((await previewDatasetDraft([...before,...parseDatasetTsv(tsv)])).rows,rows);
+ for(const bad of [tsv.replace("license","rights"),tsv+"\t\t\t\t\t\n",tsv.replace("CC0",""),tsv+"bad",tsv.replace("validation","bogus")])
+   assert.throws(()=>parseDatasetTsv(bad));
+ assert.deepEqual(before,[rows[0]]);
+});
