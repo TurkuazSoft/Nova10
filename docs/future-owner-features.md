@@ -456,3 +456,29 @@ kapsamı henüz yoktur. Bunlar ayrı aşamada, mevcut sistem kimlik rolünü
 Gözcü'ye vermeden tamamlanacak. Gerçek scheduler ile owner-only
 periyodik sağlık örneği henüz çalışmaz; yeni timer yok, external telemetry
 kapalı. Windows gerçek fixture kabulü ayrıca zorunludur.
+
+### GÖZCÜ-04b: Ayrı dar rol ve DPAPI kasa sözleşmesi (fixture adayı)
+
+Mevcut beş login rolü ve beş satırlı DPAPI kasası değiştirilmez.
+Ayrı `nova10_maintenance` rolünün tek satırlı domain/version/cluster
+UUID + PostgreSQL system identifier bağlı şifreli sidecar kaydı,
+system telemetry tablosu ve yalnız gerekli kolon grant'leri ayrı
+atomik transaction içinde hazırlanır. Bu aday yalnız açık
+`nova10_qa_bootstrap` fixture onayında kullanılır; normal başlangıç,
+live cluster/adoption/otomatik repair veya gerçek sahip UI yolu yoktur.
+Kısmi obje, eksik/elevated rol, üyelik, şema/ACL/işlev grant'i drift,
+değişmiş ciphertext veya kimlik ve son custody kaybı reddedilir.
+Sabit SCRAM bağlantı yalnız nova10 veritabanı ve ayrı açık fixture
+işaretiyle çalışır. Bu kabul nova10 uygulama ilişkileriyle sınırlıdır;
+PostgreSQL'in diğer template/default database PUBLIC ACL'leri
+değiştirilmez. Mevcut hesap, ayar, kullanıcı tablosu ve iki kasa
+telemetry rolünden okunamaz. Mevcut login rollerinden telemetry/ayrı
+kasa okunamaz. Yeni ürün host kabulü sonraki aşamadır.
+
+Gerçek PostgreSQL role/ACL, rollback ve existing backup invariance
+testi Linux dahil; Linux yalnız bellekte opaque sentetik seal seam'i
+kullanır, Windows gerçek native current-user DPAPI ile mevcut
+fixture cluster'ının gerçek aynı-cluster restart kapısında credential
+ve tek sentetik kayıt tekrar okunur. Windows gate koşulmadan gerçek
+native kabul raporlanmaz. Telemetry scheduler, UI ve harici gönderim
+bu aşamada yoktur.

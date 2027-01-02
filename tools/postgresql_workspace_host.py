@@ -34,10 +34,12 @@ def _require(condition):
         raise PermissionError(DENIED)
 
 
-def _connect_fixed(port, role, password, custody, *, database=DATABASE):
+def _connect_fixed(port, role, password, custody, *, database=DATABASE, maintenance_candidate=False):
     """Exact loopback, SCRAM, known role; no ambient libpq config or passwords."""
     _require(type(port) is int and 1024 <= port <= 65535
-             and role in (*LOGIN_ROLES, *BOOTSTRAP_ROLES)
+             and type(maintenance_candidate) is bool
+             and ((role=="nova10_maintenance" and database==DATABASE) if maintenance_candidate
+                  else role in (*LOGIN_ROLES, *BOOTSTRAP_ROLES))
              and (database==DATABASE or database=="postgres" and role in BOOTSTRAP_ROLES)
              and type(password) is str and re.fullmatch(r"[0-9a-f]{64}", password)
              and not any(key.upper().startswith("PG") for key in os.environ))
