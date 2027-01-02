@@ -241,6 +241,38 @@ class WindowsQAPackageTests(unittest.TestCase):
         validate_native_qa_prerequisites(
             b"[hf-gguf-qa] [hf-portable-converter-qa] [coding-portable-package-qa] [pdf-app-qa]",object(),object())
 
+    def test_ocr_package_requires_exact_explicit_candidate(self):
+        from tools.windows_qa_package import validate_native_qa_prerequisites
+        marker=b"[coding-portable-package-qa] [pdf-app-qa] [ocr-candidate-qa] [ocr-packaged-app-qa]"
+        with self.assertRaisesRegex(PackageError,"^QA_OCR_PACKAGE_EXPLICIT_INPUT$"):
+            validate_native_qa_prerequisites(marker,object(),object())
+        with self.assertRaisesRegex(PackageError,"^QA_OCR_PACKAGE_EXPLICIT_INPUT$"):
+            validate_native_qa_prerequisites(b"plain",None,None,object())
+        with self.assertRaisesRegex(PackageError,"^QA_OCR_PACKAGE_MARKERS$"):
+            validate_native_qa_prerequisites(b"[ocr-packaged-app-qa]",None,None,object())
+        validate_native_qa_prerequisites(marker,object(),object(),object())
+
+    def test_ocr_package_stage_refuses_existing_runtime_and_changed_archive(self):
+        from tools.windows_qa_package import stage_packaged_ocr
+        stage=self.root/"package";stage.mkdir()
+        runtime=stage/"runtime";runtime.mkdir()
+        exe=stage/"nova10.exe";exe.write_bytes(b"fixture")
+        artifact=self.root/"ocr.zip";artifact.write_bytes(b"changed")
+        scratch=self.root/"staging"
+        (runtime/"pdf").mkdir()
+        (runtime/"pdf"/"existing").write_bytes(b"preserve")
+        target=runtime/"ocr";target.mkdir()
+        (target/"existing").write_bytes(b"preserve too")
+        with self.assertRaisesRegex(PackageError,"^QA_OCR_PACKAGE_FRESH_STAGE$"):
+            stage_packaged_ocr(artifact,exe,stage,scratch)
+        self.assertEqual((target/"existing").read_bytes(),b"preserve too")
+        (target/"existing").unlink();target.rmdir()
+        with self.assertRaisesRegex(PackageError,"^QA_OCR_PACKAGE_ARTIFACT_PIN$"):
+            stage_packaged_ocr(artifact,exe,stage,scratch)
+        self.assertFalse(scratch.exists())
+        self.assertFalse(target.exists())
+        self.assertEqual((runtime/"pdf"/"existing").read_bytes(),b"preserve")
+
     def test_pdf_model_scenario_isolated_from_workspace_file_fixture(self):
         import ast
         import base64

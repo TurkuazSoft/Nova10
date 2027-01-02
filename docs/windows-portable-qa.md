@@ -297,3 +297,13 @@ Windows metin satır sonları kanonik SVG'ye dönüştürülür; içerik
 değişikliği reddedilir. Tepsi başlangıcında ayrıca paketlenmiş Python
 ile gerçek yerel ikon yükleme ve kayıt ön kontrolü, ardından tam EXE
 başlatma ve piksel karşılaştırması yapılır.
+
+
+### Opsiyonel OCR birlesik aday
+
+Acik build marker ve SHA-dogrulanmis girdiyle uretilen QA paketinin
+`runtime/ocr/` ve `runtime/ocr-raster/` dizinleri ayni `nova10.exe`
+ile kullanilir. Paketleme mevcut kurulum veya modellere dokunmaz.
+Mevcut `--postgresql-workspace` owner oturumu, PDF yonetimi, PNG OCR ve
+secili PDF sayfasi OCR icin ayri acik onay ister. Onay yoksa yetki yok;
+runtime otomatik indirilmez. Bu bir test adayi, production release degil.

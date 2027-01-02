@@ -191,6 +191,45 @@ def native_preflight(root):
     return bridge
 
 
+def verify_packaged_owner_admission(root):
+    """Existing foreground consent with real packaged native statuses; synthetic identity."""
+    from unittest.mock import patch
+    from services.pdf_native_bridge import InstalledPdfCandidate
+    from services.ocr_raster_native_bridge import InstalledRasterCandidate
+    from services.project_memory_session import WindowsAccountObservation
+    from tools.postgresql_local_workspace import select_installed_ocr, select_installed_raster
+    from tools.portable_postgresql import PortablePostgreSQLError
+
+    class FixtureTty(io.StringIO):
+        def isatty(self):
+            return True
+
+    pdf=InstalledPdfCandidate(root)
+    require(pdf.status(),"OCR_PACKAGE_PDF_STATUS")
+    owner=WindowsAccountObservation("a"*64,(1,2),1)
+    other=WindowsAccountObservation("b"*64,(3,4),2)
+    def args(answer):
+        return dict(app_root=root,before=owner,source=FixtureTty(answer),output=FixtureTty())
+    with patch("tools.postgresql_local_workspace.read_windows_account",return_value=owner) as observe:
+        require(select_installed_ocr(pdf_bridge=None,**args("EVET\n")) is None,"OCR_PACKAGE_NO_PDF")
+        require(select_installed_ocr(pdf_bridge=pdf,**args("HAYIR\n")) is None,"OCR_PACKAGE_DECLINE")
+        ocr=select_installed_ocr(pdf_bridge=pdf,**args("EVET\n"))
+        require(isinstance(ocr,InstalledOcrCandidate) and ocr.exe==pdf.exe,"OCR_PACKAGE_OWNER_OCR")
+        require(select_installed_raster(ocr_bridge=None,**args("EVET\n")) is None,"OCR_PACKAGE_NO_OCR")
+        require(select_installed_raster(ocr_bridge=ocr,**args("HAYIR\n")) is None,"OCR_PACKAGE_RASTER_DECLINE")
+        raster=select_installed_raster(ocr_bridge=ocr,**args("EVET\n"))
+        require(isinstance(raster,InstalledRasterCandidate) and raster.exe==pdf.exe,"OCR_PACKAGE_OWNER_RASTER")
+        observe.side_effect=[owner,other]
+        try:
+            select_installed_raster(ocr_bridge=ocr,**args("EVET\n"))
+        except PortablePostgreSQLError:
+            pass
+        else:
+            raise RuntimeError("OCR_PACKAGE_OWNER_CHANGE")
+    return {"status":"PASS","identity":"synthetic","native_status":"PASS",
+            "activation":"explicit-session-only","physical_owner":"NOT_RUN"}
+
+
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--artifact",type=Path,required=True)

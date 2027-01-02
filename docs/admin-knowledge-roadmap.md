@@ -1274,3 +1274,20 @@ Ayri raster onayli/uyumsuz kok negatif testleri eklendi. PG tarayici
 hata kodlari kapali izin listesine eklendi; ham hata metni yazilmaz.
 Bu duzeltme Windows tarayici kabulunu atlamaz; gercek hata fazinin
 kesin kaniti/yeni CI sonucu bekleniyor.
+
+
+### P0.80 — Tek portable adayda PDF + OCR
+
+GOAL: mevcut tek `nova10.exe` ve mevcut owner Belgeler akisi icin dogrulanmis
+Windows PDF, PNG OCR ve secili PDF sayfasi OCR runtime'larini ayni test
+paketinde birlestirmek. `[ocr-packaged-app-qa]` ancak `[pdf-app-qa]` ve
+`[ocr-candidate-qa]` ile, onceki kabul edilmis SHA-pinli artifact'in acik
+build girdisi olmasiyla etkin. Ayni paket 15 OCR + manifest ve 129 raster
+dosyasini dogrular, normal Python/PDF/WASI korunur; paket kokunde yeni
+launcher veya global kurulum yok. Paket dagitim manifesti iki engine
+envanterini kapsar. Kopya paket uzerinde ayni EXE ile gercek native PNG
+ve secili raster preflight (tamper, iptal, TR/EN/OEM, text/range ret);
+ayri owner onaylari ve varsayilan kapali davranis aynen korunur.
+Windows derleme/paket smoke CI sonucu bekleniyor. Kullaniciya ait
+mevcut kurulumlara otomatik indirme, overwrite veya production gecisi yok.
+Owner etkileşimli fiziksel PC kabulü ayrica gerekli.

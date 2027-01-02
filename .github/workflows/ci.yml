@@ -372,6 +372,19 @@ jobs:
           py -3.12 -B -m tools.verify_hf_gguf_conversion $base $py
           if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_CONVERSION_FAILED" }
           "NOVA10_HF_GGUF_QA=$base" >> $env:GITHUB_ENV
+      - name: Retrieve explicitly selected accepted portable OCR inputs
+        shell: pwsh
+        env:
+          BASELINE_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[ocr-packaged-app-qa\]') { exit 0 }
+          $artifact = Join-Path $env:RUNNER_TEMP "n10-ocr-package-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          if (Test-Path -LiteralPath $artifact) { throw "QA_OCR_PACKAGE_ARTIFACT_EXISTS" }
+          curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 120 --header "Authorization: Bearer $env:BASELINE_TOKEN" --header "Accept: application/vnd.github+json" --output $artifact "https://api.github.com/repos/TurkuazSoft/Nova10/actions/artifacts/18409772107/zip"
+          if ($LASTEXITCODE -ne 0) { throw "QA_OCR_PACKAGE_ARTIFACT_DOWNLOAD" }
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '483bda5e39abd4e3b4bd88f6b5fc6d51468621bce347aa6acf84e046360fc788') { throw "QA_OCR_PACKAGE_ARTIFACT_PIN" }
+          "NOVA10_PACKAGED_OCR_ARTIFACT=$artifact" >> $env:GITHUB_ENV
       - name: Build, package and test exact Windows x64 QA candidate
         id: package
         shell: pwsh
@@ -386,6 +399,7 @@ jobs:
             $packageArgs += @('--coding-guest-archive', "$env:RUNNER_TEMP/coding-portable-inputs/guest/guest.zip",
               '--coding-notices', "$env:RUNNER_TEMP/coding-portable-inputs/notices/THIRD-PARTY-NOTICES.zip")
           }
+          if ($env:NOVA10_PACKAGED_OCR_ARTIFACT) { $packageArgs += @('--ocr-artifact', $env:NOVA10_PACKAGED_OCR_ARTIFACT) }
           python -B -m tools.windows_qa_package --expected-sha $env:EXPECTED_SOURCE_SHA --work-root $qa --baseline-artifact $env:NOVA10_QA_BASELINE @packageArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload verified test-only package and receipt

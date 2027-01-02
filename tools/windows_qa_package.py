@@ -59,7 +59,7 @@ def need(condition, code):
         raise PackageError(code)
 
 
-def validate_native_qa_prerequisites(subject, coding_guest, coding_notices):
+def validate_native_qa_prerequisites(subject, coding_guest, coding_notices, ocr_artifact=None):
     """Check exact candidate marker dependencies before expensive native work."""
     need(type(subject) is bytes, "QA_SUBJECT_INVALID")
     if b"[pdf-app-qa]" in subject:
@@ -67,8 +67,50 @@ def validate_native_qa_prerequisites(subject, coding_guest, coding_notices):
              "QA_PDF_HOST_NOTICE_MARKER_REQUIRED")
         need(coding_guest is not None and coding_notices is not None,
              "QA_PDF_HOST_NOTICE_PREREQUISITE")
+    has_ocr = b"[ocr-packaged-app-qa]" in subject
+    need(has_ocr == (ocr_artifact is not None), "QA_OCR_PACKAGE_EXPLICIT_INPUT")
+    if has_ocr:
+        need(b"[pdf-app-qa]" in subject and b"[ocr-candidate-qa]" in subject,
+             "QA_OCR_PACKAGE_MARKERS")
     if b"[hf-portable-converter-qa]" in subject:
         need(b"[hf-gguf-qa]" in subject,"QA_PORTABLE_CONVERTER_GGUF_MARKER_REQUIRED")
+
+
+# @dev-id NOVA10-PACK-019
+# @purpose Stage accepted OCR engines into the same fresh portable build.
+# @reason The existing owner flow must use the actual packaged EXE, not a second launcher.
+# @contract No user installation, overwrite, network access, or automatic OCR grant.
+def stage_packaged_ocr(artifact, exe, stage, scratch):
+    from tools.verify_ocr_bridge_qa import (stage as stage_ocr, stage_raster,
+        OUTER_SHA, OUTER_BYTES, INNER_SHA, RASTER_INNER_SHA, RASTER_MANIFEST_SHA)
+    from services.ocr_native_bridge import MANIFEST
+    from services.ocr_raster_native_bridge import INVENTORY
+    runtime = stage / "runtime"
+    targets = [runtime / n for n in ("ocr", "ocr-raster")]
+    need(stage.is_absolute() and stage.resolve() == stage and plain(stage)
+         and runtime.is_dir() and plain(runtime) and runtime.resolve() == runtime
+         and all(not x.exists() and not x.is_symlink() for x in targets),
+         "QA_OCR_PACKAGE_FRESH_STAGE")
+    need(not scratch.exists() and scratch.parent.resolve() == scratch.parent
+         and plain(scratch.parent), "QA_OCR_PACKAGE_SCRATCH")
+    need(artifact.is_absolute() and plain(artifact) and artifact.is_file()
+         and artifact.stat().st_size == OUTER_BYTES and digest(artifact) == OUTER_SHA,
+         "QA_OCR_PACKAGE_ARTIFACT_PIN")
+    # Existing reviewed archive validator checks both manifests and every
+    # entry before any destination engine is created.
+    stage_ocr(artifact, exe, scratch)
+    stage_raster(artifact, scratch)
+    for target in targets:
+        shutil.copytree(scratch / "runtime" / target.name, target)
+    need(sha_inventory(targets[0]) == sha_inventory(scratch / "runtime/ocr")
+         and sha_inventory(targets[1]) == sha_inventory(scratch / "runtime/ocr-raster"),
+         "QA_OCR_PACKAGE_COPY_MISMATCH")
+    return {"artifact_sha256": OUTER_SHA, "ocr_archive_sha256": INNER_SHA,
+            "ocr_manifest_sha256": MANIFEST, "raster_archive_sha256": RASTER_INNER_SHA,
+            "raster_manifest_sha256": RASTER_MANIFEST_SHA, "raster_inventory_sha256": INVENTORY,
+            "ocr_files": len(sha_inventory(targets[0])),
+            "raster_files": len(sha_inventory(targets[1])),
+            "owner_activation": "explicit-session-only", "qa_only": True}
 
 
 def digest(path: Path):
@@ -330,7 +372,7 @@ def verify_extracted(root, expected_manifest_sha):
 
 
 class Build:
-    def __init__(self, root: Path, work: Path, expected: str, baseline: Path, *, coding_guest=None, coding_notices=None):
+    def __init__(self, root: Path, work: Path, expected: str, baseline: Path, *, coding_guest=None, coding_notices=None, ocr_artifact=None):
         self.root=root
         self.work=work
         self.expected=expected
@@ -348,6 +390,7 @@ class Build:
         self.coding_notices=coding_notices
         self.coding_runtime=None
         self.pdf_runtime=None
+        self.ocr_artifact=ocr_artifact
         self.out=work/"out"
 
     def command(self,label,args,*,cwd=None,env=None,timeout=240):
@@ -402,7 +445,12 @@ class Build:
              "QA_UPGRADE_BASELINE_PREFLIGHT")
         self.receipt["upgrade_baseline_preflight"]={"artifact":OLD_ARTIFACT,"sha256":OLD_OUTER_SHA,"status":"PASS"}
         subject=self.git("log","-1","--format=%s")
-        validate_native_qa_prerequisites(subject,self.coding_guest,self.coding_notices)
+        validate_native_qa_prerequisites(subject,self.coding_guest,self.coding_notices,self.ocr_artifact)
+        if self.ocr_artifact is not None:
+            from tools.verify_ocr_bridge_qa import OUTER_SHA, OUTER_BYTES
+            need(self.ocr_artifact.is_absolute() and plain(self.ocr_artifact)
+                 and self.ocr_artifact.is_file() and self.ocr_artifact.stat().st_size == OUTER_BYTES
+                 and digest(self.ocr_artifact) == OUTER_SHA, "QA_OCR_PACKAGE_ARTIFACT_PIN")
         if b"[pdf-app-qa]" in subject:
             from tools.verify_pdf_text_qa import knowledge_model_fixture, KNOWLEDGE_MODEL_FIXTURE_SHA
             try:source=knowledge_model_fixture()
@@ -498,6 +546,8 @@ class Build:
                      and pdf_receipt["file_count"]==41,"QA_PDF_RUNTIME_PIN")
                 self.receipt["pdf_runtime"]=pdf_receipt
                 cli_features=["--features","coding-wasi-app-qa,pdf-native-app-qa"]
+                if self.ocr_artifact is not None:
+                    cli_features[1]+=",ocr-native-app-qa"
             self.receipt["coding_runtime"]=runtime
             deps=self.command("coding-rust-dependency-graph",["rustup","run",RUST,"cargo","tree","--locked","-p","nova10-cli","--target",TARGET,*cli_features,"--edges","normal,build","--prefix","none","--format","{p}|{l}"],env=build_env).decode()
             lock=json.loads(NOTICE_LOCK.read_text(encoding="utf-8"))["nova10_host"]
@@ -552,6 +602,9 @@ class Build:
             shutil.copytree(self.pdf_runtime,stage/"runtime/pdf")
             from tools.build_pdf_runtime import verify as verify_pdf_runtime
             verify_pdf_runtime(stage/"runtime/pdf",self.receipt["pdf_runtime"]["manifest_sha256"])
+        if self.ocr_artifact is not None:
+            self.receipt["ocr_packaged_runtime"]=stage_packaged_ocr(
+                self.ocr_artifact,stage/"nova10.exe",stage,self.work/"ocr-verified-stage")
         site=py/"Lib/site-packages"
         wheel_metadata(inputs["PyYAML"],"cp314-cp314-win_amd64")
         wheel_metadata(inputs["psutil"],"cp37-abi3-win_amd64")
@@ -610,6 +663,8 @@ class Build:
             manifest["coding_runtime"]=self.receipt["coding_runtime"]
         if self.pdf_runtime is not None:
             manifest["pdf_runtime"]=self.receipt["pdf_runtime"]
+        if self.ocr_artifact is not None:
+            manifest["ocr_packaged_runtime"]=self.receipt["ocr_packaged_runtime"]
         manifest_path=stage/"package-manifest.json"
         manifest_path.write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
         manifest_sha=digest(manifest_path)
@@ -665,6 +720,21 @@ class Build:
                  and proof.get("product_release") is False,"QA_KNOWLEDGE_HTTP_RECEIPT")
             self.receipt["native_pdf_knowledge_http"]=proof
             verify_extracted(extracted,manifest_sha)
+
+        if self.ocr_artifact is not None:
+            # Tamper/cancel checks run against a disposable package copy;
+            # neither the archive nor the extracted original can change.
+            from tools.verify_ocr_bridge_qa import (native_preflight, native_raster_preflight,
+                verify_packaged_owner_admission)
+            clone=self.work/"ocr-owner-smoke"
+            shutil.copytree(extracted,clone)
+            native_preflight(clone)
+            proof=native_raster_preflight(clone)
+            need(proof=={"selected_pdf_native_cli_transport":"PASS"}, "QA_OCR_PACKAGED_NATIVE")
+            self.receipt["ocr_packaged_owner_admission"]=verify_packaged_owner_admission(clone)
+            verify_extracted(clone,manifest_sha)
+            verify_extracted(extracted,manifest_sha)
+            self.receipt["native_ocr_packaged_bridge"]="PASS"
 
         probe="""import json,sys,sqlite3,yaml,psutil,tzdata
 from datetime import datetime,timezone
@@ -1111,13 +1181,14 @@ def main():
     p.add_argument("--baseline-artifact",required=True,type=Path)
     p.add_argument("--coding-guest-archive",type=Path)
     p.add_argument("--coding-notices",type=Path)
+    p.add_argument("--ocr-artifact",type=Path)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     work=args.work_root
     need(work.is_absolute() and work.resolve()==work and not work.exists(),"QA_WORK_ROOT_INVALID")
     work.mkdir()
     b=Build(root,work,args.expected_sha,args.baseline_artifact,coding_guest=args.coding_guest_archive,
-            coding_notices=args.coding_notices)
+            coding_notices=args.coding_notices,ocr_artifact=args.ocr_artifact)
     b.out.mkdir()
     code=1
     try:
