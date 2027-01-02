@@ -1029,6 +1029,8 @@ except RuntimeError as exc:
                 self.receipt["native_postgresql_actual_model"]="PASS"
                 need(b"QA_PG_ACTUAL_MAINTENANCE_PRIORITY_PASS" in result,"QA_PG_ACTUAL_MAINTENANCE_PRIORITY")
                 self.receipt["native_postgresql_actual_maintenance_priority"]="PASS"
+                need(b"QA_PG_ACTUAL_MAINTENANCE_ADVICE_HTTP_PASS" in result,"QA_PG_ACTUAL_MAINTENANCE_ADVICE_HTTP")
+                self.receipt["native_postgresql_actual_maintenance_advice_http"]="PASS"
                 need(b"QA_PG_ACTUAL_NATIVE_KNOWLEDGE_PASS" in result,"QA_PG_ACTUAL_NATIVE_KNOWLEDGE")
                 self.receipt["native_postgresql_actual_knowledge"]="PASS"
                 need(b"QA_PG_ACTUAL_WORKSPACE_RESTORE_PASS" in result,"QA_PG_ACTUAL_WORKSPACE_RESTORE")

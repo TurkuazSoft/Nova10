@@ -55,7 +55,7 @@ class LocalOllamaProvider:
         # Production composition uses the fixed default port. Override is only for isolated tests.
         self._port = port
 
-    def _request(self, method, path, data=None, *, timeout=10, deadline=None):
+    def _request(self, method, path, data=None, *, timeout=10, deadline=None, bind_abort=None):
         # Optional absolute monotonic limit for a separately bounded local
         # maintenance operation; ordinary chat retains its existing contract.
         def remaining():
@@ -65,11 +65,14 @@ class LocalOllamaProvider:
             left=deadline-monotonic()
             if left<=0:raise LocalModelError("PROVIDER_UNAVAILABLE")
             return min(timeout,left)
+        if bind_abort is not None and (deadline is None or not callable(bind_abort)):
+            raise LocalModelError("PROVIDER_DEADLINE_INVALID")
         if self._guard is not None:
             self._guard()
         payload = None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8")
         connection = http.client.HTTPConnection("127.0.0.1", self._port, timeout=remaining())
         timer = None
+        registered=False
         try:
             connection.connect()
             if self._guard is not None:
@@ -80,6 +83,9 @@ class LocalOllamaProvider:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+            if bind_abort is not None:
+                bind_abort(abort)
+                registered=True
             # Socket inactivity timeouts alone do not bound a trickle response.
             limit=remaining()
             if deadline is not None:sock.settimeout(limit)
@@ -114,6 +120,7 @@ class LocalOllamaProvider:
             if timer is not None:
                 timer.cancel()
             connection.close()
+            if registered:bind_abort(None)
 
     def inventory(self, *, include_specialized=False):
         """Bounded local tag inventory; never download, expose paths or proxy."""

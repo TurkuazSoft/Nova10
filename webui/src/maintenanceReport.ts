@@ -27,3 +27,45 @@ export function parseMaintenanceReport(raw:unknown):MaintenanceReport|null{
      r.report_status!==(r.findings.length?"attention":"measured_ok"))return null;
   return {metrics,database:{status:d.status as "ready"|"unavailable",latency_ms:d.latency_ms as number|null},engine:r.engine as Engine,findings:r.findings,suggestions:r.suggestions};
 }
+
+export type MaintenanceModel={name:string;digest:string};
+function exact(x:Record<string,unknown>,keys:string[]):boolean {
+  return Object.keys(x).sort().join(",")===[...keys].sort().join(",");
+}
+export function parseMaintenanceModels(raw:unknown):MaintenanceModel[]|null {
+  if(!record(raw)||!exact(raw,["ok","models"])||raw.ok!==true||!Array.isArray(raw.models)||raw.models.length>512)return null;
+  const models:MaintenanceModel[]=[];const names=new Set<string>();
+  const modelPattern=/^(?:(hf\.co|registry\.ollama\.ai)\/)?(?:([A-Za-z0-9][A-Za-z0-9_-]{0,63})\/)?([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,63}))?$/i;
+  for(const x of raw.models){
+    if(!record(x)||!exact(x,["name","digest"])||
+       typeof x.name!=="string"||x.name.length>256||/cloud/i.test(x.name)||
+       typeof x.digest!=="string"||!/^[a-f0-9]{64}$/.test(x.digest))return null;
+    const match=modelPattern.exec(x.name);
+    if(!match||(match[1]&&!match[2])||["nova10-bilge-9b-base","nova10-bilge-27b-translate"].includes(match[3].toLowerCase()))return null;
+    const identity=[match[1]||"registry.ollama.ai",match[2]||"library",match[3],match[4]||"latest"].join("/").toLowerCase();
+    if(names.has(identity))return null;names.add(identity);models.push({name:x.name,digest:x.digest});
+  }
+  return models;
+}
+export type MaintenanceAdviceResult={report:MaintenanceReport;primary:string|null;model:string|null};
+export function parseMaintenanceAdvice(raw:unknown,selected:MaintenanceModel):MaintenanceAdviceResult|null {
+  const report=parseMaintenanceReport(raw);
+  if(!report||!record(raw)||!exact(raw,["ok","report","advice"])||!record(raw.report)||!record(raw.advice))return null;
+  const a=raw.advice;
+  if(a.report_fingerprint!==raw.report.fingerprint)return null;
+  if(a.status==="not_run"){
+    if(!exact(a,["status","reason","priorities","report_fingerprint"])||a.reason!=="no_findings"||
+       !Array.isArray(a.priorities)||a.priorities.length!==0||report.findings.length!==0)return null;
+    return {report,primary:null,model:null};
+  }
+  if(!exact(a,["status","primary","model","priorities","report_fingerprint"])||a.status!=="prioritized"||
+     a.model!==selected.name||typeof a.primary!=="string"||!report.findings.includes(a.primary)||
+     !Array.isArray(a.priorities)||a.priorities.length!==report.findings.length)return null;
+  const order=[a.primary,...report.findings.filter(x=>x!==a.primary)];
+  for(let i=0;i<order.length;i++){
+    const item=a.priorities[i];
+    if(!record(item)||!exact(item,["code","suggestion"])||item.code!==order[i]||
+       item.suggestion!==report.suggestions[report.findings.indexOf(order[i])])return null;
+  }
+  return {report:{...report,findings:order,suggestions:order.map(x=>report.suggestions[report.findings.indexOf(x)])},primary:a.primary,model:selected.name};
+}

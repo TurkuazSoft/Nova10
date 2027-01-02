@@ -84,20 +84,22 @@ def _validate_primary(output,codes):
 # arbitrary model text, or remote fallback. The native host authorizes the
 # operation separately and supplies the absolute monotonic deadline/guard.
 class MaintenanceOllamaProvider(LocalOllamaProvider):
-    def __init__(self,model,digest,*,guard,deadline,port=11434):
+    def __init__(self,model,digest,*,guard,deadline,port=11434,bind_abort=None):
         if (model_identity(model) is None or specialized_model(model) or type(digest) is not str
                 or not re.fullmatch("[a-f0-9]{64}",digest) or not callable(guard)
                 or type(deadline) not in (int,float) or not math.isfinite(deadline)
-                or not 0<deadline-monotonic()<=MAX_SECONDS):
+                or not 0<deadline-monotonic()<=MAX_SECONDS
+                or (bind_abort is not None and not callable(bind_abort))):
             raise PermissionError(REFUSED)
         self._deadline=deadline
+        self._bind_abort=bind_abort
         super().__init__(model,expected_digest=digest,guard=guard,port=port)
 
     def _request(self,method,path,data=None,*,timeout=10,deadline=None):
         # Fixed inherited local transport and absolute bound for every request.
         if deadline is not None or (method,path) not in (("GET","/api/tags"),("POST","/api/show"),("POST","/api/chat")):
             raise PermissionError(REFUSED)
-        return super()._request(method,path,data,timeout=timeout,deadline=self._deadline)
+        return super()._request(method,path,data,timeout=timeout,deadline=self._deadline,bind_abort=self._bind_abort)
 
     def respond(self,*args,**kwargs):
         raise PermissionError(REFUSED)

@@ -160,7 +160,8 @@ def select_owner_maintenance(*,before,source,output):
     enabled=_confirm(source,output,
         "Bu oturumda yalnız yerel kurulum sahibine Gözcü sağlık raporunu açmak ister misin? "
         "CPU, bellek, disk ve bağlantı ölçümü yalnız isteğinle yapılır. "
-        "Kullanıcı verisi, otomatik işlem, model önerisi ve dış gönderim yok.")
+        "Ayrıca yerel model izni varsa seçtiğin kurulu modelle yeni ölçümün önceliğini isteyebilirsin. "
+        "Kullanıcı verisi, otomatik işlem ve dış gönderim yok.")
     require(read_windows_account()==before,REFUSED)
     return enabled
 

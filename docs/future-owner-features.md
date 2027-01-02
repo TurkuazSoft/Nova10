@@ -401,3 +401,28 @@ API/UI olarak bağlanmadı. Sonraki aday: gerçek native owner/session opt-in,
 aynı runtime ve installed model seçimi, tek istekte fresh rapor/öneri,
 session/owner kaybında sonuç reddi ve işlemin sınırlandırılması, gerçek Windows portable model çekirdek kabulü mevcut paket fixture
 kapısına eklendi; henüz koşulmadı. Sonra gerçek Yönetim Merkezi tarayıcı kabulü.
+
+### GÖZCÜ-03b: Sahibe bağlı yerel model seçimi ve öneri (aday)
+
+Mevcut foreground kurulum sahibi onayı ve ayrı portable model izni bir
+arada varsa Yönetim Merkezi > Gözcü bölümünde yerel model önerisi görünür.
+`GET /api/auth/me` sadece ayrı scope boolean'ı döndürür; model veya
+ölçüm çağrısı yapmaz. Kullanıcı önce açıkça kurulu modelleri listeler,
+sonra bir model seçip yeni ölçüm/öneri ister. Sadece exact yerel
+tag/digest kabul edilir; dış model, istemcinin yolladığı rapor, özel
+prompt veya otomatik motor/model kurulumu yoktur. İstek başında kısa
+sahip kontrolü ve mevcut ortak inference lease alınır. Gerçek ölçüm
+ve sabit SELECT 1 tamamlandıktan sonra session ve owner kilidi model
+I/O için bırakılır. Her gönderim ve son disclosure'da native
+sahip/session/runtime/lease tekrar doğrulanır; iptal veya sürenin
+dolması yerel socket'i kapatmayı dener, lease worker bitmeden
+bırakılmaz. Yalnız fresh ölçümdeki sabit bulgudan modelin seçtiği
+birincil kod ve deterministik diğer öneriler gösterilir. Bulgu yoksa
+model çalıştırılmaz. Kullanıcı geçmişi, veritabanı, model seçimi,
+sistem ayarı veya harici veri gönderimi değişmez.
+
+Gerçek PG A/B HTTP ve React fixture kabulü ile mevcut Windows
+paketinin gerçek, pinli küçük yerel modelinden aynı ürün HTTP yolu
+ayrı kapılardır. QA ölçüm girdileri sentetik; kullanıcı bilgisayarı,
+gerçek verisi, Nemotron ağırlıkları, otomatik rapor ve version
+geçişi bu aşamada kullanılmaz.

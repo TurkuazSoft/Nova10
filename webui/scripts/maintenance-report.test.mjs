@@ -18,3 +18,21 @@ test("reject actions, external reporting, bogus metrics and unrecognized status"
     assert.equal(parseMaintenanceReport({ok:true,report:{...raw.report,...changes}}),null);
   }
 });
+
+import {parseMaintenanceModels,parseMaintenanceAdvice} from "../src/maintenanceReport.ts";
+test("model listing exact digest and explicit priority with same measured report",()=>{
+  const selected={name:"smollm2:135m",digest:"b".repeat(64)};
+  assert.deepEqual(parseMaintenanceModels({ok:true,models:[selected]}),[selected]);
+  for(const bad of [{...selected,digest:"invalid"},{...selected,name:"model:cloud"},{...selected,name:"foo/../bar"},{...selected,name:"nova10-bilge-9b-base"},{...selected,url:"external"}])
+    assert.equal(parseMaintenanceModels({ok:true,models:[bad]}),null);
+  assert.equal(parseMaintenanceModels({ok:true,models:[selected,selected]}),null);
+  assert.equal(parseMaintenanceModels({ok:true,models:[selected,{...selected,name:"library/smollm2:135m"}]}),null);
+  const r={...raw.report,findings:["DISK_LOW","RAM_LOW"],suggestions:["Disk","RAM"],report_status:"attention"};
+  const advice={status:"prioritized",model:selected.name,primary:"RAM_LOW",priorities:[{code:"RAM_LOW",suggestion:"RAM"},{code:"DISK_LOW",suggestion:"Disk"}],report_fingerprint:r.fingerprint};
+  assert.equal(parseMaintenanceAdvice({ok:true,report:r,advice},selected).primary,"RAM_LOW");
+  for(const change of [{primary:"INJECT"},{model:"wrong"},{report_fingerprint:"b".repeat(64)},{priorities:[{code:"RAM_LOW",suggestion:"fake"},{code:"DISK_LOW",suggestion:"Disk"}]},{command:"RUN"}])
+    assert.equal(parseMaintenanceAdvice({ok:true,report:r,advice:{...advice,...change}},selected),null);
+  const no={status:"not_run",reason:"no_findings",priorities:[],report_fingerprint:raw.report.fingerprint};
+  assert.equal(parseMaintenanceAdvice({...raw,advice:no},selected).primary,null);
+  assert.equal(parseMaintenanceAdvice({ok:true,report:r,advice:no},selected),null);
+});

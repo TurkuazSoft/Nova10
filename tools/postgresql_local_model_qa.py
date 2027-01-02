@@ -29,9 +29,9 @@ def need(ok,code):
         raise RuntimeError(code)
 
 
-def request(url,method,path,expected,fields=None,headers=None,raw=False):
+def request(url,method,path,expected,fields=None,headers=None,raw=False,timeout=15):
     port=int(url.removesuffix("/").rsplit(":",1)[1])
-    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=15)
+    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=timeout)
     try:
         hdr={"Origin":url.removesuffix("/"),**(headers or {})}
         body=None
@@ -119,7 +119,7 @@ def main():
         initialize_owned_database(job,prepared,pw,fixture=True)
         need(_ensure_owner(job,prepared,pw,observe_now=observe,before=before,
                            approve=lambda:True,fixture=True)=="created","QA_PG_MODEL_ENROLL")
-        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True) as host:
+        with open_owned_vault_workspace(job,prepared,pw,observe=observe,fixture=True,enable_maintenance=True) as host:
             runtime=PortableOllamaRuntime(engine)
             with workspace_listener(host,{},portable_runtime=runtime,pdf_bridge=bridge,
                                     ocr_bridge=ocr,raster_bridge=raster) as url:
@@ -174,46 +174,33 @@ def main():
                 from services.workspace_backup import parse_bundle
                 rows,counts,_=parse_bundle(saved)
                 need(counts["messages"]==2,"QA_PG_MODEL_BACKUP")
-                # Actual pinned small local model, synthetic measurements, no user
-                # prompt or chat writes. This is a core transport qualification,
-                # not a product/native owner advice activation or physical user test.
-                from services.owner_maintenance import OwnerMaintenanceCandidate,MaintenanceMetrics
-                from services.maintenance_model_advice import MaintenanceOllamaProvider
-                def owned_job():
-                    job.assert_workspace_target(prepared)
-                    return True
-                maintenance=OwnerMaintenanceCandidate(host.admission,expected=before,observe=observe,
-                    instance_guard=owned_job,approved=True,
-                    metrics_probe=lambda:MaintenanceMetrics(4,30,1024,100,1000,50),
-                    db_probe=host._reader.probe_connection,model_probe=runtime.maintenance_phase)
+                # Product HTTP with the real pinned installed model and the
+                # real native instance/Job consent; synthetic measurements only.
+                from unittest.mock import patch
+                from services.owner_maintenance import MaintenanceMetrics
                 chat=host._controller._local_chat
                 until=time.monotonic()+3
                 while chat.busy() and time.monotonic()<until:time.sleep(.05)
-                binding=host.session.current_binding()
-                def admit(b):
-                    need(maintenance.available(b),"QA_PG_MAINTENANCE_OWNER")
-                    return chat.reserve_maintenance(b)
-                lease=host.session.run_current_binding_write(binding,admit)
-                try:
-                    def guard():
-                        def finite_scope(b):
-                            if not maintenance.available(b):raise PermissionError("QA_PG_MAINTENANCE_OWNER")
-                            chat.require_maintenance(b,lease)
-                        host.session.run_current_binding_write(binding,finite_scope)
-                        runtime.require_ready()
-                    report=host.session.run_current_binding_write(binding,maintenance.read)
-                    need({"RAM_LOW","DISK_LOW"}<=set(report["findings"]),"QA_PG_MAINTENANCE_SYNTHETIC_FINDINGS")
-                    result=MaintenanceOllamaProvider(MODEL,BY_ID[MODEL].digest,
-                        guard=guard,deadline=time.monotonic()+60).rank(report)
-                    guard()
-                    need(result["status"]=="prioritized" and result["primary"] in report["findings"]
-                         and result["report_fingerprint"]==report["fingerprint"]
-                         and {p["code"] for p in result["priorities"]}==set(report["findings"]),
-                         "QA_PG_MAINTENANCE_LOCAL_PRIORITY")
-                finally:chat.release_maintenance(binding,lease)
+                me,_=request(url,"GET","/api/auth/me",200,headers=h)
+                need(me.get("owner_maintenance_advice") is True and me.get("owner_maintenance") is True,
+                     "QA_PG_MAINTENANCE_ADVICE_SCOPE")
+                listed,_=request(url,"POST","/api/maintenance/models",200,{"confirm":True},h)
+                need({"name":MODEL,"digest":BY_ID[MODEL].digest} in listed["models"],"QA_PG_MAINTENANCE_MODEL_PIN")
+                choice={"model":MODEL,"digest":BY_ID[MODEL].digest,"confirm":True}
+                request(url,"POST","/api/maintenance/advice",403,choice,{**h,"X-Nova10-CSRF":"invalid"})
+                with patch.object(host._controller._maintenance,"_metrics",
+                                  return_value=MaintenanceMetrics(4,30,1024,100,1000,50)):
+                    data,_=request(url,"POST","/api/maintenance/advice",200,choice,h,timeout=70)
+                report,result=data["report"],data["advice"]
+                need({"RAM_LOW","DISK_LOW"}<=set(report["findings"]) and result["status"]=="prioritized"
+                     and result["model"]==MODEL and result["primary"] in report["findings"]
+                     and result["report_fingerprint"]==report["fingerprint"]
+                     and {p["code"] for p in result["priorities"]}==set(report["findings"]),
+                     "QA_PG_MAINTENANCE_LOCAL_PRIORITY")
                 need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==saved,
                      "QA_PG_MAINTENANCE_DATA_CHANGED")
                 print("QA_PG_ACTUAL_MAINTENANCE_PRIORITY_PASS",flush=True)
+                print("QA_PG_ACTUAL_MAINTENANCE_ADVICE_HTTP_PASS",flush=True)
                 print("QA_PG_KNOWLEDGE_PHASE_NATIVE_PDF",flush=True)
                 collection,target,document_backup=verify_native_knowledge(url,h,source,request,lookup_enabled=True)
                 if selected_qa:
@@ -229,6 +216,7 @@ def main():
                 current[0]=WindowsAccountObservation("b"*64,(3,4),2)
                 request(url,"GET","/api/auth/me",403,headers=h)
                 request(url,"POST","/api/models/local/list",403,{},h)
+                request(url,"POST","/api/maintenance/advice",403,choice,h)
                 request(url,"GET","/api/conversations/"+cid,403,headers=h)
                 request(url,"GET","/api/knowledge/collections",403,headers=h)
                 request(url,"POST","/api/knowledge/backup/export",403,

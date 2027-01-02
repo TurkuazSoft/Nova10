@@ -73,11 +73,15 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._restore=restore
         self._pull_binding=None
         self._maintenance=None
+        self._maintenance_advice=None
         if maintenance_access is not None:
             if (local_admission is None or type(maintenance_access) is not OwnerMaintenanceCandidate
                     or not maintenance_access.scoped_for(local_admission)):
                 raise ValueError("PG_MAINTENANCE_SCOPE")
             self._maintenance=maintenance_access
+            if portable_runtime is not None and local_chat is not None and local_chat.selectable:
+                from services.owner_maintenance_advice_access import OwnerMaintenanceAdviceAccess
+                self._maintenance_advice=OwnerMaintenanceAdviceAccess(session,maintenance_access,portable_runtime,local_chat)
         self._calendar=None
         if calendar_access is not None:
             if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
@@ -159,6 +163,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             return False
 
     def stop_chat(self):
+        if self._maintenance_advice is not None:self._maintenance_advice.stop()
         if self._calendar is not None:self._calendar.revoke_backup()
         if self._restore is not None:self._restore.revoke()
         super().stop_chat()
@@ -185,6 +190,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
 
     def handle(self, method, path, headers, body, *, origin):
         response=super().handle(method,path,headers,body,origin=origin)
+        if self._maintenance_advice is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
+            self._maintenance_advice.cancel_stale(self.session.current_binding())
         if self._restore is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
             self._restore.revoke()
         if self._calendar is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
@@ -209,7 +216,9 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice, self._maintenance is not None and self._maintenance.available(binding)
             knowledge_ready,ocr_ready,pdf_ocr_ready,notice,maintenance=self.session.run_bound(token,proof,scoped)
             if notice is not None:status["calendar_notice"]=notice
-            if maintenance:status["owner_maintenance"]=True
+            if maintenance:
+                status["owner_maintenance"]=True
+                if self._maintenance_advice is not None:status["owner_maintenance_advice"]=True
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),
@@ -236,9 +245,25 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         try:
             if path.startswith("/api/maintenance/"):
                 if self._maintenance is None or self._local_admission is None:return denied()
-                if method!="GET" or path!="/api/maintenance/health" or body:return denied(404)
-                return self.session.run_bound(token,proof,lambda binding:
-                    _json(200,{"ok":True,"report":self._maintenance.read(binding)}))
+                if method=="GET" and path=="/api/maintenance/health" and not body:
+                    return self.session.run_bound(token,proof,lambda binding:
+                        _json(200,{"ok":True,"report":self._maintenance.read(binding)}))
+                if method!="POST" or path not in ("/api/maintenance/models","/api/maintenance/advice"):
+                    return denied(404)
+                access=self._maintenance_advice
+                if access is None:return denied()
+                if len(body)>512:return denied(400)
+                fields=self._body(headers,body)
+                def admit(binding,deadline):
+                    if self._acquire is not None and self._acquire.busy():raise WorkspaceConflict("CHAT_BUSY")
+                    return access.admit(binding,fields,session_deadline=deadline,inventory=path.endswith("/models"))
+                job=self.session.run_bound_timed(token,proof,admit,on_reject=lambda j:j.cancel())
+                try:
+                    access.wait(job)
+                    return self.session.run_bound(token,proof,lambda binding:
+                        _json(200,{"ok":True,**access.finish(binding,job)}))
+                finally:
+                    job.cancel()
             if path in ("/api/time-context/status","/api/time-context/configure","/api/time-context/sync","/api/time-context/revoke"):
                 if self._time_context is None or self._local_admission is None:return denied()
                 def call(binding):
