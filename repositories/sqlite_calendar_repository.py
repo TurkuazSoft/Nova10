@@ -73,3 +73,17 @@ class SQLiteCalendarRepository:
                              (new.state,new.revision,owner,identifier,old.revision)).rowcount!=1:
                     raise WorkspaceConflict("CALENDAR_REVISION_CONFLICT")
             return new
+
+    def restore_empty_candidate(self, binding, records):
+        from services.calendar_backup import validated_records
+        records=validated_records(records)
+        with self._transaction(binding,True) as (c,owner):
+            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=? LIMIT 1",(owner,)).fetchone():
+                raise WorkspaceConflict("CALENDAR_TARGET_NOT_EMPTY")
+            c.executemany(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (?,?,?,?,?,?,?,?,?)",
+                          [(owner,*(getattr(row,k) for k in FIELDS)) for row in records])
+            actual=c.execute(f"SELECT {','.join(FIELDS)} FROM {TABLE} WHERE owner_id=? ORDER BY due_utc,id",
+                             (owner,)).fetchall()
+            if tuple(CalendarReminder(*r) for r in actual)!=records:
+                raise WorkspaceConflict("CALENDAR_RESTORE_CHANGED")
+            return len(records)

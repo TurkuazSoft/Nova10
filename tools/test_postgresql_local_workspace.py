@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -147,5 +147,26 @@ class CalendarContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):transition_reminder(r,"execute",1)
             with self.assertRaises(ValueError):transition_reminder(r,"cancel",True)
             self.assertEqual(transition_reminder(r,"cancel",1).state,"cancelled")
+
+class CalendarBackupContractTests(unittest.TestCase):
+    def test_calendar_backup_strict_canonical_owner_free_format(self):
+        from datetime import timezone
+        from services.scheduler_calendar import prepare_reminder,transition_reminder
+        from services.calendar_backup import export_calendar,parse_calendar,MAX_BYTES
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone.utc):
+            a=prepare_reminder("Türkçe","2027-01-02T09:00","UTC",identifier="a"*32)
+            b=transition_reminder(prepare_reminder("İptal","2027-01-01T09:00","UTC",identifier="b"*32),"cancel",1)
+            raw=export_calendar([a,b])
+            records,digest=parse_calendar(raw)
+            self.assertEqual(records,(b,a))
+            self.assertEqual(export_calendar(records),raw)
+            self.assertEqual(len(digest),64)
+            self.assertNotIn(b"owner_id",raw)
+            for bad in (raw+b" ",raw.replace(b'"version":1',b'"version":1,"version":1'),
+                        raw.replace(b'"revision":2',b'"revision":1'),raw.replace(b'"zone_rules":"2026.6"',b'"zone_rules":"wrong"'),
+                        raw.replace(b'"format":',b'"owner_id":"other","format":'),b"\xef\xbb\xbf"+raw,
+                        b"x"*(MAX_BYTES+1),b'{"schema":14}',b""):
+                with self.assertRaises(ValueError):parse_calendar(bad)
+            with self.assertRaises(ValueError):export_calendar([a,a])
 
 if __name__=="__main__": unittest.main()

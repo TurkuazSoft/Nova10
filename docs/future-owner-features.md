@@ -141,6 +141,18 @@ yedekleme entegrasyonu, tekrarlama, arka plan tetik, HTTP/UI ve Gozcu
 yetkileri henüz etkin degildir. Mevcut OBSERVING/worker kapisi ve
 resource placement tick korunur; ikinci timer/execution yok.
 
+SCHED-02 takvim yedek adayi: schema14 dokuz tablo yedegi oldugu
+gibi korunur; ayri kanonik, owner-free nova10-calendar-backup v1
+(128 KiB, en fazla 100 kayit). Tam UTC/zone/rules/state korunur,
+yetki ve saat olcumu aktarilmaz. Acik yerel secim, salt okunur
+inceleme, 300 saniyelik tek kullanimlik oturum/digest makbuzu,
+bos hedef ve son transaction kontrolu. Ayri mevcut QA restore rolu
+yalniz fixed takvim alanlarini okur/ekler; app rolu terminal
+kayit ekleyemez. SQLite ve PG ayni mantiksal baytlari geri yukler;
+iki sahip, degisen dosya/hedef, iptal ve rollback testleri olmadan
+urun yukleme yok. Kullanici Veri ayarlariyla entegrasyon, urun
+schema upgrade ve canli aktivasyon sonraki adimdir.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

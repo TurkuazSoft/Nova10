@@ -72,3 +72,36 @@ class PostgreSQLCalendarRepository:
                              (new.state,new.revision,owner,identifier,old.revision)).rowcount!=1:
                     raise WorkspaceConflict("CALENDAR_REVISION_CONFLICT")
             return new
+
+
+def grant_calendar_restore_candidate(admin, *, qa=False):
+    """Only existing separately provisioned QA restore role, never app data role."""
+    from repositories.postgresql_workspace_restore_candidate import RESTORE_ROLE
+    if qa is not True:
+        raise PermissionError("CALENDAR_SCHEMA_NOT_ADMITTED")
+    with admin.transaction():
+        admin.execute("SET LOCAL ROLE nova10_qa_owner")
+        admin.execute(f"GRANT SELECT(owner_id,{','.join(FIELDS)}), INSERT(owner_id,{','.join(FIELDS)}) ON {TABLE} TO {RESTORE_ROLE}")
+
+
+class PostgreSQLCalendarRestoreCandidate:
+    """Reuse existing owner transaction and exact restore role; no live activation."""
+    def __init__(self, connection, admission):
+        self._scope=PostgreSQLWorkspacePreferences(connection,admission)
+
+    def restore_empty_candidate(self,binding,records):
+        from repositories.postgresql_workspace_restore_candidate import _check_role
+        from services.calendar_backup import validated_records
+        records=validated_records(records)
+        with self._scope._transaction(binding,write=True) as (c,owner):
+            _check_role(c)
+            if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s LIMIT 1",(owner,)).fetchone():
+                raise WorkspaceConflict("CALENDAR_TARGET_NOT_EMPTY")
+            for row in records:
+                c.execute(f"INSERT INTO {TABLE}(owner_id,{','.join(FIELDS)}) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (owner,*(getattr(row,k) for k in FIELDS)))
+            actual=c.execute(f'SELECT {",".join(FIELDS)} FROM {TABLE} WHERE owner_id=%s ORDER BY due_utc,id COLLATE "C"',
+                             (owner,)).fetchall()
+            if tuple(CalendarReminder(*row) for row in actual)!=records:
+                raise WorkspaceConflict("CALENDAR_RESTORE_CHANGED")
+            return len(records)

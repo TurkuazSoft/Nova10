@@ -16,7 +16,7 @@ def require(ok, code):
     if not ok:raise RuntimeError(code)
 
 
-def exercise_calendar(*, admin,data,params,data_role,data_password,admission,session,pair,
+def exercise_calendar(*, admin,data,params,data_role,data_password,restore,admission,session,pair,
                       set_observation,obs_a,obs_b,set_final_observation_loss,owner_a,owner_b):
     import psycopg
 
@@ -105,4 +105,117 @@ def exercise_calendar(*, admin,data,params,data_role,data_password,admission,ses
         set_observation(obs_b);tb,pb=pair()
         require(both(tb,pb,"list_reminders")==[cancelled],"PG_CALENDAR_B_ISOLATED")
         set_observation(obs_a);pair()
-    return {"calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
+        exercise_calendar_backup(admin=admin,data=data,restore=restore,pg=pg,sqlite=sqlite,path=path,
+            admission=admission,session=session,pair=pair,set_observation=set_observation,obs_a=obs_a,obs_b=obs_b,
+            set_final_observation_loss=set_final_observation_loss,owner_a=owner_a,owner_b=owner_b)
+    return {"calendar_backup_roundtrip":"PASS","calendar_backup_scope":"PASS","calendar_backup_digest":"PASS","calendar_backup_restore_role":"PASS","calendar_backup_rollback":"PASS","calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
+
+def exercise_calendar_backup(*,admin,data,restore,pg,sqlite,path,admission,session,pair,set_observation,
+                             obs_a,obs_b,set_final_observation_loss,owner_a,owner_b):
+    import sqlite3
+    import psycopg
+    from contextlib import closing
+    from unittest.mock import patch
+    from services.calendar_backup import CalendarBackupCandidate, parse_calendar, export_calendar
+    from repositories.postgresql_calendar_repository import grant_calendar_restore_candidate, PostgreSQLCalendarRestoreCandidate
+    from repositories.sqlite_calendar_repository import TABLE as SQLITE_TABLE
+
+    def denied(fn,cls=ValueError):
+        try:fn()
+        except cls:return
+        raise RuntimeError("PG_CALENDAR_BACKUP_NEGATIVE")
+
+    denied(lambda:grant_calendar_restore_candidate(admin),PermissionError)
+    grant_calendar_restore_candidate(admin,qa=True)
+    restore_port=PostgreSQLCalendarRestoreCandidate(restore,admission)
+    pgback=CalendarBackupCandidate(session,pg,restore_port.restore_empty_candidate)
+    slback=CalendarBackupCandidate(session,sqlite,sqlite.restore_empty_candidate)
+    backups=(pgback,slback)
+    from repositories.postgresql_workspace_backup_port import PostgreSQLWorkspaceBackupPort
+    legacy=PostgreSQLWorkspaceBackupPort(session,PostgreSQLWorkspacePreferences(data,admission))
+    set_observation(obs_a);ta,pa=pair()
+    old_a=legacy.export(ta,pa)
+    for idx in (2,3):
+        row=prepare_reminder(f"Synthetic reminder {idx}","2027-01-03T12:00","Europe/Istanbul",identifier=str(idx)*32)
+        for repo in (pg,sqlite):
+            session.run_bound_write(ta,pa,lambda b:repo.create_reminder(b,row))
+            if idx==3:
+                session.run_bound_write(ta,pa,lambda b:repo.transition_reminder(b,row.id,"cancel",1))
+    raw=pgback.export(ta,pa)
+    require(raw==slback.export(ta,pa),"PG_CALENDAR_BACKUP_BYTES")
+    records,digest=parse_calendar(raw)
+    require(len(records)==3 and {r.state for r in records}=={"scheduled","acknowledged","cancelled"} and
+            "owner_id" not in raw.decode() and owner_a.encode() not in raw,"PG_CALENDAR_BACKUP_OWNER_FREE")
+    for back in backups:
+        plan=back.prepare(ta,pa,raw)
+        require(plan["restore_ready"] is False and plan["receipt"] is None,"PG_CALENDAR_BACKUP_NONEMPTY")
+        denied(lambda:back.prepare(ta,pa,raw.replace(b'"version":1',b'"version":2')))
+    set_observation(obs_b);tb,pb=pair()
+    b_raw=pgback.export(tb,pb)
+    old_b=legacy.export(tb,pb)
+    require(b_raw==slback.export(tb,pb) and b_raw!=raw,"PG_CALENDAR_BACKUP_B")
+    for back in backups:denied(lambda:back.export(ta,pa),PermissionError)
+    # A disposable QA-only empty target, never a product delete path.
+    set_observation(obs_a);ta,pa=pair()
+    admin.execute(f"DELETE FROM {TABLE} WHERE owner_id=%s",(owner_a,))
+    with closing(sqlite3.connect(path)) as c,c:c.execute(f"DELETE FROM {SQLITE_TABLE} WHERE owner_id=?",(owner_a,))
+    empty=export_calendar([])
+    require(pgback.export(ta,pa)==slback.export(ta,pa)==empty,"PG_CALENDAR_BACKUP_EMPTY")
+    # Data role cannot directly smuggle terminal reminders; restore role
+    # may only insert/select scoped records, never update/delete.
+    terminal=next(r for r in records if r.state=="acknowledged")
+    def terminal_insert(c):
+        with c.transaction():
+            c.execute("SELECT set_config('nova10.owner_id',%s,true)",(owner_a,))
+            c.execute(f"INSERT INTO {TABLE}(owner_id,id,title,local_at,zone,due_utc,zone_rules,state,revision) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                      (owner_a,terminal.id,terminal.title,terminal.local_at,terminal.zone,terminal.due_utc,terminal.zone_rules,terminal.state,terminal.revision))
+    denied(lambda:terminal_insert(data),psycopg.errors.InsufficientPrivilege)
+    denied(lambda:session.run_bound_write(ta,pa,lambda b:PostgreSQLCalendarRestoreCandidate(data,admission).restore_empty_candidate(b,records)),PermissionError)
+    for query in (f"UPDATE {TABLE} SET state='cancelled',revision=2",f"DELETE FROM {TABLE}"):
+        def write_direct():
+            with restore.transaction():
+                restore.execute("SELECT set_config('nova10.owner_id',%s,true)",(owner_a,))
+                restore.execute(query)
+        denied(write_direct,psycopg.errors.InsufficientPrivilege)
+    require(restore.execute(f"SELECT count(*) FROM {TABLE}").fetchone()==(0,),"PG_CALENDAR_RESTORE_NO_CONTEXT")
+
+    for back in backups:
+        plan=back.prepare(ta,pa,raw)
+        require(plan["restore_ready"] is True and plan["sha256"]==digest and plan["count"]==3,"PG_CALENDAR_BACKUP_PREVIEW")
+        denied(lambda:back.apply(ta,pa,raw+b" ",plan["receipt"],confirm=True),WorkspaceConflict)
+        denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=True),WorkspaceConflict)
+        plan=back.prepare(ta,pa,raw)
+        denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=False),WorkspaceConflict)
+        plan=back.prepare(ta,pa,raw)
+        with patch.object(back,"_clock",return_value=back._clock()+301):
+            denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=True),WorkspaceConflict)
+        plan=back.prepare(ta,pa,raw)
+        set_observation(obs_b);tb,pb=pair()
+        denied(lambda:back.apply(tb,pb,raw,plan["receipt"],confirm=True),WorkspaceConflict)
+        set_observation(obs_a);ta,pa=pair()
+        plan=back.prepare(ta,pa,raw)
+        set_final_observation_loss(3)
+        try:denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=True),PermissionError)
+        finally:set_final_observation_loss(None)
+        require(back.export(ta,pa)==empty,"PG_CALENDAR_BACKUP_REVOKE_ROLLBACK")
+    # Target becomes nonempty after preview: final empty-target check must refuse.
+    conflict=prepare_reminder("Intervening synthetic reminder","2027-01-04T12:00","Europe/Istanbul",identifier="4"*32)
+    for back,repo in zip(backups,(pg,sqlite)):
+        plan=back.prepare(ta,pa,raw)
+        session.run_bound_write(ta,pa,lambda binding:repo.create_reminder(binding,conflict))
+        denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=True),WorkspaceConflict)
+        require(back.export(ta,pa)==export_calendar([conflict]),"PG_CALENDAR_BACKUP_TARGET_CHANGED")
+        # Delete only the disposable fixture record; no product delete API.
+        if repo is pg:admin.execute(f"DELETE FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner_a,conflict.id))
+        else:
+            with closing(sqlite3.connect(path)) as c,c:c.execute(f"DELETE FROM {SQLITE_TABLE} WHERE owner_id=? AND id=?",(owner_a,conflict.id))
+    for back in backups:
+        plan=back.prepare(ta,pa,raw)
+        require(back.apply(ta,pa,raw,plan["receipt"],confirm=True)==3,"PG_CALENDAR_BACKUP_RESTORE")
+        require(back.export(ta,pa)==raw,"PG_CALENDAR_BACKUP_RESTORE_EXACT")
+        denied(lambda:back.apply(ta,pa,raw,plan["receipt"],confirm=True),WorkspaceConflict)
+        require(back.prepare(ta,pa,raw)["restore_ready"] is False,"PG_CALENDAR_BACKUP_TARGET_FENCE")
+    set_observation(obs_b);tb,pb=pair()
+    require(pgback.export(tb,pb)==slback.export(tb,pb)==b_raw and legacy.export(tb,pb)==old_b,"PG_CALENDAR_BACKUP_B_UNCHANGED")
+    set_observation(obs_a);ta,pa=pair()
+    require(legacy.export(ta,pa)==old_a,"PG_CALENDAR_BACKUP_LEGACY_UNCHANGED")

@@ -1,0 +1,127 @@
+# Dosya Yolu: REPO_ROOT/services/calendar_backup.py
+# Amac: Takvim kayitlarinin sahip ve yetkiden bagimsiz mantiksal yedegi
+# Modul - Python Service | Version: 0.1.0
+# Aciklama: Ayri surumlu kanonik JSON; schema14 yedegini degistirmez.
+# Bagimli Oldugu Katman: CalendarReminder | WorkspaceSession
+"""Calendar candidate backup, not a product migration or execution grant."""
+import hashlib
+import hmac
+import json
+import secrets
+import time
+
+from repositories.workspace_repository import WorkspaceConflict
+from services.scheduler_calendar import CalendarReminder, FIELDS, LIMIT
+
+FORMAT = "nova10-calendar-backup"
+VERSION = 1
+MAX_BYTES = 128 * 1024
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("CALENDAR_BACKUP_INVALID")
+    return result
+
+
+def validated_records(records):
+    if type(records) not in (list, tuple) or len(records) > LIMIT:
+        raise ValueError("CALENDAR_BACKUP_INVALID")
+    seen = set()
+    out = []
+    for row in records:
+        if type(row) is not CalendarReminder:
+            raise ValueError("CALENDAR_BACKUP_INVALID")
+        checked = CalendarReminder(**{key: getattr(row, key) for key in FIELDS})
+        if checked.id in seen:
+            raise ValueError("CALENDAR_BACKUP_INVALID")
+        seen.add(checked.id)
+        out.append(checked)
+    return tuple(sorted(out, key=lambda row: (row.due_utc, row.id)))
+
+
+# @dev-id NOVA10-CALENDAR-003
+# @purpose Export owner-free data with fixed fields and a canonical content digest.
+# @reason Account identity, scheduler authority and clock evidence must not be transferred.
+# @contract Preserve terminal state and UTC/rules; exact bytes are not authorship proof.
+def export_calendar(records):
+    rows = [{key: getattr(row, key) for key in FIELDS} for row in validated_records(records)]
+    body = {"format": FORMAT, "version": VERSION, "reminders": rows}
+    raw = _json({**body, "sha256": hashlib.sha256(_json(body)).hexdigest()}) + b"\n"
+    if len(raw) > MAX_BYTES:
+        raise ValueError("CALENDAR_BACKUP_INVALID")
+    return raw
+
+
+def parse_calendar(raw):
+    if type(raw) is not bytes or not 1 <= len(raw) <= MAX_BYTES:
+        raise ValueError("CALENDAR_BACKUP_INVALID")
+    try:
+        body = json.loads(raw.decode("utf-8", errors="strict"), object_pairs_hook=_unique)
+        if (type(body) is not dict or set(body) != {"format","version","reminders","sha256"}
+                or body["format"] != FORMAT or type(body["version"]) is not int or body["version"] != VERSION
+                or type(body["reminders"]) is not list or len(body["reminders"]) > LIMIT):
+            raise ValueError()
+        records = []
+        for item in body["reminders"]:
+            if type(item) is not dict or set(item) != set(FIELDS):
+                raise ValueError()
+            records.append(CalendarReminder(**item))
+        checked = validated_records(records)
+        if export_calendar(checked) != raw:
+            raise ValueError()
+        return checked, hashlib.sha256(raw).hexdigest()
+    except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
+        raise ValueError("CALENDAR_BACKUP_INVALID") from None
+
+
+# @dev-id NOVA10-CALENDAR-004
+# @purpose Two-step restore within the existing authenticated session and durable owner lock.
+# @reason A preview is not permission to replace data, switch account or upload another file.
+# @contract Empty target only; one-use 300-second receipt; revalidate bytes and owner at final commit.
+class CalendarBackupCandidate:
+    def __init__(self, session, repository, restore_empty, *, monotonic=time.monotonic):
+        self._session = session
+        self._repository = repository
+        self._restore_empty = restore_empty
+        self._clock = monotonic
+        self._preview = None
+
+    def revoke(self):
+        self._preview = None
+
+    def export(self, token, proof):
+        return self._session.run_bound(token, proof,
+            lambda binding: export_calendar(self._repository.list_reminders(binding)))
+
+    def prepare(self, token, proof, raw):
+        def bound(binding):
+            self._preview = None
+            records,digest = parse_calendar(raw)
+            ready = not self._repository.list_reminders(binding)
+            receipt = secrets.token_urlsafe(32) if ready else None
+            if ready:
+                self._preview = (binding, receipt, digest, self._clock() + 300)
+            return {"sha256":digest, "count":len(records), "restore_ready":ready,
+                    "receipt":receipt, "reason":None if ready else "CALENDAR_TARGET_NOT_EMPTY"}
+        return self._session.run_bound(token,proof,bound)
+
+    def apply(self, token, proof, raw, receipt, *, confirm):
+        def bound(binding):
+            preview = self._preview
+            self._preview = None
+            if (preview is None or preview[0] is not binding or type(receipt) is not str
+                    or not receipt.isascii() or not hmac.compare_digest(receipt,preview[1])
+                    or self._clock() >= preview[3] or confirm is not True
+                    or type(raw) is not bytes or len(raw)>MAX_BYTES
+                    or hashlib.sha256(raw).hexdigest()!=preview[2]):
+                raise WorkspaceConflict("CALENDAR_INSPECTION_REQUIRED")
+            records,_ = parse_calendar(raw)
+            return self._restore_empty(binding,records)
+        return self._session.run_bound_write(token,proof,bound)
