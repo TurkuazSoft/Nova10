@@ -196,7 +196,11 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                 nav.get_by_text("Bilgi Tabanı",exact=True).click()
                 return page.get_by_label("Yerel OCR önizleme",exact=True)
             def intake_handoff(page,button,expected_text,source_sha,kind):
+                nonlocal phase
                 import re
+                prefix="PG_OCR_INTAKE_"+("PNG" if kind=="png" else "PDF")+"_"
+                phase=prefix+"STATUS"
+                editable=expected_text.replace("\r\n","\n").replace("\r","\n").replace("\f","\n")
                 writes=[]
                 def watch(req):
                     if req.method in ("POST","PUT","PATCH","DELETE"):writes.append(req.method)
@@ -205,11 +209,14 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     with page.expect_response(lambda r:r.url==origin+"/api/knowledge/status" and r.request.method=="GET") as fresh:
                         button.click()
                     require(fresh.value.status==200,"PG_OCR_INTAKE_FRESH_STATUS")
+                    phase=prefix+"PENDING"
                     intake=page.get_by_role("region",name="Yerel parça talebi",exact=True)
                     pending=intake.get_by_role("region",name="Seçilen OCR aktarımı",exact=True)
                     expect(pending).to_be_visible()
                     expect(pending.locator("pre")).to_have_text(expected_text)
+                    require(pending.locator("pre").text_content()==expected_text,"PG_OCR_INTAKE_RAW_TEXT")
                     expect(pending.get_by_text(re.compile(source_sha))).to_be_visible()
+                    phase=prefix+"REPLACE"
                     field=intake.get_by_label("Ruhsat OCR metni (isteğe bağlı)" if kind=="png" else "Parça listesi (her parça ayrı satır)",exact=True)
                     # Existing manual input cannot be overwritten implicitly.
                     field.fill("önceki yerel metin")
@@ -217,11 +224,21 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     expect(accept).to_be_disabled()
                     pending.get_by_role("checkbox",name="Dolu hedef alanın metnini değiştirmeyi onaylıyorum.").check()
                     accept.click()
-                    expect(field).to_have_value(expected_text)
+                    phase=prefix+"EDITABLE"
+                    expect(field).to_have_value(editable)
+                    require(field.input_value()==editable,"PG_OCR_INTAKE_EDITABLE_TEXT")
                     expect(pending).to_have_count(0)
+                    phase=prefix+"PROVENANCE"
                     expect(intake.get_by_text(re.compile(source_sha))).to_be_visible()
+                    original_hash=hashlib.sha256(expected_text.encode("utf-8")).hexdigest()
+                    expect(intake.get_by_text(re.compile("OCR asıl metin SHA-256 "+original_hash))).to_be_visible()
+                    phase=prefix+"INSPECT"
+                    intake.get_by_role("button",name="Yerel talebi incele").click()
+                    expect(intake.get_by_text(re.compile("Yerel kaynak SHA-256:"))).to_be_visible()
+                    phase=prefix+"EDIT"
                     field.fill("elle düzenlenen metin")
                     expect(intake.get_by_text(re.compile(source_sha))).to_have_count(0)
+                    phase=prefix+"CLEAR"
                     intake.get_by_role("button",name="Talebi temizle",exact=True).click()
                     expect(field).to_have_value("")
                     require(not writes,"PG_OCR_INTAKE_UNREQUESTED_WRITE")

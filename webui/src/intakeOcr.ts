@@ -37,3 +37,13 @@ export function selectedOcrTransfer(expected:KnowledgeJob,fresh:KnowledgeJob|nul
   return {text:result.text,source:{kind:"png",sourceSha:result.source_sha256,textSha:result.text_sha256,
     engineSha:result.engine_sha256,page:1,revision:null,rasterSha:null}};
 }
+
+// @dev-id NOVA10-OCRINTAKE-002
+// @purpose Map native line/page separators to the editable textarea's LF text.
+// @reason HTML textarea normalizes CRLF/CR even when its raw source is retained;
+// OCR may also carry a form feed that is not an intake record.
+// @contract Raw OCR result and source SHA remain unchanged; only the draft
+// line separators are transformed. A subsequent edit clears provenance.
+export function editableOcrText(raw:string):string{
+  return raw.replace(/\r\n?|\f/gu,"\n");
+}

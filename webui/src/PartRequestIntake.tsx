@@ -4,6 +4,7 @@ import {useRef,useState,useEffect} from "react";
 import {INTAKE_MAX_BYTES,INTAKE_MAX_ROWS,inspectPartRequest,composePartsReply} from "./partRequestDraft";
 import type {IntakePreview,ReviewedPart} from "./partRequestDraft";
 import type {IntakeOcrSource,IntakeOcrTransfer} from "./intakeOcr";
+import {editableOcrText} from "./intakeOcr";
 
 export function PartRequestIntake({transfer,onTransferHandled,intakePng=false,intakePdf=false}:{transfer?:IntakeOcrTransfer|null;onTransferHandled?:()=>void;intakePng?:boolean;intakePdf?:boolean}){
   const [open,setOpen]=useState(!!transfer);
@@ -53,7 +54,7 @@ export function PartRequestIntake({transfer,onTransferHandled,intakePng=false,in
   function importOcr(kind:"license"|"parts"){
     if(!transfer||!onTransferHandled||!(transfer.source.kind==="png"?intakePng:intakePdf)||
         ((kind==="license"?license:parts).length>0&&!replace))return;
-    changeText(kind,transfer.text);(kind==="license"?setLicenseSource:setPartsSource)(transfer.source);
+    changeText(kind,editableOcrText(transfer.text));(kind==="license"?setLicenseSource:setPartsSource)(transfer.source);
     setReplace(false);onTransferHandled();
   }
   // A removed permission must not retain an imported OCR draft locally.
@@ -62,7 +63,7 @@ export function PartRequestIntake({transfer,onTransferHandled,intakePng=false,in
     if(denied(licenseSource)){changeText("license","");}
     if(denied(partsSource)){changeText("parts","");}
   },[intakePng,intakePdf,licenseSource,partsSource]);
-  function provenance(source:IntakeOcrSource|null){return source&&<small style={{overflowWrap:"anywhere"}}>Seçili {source.kind==="png"?"PNG":"PDF"} kaynak · Sayfa {source.page}{source.revision!==null?" / Revizyon "+source.revision:""} · SHA-256 {source.sourceSha} · Metin SHA-256 {source.textSha} · Motor SHA-256 {source.engineSha}{source.rasterSha?" · Raster SHA-256 "+source.rasterSha:""} · Doğrulanmamış OCR</small>;}
+  function provenance(source:IntakeOcrSource|null){return source&&<small style={{overflowWrap:"anywhere"}}>Seçili {source.kind==="png"?"PNG":"PDF"} kaynak · Sayfa {source.page}{source.revision!==null?" / Revizyon "+source.revision:""} · SHA-256 {source.sourceSha} · OCR asıl metin SHA-256 {source.textSha} · Motor SHA-256 {source.engineSha}{source.rasterSha?" · Raster SHA-256 "+source.rasterSha:""} · Doğrulanmamış OCR. Düzenleme alanında satır ve sayfa sonları LF olarak aktarılır.</small>;}
 
   async function copy(){
     if(!reviewed||!draft)return;
