@@ -143,7 +143,12 @@ def exercise_calendar(*, admin,data,params,data_role,data_password,restore,admis
         with closing(sqlite3.connect(path)) as c,c:
             c.executemany(f"DELETE FROM {SQLITE_TABLE} WHERE owner_id=? AND id=?",[(owner_a,row.id) for row in cleanup])
         require(both(ta,pa,"list_reminders")==before,"PG_CALENDAR_REPEAT_FIXTURE_CLEANUP")
-    return {"calendar_repeat_repository_parity":"PASS","calendar_backup_roundtrip":"PASS","calendar_backup_scope":"PASS","calendar_backup_digest":"PASS","calendar_backup_restore_role":"PASS","calendar_backup_rollback":"PASS","calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
+        from tools.postgresql_calendar_series_qa import exercise_series
+        exercise_series(admin=admin,data=data,params=params,data_role=data_role,data_password=data_password,
+            restore=restore,pg=pg,sqlite=sqlite,path=path,admission=admission,session=session,pair=pair,
+            set_observation=set_observation,obs_a=obs_a,obs_b=obs_b,
+            set_final_observation_loss=set_final_observation_loss,owner_a=owner_a,owner_b=owner_b)
+    return {"calendar_series_repository_v2_parity":"PASS","calendar_repeat_repository_parity":"PASS","calendar_backup_roundtrip":"PASS","calendar_backup_scope":"PASS","calendar_backup_digest":"PASS","calendar_backup_restore_role":"PASS","calendar_backup_rollback":"PASS","calendar_repository_parity":"PASS","calendar_owner_scope":"PASS","calendar_durable_reopen":"PASS","calendar_signed_due_and_dst":"PASS","calendar_revoke_rollback":"PASS"}
 
 def exercise_calendar_backup(*,admin,data,restore,pg,sqlite,path,admission,session,pair,set_observation,
                              obs_a,obs_b,set_final_observation_loss,owner_a,owner_b):

@@ -289,3 +289,23 @@ yapılmadı. Telegram yalnız alternatif fikir, onaylı kapsam değil.
 03:08 kapsam dondurma: bu mevcut/sonradan açıkça istenen hedefler
 dışında yeni özellik eklenmez; önce hata düzeltme, entegrasyon,
 kararlılık ve gerçek testler.
+
+### SCHED-10: Kalıcı sonlu seri adayı (izole QA)
+
+Mevcut günlük/haftalık 2–30 tek-seferlik kayıtlar ve v1 yedek olduğu gibi
+kalır. Yeni aday açık seri kimliği, sabit yerel ilk tarih/IANA bölge, sıklık,
+adet, durum ve revision tutar; üyelik aynı deterministik UUID5 ile
+doğrulanır. Önceki kayıtlardan başlık/tarih benzerliği ile seri türetilmez.
+Aynı kullanıcı transaction/advisory kilidi altında atomik seri oluşturma,
+duraklatma, sürdürme, iptal (tamamlanmış geçmişi korur) ve v2 sahipten
+bağımsız kanonik yedek/boş hedefe geri yükleme adayları vardır. Duraklatılan
+seri bekleyen anlık oluşumları göstermemelidir; sürdürme önceki tarihleri
+değiştirmez veya yeni tarih üretmez. Eski v1 dosyası v2 olarak kabul edilmez.
+
+Bu aşama **yalnız izole PostgreSQL/SQLite QA**; normal host/ürün DDL,
+HTTP/React ve bağımsız restore yetkisi bağlanmadan aktif edilmez. Eski API
+v1 seri bilgisi taşıyamadığı için seri aktifken eski export/due/ack yolu
+kullanılamaz. Ürün entegrasyonunda tam schema/ACL imzası, bütün eski/yeni
+yedek ayrımı, aynı oturumda açık izin, stale revision/late revoke ve
+Windows native/React kabulü zorunludur. Arka plan işçisi, otomatik eylem,
+sonsuz tekrar veya canlı kullanıcı verisi geçişi yoktur.

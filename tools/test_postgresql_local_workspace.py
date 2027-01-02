@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser","calendar_product_schema_host_fixture","calendar_product_independent_restore_fixture","calendar_product_export_browser","calendar_owner_notice_browser","calendar_repeat_repository_parity","calendar_owner_repeat_browser","calendar_series_repository_v2_parity")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -247,6 +247,65 @@ class CalendarContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):transition_reminder(r,"execute",1)
             with self.assertRaises(ValueError):transition_reminder(r,"cancel",True)
             self.assertEqual(transition_reminder(r,"cancel",1).state,"cancelled")
+
+    def test_calendar_series_descriptor_snapshot_and_pause(self):
+        from datetime import timezone
+        from dataclasses import replace
+        from services.calendar_series import prepare_series,validate_snapshot,transition_series,series_due,CalendarSeries
+        from services.scheduler_calendar import prepare_reminder,transition_reminder
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone.utc):
+            group=prepare_series("Durable test","2027-01-02T09:00","UTC","daily",3,identifier="a"*32)
+            rows=group.occurrences()
+            other=prepare_reminder(group.title,group.local_at,group.zone,identifier="b"*32)
+            self.assertEqual(len(validate_snapshot((*rows,other),(group,)).reminders),4)
+            first=rows[0];sample=("verified",(first.due_utc,first.due_utc+1),1)
+            self.assertEqual(set(series_due(validate_snapshot((*rows,other),(group,)),sample)),{first,other})
+            pause=transition_series(group,"pause",1)
+            self.assertEqual(series_due(validate_snapshot((*rows,other),(pause,)),sample),(other,))
+            resume=transition_series(pause,"resume",2)
+            self.assertEqual(resume.revision,3)
+            with self.assertRaises(ValueError):transition_series(resume,"pause",1)
+            with self.assertRaises(ValueError):transition_series(resume,"execute",3)
+            cancelled=transition_series(resume,"cancel",3)
+            for invalid in ((rows[:-1],(group,)),(rows,(group,group)),(rows,(cancelled,)),
+                            ((replace(first,title="wrong"),*rows[1:]),(group,))):
+                with self.assertRaises(ValueError):validate_snapshot(*invalid)
+            terminal=tuple(transition_reminder(r,"cancel",1) for r in rows)
+            self.assertEqual(validate_snapshot(terminal,(cancelled,)).series,(cancelled,))
+            with self.assertRaises(ValueError):transition_series(cancelled,"resume",4)
+            with self.assertRaises(ValueError):CalendarSeries(None,"title","2027-01-02T09:00","UTC","daily",2)
+            with self.assertRaises(ValueError):replace(group,revision=True)
+            with self.assertRaises(ValueError):replace(group,state="paused")
+            with self.assertRaises(ValueError):replace(group,revision=2)
+            with self.assertRaises(ValueError):replace(group,state="paused",revision=3)
+
+    def test_calendar_series_v2_backup_strict_legacy_unchanged(self):
+        from datetime import timezone
+        from services.calendar_series import (prepare_series,validate_snapshot,transition_series,
+                                                export_series_calendar,parse_series_calendar)
+        from services.calendar_backup import export_calendar,parse_calendar,MAX_BYTES
+        with patch("services.scheduler_calendar.iana_zone",return_value=timezone.utc):
+            group=prepare_series("Türkçe seri","2027-01-02T09:00","UTC","weekly",2,identifier="e"*32)
+            snapshot=validate_snapshot(group.occurrences(),(transition_series(group,"pause",1),))
+            raw=export_series_calendar(snapshot)
+            parsed,digest=parse_series_calendar(raw)
+            self.assertEqual(parsed,snapshot)
+            self.assertEqual(export_series_calendar(parsed),raw)
+            self.assertEqual(len(digest),64)
+            self.assertNotIn(b"owner_id",raw)
+            from hashlib import sha256
+            from services.calendar_backup import _json
+            body=json.loads(raw);body.pop("sha256")
+            body["reminders"].pop()
+            forged=_json({**body,"sha256":sha256(_json(body)).hexdigest()})+b"\n"
+            with self.assertRaises(ValueError):parse_series_calendar(forged)
+            legacy=export_calendar(snapshot.reminders)
+            self.assertEqual(export_calendar(parse_calendar(legacy)[0]),legacy)
+            with self.assertRaises(ValueError):parse_calendar(raw)
+            for bad in (legacy,raw+b" ",raw.replace(b'"version":2',b'"version":2,"version":2'),
+                        raw.replace(b'"state":"paused"',b'"state":"active"'),
+                        raw.replace(b'"count":2',b'"count":true'),b"x"*(MAX_BYTES+1)):
+                with self.assertRaises(ValueError):parse_series_calendar(bad)
 
 class CalendarBackupContractTests(unittest.TestCase):
     def test_calendar_backup_http_is_separately_bounded_and_default_denied(self):
