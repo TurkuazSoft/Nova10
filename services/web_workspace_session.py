@@ -191,6 +191,21 @@ class WorkspaceSession:
             check()
             return operation(self._binding,check)
 
+    def run_current_binding_checked_write(self,binding,operation):
+        """Trusted scheduler tick only; no browser-supplied binding.
+
+        A bounded transaction can recheck expiry without reacquiring this
+        non-reentrant session lock, and no denial after a committed write.
+        """
+        with self._lock:
+            def check():
+                now=self._now()
+                if (binding is None or now is None or now>=self._session_until
+                        or self._session is None or self._binding is not binding):
+                    raise PermissionError("WEB_WORKSPACE_DENIED")
+            check()
+            return operation(binding,check)
+
     def run_current_binding_write(self, binding, operation):
         """Trusted in-process async worker only; serialize final data commit.
 

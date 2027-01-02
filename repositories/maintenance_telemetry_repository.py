@@ -95,20 +95,24 @@ class _TelemetryRepository:
     def append(self,record):
         _require(type(record) is MaintenanceTelemetryRecord)
         with self._transaction() as c:
-            count,last=c.execute(f"SELECT count(*),max(seq) FROM {self.table}").fetchone()
-            _require(type(count) is int and 0<=count<=MAX_RECORDS and (last or 0)==count)
-            old=self._one(c,record.record_id)
-            if old is not None:
-                if old[1]!=record:raise TelemetryConflict("MAINTENANCE_TELEMETRY_ID_CONFLICT")
-                return TelemetryAppend(old[0],False,False)
-            if count==MAX_RECORDS:raise TelemetryFull(FULL)
-            previous=c.execute(f"SELECT fingerprint FROM {self.table} WHERE seq={self.param}",(count,)).fetchone() if count else None
-            seq=count+1
-            placeholders=",".join([self.param]*(len(TELEMETRY_FIELDS)+1))
-            _require(c.execute(f"INSERT INTO {self.table}({ALL_FIELDS}) VALUES ({placeholders})",(seq,*record.values)).rowcount==1)
-            # Stores each explicit sample, dedups only identical operation IDs;
-            # fingerprint change can later drive an owner notice, never action.
-            return TelemetryAppend(seq,True,previous is None or previous[0]!=record.fingerprint)
+            return self._append_in_transaction(c,record)
+
+    def _append_in_transaction(self,c,record):
+        _require(type(record) is MaintenanceTelemetryRecord)
+        count,last=c.execute(f"SELECT count(*),max(seq) FROM {self.table}").fetchone()
+        _require(type(count) is int and 0<=count<=MAX_RECORDS and (last or 0)==count)
+        old=self._one(c,record.record_id)
+        if old is not None:
+            if old[1]!=record:raise TelemetryConflict("MAINTENANCE_TELEMETRY_ID_CONFLICT")
+            return TelemetryAppend(old[0],False,False)
+        if count==MAX_RECORDS:raise TelemetryFull(FULL)
+        previous=c.execute(f"SELECT fingerprint FROM {self.table} WHERE seq={self.param}",(count,)).fetchone() if count else None
+        seq=count+1
+        placeholders=",".join([self.param]*(len(TELEMETRY_FIELDS)+1))
+        _require(c.execute(f"INSERT INTO {self.table}({ALL_FIELDS}) VALUES ({placeholders})",(seq,*record.values)).rowcount==1)
+        # Stores each explicit sample, dedups only identical operation IDs;
+        # fingerprint change can later drive an owner notice, never action.
+        return TelemetryAppend(seq,True,previous is None or previous[0]!=record.fingerprint)
 
 
 class SQLiteMaintenanceTelemetry(_TelemetryRepository):

@@ -267,6 +267,9 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         phase("MAINTENANCE_TELEMETRY")
         from tools.postgresql_maintenance_telemetry_qa import verify_maintenance_telemetry_candidate
         calendar_receipt.update(verify_maintenance_telemetry_candidate(admin,port,passwords,a,b,custody))
+        phase("MAINTENANCE_SCHEDULE")
+        from tools.postgresql_maintenance_schedule_qa import verify_schedule_fixture
+        calendar_receipt.update(verify_schedule_fixture(admin,port,passwords,a,b,custody))
         phase("MAINTENANCE_ROLE_VAULT")
         from tools.postgresql_maintenance_role_qa import verify_maintenance_role_candidate
         calendar_receipt.update(verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,cluster_id=cluster_id,phase=phase))

@@ -12,6 +12,7 @@ from typing import Optional, Sequence, Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from services.scheduler_calendar import CalendarReminder
+    from services.scheduler_maintenance import MaintenanceSchedule
 
 from services.scheduler_contracts import (
     SchedulingRequestRecord,
@@ -67,3 +68,12 @@ class CalendarScheduleRepository(Protocol):
     def list_reminders(self, binding) -> list["CalendarReminder"]: ...
     def transition_reminder(self, binding, identifier, action, expected_revision,
                             *, signed_sample=None) -> "CalendarReminder": ...
+
+
+# Separate system-only, finite maintenance schedule port. No user reminder
+# metadata, placement requests, general worker capability or timer grant.
+class MaintenanceScheduleRepository(Protocol):
+    def create_schedule(self, plan: "MaintenanceSchedule", *, signed_sample) -> "MaintenanceSchedule": ...
+    def list_schedules(self) -> list["MaintenanceSchedule"]: ...
+    def transition_schedule(self, identifier, action, revision) -> "MaintenanceSchedule": ...
+    def complete_due(self, identifier, revision, *, signed_sample, record=None) -> "MaintenanceSchedule": ...

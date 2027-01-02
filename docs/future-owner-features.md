@@ -504,3 +504,36 @@ verisine erişim yok; zamanlanmış görevler ayrı kabul dilimidir.
 Kabul: gerçek PostgreSQL A/B HTTP ve yedek eşitliği, Windows gerçek React
 ve native aynı küme restart geçidi zorunlu. Fiziksel kullanıcı PC testi
 ayrı. Üretim migration/default ve release açılmaz.
+
+### Gözcü 04d — ayrı sistem scheduler planı, atomik ölçüm adayı
+
+Mevcut scheduler repository kontratına ayrı sistem plan portu eklendi.
+Kullanıcının hatırlatmaları, kaynak yerleştirme kuyruğu, worker izinleri
+ve yedekleri değişmez. Tek aktif/duraklatılmış plan, en çok 16 plan geçmişi;
+plan başına 1–30 oluşum; 5 dakika–7 gün sabit UTC aralığı. Bu aralık
+kullanıcı yerel takvimi/DST'nin yerine geçmez. UTC ilk tetik imzalı
+zaman aralığının üst sınırından sonra olmalı; imzasız/eski/çelişkili
+örnekte çalışma yok. Kaçan aralıklar tek tek çalıştırılmaz, eski
+aralıklar atlanır; en son geçerli aralık bir kez, tüm plan geçmişse
+ölçüm olmadan tamamlanır.
+
+Ayrı QA PostgreSQL rolü ve ayrı sistem tablosu; plan cursor ve ölçüm
+aynı telemetry kilidi/transaction içinde atomiktir. Kayıt ID'si
+plan+oluşumdan deterministik, aynı operation'ın tekrarında aynı kayıt;
+tam ölçüm kapasitesinde veya yetki kaybında cursor ve rapor birlikte
+rollback. Plan/ölçüm otomatik silinmez. İstemci hazır rapor, kimlik
+veya saat yollamaz. Mevcut native owner+enrollment ve checked session
+write sınırıyla tek tick adayı, ikinci timer, servis, worker, ağ
+veya otomatik model yok.
+
+Bu aşamada gerçek izole PostgreSQL ve SQLite eşdeğerliği, ayrı rol,
+owner A/B, aynı slot eşzamanlı replay, son aşamada veto rollback,
+yeniden açma ve kullanıcı export eşitliği kabul edilir. Native ürün
+rolü/vault genişletilmemiştir; Windows gerçek fixture kabulü gerekir.
+Sonraki aşama: ayrı açık native izin ve doğrulanmış sistem plan rolü/
+kasa; mevcut tek host scheduling tick'i üzerinden kayıtlı planları
+çalıştırma. PostgreSQL foreground host bugün yalnız HTTP listener'dır;
+ayrı HTTP timer eklemek yerine scheduler host lifecycle ile açık
+bağlantı tasarla. Standart startup ve OBSERVING worker yetkisi kapalı
+kalır. Gerçek ürün host/browser kabulü olmadan otomatik Gözcü hazır
+olarak gösterilmez.

@@ -25,7 +25,7 @@ def _refuse(operation,expected):
     raise RuntimeError("PG_TELEMETRY_EXPECTED_REFUSAL")
 
 
-def _fixture_schema(admin,password,custody):
+def _fixture_schema(admin,password,custody,*,schedule=False):
     # The QA-specific role/table are not added to canonical product roles or
     # DPAPI catalog. Fail if a pre-existing object/role could be user data.
     from psycopg import sql
@@ -36,6 +36,9 @@ def _fixture_schema(admin,password,custody):
         need(admin.execute("SELECT to_regclass(%s)",(PG_TABLE,)).fetchone()==(None,)
              and admin.execute("SELECT count(*) FROM pg_roles WHERE rolname=%s",(QA_ROLE,)).fetchone()==(0,),
              "PG_TELEMETRY_SCHEMA_COLLISION")
+        if schedule:
+            from repositories.maintenance_schedule_repository import PG_SCHEDULE,PG_SCHEDULE_DDL,index_ddl,FIELDS,MUTABLE
+            need(admin.execute("SELECT to_regclass(%s)",(PG_SCHEDULE,)).fetchone()==(None,),"PG_TELEMETRY_SCHEMA_COLLISION")
         verifier=admin.pgconn.encrypt_password(password.encode("ascii"),QA_ROLE.encode("ascii"),b"scram-sha-256")
         need(verifier.startswith(b"SCRAM-SHA-256$"),"PG_TELEMETRY_ROLE_VERIFIER")
         admin.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD {}")
@@ -45,6 +48,10 @@ def _fixture_schema(admin,password,custody):
         admin.execute(PG_DDL)
         admin.execute(f"GRANT USAGE ON SCHEMA system TO {QA_ROLE}")
         admin.execute(f"GRANT SELECT({ALL_FIELDS}),INSERT({ALL_FIELDS}) ON {PG_TABLE} TO {QA_ROLE}")
+        if schedule:
+            admin.execute(PG_SCHEDULE_DDL)
+            admin.execute(index_ddl(PG_SCHEDULE))
+            admin.execute(f"GRANT SELECT(slot,{FIELDS}),INSERT(slot,{FIELDS}),UPDATE({','.join(MUTABLE)}) ON {PG_SCHEDULE} TO {QA_ROLE}")
         admin.execute("RESET ROLE")
         custody()
 
