@@ -53,10 +53,12 @@ class PostgreSQLWorkspacePreferences:
         self._lock = Lock()
 
     @contextmanager
-    def _transaction(self, binding, *, write=False):
+    def _transaction(self, binding, *, write=False, calendar_write=False):
         # Fixed PostgreSQL connection contract; poison or concurrent use is
         # denied. The existing admission lock remains until data commit.
         from psycopg.pq import TransactionStatus
+        if type(calendar_write) is not bool or (calendar_write and write is not True):
+            raise PermissionError("WORKSPACE_OWNER_DENIED")
         with self._lock, self._admission.hold(binding) as owner:
             if type(owner) is not str or str(UUID(owner)) != owner:
                 raise PermissionError("WORKSPACE_OWNER_DENIED")
@@ -72,7 +74,14 @@ class PostgreSQLWorkspacePreferences:
                     if c.execute("SELECT NULLIF(current_setting('nova10.owner_id',true),'')").fetchone() != (None,):
                         raise RuntimeError("WORKSPACE_OWNER_CONTEXT_STALE")
                     c.execute("SELECT set_config('nova10.owner_id',%s,true)", (owner,))
-                    if write:
+                    if calendar_write:
+                        # @dev-id NOVA10-CALENDAR-009
+                        # @purpose Serialize calendar create/transition/empty-restore under the same enrolled owner.
+                        # @reason Calendar-only restore must not be granted legacy settings SELECT or UPDATE.
+                        # @contract Transaction-scoped, owner UUID from admission only; collision can only serialize.
+                        c.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s,0))",
+                                  ("nova10-calendar:"+owner,))
+                    elif write:
                         # One pre-enrolled settings row per owner serializes
                         # writes, including count/insert across connections.
                         if c.execute(f"SELECT id FROM {SETTINGS_TABLE} WHERE owner_id=%s AND id=1 FOR UPDATE",

@@ -43,7 +43,7 @@ def _create_calendar_schema(admin,*,qa):
 
 
 class PostgreSQLCalendarRepository:
-    """Uses the existing guarded workspace transaction, no new authority/connection."""
+    """Uses existing owner transaction, shared calendar advisory writer lock, no new authority."""
     def __init__(self, preferences):
         if type(preferences) is not PostgreSQLWorkspacePreferences:
             raise PermissionError("CALENDAR_SCOPE_DENIED")
@@ -52,7 +52,7 @@ class PostgreSQLCalendarRepository:
     def create_reminder(self,binding,record):
         if type(record) is not CalendarReminder or record.state!="scheduled":
             raise ValueError("CALENDAR_RECORD_INVALID")
-        with self._scope._transaction(binding,write=True) as (c,owner):
+        with self._scope._transaction(binding,write=True,calendar_write=True) as (c,owner):
             if c.execute(f"SELECT count(*) FROM {TABLE} WHERE owner_id=%s",(owner,)).fetchone()[0]>=LIMIT:
                 raise WorkspaceLimit("CALENDAR_LIMIT")
             if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,record.id)).fetchone():
@@ -73,7 +73,7 @@ class PostgreSQLCalendarRepository:
             from services.time_context import TimeContext
             if type(signed_clock) is not TimeContext or action!="acknowledge" or signed_sample is not None:
                 raise ValueError("CALENDAR_TIME_INVALID")
-        with self._scope._transaction(binding,write=True) as (c,owner):
+        with self._scope._transaction(binding,write=True,calendar_write=True) as (c,owner):
             row=c.execute(f"SELECT {','.join(FIELDS)} FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,identifier)).fetchone()
             if row is None:raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
             old=CalendarReminder(*row)
@@ -124,7 +124,7 @@ class PostgreSQLCalendarRestoreCandidate:
         from repositories.postgresql_workspace_restore_candidate import _check_role
         from services.calendar_backup import validated_records
         records=validated_records(records)
-        with self._scope._transaction(binding,write=True) as (c,owner):
+        with self._scope._transaction(binding,write=True,calendar_write=True) as (c,owner):
             _check_role(c,self._role)
             if c.execute(f"SELECT 1 FROM {TABLE} WHERE owner_id=%s LIMIT 1",(owner,)).fetchone():
                 raise WorkspaceConflict("CALENDAR_TARGET_NOT_EMPTY")

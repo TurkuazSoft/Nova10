@@ -200,6 +200,23 @@ calendar, terminal yedek ve yeniden acilis, legacy dokuz tablo
 degismeden. Native foreground komutuna ve gercek DB'ye otomatik
 activation yok; acik kurulum/upgrade kabul sonraki adim.
 
+SCHED-07 mevcut native foreground `--postgresql-workspace` adayi:
+yerel owner onayi ve her secim sonu kimlik kontrolu ile takvim
+olusturma/listeleme ve yedek indirme; ayrica istege bagli bos
+takvime geri yukleme. Takvim restore tek basina legacy workspace
+restore rol izinlerini genisletmez; takvim yazarlari (data/restore) ayni owner
+transaction advisory lock kullanir, legacy settings SELECT/UPDATE
+gerektirmez. Iki bagimsiz capability ve
+ayri exact ACL durumlari, onceki grant var olsa bile izin kalici
+oturuma tasinmaz. Mevcut Data ayarlarinda yalniz export varsa
+dosya yukleme/restore kontrolleri gorunmez; dogrudan API reddedilir.
+Sema/ACL kurulumunda mevcut native Job/vault/custody ve atomik
+rollback; varsayilan kapali, mevcut DDL/owner verileri korunur.
+Sentetik product-layout gercek React indirimi ve ayrı owner
+native Windows fixture'inda fresh schema/grant/reopen/revoke;
+fiziksel owner/attended makine ve normal startup kabul degildir.
+Background ve recurrence sonraki adimdir.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

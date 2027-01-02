@@ -6,7 +6,7 @@
 from dataclasses import asdict
 
 from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository, PostgreSQLCalendarRestoreCandidate
-from services.calendar_backup import CalendarBackupCandidate
+from services.calendar_backup import CalendarBackupCandidate, export_calendar
 from services.web_workspace_session import WorkspaceSession
 from services.scheduler_calendar import prepare_reminder, calendar_due, signed_lower_bound
 from services.time_context import TimeContext
@@ -46,11 +46,18 @@ class WorkspaceCalendar:
     def backup_available(self):
         return self._backup is not None
 
+    @property
+    def export_available(self):
+        return self._session is not None
+
     def revoke_backup(self):
         if self._backup is not None:self._backup.revoke()
 
     def export_backup(self,token,proof):
-        return self._backup.export(token,proof)
+        if self._session is None:raise PermissionError("CALENDAR_BACKUP_SCOPE_DENIED")
+        # Export is owner-bound read-only, independent from the restore role.
+        if self._backup is not None:return self._backup.export(token,proof)
+        return self._session.run_bound(token,proof,lambda b:export_calendar(self._repository.list_reminders(b)))
 
     def inspect_backup(self,token,proof,raw):
         return self._backup.prepare(token,proof,raw)

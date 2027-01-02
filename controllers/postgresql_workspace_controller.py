@@ -199,7 +199,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),
-                *(["calendar.backup"] if self._calendar is not None and self._calendar.backup_available else []),
+                *(["calendar.backup"] if self._calendar is not None and self._calendar.backup_available else
+                  ["calendar.backup.export"] if self._calendar is not None and self._calendar.export_available else []),
                 *(["time.context","time.context.session_only"] if self._time_context is not None else []),
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
@@ -235,9 +236,10 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             if path.startswith("/api/calendar/"):
                 if self._calendar is None or self._local_admission is None:return denied()
                 if path.startswith("/api/calendar/backup/"):
-                    if not self._calendar.backup_available:return denied()
                     if method=="GET" and path=="/api/calendar/backup/export" and not body:
+                        if not self._calendar.export_available:return denied()
                         return WorkspaceResponse(200,"application/json; charset=utf-8",self._calendar.export_backup(token,proof))
+                    if not self._calendar.backup_available:return denied()
                     if method!="POST" or path not in CALENDAR_BACKUP_UPLOAD_PATHS:return denied(404)
                     if headers.get("Content-Type")!="application/json":return denied(400)
                     receipt,confirm=CALENDAR_BACKUP_HEADERS

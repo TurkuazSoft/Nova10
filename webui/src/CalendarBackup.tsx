@@ -23,7 +23,7 @@ async function failure(res:Response):Promise<Error>{
   if(code==="CALENDAR_INSPECTION_REQUIRED")return Error("Onay süresi doldu veya dosya değişti. Yeniden doğrula.");
   return Error("Takvim yedeği işlemi başarısız oldu. Dosyayı ve oturumunu kontrol et.");
 }
-export function CalendarBackup({csrf}:{csrf:string}){
+export function CalendarBackup({csrf,restoreEnabled=false}:{csrf:string;restoreEnabled?:boolean}){
   const [file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<Preview|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[error,setError]=useState("");
   const [selection,setSelection]=useState(0);
@@ -45,7 +45,7 @@ export function CalendarBackup({csrf}:{csrf:string}){
       a.href=url;a.download="nova10-calendar.json";document.body.append(a);a.click();a.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice("Takvim yedeği indirildi.");
     })}>Takvim yedeğini indir</button>
-    <p>Yalnız boş takvime geri yüklenir. Önce dosyayı doğrula. Geri yükleme arka plan çalıştırma yetkisi vermez.</p>
+    {restoreEnabled?<><p>Yalnız boş takvime geri yüklenir. Önce dosyayı doğrula. Geri yükleme arka plan çalıştırma yetkisi vermez.</p>
     <label>Takvim JSON yedeği <input key={selection} aria-label="Takvim JSON yedeği" type="file" accept=".json,application/json" disabled={busy}
       onChange={e=>{setFile(e.currentTarget.files?.[0]??null);setPreview(null);setError("");setNotice("");}}/></label>
     <button type="button" className="nova-settings-primary" disabled={!file||busy} onClick={()=>void run(async()=>{
@@ -70,7 +70,7 @@ export function CalendarBackup({csrf}:{csrf:string}){
           setFile(null);setSelection(n=>n+1);setNotice("Takvim geri yükleme tamamlandı.");
         })}>Takvim geri yüklemeyi onayla</button></>:<p role="status">Takvim boş değil; geri yükleme engellendi.</p>}
       <button type="button" disabled={busy} onClick={()=>setPreview(null)}>Vazgeç</button>
-    </div>}
+    </div>}</>:<p>Bu oturum yalnız yedek indirmeye izin veriyor. Geri yükleme için sonraki açılışta takvim geri yükleme iznini ayrı olarak aç.</p>}
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
   </section>;
 }

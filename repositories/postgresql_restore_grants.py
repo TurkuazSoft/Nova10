@@ -79,15 +79,19 @@ def _state(c):
         if relation==JOB_READ_TABLE:
             terminal=other
         else:_require(not other)
-    if not schemas and not columns and not terminal:
-        return "absent"
-    expected_columns=_columns()
     from repositories.postgresql_calendar_schema import product_calendar_state,TABLE
     from services.scheduler_calendar import FIELDS
+    calendar_columns=set()
     if product_calendar_state(c)=="restore":
         schema,name=TABLE.split(".")
-        expected_columns|={(schema,name,k,privilege,False) for k in ("owner_id",*FIELDS) for privilege in ("SELECT","INSERT")}
-    _require(schemas=={("data","USAGE",False)} and columns==expected_columns and len(terminal)==1)
+        calendar_columns={(schema,name,k,privilege,False) for k in ("owner_id",*FIELDS) for privilege in ("SELECT","INSERT")}
+    if not terminal:
+        # Calendar-only restore is not legacy restore. Schema usage without
+        # exact calendar columns is a partial grant, never adopted.
+        expected_schemas={("data","USAGE",False)} if calendar_columns else set()
+        _require(schemas==expected_schemas and columns==calendar_columns)
+        return "absent"
+    _require(schemas=={("data","USAGE",False)} and columns==(_columns()|calendar_columns) and len(terminal)==1)
     name,permissive,roles,cmd,qual,check=terminal[0]
     _require((name,permissive,roles,cmd,qual)==("restore_terminal_only","RESTRICTIVE","{nova10_restore}","INSERT",None)
              and "".join(check.split())=="(status=ANY(ARRAY['completed'::text,'failed'::text]))")

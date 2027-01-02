@@ -220,6 +220,12 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
 
     host_graph=exercise_workspace_host(port=port,passwords=passwords,observe_a=a,observe_b=b,
         job=job,prepared=prepared,bootstrap_password=bootstrap_password)
+    from tools.postgresql_product_calendar_qa import verify_product_calendar
+    with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
+        custody=(lambda:job.assert_workspace_target(prepared)) if protected else (lambda:None)
+        calendar_receipt=verify_product_calendar(port,passwords,admin,a,b,owner_a,owner_b,custody=custody)
+        require(calendar_receipt["calendar_product_schema_host_fixture"]=="PASS" and
+                calendar_receipt["calendar_product_independent_restore_fixture"]=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,
@@ -234,11 +240,7 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         from tools.postgresql_local_restore_qa import verify_restore_linux
         with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
             require(verify_restore_linux(port,passwords,admin)=="PASS","PG_QA_LOCAL_RESTORE_SCOPE")
-    from tools.postgresql_product_calendar_qa import verify_product_calendar
-    with psycopg.connect(**params,user=bootstrap_role,password=bootstrap_password) as admin:
-        custody=(lambda:job.assert_workspace_target(prepared)) if protected else (lambda:None)
-        require(verify_product_calendar(port,passwords,admin,a,b,custody=custody)=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
-    return ("PASS","PASS",host_graph) if protected else ("NOT_RUN","NOT_RUN",host_graph)
+    return ("PASS","PASS",host_graph,calendar_receipt) if protected else ("NOT_RUN","NOT_RUN",host_graph,calendar_receipt)
 
 
 def verify_product_role_vault_restart(*, port, bootstrap_role, bootstrap_password, cluster_id):
@@ -356,4 +358,19 @@ def verify_workspace_host_restart(*, job, prepared, bootstrap_password):
             status,_,raw=request("GET","/api/projects",headers=h)
             require(status==200 and json.loads(raw)["projects"][0]["name"]=="B - Türkçe",
                     "PG_QA_WORKSPACE_HOST_RESTART")
+    from tools.postgresql_local_model_qa import request,login,need
+    from tools.postgresql_local_workspace import workspace_listener
+    from services.calendar_backup import parse_calendar
+    with open_owned_vault_workspace(job,prepared,bootstrap_password,observe=lambda:b,fixture=True,
+                                    enable_calendar=True) as host:
+        with workspace_listener(host,{}) as url:
+            h=login(url,host)
+            me,_=request(url,"GET","/api/auth/me",200,headers=h)
+            need("calendar.backup.export" in me["permissions"] and "calendar.backup" not in me["permissions"],
+                 "PG_QA_CALENDAR_RESTART_SCOPE")
+            raw,_=request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)
+            records,_=parse_calendar(raw)
+            need(len(records)==1 and records[0].title=="Synthetic product calendar" and records[0].state=="cancelled",
+                 "PG_QA_CALENDAR_RESTART_DATA")
+            request(url,"POST","/api/calendar/backup/inspect",403,raw,{**h,"Content-Type":"application/json"})
     return "PASS"

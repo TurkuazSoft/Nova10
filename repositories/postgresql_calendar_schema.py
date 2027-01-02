@@ -79,21 +79,20 @@ def ensure_product_calendar_schema(admin,*,custody,restore=False):
     with admin.transaction():
         admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1852798561,2)")
         before=product_calendar_state(admin)
+        from repositories.postgresql_restore_grants import _state
+        # Exact inventory check, read-only: preserve the independent legacy
+        # capability whether it is enabled or absent.
+        legacy_before=_state(admin)
         if before=="absent":
             _create_calendar_schema(admin,qa=False)
             admin.execute("RESET ROLE")
             _require(product_calendar_state(admin)=="data")
-        if before=="restore":
-            from repositories.postgresql_restore_grants import ensure_product_restore_grants
-            _require(ensure_product_restore_grants(admin,custody=custody)=="existing")
         if restore and before!="restore":
-            from repositories.postgresql_restore_grants import ensure_product_restore_grants
-            # Reuse the existing narrow legacy restore grant and schema check.
-            ensure_product_restore_grants(admin,custody=custody)
             admin.execute("SET LOCAL ROLE nova10_owner")
+            admin.execute("GRANT USAGE ON SCHEMA data TO nova10_restore")
             admin.execute(f"GRANT SELECT(owner_id,{','.join(FIELDS)}), INSERT(owner_id,{','.join(FIELDS)}) ON {TABLE} TO nova10_restore")
             admin.execute("RESET ROLE")
             _require(product_calendar_state(admin)=="restore")
-            _require(ensure_product_restore_grants(admin,custody=custody)=="existing")
+        _require(_state(admin)==legacy_before)
         custody()
         return "created" if before=="absent" else "extended" if restore and before=="data" else "existing"

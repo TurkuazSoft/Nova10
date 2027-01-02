@@ -426,12 +426,12 @@ RESET ROLE;
                 if ns.preferences_parity:
                     checks["workspace_preferences_parity"]=prefs
                 from postgresql_product_identity_qa import exercise_product_identity
-                role_vault_roundtrip,role_vault_negative,product_workspace_host=exercise_product_identity(
+                role_vault_roundtrip,role_vault_negative,product_workspace_host,calendar_receipt=exercise_product_identity(
                     port=port,bootstrap_role=roles["bootstrap"],bootstrap_password=passwords["bootstrap"],
                     cluster_id=prepared.cluster_id if windows else None,
                     job=owned_job if windows else None,prepared=prepared)
                 product_identity="PASS"
-                if ns.preferences_parity:checks["workspace_preferences_parity"]["calendar_product_schema_host_fixture"]="PASS"
+                if ns.preferences_parity:checks["workspace_preferences_parity"].update(calendar_receipt)
                 checks["durable_native_owner_admission"] = "PASS"
             else:
                 checks["durable_native_owner_admission"] = "NOT_RUN"
@@ -578,6 +578,7 @@ RESET ROLE;
             require(open_prepared_cluster(root)==prepared,"PG_QA_SETUP_EXISTING")
             native_setup_reopen="PASS"
         job_abnormal="NOT_RUN"
+        native_calendar_foreground="NOT_RUN"
         fresh_database="NOT_RUN"
         fresh_database_refusal="NOT_RUN"
         abort_port_state="NOT_RUN"
@@ -633,6 +634,8 @@ RESET ROLE;
                 require(len(accounts)==1 and enroll(unexpected_approval)=="existing"
                         and count_accounts()==accounts, "PG_QA_SETUP_ENROLLMENT")
                 native_setup_enrollment="PASS"
+                from tools.postgresql_local_workspace_qa import verify_native_calendar_foreground
+                native_calendar_foreground=verify_native_calendar_foreground(abort_job,abnormal,abnormal_password,obs)
             finally:
                 abort_job.abort()
             # The owned Job is drained. Require an independent actual refusal
@@ -667,7 +670,7 @@ RESET ROLE;
                       "native_fresh_database_refusal":fresh_database_refusal,
                       "native_setup_reopen":native_setup_reopen,
                       "native_setup_enrollment":native_setup_enrollment,
-                      "native_local_workspace":native_local_workspace,
+                      "native_local_workspace":native_local_workspace,"native_calendar_foreground_fixture":native_calendar_foreground,
                       "product_model_selection_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_knowledge_management_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",
                       "product_selected_context_synthetic":"PASS" if ns.owner_admission and not windows else "NOT_RUN",

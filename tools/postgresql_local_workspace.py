@@ -126,6 +126,22 @@ def select_owner_research(*, before, source, output):
             peer.close()
 
 
+def select_owner_calendar(*,before,source,output):
+    """Existing foreground consent: ordinary calendar/export and restore are independent."""
+    require(read_windows_account()==before,REFUSED)
+    calendar=_confirm(source,output,
+        "Bu oturumda kişisel hatırlatmalar ve takvim yedeği indirmeyi açmak ister misin? "
+        "Gerekirse mevcut PostgreSQL'e ayrı ve sınırlı takvim şeması eklenir. "
+        "Mevcut sohbet verileri değişmez; arka plan çalıştırma ve otomatik ağ saati kapalı.")
+    require(read_windows_account()==before,REFUSED)
+    if not calendar:return False,False
+    restore=_confirm(source,output,
+        "Bu oturumda ayrıca yalnız boş takvime takvim yedeği geri yüklemeyi açmak ister misin? "
+        "Takvim için dar restore izinleri etkinleştirilir; sohbet geri yükleme izni verilmez.")
+    require(read_windows_account()==before,REFUSED)
+    return True,restore
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
@@ -168,6 +184,8 @@ def run_local_workspace(*, source, output):
     enable_restore=_confirm(source,output,"Bu oturumda kendi çalışma alanı yedeğini geri yüklemeyi açmak ister misin? "
         "Yalnız boş çalışma alanında doğrulanmış yedek kullanılabilir; gerekli ayrı restore rolü izinleri etkinleştirilir.")
     require(read_windows_account()==before,REFUSED)
+    enable_calendar,enable_calendar_restore=select_owner_calendar(before=before,source=source,output=output)
+    require(read_windows_account()==before,REFUSED)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -176,7 +194,8 @@ def run_local_workspace(*, source, output):
                           before=before) as (job,password):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
-        with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore) as host:
+        with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore,
+                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with ExitStack() as scope:

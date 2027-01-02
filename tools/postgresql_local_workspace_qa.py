@@ -67,3 +67,72 @@ def verify_local_workspace(job,prepared,password,*,linux_port=None,linux_credent
                     request("GET","/api/projects",headers=h)[0]==403,
                     "PG_QA_LOCAL_WORKSPACE_REVOKE")
     return "PASS"
+
+
+def verify_native_calendar_foreground(job,prepared,password,owner):
+    """Exact native Job/vault/role composition on a fresh disposable cluster.
+
+    Synthetic observation fixture, not a physical Windows login or attended console.
+    """
+    from tools.postgresql_local_model_qa import request,login,need
+    from tools.postgresql_workspace_host import _connect_fixed
+    from tools.postgresql_local_setup import _ensure_owner
+    from repositories.postgresql_calendar_schema import product_calendar_state
+    from repositories.postgresql_restore_grants import _state as legacy_restore_state
+    from services.calendar_backup import parse_calendar
+    from hashlib import sha256
+    other=WindowsAccountObservation("f"*64,(9,10),4)
+    current=[owner]
+    def inspect_schema(expected):
+        with _connect_fixed(job.port,prepared.bootstrap_role,password,lambda:job.assert_workspace_target(prepared)) as admin:
+            need(product_calendar_state(admin)==expected and legacy_restore_state(admin)=="absent","PG_NATIVE_CALENDAR_GRANT_SCOPE")
+    inspect_schema("absent")
+    calls=0
+    def revoked():
+        nonlocal calls
+        calls+=1
+        # First custody is valid, final transaction custody is revoked.
+        return owner if calls==1 else None
+    try:
+        with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=revoked,enable_calendar=True):
+            raise RuntimeError("PG_NATIVE_CALENDAR_REVOKE_NOT_ENFORCED")
+    except PermissionError:pass
+    need(calls==2,"PG_NATIVE_CALENDAR_REVOKE_BOUNDARY")
+    inspect_schema("absent")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        me,_=request(url,"GET","/api/auth/me",200,headers=h)
+        need({"calendar.local","calendar.backup.export","workspace.backup.export"}<=set(me["permissions"])
+             and not {"calendar.backup","workspace.backup","admin.panel.view"}&set(me["permissions"]),"PG_NATIVE_CALENDAR_EXPORT_SCOPE")
+        made,_=request(url,"POST","/api/calendar/reminders",201,{"title":"Native fixture reminder","local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True},h)
+        request(url,"POST","/api/calendar/reminders/"+made["reminder"]["id"]+"/cancel",200,{"revision":1,"confirm":True},h)
+        raw,_=request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)
+        need(len(parse_calendar(raw)[0])==1 and parse_calendar(raw)[0][0].state=="cancelled","PG_NATIVE_CALENDAR_EXACT_EXPORT")
+        request(url,"POST","/api/calendar/backup/inspect",403,raw,{**h,"Content-Type":"application/json"})
+    inspect_schema("data")
+    need(_ensure_owner(job,prepared,password,observe_now=lambda:other,before=other,approve=lambda:True,fixture=True)=="created","PG_NATIVE_CALENDAR_FRESH_OWNER")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True,enable_calendar_restore=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        need(request(url,"GET","/api/calendar/backup/export",200,headers=h,raw=True)[0]==raw,"PG_NATIVE_CALENDAR_REOPEN")
+        current[0]=other
+        request(url,"GET","/api/calendar/backup/export",403,headers=h)
+        hb=login(url,host)
+        me,_=request(url,"GET","/api/auth/me",200,headers=hb)
+        need("calendar.backup" in me["permissions"] and "workspace.backup" not in me["permissions"],"PG_NATIVE_CALENDAR_RESTORE_SCOPE")
+        headers={**hb,"Content-Type":"application/json"}
+        request(url,"POST","/api/workspace/backup/inspect",403,raw,headers)
+        preview,_=request(url,"POST","/api/calendar/backup/inspect",200,raw,headers)
+        need(preview["restore_ready"] and preview["sha256"]==sha256(raw).hexdigest(),"PG_NATIVE_CALENDAR_PREVIEW")
+        request(url,"POST","/api/calendar/backup/restore",200,raw,{**headers,"X-Nova10-Calendar-Receipt":preview["receipt"],"X-Nova10-Calendar-Confirm":"true"})
+        need(request(url,"GET","/api/calendar/backup/export",200,headers=hb,raw=True)[0]==raw,"PG_NATIVE_CALENDAR_RESTORE")
+    inspect_schema("restore")
+    with open_owned_vault_workspace(job,prepared,password,fixture=True,observe=lambda:current[0],
+                                    enable_calendar=True) as host,workspace_listener(host,{}) as url:
+        hb=login(url,host)
+        me,_=request(url,"GET","/api/auth/me",200,headers=hb)
+        need("calendar.backup.export" in me["permissions"] and "calendar.backup" not in me["permissions"],"PG_NATIVE_CALENDAR_RESTORE_NOT_PERSISTED")
+        request(url,"POST","/api/calendar/backup/inspect",403,raw,{**hb,"Content-Type":"application/json"})
+        need(request(url,"GET","/api/calendar/backup/export",200,headers=hb,raw=True)[0]==raw,"PG_NATIVE_CALENDAR_DATA_PERSISTED")
+    return "PASS"
