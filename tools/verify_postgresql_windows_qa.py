@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-from tools.postgresql_qa_diagnostics import safe_child_codes
+from tools.postgresql_qa_diagnostics import safe_child_codes, read_fixture_failure_detail
 from tools.windows_qa_package import pinned_inputs, obtain_inputs, extract_verified_zip
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,12 +239,19 @@ def main():
         # precondition, not a replacement for the full native acceptance.
         require(loader["restricted_read"]["status"]=="PASS","PG_QA_LOADER_RESTRICTED_ACCESS")
         # Diagnostics are not proof of the native fixture; retain the full gate.
-        from tools.postgresql_windows_fixture_process import invoke_fixed_fixture, safe_last_phase
+        from tools.postgresql_windows_fixture_process import invoke_fixed_fixture, safe_last_phase, safe_phase_tail
         (base / "native-stdio").mkdir()
         code = invoke_fixed_fixture(base, ROOT, env)
         if code:
             error = base / "native-error.txt"
             codes = safe_child_codes("RuntimeError: " + error.read_text(encoding="ascii")) if error.is_file() else ("PG_QA_NATIVE_UNCLASSIFIED",)
+            detail_path=base/"native-error-details.json"
+            detail=None
+            if detail_path.is_file():
+                with detail_path.open("rb") as stream:
+                    detail=read_fixture_failure_detail(stream.read(8193),ROOT)
+            print("PG_NATIVE_FAILURE_DETAIL "+json.dumps({"exit_code":code & 0xFFFFFFFF,
+                  "phase_tail":safe_phase_tail(base/"native-phase.txt"),"detail":detail},sort_keys=True),flush=True)
             raise RuntimeError("PG_QA_NATIVE_FAILED " + ",".join(codes) + " PHASE_" + safe_last_phase(base/"native-phase.txt")) from None
         require(safe_last_phase(base/"native-phase.txt") == "COMPLETE", "PG_QA_NATIVE_PHASE_INCOMPLETE")
         receipt = json.loads((base/"native-result.json").read_text(encoding="utf-8"))

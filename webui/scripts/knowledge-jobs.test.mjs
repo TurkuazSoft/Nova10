@@ -89,3 +89,18 @@ test("actual completed document ingest and restore receipts refresh the list wit
   await assert.rejects(readKnowledgeJob({...job,phase:"running",result:receipt},true,true));
   await assert.rejects(readKnowledgeJob({...restored,result:{...rest,revisions:1601}},true,true));
 });
+
+import {canOpenOcrIntake} from "../src/knowledgeJobs.ts";
+test("OCR handoff action is disabled until the completed native worker is idle",()=>{
+ const png={operation:"ocr_preview",phase:"completed",result:{text:"OEM sample"}};
+ const pdf={...png,operation:"ocr_pdf_preview"};
+ for(const job of [png,pdf]){
+  assert.equal(canOpenOcrIntake(job,true,false,false),true);
+  assert.equal(canOpenOcrIntake(job,true,false,true),false);
+  assert.equal(canOpenOcrIntake(job,true,true,false),false);
+  assert.equal(canOpenOcrIntake(job,false,false,false),false);
+  assert.equal(canOpenOcrIntake({...job,phase:"running"},true,false,false),false);
+  assert.equal(canOpenOcrIntake({...job,result:{text:" "}},true,false,false),false);
+ }
+ assert.equal(canOpenOcrIntake(null,true,false,false),false);
+});

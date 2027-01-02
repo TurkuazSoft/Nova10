@@ -3,8 +3,9 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Closed vocabulary for synthetic native subprocess diagnostics.
 
-Never return subprocess text, paths, SQL, passwords, user names or arbitrary
-numbers other than the actual subprocess exit code.
+Never return subprocess text, private/absolute paths, SQL, passwords or user
+names. Fixed synthetic fixture failures may include validated public source
+locations and actual exit codes; no arbitrary exception content.
 """
 import re
 
@@ -143,3 +144,81 @@ def safe_child_codes(stderr):
         elif token in QA_CODES or re.fullmatch(r"PG_RESEARCH_HTTP_(?:200|400|403|404|429|503)_EXPECTED_(?:200|400|403)",token):
             out.append(token)
     return tuple(out) or ("PG_DIAG_UNCLASSIFIED",)
+
+# @dev-id NOVA10-PGDIAG-001
+# @purpose Diagnose a previously unclassified fixed synthetic native failure.
+# @reason Cleanup can mask the earlier error and overwrites the last phase.
+# @contract Only fixed exception categories, known codes and public repository
+# relative Python source locations from actual traceback frames; never exception
+# text, locals, arguments, absolute paths, external frames or SQL.
+_FIXTURE_KINDS=frozenset({
+    "AssertionError","AttributeError","EOFError","FileNotFoundError","ImportError",
+    "KeyError","KeyboardInterrupt","MemoryError","NotImplementedError","OSError",
+    "PermissionError","RuntimeError","SystemExit","TimeoutError","TypeError",
+    "UnicodeError","ValueError","Other"
+})
+_FIXTURE_SOURCE=re.compile(r"(?:tools|services|repositories|controllers)/[a-zA-Z0-9_/]+\.py")
+
+
+def _fixture_source(value,root):
+    from pathlib import Path
+    try:
+        path=Path(value).resolve(strict=True)
+        relative=path.relative_to(root).as_posix()
+        if not path.is_file() or _FIXTURE_SOURCE.fullmatch(relative) is None:
+            return None
+        return relative
+    except (OSError,ValueError):
+        return None
+
+
+def fixture_failure_detail(exc,root):
+    from pathlib import Path
+    root=Path(root).resolve(strict=True)
+    chain=[];seen=set()
+    while isinstance(exc,BaseException) and id(exc) not in seen and len(chain)<3:
+        seen.add(id(exc))
+        kind=type(exc).__name__
+        frames=[]
+        tb=exc.__traceback__
+        while tb is not None:
+            source=_fixture_source(tb.tb_frame.f_code.co_filename,root)
+            if source and 1<=tb.tb_lineno<=100000:
+                frames.append({"source":source,"line":tb.tb_lineno})
+            tb=tb.tb_next
+        codes=safe_child_codes("RuntimeError: "+str(exc)) if isinstance(exc,RuntimeError) else ("PG_DIAG_UNCLASSIFIED",)
+        chain.append({"kind":kind if kind in _FIXTURE_KINDS else "Other","frames":frames[-8:],"codes":list(codes)})
+        exc=exc.__cause__ if exc.__cause__ is not None else exc.__context__
+    return {"schema":"nova10.pg-fixture-failure.v1","chain":chain}
+
+
+def read_fixture_failure_detail(raw,root):
+    """Validate again at the parent before displaying any diagnostic."""
+    import json
+    from pathlib import Path
+    if type(raw) is not bytes or not 1<=len(raw)<=8192:return None
+    root=Path(root).resolve(strict=True)
+    def unique(pairs):
+        result={}
+        for key,val in pairs:
+            if key in result:raise ValueError
+            result[key]=val
+        return result
+    try:value=json.loads(raw.decode("ascii"),object_pairs_hook=unique)
+    except (ValueError,UnicodeError,RecursionError):return None
+    if (type(value) is not dict or set(value)!={"schema","chain"}
+            or value["schema"]!="nova10.pg-fixture-failure.v1" or type(value["chain"]) is not list
+            or not 1<=len(value["chain"])<=3):return None
+    for entry in value["chain"]:
+        if (type(entry) is not dict or set(entry)!={"kind","frames","codes"}
+                or type(entry["kind"]) is not str or entry["kind"] not in _FIXTURE_KINDS
+                or type(entry["frames"]) is not list or len(entry["frames"])>8
+                or type(entry["codes"]) is not list or not 1<=len(entry["codes"])<=32
+                or any(type(code) is not str for code in entry["codes"])
+                or safe_child_codes("RuntimeError: "+",".join(entry["codes"]))!=tuple(entry["codes"])):return None
+        for frame in entry["frames"]:
+            if (type(frame) is not dict or set(frame)!={"source","line"}
+                    or type(frame["source"]) is not str or _FIXTURE_SOURCE.fullmatch(frame["source"]) is None
+                    or _fixture_source(root/frame["source"],root)!=frame["source"]
+                    or type(frame["line"]) is not int or not 1<=frame["line"]<=100000):return None
+    return value

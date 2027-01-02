@@ -209,3 +209,13 @@ gates are changed. The synthetic actual HTTP provider now asserts
 the exact explicit generation options too. New phase labels and
 boolean match/byte-length diagnostics do not log response text.
 Native Windows still must pass the complete candidate gate.
+
+### Sabit PostgreSQL fixture hata kanıtı
+
+Native fixture sınıflandırılamayan hatada yalnız kapalı exception türü, bilinen
+hata kodları, kamuya açık repo içi Python kaynak/satır referansı ve sınırlı
+exception zincirini kaydeder. Kapanışın örttüğü önceki safha için yalnız
+allowlist'teki son safhalar ve gerçek süreç çıkış kodu kullanılır. Üst süreç
+yapısal kanıtı tekrar doğrular; ham traceback, mutlak yol, SQL, secret veya
+fixture içeriği yayınlanmaz. Bu kanıt hata sınıflandırmasıdır, test başarısı ya da
+yeniden deneme izni değildir.

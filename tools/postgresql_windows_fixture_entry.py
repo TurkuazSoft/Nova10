@@ -3,11 +3,12 @@
 # Modul - Python QA | BURAK DEV STANDARD
 """Only fixed synthetic child launched by the wrapper's Windows Job Object."""
 import contextlib
+import json
 import os
 from pathlib import Path
 import sys
 
-from tools.postgresql_qa_diagnostics import safe_child_codes
+from tools.postgresql_qa_diagnostics import safe_child_codes, fixture_failure_detail
 
 
 def main():
@@ -38,7 +39,7 @@ def main():
         with result.open("x",encoding="utf-8") as output, contextlib.redirect_stdout(output):
             fixture()
         return 0
-    except Exception as exc:
+    except BaseException as exc:
         # No SQL, paths, password or raw traceback. Known fixed exceptions only.
         if isinstance(exc, RuntimeError):
             codes=safe_child_codes("RuntimeError: "+str(exc))
@@ -46,6 +47,11 @@ def main():
             codes=("PG_QA_NATIVE_UNCLASSIFIED",)
         with error.open("x",encoding="ascii") as out:
             out.write(",".join(codes))
+        # Preserve a bounded structural diagnostic even for unknown errors,
+        # including a suppressed error masked by the native shutdown finally.
+        detail=fixture_failure_detail(exc,Path(__file__).resolve().parents[1])
+        with (base/"native-error-details.json").open("x",encoding="ascii") as out:
+            json.dump(detail,out,ensure_ascii=True,separators=(",",":"))
         return 1
 
 

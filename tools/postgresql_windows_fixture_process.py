@@ -35,15 +35,20 @@ class _Accounting(c.Structure):
                 ("ActiveProcesses", w.DWORD), ("TotalTerminatedProcesses", w.DWORD)]
 
 
-def safe_last_phase(path):
+def safe_phase_tail(path):
+    """Only known fixed markers; preserve pre-cleanup context on failure."""
     try:
         raw = Path(path).read_bytes()
-        if len(raw) > 65536:
-            return "UNKNOWN"
-        rows = raw.decode("ascii").splitlines()
-        return rows[-1] if rows and all(x in PHASES for x in rows) else "UNKNOWN"
-    except (OSError, UnicodeError):
-        return "UNKNOWN"
+        if len(raw)>65536:return []
+        rows=raw.decode("ascii").splitlines()
+        return rows[-12:] if rows and all(x in PHASES for x in rows) else []
+    except (OSError,UnicodeError):
+        return []
+
+
+def safe_last_phase(path):
+    rows=safe_phase_tail(path)
+    return rows[-1] if rows else "UNKNOWN"
 
 
 def fixture_argv(base, root):

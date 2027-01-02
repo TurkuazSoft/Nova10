@@ -3,7 +3,7 @@
 // Modul - View React TypeScript | BURAK DEV STANDARD
 import { useEffect, useRef, useState } from "react";
 import { KnowledgeLookupGrant } from "./KnowledgeLookup";
-import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob, isOcrJob } from "./knowledgeJobs";
+import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob, isOcrJob, canOpenOcrIntake } from "./knowledgeJobs";
 import type { KnowledgeJob } from "./knowledgeJobs";
 import {selectedOcrTransfer} from "./intakeOcr";
 import type {IntakeOcrTransfer} from "./intakeOcr";
@@ -202,11 +202,15 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
     setJob(next);
   });
   const openIntake=(current:KnowledgeJob)=>perform(async()=>{
-    if(!onIntake||!statusReady||working||current.phase!=="completed")return;
+    if(!onIntake||!canOpenOcrIntake(current,statusReady,busy,working))return;
     try{
       // Re-read current owner-bound status before leaving the existing management window.
       const response=await call("status");
-      if(response.busy!==false)throw Error("OCR görevi hâlâ çalışıyor.");
+      if(response.busy===true){
+        setServerBusy(true);setNotice("OCR işlemi tamamlanıyor; çalışanın kapanmasını bekle ve tekrar aç.");
+        return;
+      }
+      if(response.busy!==false)throw Error("OCR görevi doğrulanamadı.");
       const fresh=await readKnowledgeJob(response.job,ocrEnabled,pdfOcrEnabled);
       const transfer=selectedOcrTransfer(current,fresh);
       if(mounted.current)onIntake(transfer);
@@ -317,7 +321,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
           <dl style={{overflowWrap:"anywhere"}}><dt>Görsel</dt><dd>{ocrJob.result.width} × {ocrJob.result.height} px</dd>
             <dt>Kaynak SHA-256</dt><dd>{ocrJob.result.source_sha256}</dd><dt>Motor SHA-256</dt><dd>{ocrJob.result.engine_sha256}</dd>
             <dt>Metin SHA-256</dt><dd>{ocrJob.result.text_sha256}</dd></dl></details>
-        {onIntake&&ocrJob.result.text.trim()&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void openIntake(ocrJob)}>PNG metnini yerel parça talebine aç</button>}
+        {onIntake&&ocrJob.result.text.trim()&&<button type="button" className="model-refresh" disabled={!canOpenOcrIntake(ocrJob,statusReady,busy,working)} onClick={()=>void openIntake(ocrJob)}>PNG metnini yerel parça talebine aç</button>}
         <button type="button" className="model-refresh" disabled={busy} onClick={()=>void cancelJob(ocrJob)}>OCR önizlemesini kaldır</button>
       </>}
     </section>}
@@ -364,7 +368,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
                 <dt>Çözünürlük</dt><dd>{pdfResult.width} × {pdfResult.height} px · {pdfResult.raster.dpi} DPI</dd>
                 <dt>OCR motoru SHA-256</dt><dd>{pdfResult.engine_sha256}</dd><dt>Metin SHA-256</dt><dd>{pdfResult.text_sha256}</dd></dl>
             </details>
-            {onIntake&&pdfResult.text.trim()&&pdfOcrJob&&<button type="button" className="model-refresh" disabled={busy} onClick={()=>void openIntake(pdfOcrJob)}>PDF sayfası metnini yerel parça talebine aç</button>}</>}
+            {onIntake&&pdfResult.text.trim()&&pdfOcrJob&&<button type="button" className="model-refresh" disabled={!canOpenOcrIntake(pdfOcrJob,statusReady,busy,working)} onClick={()=>void openIntake(pdfOcrJob)}>PDF sayfası metnini yerel parça talebine aç</button>}</>}
         </section>}
         <label htmlFor="knowledge-page-edit">Güncel metin · Revizyon {page.revision}</label>
         <textarea id="knowledge-page-edit" rows={8} value={text} onChange={e=>setText(e.target.value)} maxLength={32768}/>

@@ -37,6 +37,45 @@ class PostgreSQLDiagnosticsTests(unittest.TestCase):
             self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
         self.assertEqual(safe_child_codes("RuntimeError: PG_MAINTENANCE_SECRET"),("PG_DIAG_UNCLASSIFIED",))
 
+    def test_unclassified_fixed_fixture_has_bounded_source_chain_without_messages(self):
+        import json
+        from pathlib import Path
+        from tools.postgresql_qa_diagnostics import fixture_failure_detail,read_fixture_failure_detail
+        root=Path(__file__).resolve().parents[1]
+        try:
+            try:
+                raise ValueError("secret D:\\private\\data and password")
+            except ValueError:
+                raise RuntimeError("PG_QA_CLEANUP") from None
+        except RuntimeError as exc:
+            detail=fixture_failure_detail(exc,root)
+        encoded=json.dumps(detail,ensure_ascii=True).encode("ascii")
+        self.assertNotIn(b"secret",encoded);self.assertNotIn(b"private",encoded)
+        self.assertEqual([x["kind"] for x in detail["chain"]],["RuntimeError","ValueError"])
+        self.assertEqual(detail["chain"][0]["codes"],["PG_QA_CLEANUP"])
+        self.assertTrue(all(x["frames"] for x in detail["chain"]))
+        self.assertTrue(all(f["source"]=="tools/test_postgresql_qa_diagnostics.py" and f["line"]>0
+                            for x in detail["chain"] for f in x["frames"]))
+        self.assertEqual(read_fixture_failure_detail(encoded,root),detail)
+        for raw in (b"x"*8193,encoded.replace(b"RuntimeError",b"SecretType"),
+                    encoded.replace(b"tools/test_postgresql_qa_diagnostics.py",b"../secret.py"),
+                    encoded.replace(b"PG_QA_CLEANUP",b"PG_PRIVATE_CODE"),
+                    encoded.replace(b'"schema":',b'"schema":"shadow","schema":'),
+                    json.dumps({"schema":"nova10.pg-fixture-failure.v1","chain":[]}).encode()):
+            self.assertIsNone(read_fixture_failure_detail(raw,root))
+
+    def test_native_failure_phase_tail_retains_pre_cleanup_markers(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from tools.postgresql_windows_fixture_process import safe_phase_tail,safe_last_phase
+        with TemporaryDirectory() as t:
+            path=Path(t)/"phase.txt"
+            path.write_text("OWNER_ADMISSION\nPRODUCT_IDENTITY\nPG_CTL_STOP\n",encoding="ascii")
+            self.assertEqual(safe_phase_tail(path),["OWNER_ADMISSION","PRODUCT_IDENTITY","PG_CTL_STOP"])
+            self.assertEqual(safe_last_phase(path),"PG_CTL_STOP")
+            path.write_text("OWNER_ADMISSION\nSECRET_RAW_PATH\n",encoding="ascii")
+            self.assertEqual(safe_phase_tail(path),[])
+
     def test_loader_receipt_allowlist(self):
         from copy import deepcopy
         from tools.verify_postgresql_windows_qa import BIN_DLLS, PINS, validate_loader_receipt

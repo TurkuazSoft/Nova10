@@ -118,3 +118,11 @@ export function checkOcrHeader(bytes:ArrayBuffer){
       b[24]!==8||![0,2].includes(b[25])||b[26]!==0||b[27]!==0||b[28]!==0)
     throw new Error("8 bit RGB/gri, geçişsiz PNG gerekli (en çok 4096 kenar / 4 milyon piksel).");
 }
+
+// @dev-id NOVA10-OCRINTAKE-003
+// @purpose The visible action and its handler share an idle completed gate.
+// @reason Native worker exit may trail publication of its preview.
+export function canOpenOcrIntake(job:KnowledgeJob|null,statusReady:boolean,busy:boolean,working:boolean):boolean{
+  return statusReady&&!busy&&!working&&!!job&&(job.operation==="ocr_preview"||job.operation==="ocr_pdf_preview")&&
+    job.phase==="completed"&&!!job.result?.text.trim();
+}

@@ -146,6 +146,11 @@ class CancelOrdering(unittest.TestCase):
                      "PG_PDF_OCR_BROWSER_DISCARD","PG_PDF_OCR_BROWSER_OWNER_B"):
             self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
         self.assertEqual(safe_child_codes("RuntimeError: PG_PDF_OCR_BROWSER_SECRET"),("PG_DIAG_UNCLASSIFIED",))
+        for kind in ("PNG","PDF"):
+            for step in ("STATUS","PENDING","REPLACE","EDITABLE","PROVENANCE","INSPECT","EDIT","CLEAR"):
+                code=f"PG_OCR_INTAKE_{kind}_{step}"
+                self.assertEqual(safe_child_codes("RuntimeError: "+code),(code,))
+
         for value in (True,0,16,"15"):
             with self.assertRaisesRegex(RuntimeError,"PG_OCR_STALL_BOUND"):
                 FixedOcrBridge(stall_seconds=value)
