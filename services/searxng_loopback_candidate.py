@@ -7,10 +7,10 @@ The caller will have to bind this to an explicitly authorized local instance,
 current user request and revocation lifecycle. No arbitrary URL or proxy.
 """
 import http.client
+import io
 import json
 import re
 import socket
-from threading import Timer
 from urllib.parse import urlencode
 
 from services.web_workspace_research import (
@@ -59,6 +59,42 @@ def _parse(raw):
         raise ResearchError("RESEARCH_RESPONSE_INVALID") from None
 
 
+
+# @dev-id NOVA10-RESEARCH-105
+# @purpose Bound every blocking response read to the actual revocable job.
+# @reason Windows cross-thread shutdown may not interrupt a makefile recv.
+# @contract Same already verified socket; no reconnect, polling cannot extend deadline.
+class _RevocableRead(io.RawIOBase):
+    def __init__(self, sock, job):
+        self.sock, self.job = sock, job
+
+    def readable(self):
+        return True
+
+    def readinto(self, target):
+        while True:
+            self.job.check()
+            self.sock.settimeout(min(0.1, self.job.remaining()))
+            try:
+                count=self.sock.recv_into(target)
+            except (TimeoutError, BlockingIOError):
+                # A Windows per-read timeout can arrive before monotonic expiry.
+                # Recheck cancellation/deadline instead of classifying it as I/O failure.
+                continue
+            self.job.check()
+            return count
+
+
+class _ResponseSocket:
+    """HTTPResponse borrows the original socket; the connection owns its close."""
+    def __init__(self,sock,job):
+        self.sock,self.job=sock,job
+
+    def makefile(self,mode):
+        if mode!="rb":
+            raise ValueError("RESEARCH_RESPONSE_INVALID")
+        return io.BufferedReader(_RevocableRead(self.sock,self.job))
+
 def search_local(port, query, job, *, peer=None):
     """Submit the one user-approved query through a fixed local HTTP endpoint.
 
@@ -74,7 +110,7 @@ def search_local(port, query, job, *, peer=None):
     if peer is not None:
         peer.check_listener()
     connection = http.client.HTTPConnection(LOOPBACK, port, timeout=job.remaining())
-    timer = None
+    response = None
     try:
         connection.connect()
         sock = connection.sock
@@ -89,9 +125,6 @@ def search_local(port, query, job, *, peer=None):
 
         job.bind_abort(abort)
         job.check()
-        timer = Timer(job.remaining(), abort)
-        timer.daemon = True
-        timer.start()
         # Never permit a second connection after the native peer was checked.
         connection.auto_open = 0
         if peer is not None:
@@ -100,11 +133,15 @@ def search_local(port, query, job, *, peer=None):
         job.check()
         if peer is not None:
             peer.check()
+        sock.settimeout(job.remaining())
         connection.request("POST", SEARCH_PATH, body=body, headers={
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close",
         })
-        response = connection.getresponse()
+        # Do not use socket.makefile's effectively uncancellable receive on
+        # Windows. Keep stdlib HTTP framing, but bound every raw read.
+        response = http.client.HTTPResponse(_ResponseSocket(sock,job),method="POST")
+        response.begin()
         if response.status in (401, 403):
             raise ResearchError("RESEARCH_PROVIDER_UNAVAILABLE")
         if response.status == 429:
@@ -135,7 +172,7 @@ def search_local(port, query, job, *, peer=None):
         job.check()
         raise ResearchError("RESEARCH_PROVIDER_UNAVAILABLE") from None
     finally:
-        if timer is not None:
-            timer.cancel()
+        if response is not None:
+            response.close()
         job.bind_abort(None)
         connection.close()

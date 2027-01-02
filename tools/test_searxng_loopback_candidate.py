@@ -10,7 +10,7 @@ import unittest
 from urllib.parse import parse_qs
 from unittest.mock import Mock, patch
 
-from services.searxng_loopback_candidate import search_local
+from services.searxng_loopback_candidate import search_local, _RevocableRead
 from services.web_workspace_research import MAX_RESPONSE, ResearchError, WorkspaceResearch, _Search
 
 QUERY = "Türkçe OEM parça 9807289880 & ön kapı"
@@ -149,6 +149,38 @@ class SearxngProtocolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "RESEARCH_QUERY_INVALID"):
                 self.search(query)
         self.assertEqual(self.requests, [])
+
+    def test_early_socket_timeout_rechecks_job_and_does_not_misclassify(self):
+        sock=Mock()
+        job=_Search(None,None,2)
+        sock.recv_into.side_effect=[TimeoutError(),TimeoutError(),3]
+        reader=_RevocableRead(sock,job)
+        self.assertEqual(reader.readinto(bytearray(3)),3)
+        self.assertEqual(sock.recv_into.call_count,3)
+        self.assertTrue(all(0<call.args[0]<=0.1 for call in sock.settimeout.call_args_list))
+        def revoke(_):
+            job.cancel()
+            raise TimeoutError()
+        sock.recv_into.side_effect=revoke
+        with self.assertRaises(PermissionError):
+            reader.readinto(bytearray(3))
+
+    def test_revocation_without_cross_thread_shutdown(self):
+        self.block=True
+        job=_Search(None,None,4)
+        # Simulate an OS where shutdown provides no wakeup. The actual server
+        # withholds headers; bounded receive polling must still release the worker.
+        from unittest.mock import patch
+        with patch("socket.socket.shutdown",return_value=None):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future=pool.submit(self.search,QUERY,job)
+                try:
+                    self.assertTrue(self.entered.wait(2))
+                    job.cancel()
+                    with self.assertRaises(PermissionError):
+                        future.result(timeout=2)
+                    self.assertFalse(self.release.is_set())
+                finally:self.release.set()
 
     def test_revocation_aborts_actual_socket_and_discards_late_response(self):
         self.block = True

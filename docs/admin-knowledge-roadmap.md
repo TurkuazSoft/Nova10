@@ -1331,3 +1331,12 @@ Windows native fixture'da gerçek sockets/process handles ve replacement
 negatifleri ayri; fiziksel owner ve gercek dis arama NOT_RUN. Mevcut
 Windows native SearXNG isolation qualification ayri BLOCKED kalir;
 bu aday mevcut sahibinin yonettigi hizmeti acikca kabul eder.
+
+Windows socket iptal regresyonu: runner 53236528433 verify Windows
+455 testte iki gercek loopback hata (erken per-read timeout yanlis
+PROVIDER_UNAVAILABLE ve shutdown ile bekleyen recv 2 s icinde sonlanmadi).
+Native iki TCP/process custody testi PASS. Local search ayni dogrulanmis
+socket uzerinde stdlib HTTPResponse framing ve 100 ms revocable read
+kullanir; her recv oncesi/sonrasi owner, cancel ve monotonic deadline.
+Erken timeout yeniden kontrol; shutdown uyandirmasa bile bounded polling
+sonlanir. Redirect/reconnect/authority kapsaminda degisiklik yok.
