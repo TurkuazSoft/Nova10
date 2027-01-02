@@ -21,6 +21,7 @@ from repositories.postgresql_workspace_data_port import run_data_request
 from services.web_workspace_data import WorkspaceData
 from services.web_workspace_research import WorkspaceResearch
 from services.web_workspace_calendar import WorkspaceCalendar
+from services.owner_maintenance import OwnerMaintenanceCandidate
 
 
 def route_mode(method, path):
@@ -58,7 +59,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None):
+                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None,maintenance_access=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -71,6 +72,12 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
         self._local_admission = local_admission
         self._restore=restore
         self._pull_binding=None
+        self._maintenance=None
+        if maintenance_access is not None:
+            if (local_admission is None or type(maintenance_access) is not OwnerMaintenanceCandidate
+                    or not maintenance_access.scoped_for(local_admission)):
+                raise ValueError("PG_MAINTENANCE_SCOPE")
+            self._maintenance=maintenance_access
         self._calendar=None
         if calendar_access is not None:
             if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
@@ -199,9 +206,10 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 if self._calendar is not None:
                     notice=self._calendar.due_notice(binding)
                     self._research_owner(binding)
-                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice
-            knowledge_ready,ocr_ready,pdf_ocr_ready,notice=self.session.run_bound(token,proof,scoped)
+                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice, self._maintenance is not None and self._maintenance.available(binding)
+            knowledge_ready,ocr_ready,pdf_ocr_ready,notice,maintenance=self.session.run_bound(token,proof,scoped)
             if notice is not None:status["calendar_notice"]=notice
+            if maintenance:status["owner_maintenance"]=True
             status.update(workspace_ready=True,permissions=[
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),
@@ -226,6 +234,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if path.startswith("/api/maintenance/"):
+                if self._maintenance is None or self._local_admission is None:return denied()
+                if method!="GET" or path!="/api/maintenance/health" or body:return denied(404)
+                return self.session.run_bound(token,proof,lambda binding:
+                    _json(200,{"ok":True,"report":self._maintenance.read(binding)}))
             if path in ("/api/time-context/status","/api/time-context/configure","/api/time-context/sync","/api/time-context/revoke"):
                 if self._time_context is None or self._local_admission is None:return denied()
                 def call(binding):

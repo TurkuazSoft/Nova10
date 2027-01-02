@@ -324,7 +324,7 @@ assert.ok(admin.includes('<ModelHub csrf={csrf} onInstalled={onModelsInstalled} 
 assert.ok(app.includes('onModelsInstalled={() => setReloadModels'));
 assert.match(app, /canAdmin=\{auth.role === "admin" && auth.permissions.includes\("admin.panel.view"\)\}/);
 assert.match(app, /"role" in raw && \(raw.role === "user" \|\| raw.role === "admin"\)/);
-assert.match(sidebar, /item.id === "Admin Paneli" \? managementAllowed\(canAdmin,permissions\)/);
+assert.match(sidebar, /item.id === "Admin Paneli" \? managementAllowed\(canAdmin,permissions,ownerMaintenance\)/);
 assert.match(sidebar, /permissions.includes\(NAV_PERMISSION\[item.id\]\)/);
 assert.match(app, /permissions=\{auth.permissions\}/);
 assert.match(sidebar, /"settings.personal"/);

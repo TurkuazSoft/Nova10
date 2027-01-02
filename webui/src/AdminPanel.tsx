@@ -12,6 +12,7 @@ import { ModelProviders } from "./ModelProviders";
 import { LocalModelSelection } from "./LocalModelSelection";
 import { KnowledgeAdmin } from "./KnowledgeAdmin";
 import { DatasetCenter } from "./DatasetCenter";
+import { OwnerMaintenancePanel } from "./OwnerMaintenancePanel";
 import { SmtpSettings } from "./SmtpSettings";
 import { managementTabs } from "./managementAccess";
 import type { ManagementTab } from "./managementAccess";
@@ -22,13 +23,13 @@ type Account = {
   permissions: string[];
 };
 
-export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab, onTab,
+export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, ownerMaintenance, tab, onTab,
   onClose, onOpenSelection, modelBusy, returnToChat }: {
-  csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[];
+  csrf: string; onModelsInstalled: () => void; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean;
   tab: ManagementTab; onTab: (tab:ManagementTab)=>void;
   onClose:()=>void; onOpenSelection:()=>void; modelBusy:boolean; returnToChat:boolean;
 }) {
-  const tabs=managementTabs(canAdmin,permissions);
+  const tabs=managementTabs(canAdmin,permissions,ownerMaintenance);
   const active=tabs.some(item=>item.id===tab)?tab:"overview";
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -143,6 +144,7 @@ export function AdminPanel({ csrf, onModelsInstalled, canAdmin, permissions, tab
       {active==="providers"&&permissions.includes("models.providers")&&<ModelProviders key={csrf} csrf={csrf} onCatalog={canAdmin||permissions.includes("models.acquire")?()=>onTab(canAdmin?"models":"catalog"):undefined}/>}
       {active==="knowledge"&&permissions.includes("knowledge.manage")&&<KnowledgeAdmin key={csrf} csrf={csrf} lookupEnabled={permissions.includes("knowledge.lookup")} ocrEnabled={permissions.includes("knowledge.ocr.preview")} pdfOcrEnabled={permissions.includes("knowledge.ocr.pdf_preview")}/>}
       {active==="dataset"&&(canAdmin||permissions.includes("dataset.preview.local"))&&<DatasetCenter key={csrf}/>}
+      {active==="maintenance"&&ownerMaintenance&&<OwnerMaintenancePanel key={csrf} csrf={csrf}/>}
       {active==="smtp"&&canAdmin&&<SmtpSettings csrf={csrf}/>}
       {active === "users" && canAdmin && <div className="nova-settings-panel">
         <h3>Kullanıcılar, gruplar ve etkin izinler</h3>

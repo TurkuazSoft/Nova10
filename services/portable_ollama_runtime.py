@@ -58,6 +58,17 @@ class PortableOllamaRuntime:
                 self._state.update(phase="failed", error="OLLAMA_PROCESS_LOST")
             return dict(self._state)
 
+    def maintenance_phase(self):
+        """Read-only finite status; does not start, stop or repair the model runtime."""
+        with self._lock:
+            if self._stopped:return "not_started"
+            phase=self._state["phase"]
+            if phase=="ready":return "ready" if self._live() else "unavailable"
+            if phase=="failed":return "unavailable"
+            if phase in ("idle","missing","not_installed","stopped"):return "not_started"
+            if phase in ("checking","downloading","extracting","verifying","starting"):return "starting"
+            return "unavailable"
+
     def require_ready(self):
         with self._lock:
             if self._stopped or self._state["phase"] != "ready" or not self._live():

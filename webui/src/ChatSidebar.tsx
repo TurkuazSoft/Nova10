@@ -37,6 +37,7 @@ type Props = {
   canAdmin: boolean;
   permissions: string[];
   calendarDue:number;
+  ownerMaintenance:boolean;
   entries: ConversationSummary[];
   loading: boolean;
   unavailable: boolean;
@@ -98,7 +99,7 @@ const MENU = [
 ] as const;
 
 export function ChatSidebar({
-  selected, csrf, canAdmin, permissions, calendarDue, entries, loading, unavailable, busy, collapsed, mobileOpen,
+  selected, csrf, canAdmin, permissions, ownerMaintenance, calendarDue, entries, loading, unavailable, busy, collapsed, mobileOpen,
   onToggle, onCloseMobile, onNew, onOpen, onRename, onTogglePin, onArchive, onExport, onDelete, onMoveToProject, onEditSummary,
   projects, projectsLoading, projectsError, selectedProjectId, onSelectProject, onNewProject,
   onNewProjectChat, onProjectAction, onProjectPin, onNavigate, section, username, onProfile,
@@ -380,7 +381,7 @@ export function ChatSidebar({
         <div className="ow-sidebar-scroll">
           <nav className="ow-sidebar-nav" aria-label="Nova10 bölümleri">
             {MENU.filter((item) => (collapsed || item.id !== "Projeler") &&
-              (item.id === "Admin Paneli" ? managementAllowed(canAdmin,permissions) : (permissions.includes(NAV_PERMISSION[item.id])||(item.id==="Görevler"&&permissions.includes("calendar.local"))))).map((item) =>
+              (item.id === "Admin Paneli" ? managementAllowed(canAdmin,permissions,ownerMaintenance) : (permissions.includes(NAV_PERMISSION[item.id])||(item.id==="Görevler"&&permissions.includes("calendar.local"))))).map((item) =>
               <button type="button" key={item.id}
                 className={section === item.id ? "ow-nav-link active" : "ow-nav-link"}
                 onClick={() => { onNavigate(item.id); onCloseMobile(); }}

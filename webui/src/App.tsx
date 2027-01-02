@@ -312,7 +312,7 @@ function Composer({ csrf, projectId, filesEnabled, researchEnabled, draft, onDra
   );
 }
 
-function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; calendarDue:number; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
+function Workspace({ username, csrf, canAdmin, permissions, ownerMaintenance, calendarDue, onLogout, onReauthRequired, onRefreshPermissions, appearance }: { username: string; csrf: string; canAdmin: boolean; permissions: string[]; ownerMaintenance:boolean; calendarDue:number; onLogout: () => void; onReauthRequired: () => void; onRefreshPermissions: () => void; appearance: AppearanceControls }) {
   const theme = appearance.effective.theme;
   const onThemeChange = appearance.selectTheme;
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -322,7 +322,7 @@ function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogou
   const pgModel = permissions.includes("postgresql.local_model");
   const memoryGranted = permissions.includes("memory.view");
   const settingsGranted = permissions.includes("settings.personal");
-  const canManage = managementAllowed(canAdmin,permissions);
+  const canManage = managementAllowed(canAdmin,permissions,ownerMaintenance);
   const bilgeGranted = permissions.includes("bilge.tasks");
   const calendarGranted=permissions.includes("calendar.local");
   const workGranted=permissions.includes("work.plan");
@@ -1147,7 +1147,7 @@ function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogou
 
   return (
     <div className={`app-shell ow-shell${sidebarCollapsed ? " ow-collapsed" : ""}${section === "Sohbet" && studio.wide && studio.open ? " ow-with-studio" : ""}${preferences.chat_bubbles ? " ow-chat-bubbles" : ""}${section === "Ayarlar" ? " ow-settings-open" : ""}`}>
-      <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions} calendarDue={calendarGranted?calendarDue:0}
+      <ChatSidebar section={managementOpen&&canManage?"Admin Paneli":section} username={preferences.display_name || username} selected={activeConversationId} csrf={csrf} canAdmin={canAdmin} permissions={permissions} ownerMaintenance={ownerMaintenance} calendarDue={calendarGranted?calendarDue:0}
         entries={conversations} loading={memoryStatus === "loading"}
         unavailable={memoryStatus === "failed"} busy={sending}
         collapsed={sidebarCollapsed} mobileOpen={mobileSidebarOpen}
@@ -1382,7 +1382,7 @@ function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogou
         ) : null}
       </main>
       {managementOpen&&canManage&&<ManagementDialog onDismiss={()=>setManagementOpen(false)}>
-        <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} tab={managementTab}
+        <AdminPanel csrf={csrf} canAdmin={canAdmin} permissions={permissions} ownerMaintenance={ownerMaintenance} tab={managementTab}
           onTab={setManagementTab} onClose={()=>setManagementOpen(false)} returnToChat={section==="Sohbet"} modelBusy={sending}
           onOpenSelection={()=>{if(settingsGranted){setManagementOpen(false);setSettingsTab("Genel");setSection("Ayarlar");}}}
           onModelsInstalled={() => setReloadModels((old) => old + 1)} />
@@ -1453,7 +1453,7 @@ function Workspace({ username, csrf, canAdmin, permissions, calendarDue, onLogou
 type Auth =
   | { state: "loading" }
   | { state: "signed-out"; setupRequired: boolean; desktopHandoff: boolean }
-  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean; calendarDue:number }
+  | { state: "signed-in"; username: string; csrf: string; role: "user" | "admin"; permissions: string[]; workspaceReady: boolean; ownerMaintenance:boolean; calendarDue:number }
   | { state: "unavailable" };
 
 export function App() {
@@ -1512,6 +1512,7 @@ export function App() {
             raw.permissions.every((item) => typeof item === "string" && item.length <= 64)) {
           if (active) setAuth({ state: "signed-in", username: raw.username,
             csrf: raw.csrf, role: raw.role, permissions: raw.permissions,
+            ownerMaintenance:"owner_maintenance" in raw && raw.owner_maintenance === true,
             calendarDue:calendarNoticeCount("calendar_notice" in raw?raw.calendar_notice:null,raw.permissions),
             workspaceReady: "workspace_ready" in raw && raw.workspace_ready === true });
         } else if ("authenticated" in raw && raw.authenticated === false) {
@@ -1576,7 +1577,7 @@ export function App() {
   }
   return <Workspace key={auth.username} username={auth.username} csrf={auth.csrf}
     canAdmin={auth.role === "admin" && auth.permissions.includes("admin.panel.view")}
-    permissions={auth.permissions} calendarDue={auth.calendarDue}
+    permissions={auth.permissions} ownerMaintenance={auth.ownerMaintenance} calendarDue={auth.calendarDue}
     appearance={appearance}
     onLogout={() => { void logout(); }}
     onRefreshPermissions={refreshPermissions}

@@ -206,6 +206,35 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
                     "PG_QA_PRODUCT_DATA_A")
             require(read(ta,pa,lambda x:store.bind(x).list_collections())[0]["label"]=="A knowledge",
                     "PG_QA_PRODUCT_KNOWLEDGE_A")
+            # Actual local PostgreSQL health query under the existing enrolled
+            # owner lock. This is a read-only composition fixture, not a native
+            # instance owner grant or admin HTTP route.
+            from tempfile import TemporaryDirectory
+            from pathlib import Path
+            from services.owner_maintenance import OwnerMaintenanceCandidate
+            from tools.maintenance_resource_probe import capture_maintenance_metrics
+            import json
+            with TemporaryDirectory(prefix="nova10-maintenance-fixture-") as root:
+                count=[0]
+                def real_metrics():
+                    count[0]+=1
+                    return capture_maintenance_metrics(Path(root).resolve())
+                maintenance=OwnerMaintenanceCandidate(admission,expected=a,observe=lambda:obs,
+                    instance_guard=lambda:True,approved=True,metrics_probe=real_metrics,
+                    db_probe=admission._repository.probe_connection)
+                report=read(ta,pa,maintenance.read)
+                require(report["database"]["status"]=="ready" and report["metrics"]["logical_cpus"]>0
+                        and report["external_reporting"] is False and report["action_authority"] is False
+                        and report["model_advice"]=="not_run" and count[0]==1,"PG_MAINTENANCE_PROBE")
+                payload=json.dumps(report,ensure_ascii=False)
+                require(not any(s in payload for s in (owner_a,owner_b,"A - Türkçe","B - Türkçe",root)),
+                        "PG_MAINTENANCE_PRIVATE_LEAK")
+                obs=b;tb,pb=bind()
+                refused(lambda:read(tb,pb,maintenance.read))
+                require(count[0]==1,"PG_MAINTENANCE_OTHER_OWNER_PROBE")
+                obs=a;ta,pa=bind()
+                require(read(ta,pa,repo.list_projects)[0]["name"]=="A - Türkçe","PG_MAINTENANCE_LEGACY_CHANGED")
+                maintenance_receipt="PASS"
             require(data.execute(f"SELECT count(*) FROM {PROJECT_TABLE}").fetchone()==(0,)
                     and knowledge.execute(f"SELECT count(*) FROM {TABLES[0]}").fetchone()==(0,),
                     "PG_QA_PRODUCT_RLS_RESET")
@@ -228,6 +257,9 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
                 calendar_receipt["calendar_product_independent_restore_fixture"]=="PASS","PG_PRODUCT_CALENDAR_SCOPE")
         from tools.postgresql_product_calendar_series_qa import verify_product_series_schema
         calendar_receipt.update(verify_product_series_schema(port,passwords,admin,a,b,owner_a,owner_b,custody=custody))
+        calendar_receipt["maintenance_owner_probe_fixture"]=maintenance_receipt
+        from tools.postgresql_maintenance_access_qa import verify_product_maintenance
+        calendar_receipt.update(verify_product_maintenance(port,passwords,a,b,custody))
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,

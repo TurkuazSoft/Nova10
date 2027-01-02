@@ -30,3 +30,11 @@ test("owner-bound local dataset preview does not imply web admin",()=>{
   assert.deepEqual(ids(false,["dataset.preview.local"]),["overview","dataset"]);
   assert.equal(ids(false,["models.portable","knowledge.manage"]).includes("dataset"),false);
 });
+
+test("Gözcü requires distinct native owner advertisement; ordinary admin and model permissions do not imply it",()=>{
+  assert.equal(managementAllowed(false,[],true),true);
+  assert.deepEqual(managementTabs(false,[],true).map(x=>x.id),["overview","maintenance"]);
+  assert.equal(managementTabs(true,["models.portable"]).some(x=>x.id==="maintenance"),false);
+  assert.equal(managementTabs(false,["owner_maintenance"]).some(x=>x.id==="maintenance"),false);
+  assert.equal(managementTabs(false,[],"true").length,0);
+});

@@ -55,7 +55,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from services.ocr_raster_native_bridge import InstalledRasterCandidate
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None
             h._custody=Mock();h.knowledge=Mock();h.session=Mock();h.repository=Mock()
             h.backup=Mock();h.admission=Mock();h.restore=Mock();h.calendar=None
             return h
@@ -115,7 +115,7 @@ class WorkspaceHostContracts(unittest.TestCase):
         from tools.windows_research_listener import WindowsResearchListener
         def host():
             h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
-            h._lock=Lock();h._closed=False;h._controller=None
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=None
             h._custody=Mock();h.chat_jobs=Mock();h.knowledge=Mock()
             h.session=Mock();h.repository=Mock();h.backup=Mock();h.admission=Mock();h.restore=None;h.calendar=None
             h._observe=Mock(return_value=owner)
@@ -145,6 +145,27 @@ class WorkspaceHostContracts(unittest.TestCase):
             self.assertFalse(service.status(object())["configured"])
             with self.assertRaises(ValueError):
                 service.configure(object(),{"api_key":"not-a-real-api-key","confirm":True})
+
+    def test_maintenance_factory_only_local_host_admission(self):
+        from threading import Lock
+        from types import SimpleNamespace
+        def host(factory):
+            h=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)
+            h._lock=Lock();h._closed=False;h._controller=None;h._maintenance_factory=factory
+            h._custody=Mock();h.session=Mock();h.repository=Mock();h.backup=Mock()
+            h.admission=Mock();h.restore=None;h.calendar=None
+            return h
+        with patch.dict("sys.modules",{"psycopg":SimpleNamespace(Error=RuntimeError)}), \
+                patch("controllers.postgresql_workspace_controller.PostgreSQLWorkspaceController") as build:
+            host(None).controller({},local_data_only=True)
+            self.assertIsNone(build.call_args.kwargs["maintenance_access"])
+            factory=Mock()
+            host(factory).controller({})
+            factory.assert_not_called()
+            self.assertIsNone(build.call_args.kwargs["maintenance_access"])
+            host(factory).controller({},local_data_only=True)
+            factory.assert_called_once_with(None)
+            self.assertIs(build.call_args.kwargs["maintenance_access"],factory.return_value)
 
     def test_local_pairing_rejects_nonterminal_and_cancelled_prompt(self):
         host=PostgreSQLWorkspaceHost.__new__(PostgreSQLWorkspaceHost)

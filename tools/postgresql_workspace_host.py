@@ -140,6 +140,18 @@ class PostgreSQLWorkspaceHost:
             self.calendar=WorkspaceCalendar(calendar_repo,session=self.session,
                                            restore=calendar_restore,clock=TimeContext(),series=series)
         self._controller = None
+        self._maintenance_factory = None
+
+    def _install_owner_maintenance(self, *, expected, instance_guard, resource_root):
+        # Trusted host only; no route or client can install this grant.
+        _require(self._controller is None and self._maintenance_factory is None and instance_guard() is True)
+        from services.owner_maintenance import OwnerMaintenanceCandidate
+        from tools.maintenance_resource_probe import capture_maintenance_metrics
+        def factory(runtime):
+            return OwnerMaintenanceCandidate(self.admission,expected=expected,observe=self._observe,
+                instance_guard=instance_guard,approved=True,metrics_probe=lambda:capture_maintenance_metrics(resource_root),
+                db_probe=self._reader.probe_connection,model_probe=runtime.maintenance_phase if runtime is not None else None)
+        self._maintenance_factory=factory
 
     def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
@@ -194,7 +206,8 @@ class PostgreSQLWorkspaceHost:
                 local_admission=self.admission if local_data_only else None,
                 portable_runtime=portable_runtime,knowledge_owner=knowledge_owner,
                 restore=self.restore if local_data_only else None,
-                research_access=research,calendar_access=self.calendar if local_data_only else None)
+                research_access=research,calendar_access=self.calendar if local_data_only else None,
+                maintenance_access=self._maintenance_factory(portable_runtime) if local_data_only and self._maintenance_factory is not None else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -272,7 +285,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False, enable_maintenance=False):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -284,7 +297,7 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.postgresql_cluster_layout import PreparedCluster
     _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
              and type(fixture) is bool and type(enable_restore) is bool and type(enable_calendar) is bool
-             and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool
+             and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool and type(enable_maintenance) is bool
              and (not enable_calendar_series or enable_calendar) and (not enable_calendar_restore or enable_calendar) and os.name=="nt")
     expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     _require(prepared.bootstrap_role == expected)
@@ -305,6 +318,23 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     def custody():
         job.assert_workspace_target(prepared)
 
+    maintenance_owner=observe() if enable_maintenance else None
+    def maintenance_guard():
+        from hashlib import sha256
+        from tools.postgresql_windows_private_root import PrivateDirectory,current_user_sid
+        from tools.windows_memory_account import read_windows_account,_read_process_identity
+        custody()
+        _require(isinstance(maintenance_owner,WindowsAccountObservation) and observe()==maintenance_owner)
+        native=_read_process_identity() if fixture else read_windows_account()
+        _require(native is not None if fixture else isinstance(native,WindowsAccountObservation))
+        with PrivateDirectory(prepared.root):
+            digest=native[0] if fixture else native.sid_sha256
+            _require(sha256(current_user_sid().encode("ascii")).hexdigest()==digest)
+            _require((_read_process_identity()==native) if fixture else (read_windows_account()==native==maintenance_owner))
+            custody()
+        return observe()==maintenance_owner
+    if enable_maintenance:
+        _require(maintenance_guard() is True)
     from tools.portable_postgresql_driver import require_loaded_driver
     require_loaded_driver(job.assert_workspace_target(prepared))
     credentials = {}
@@ -338,6 +368,8 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     try:
         with _open_workspace_roles(job.port,credential,observe=observe,custody=custody,
                                    enable_restore=enable_restore,calendar_enabled=enable_calendar,calendar_restore_enabled=enable_calendar_restore,calendar_series_enabled=enable_calendar_series) as workspace:
+            if enable_maintenance:
+                workspace._install_owner_maintenance(expected=maintenance_owner,instance_guard=maintenance_guard,resource_root=prepared.root)
             yield workspace
     finally:
         credentials.clear()

@@ -87,6 +87,11 @@ class PostgreSQLWorkspaceEnrollmentReader:
         finally:
             self._lock.release()
 
+    def probe_connection(self):
+        """Fixed no-row-data local health statement under the existing role lock."""
+        with self._exclusive():
+            return self._con.execute("SELECT 1").fetchone()==(1,)
+
     def lookup(self, sid_sha256):
         if type(sid_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", sid_sha256):
             raise PermissionError(DENIED)

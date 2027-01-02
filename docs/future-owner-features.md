@@ -341,3 +341,42 @@ hedefe yüklenebilir. Ayarlanmış saat örneği, sahibi ve revision işlemin
 sonunda yeniden doğrulanır. Arka plan timer, otomatik eylem, gerçek
 kullanıcı verisi taşıma veya normal startup yoktur. Gerçek Windows host,
 tarayıcı ve paket kabul kanıtları ayrı zorunludur.
+
+### GÖZCÜ-01: Yerel ölçüm ve salt-okunur sahip raporu adayı
+
+İlk adım mevcut native workspace owner lock ve instance-custody
+doğrulamasını kullanan dar rapor portudur. Gerçek yerel OS CPU/RAM/disk
+toplamları (süreli kısa CPU örneği), sabit kimlik rolü altında yalnız
+`SELECT 1` gecikme ölçümü, izinli motorun salt-okunur durumu, varsa
+mevcut health graph sabit durum/kod toplamları. Rapor kimlik, path,
+process token, müşteri/sohbet/dosya içeriği, raw hata veya API anahtarı
+içermez. Durumlar sabit bulgu kodları, Türkçe deterministik açıklama ve
+fingerprint; model henüz çalıştırılmaz, otomatik eylem/harici telemetry
+yoktur. Synthetic owner A/B ve gerçek izole PostgreSQL rolüyle kabul
+adayı; **ürün admin UI/native instance grant henüz bağlanmadı**.
+Sonraki adım: yalnız protected root'un sahibi ve exact Job/vault
+custody + mevcut native session gözlemiyle ayrı foreground onay;
+ordinary web-admin veya diğer enrolled kullanıcıya otomatik yetki
+yok. Mevcut Yönetim Merkezi'nde ayrı Gözcü sekmesi, explicit yenileme,
+sonrasında aynı scheduler sınırında owner-only planlama. Harici
+raporlama ve Nemotron yorumu ayrı ve default kapalı.
+
+### GÖZCÜ-02: Mevcut Yönetim Merkezi'nde yerel sahip raporu (aday)
+
+Var olan `--postgresql-workspace` foreground akışında, diğer kullanıcı
+alanı izinlerinden bağımsız explicit onayla Gözcü açılır. Normal başlangıç,
+web yöneticisi, model operatörü veya sıradan kayıtlı başka owner bu yetkiyi
+almaz. Gerçek native process SID/aktif konsol, protected root sahibi ve
+SYSTEM-only ACL, exact PostgreSQL Job/listener custody ve mevcut durable
+owner binding ölçüm öncesi ve sonrasında kontrol edilir. Fixture yolu ayrı
+QA bootstrap'a kısıtlıdır; CI gerçek Job/ACL ve sentetik owner ile sınanır.
+`GET /api/maintenance/health` yalnız exact aynı origin/CSRF ve sahipli
+oturumla, boş body ile mevcut sabit read-only probe'u çalıştırır. Mevcut
+auth/me yalnız ayrı boolean scope'u döndürür; ölçüm yapmaz. Yönetim
+Merkezi modalında Gözcü sekmesi yalnız bu scope ile görünür ve kullanıcı
+butona bastığında sınırlı raporu sunar. Ölçülemeyen alanlar açıkça
+belirtilir; tek ölçüm tam sistem güvenliği değildir. Mevcut veriler, rol
+şeması, yedekler, otomatik görevler veya ayarlar değiştirilmez. Model
+önerisi, yerel periyodik rapor, dış telemetri ve sürüm adayı henüz yoktur.
+Native Windows, gerçek React ve paket akışı acceptance zorunludur;
+fiziksel kullanıcı kabulü ayrı kalır.
