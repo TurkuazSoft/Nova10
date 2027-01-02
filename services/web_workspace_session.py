@@ -178,6 +178,19 @@ class WorkspaceSession:
                 raise PermissionError("WEB_WORKSPACE_DENIED")
             return operation(self._binding)
 
+    def run_bound_checked_write(self,token,proof,operation):
+        """Bounded synchronous write; check expiry inside the transaction.
+
+        The check uses this already-held lock, never re-enters the session.
+        No post-commit rejection, no client-controlled deadline.
+        """
+        with self._lock:
+            def check():
+                if not self._active(token,self._now()) or not _matches(proof,self._csrf):
+                    raise PermissionError("WEB_WORKSPACE_DENIED")
+            check()
+            return operation(self._binding,check)
+
     def run_current_binding_write(self, binding, operation):
         """Trusted in-process async worker only; serialize final data commit.
 

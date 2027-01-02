@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/tools/postgresql_maintenance_role_vault.py
 # Amac: Sistem telemetry rolu ve ayri, sabit DPAPI kasasi adayi
 # Modul - Python Host | Version: 0.1.0
-"""Explicit disposable product-layout qualification, never normal startup.
+"""Explicit foreground product-layout qualification, never normal startup.
 
 The existing five-role vault is unchanged. Neither the QA telemetry role nor
 the new native-role candidate may authenticate to any existing host route.
@@ -122,14 +122,14 @@ def _state(admin):
     return "ready"
 
 
-def _preflight(admin,custody,fixture):
+def _preflight(admin,custody,fixture,*,owner_foreground=False):
     from psycopg.pq import TransactionStatus
-    _require(fixture is True and callable(custody) and not admin.closed and admin.autocommit
+    _require(type(fixture) is bool and (fixture is True or owner_foreground is True) and callable(custody) and not admin.closed and admin.autocommit
              and admin.info.host=="127.0.0.1" and admin.info.transaction_status==TransactionStatus.IDLE)
     custody()
     _require(admin.execute("""SELECT current_database(),current_user,session_user,rolsuper,
         pg_catalog.host(inet_server_addr()) FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
-        ==("nova10","nova10_qa_bootstrap","nova10_qa_bootstrap",True,"127.0.0.1"))
+        ==("nova10",*(("nova10_qa_bootstrap",)*2 if fixture else ("nova10_bootstrap",)*2),True,"127.0.0.1"))
 
 
 def _create(admin,cluster_id,system_id,password,raw):
@@ -151,12 +151,12 @@ def _create(admin,cluster_id,system_id,password,raw):
 
 
 # @dev-id NOVA10-MAINTENANCE-VAULT-001
-# @purpose Explicit atomic candidate-only role/schema/vault provision in isolated fixture.
+# @purpose Explicit atomic role/schema/vault provision after trusted foreground admission.
 # @contract No existing role vault change, exact ACLs, no auto repair, custody at both edges.
-def provision_candidate(admin,cluster_id,*,custody,fixture=False,approved=False):
+def provision_candidate(admin,cluster_id,*,custody,fixture=False,approved=False,owner_foreground=False):
     try:
         _require(approved is True)
-        _preflight(admin,custody,fixture)
+        _preflight(admin,custody,fixture,owner_foreground=owner_foreground)
         with admin.transaction():
             admin.execute("SET LOCAL search_path=pg_catalog")
             admin.execute("SELECT pg_advisory_xact_lock(1852798561,5)")
@@ -171,9 +171,9 @@ def provision_candidate(admin,cluster_id,*,custody,fixture=False,approved=False)
         raise PermissionError(DENIED) from None
 
 
-def read_candidate_password(admin,cluster_id,*,custody,fixture=False):
+def read_candidate_password(admin,cluster_id,*,custody,fixture=False,owner_foreground=False):
     try:
-        _preflight(admin,custody,fixture)
+        _preflight(admin,custody,fixture,owner_foreground=owner_foreground)
         with admin.transaction():
             admin.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             admin.execute("SET LOCAL search_path=pg_catalog")
@@ -188,5 +188,22 @@ def read_candidate_password(admin,cluster_id,*,custody,fixture=False):
             password=_unseal(cluster_id,system_id,raw)
             custody()
             return password
+    except Exception:
+        raise PermissionError(DENIED) from None
+
+
+def open_foreground_password(admin,cluster_id,*,custody,fixture=False,approved=False):
+    """Explicit native opt-in only; exact absence may provision, never repair."""
+    try:
+        _require(approved is True)
+        _preflight(admin,custody,fixture,owner_foreground=True)
+        with admin.transaction():
+            admin.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            admin.execute("SET LOCAL search_path=pg_catalog")
+            state=_state(admin)
+            custody()
+        if state=="absent":
+            provision_candidate(admin,cluster_id,custody=custody,fixture=fixture,approved=True,owner_foreground=True)
+        return read_candidate_password(admin,cluster_id,custody=custody,fixture=fixture,owner_foreground=True)
     except Exception:
         raise PermissionError(DENIED) from None

@@ -143,6 +143,7 @@ class PostgreSQLWorkspaceHost:
                                            restore=calendar_restore,clock=TimeContext(),series=series)
         self._controller = None
         self._maintenance_factory = None
+        self._maintenance_history_factory = None
 
     def _install_owner_maintenance(self, *, expected, instance_guard, resource_root):
         # Trusted host only; no route or client can install this grant.
@@ -154,6 +155,22 @@ class PostgreSQLWorkspaceHost:
                 instance_guard=instance_guard,approved=True,metrics_probe=lambda:capture_maintenance_metrics(resource_root),
                 db_probe=self._reader.probe_connection,model_probe=runtime.maintenance_phase if runtime is not None else None)
         self._maintenance_factory=factory
+
+    def _install_owner_maintenance_history(self,connection,*,instance_guard,fixture=False):
+        # Separate native foreground grant; connection belongs to the host.
+        _require(self._controller is None and self._maintenance_factory is not None
+                 and self._maintenance_history_factory is None and instance_guard() is True)
+        from repositories.maintenance_telemetry_repository import PostgreSQLMaintenanceTelemetry
+        from services.owner_maintenance_history import OwnerMaintenanceHistory
+        def repository(guard):
+            return PostgreSQLMaintenanceTelemetry(connection,guard,fixture=fixture,
+                role_candidate=True,owner_foreground=True)
+        repository(instance_guard) # exact role qualification before advertising
+        def factory(maintenance):
+            clock=self.calendar.clock.calendar_signed_sample if self.calendar is not None else None
+            return OwnerMaintenanceHistory(self.admission,maintenance,repository,approved=True,signed_sample=clock)
+        self._resources+=(connection,)
+        self._maintenance_history_factory=factory
 
     def controller(self, assets, *, provider=None, local_data_only=False, portable_runtime=None, pdf_bridge=None, ocr_bridge=None, raster_bridge=None, research_peer=None):
         """Share the native-tested product dispatcher; no SQLite fallback."""
@@ -209,7 +226,8 @@ class PostgreSQLWorkspaceHost:
                 portable_runtime=portable_runtime,knowledge_owner=knowledge_owner,
                 restore=self.restore if local_data_only else None,
                 research_access=research,calendar_access=self.calendar if local_data_only else None,
-                maintenance_access=self._maintenance_factory(portable_runtime) if local_data_only and self._maintenance_factory is not None else None)
+                maintenance_access=self._maintenance_factory(portable_runtime) if local_data_only and self._maintenance_factory is not None else None,
+                maintenance_history_factory=self._maintenance_history_factory if local_data_only else None)
             return self._controller
 
     def issue_local_pairing(self, *, source, output):
@@ -287,7 +305,7 @@ def _open_workspace_roles(port, credential, *, observe, custody, enable_restore=
 
 
 @contextmanager
-def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False, enable_maintenance=False):
+def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=None, fixture=False, expected_observation=None, enable_restore=False, enable_calendar=False, enable_calendar_restore=False, enable_calendar_series=False, enable_maintenance=False,enable_maintenance_history=False):
     """Open the exact native owned Windows cluster, not a remote DB.
 
     Existing native cluster and separate role vault only. The caller retains
@@ -299,7 +317,8 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.postgresql_cluster_layout import PreparedCluster
     _require(type(job) is WindowsPostgresJob and type(prepared) is PreparedCluster
              and type(fixture) is bool and type(enable_restore) is bool and type(enable_calendar) is bool
-             and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool and type(enable_maintenance) is bool
+             and type(enable_calendar_restore) is bool and type(enable_calendar_series) is bool and type(enable_maintenance) is bool and type(enable_maintenance_history) is bool
+             and (not enable_maintenance_history or enable_maintenance)
              and (not enable_calendar_series or enable_calendar) and (not enable_calendar_restore or enable_calendar) and os.name=="nt")
     expected = "nova10_qa_bootstrap" if fixture else "nova10_bootstrap"
     _require(prepared.bootstrap_role == expected)
@@ -340,6 +359,7 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
     from tools.portable_postgresql_driver import require_loaded_driver
     require_loaded_driver(job.assert_workspace_target(prepared))
     credentials = {}
+    history_password=None
     def approved_custody():
         _require(observe() is not None)
         custody()
@@ -360,6 +380,12 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
         if enable_restore:
             from repositories.postgresql_restore_grants import ensure_product_restore_grants
             ensure_product_restore_grants(admin,custody=approved_custody)
+        if enable_maintenance_history:
+            from tools.postgresql_maintenance_role_vault import open_foreground_password
+            def history_custody():
+                _require(maintenance_guard() is True)
+            history_password=open_foreground_password(admin,prepared.cluster_id,custody=history_custody,
+                fixture=fixture,approved=True)
         for role in WORKSPACE_ROLES+(("nova10_restore",) if enable_restore or enable_calendar_restore else ()):
             credentials[role] = read_role_password(admin,prepared.cluster_id,role,fixture=fixture)
     bootstrap_password = None
@@ -372,6 +398,16 @@ def open_owned_vault_workspace(job, prepared, bootstrap_password, *, observe=Non
                                    enable_restore=enable_restore,calendar_enabled=enable_calendar,calendar_restore_enabled=enable_calendar_restore,calendar_series_enabled=enable_calendar_series) as workspace:
             if enable_maintenance:
                 workspace._install_owner_maintenance(expected=maintenance_owner,instance_guard=maintenance_guard,resource_root=prepared.root)
+            if enable_maintenance_history:
+                _require(maintenance_guard() is True)
+                connection=_connect_fixed(job.port,"nova10_maintenance",history_password,history_custody,
+                    maintenance_candidate=True)
+                history_password=None
+                try:workspace._install_owner_maintenance_history(connection,instance_guard=maintenance_guard,fixture=fixture)
+                except BaseException:
+                    connection.close()
+                    raise
             yield workspace
     finally:
+        history_password=None
         credentials.clear()

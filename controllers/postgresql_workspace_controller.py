@@ -59,7 +59,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     """Trusted composition only; a PostgreSQL connection is not a grant."""
     def __init__(self, session, repository, driver_error, *, assets=None,
                  local_chat=None, backup=None, local_admission=None, portable_runtime=None,
-                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None,maintenance_access=None):
+                 knowledge_owner=None,restore=None,research_access=None,calendar_access=None,maintenance_access=None,maintenance_history_factory=None):
         super().__init__(session, {} if assets is None else assets,
                          local_chat=local_chat, desktop_handoff=local_admission is not None,
                          portable_runtime=portable_runtime)
@@ -82,6 +82,12 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             if portable_runtime is not None and local_chat is not None and local_chat.selectable:
                 from services.owner_maintenance_advice_access import OwnerMaintenanceAdviceAccess
                 self._maintenance_advice=OwnerMaintenanceAdviceAccess(session,maintenance_access,portable_runtime,local_chat)
+        self._maintenance_history=None
+        if maintenance_history_factory is not None:
+            if self._maintenance is None or not callable(maintenance_history_factory):raise ValueError("PG_MAINTENANCE_SCOPE")
+            from services.owner_maintenance_history import OwnerMaintenanceHistory
+            self._maintenance_history=maintenance_history_factory(self._maintenance)
+            if type(self._maintenance_history) is not OwnerMaintenanceHistory or not self._maintenance_history.scoped_for(local_admission,self._maintenance):raise ValueError("PG_MAINTENANCE_SCOPE")
         self._calendar=None
         if calendar_access is not None:
             if (local_admission is None or type(calendar_access) is not WorkspaceCalendar
@@ -163,6 +169,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             return False
 
     def stop_chat(self):
+        if self._maintenance_history is not None:self._maintenance_history.revoke()
         if self._maintenance_advice is not None:self._maintenance_advice.stop()
         if self._calendar is not None:self._calendar.revoke_backup()
         if self._restore is not None:self._restore.revoke()
@@ -190,6 +197,8 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
 
     def handle(self, method, path, headers, body, *, origin):
         response=super().handle(method,path,headers,body,origin=origin)
+        if self._maintenance_history is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
+            self._maintenance_history.revoke()
         if self._maintenance_advice is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
             self._maintenance_advice.cancel_stale(self.session.current_binding())
         if self._restore is not None and method=="POST" and path in ("/api/auth/login","/api/auth/logout") and response.status==200:
@@ -213,10 +222,11 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 if self._calendar is not None:
                     notice=self._calendar.due_notice(binding)
                     self._research_owner(binding)
-                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice, self._maintenance is not None and self._maintenance.available(binding)
-            knowledge_ready,ocr_ready,pdf_ocr_ready,notice,maintenance=self.session.run_bound(token,proof,scoped)
+                return ready,ready and self._ocr_available(),ready and self._pdf_ocr_available(),notice, self._maintenance is not None and self._maintenance.available(binding),self._maintenance_history is not None and self._maintenance_history.available(binding)
+            knowledge_ready,ocr_ready,pdf_ocr_ready,notice,maintenance,history=self.session.run_bound(token,proof,scoped)
             if notice is not None:status["calendar_notice"]=notice
             if maintenance:
+                if history:status["owner_maintenance_history"]=True
                 status["owner_maintenance"]=True
                 if self._maintenance_advice is not None:status["owner_maintenance_advice"]=True
             status.update(workspace_ready=True,permissions=[
@@ -248,6 +258,24 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 if method=="GET" and path=="/api/maintenance/health" and not body:
                     return self.session.run_bound(token,proof,lambda binding:
                         _json(200,{"ok":True,"report":self._maintenance.read(binding)}))
+                if path.startswith("/api/maintenance/history"):
+                    from services.maintenance_telemetry import TelemetryFull,TelemetryConflict
+                    history=self._maintenance_history
+                    if history is None:return denied()
+                    try:
+                        if method=="GET" and path=="/api/maintenance/history" and not body:
+                            return self.session.run_bound_checked_write(token,proof,lambda binding,check:
+                                _json(200,{"ok":True,**history.history(binding,check)}))
+                        if method!="POST" or path not in ("/api/maintenance/history/reserve","/api/maintenance/history/record"):
+                            return denied(404)
+                        if len(body)>256:return denied(400)
+                        fields=self._body(headers,body)
+                        operation=history.reserve if path.endswith("/reserve") else history.record
+                        return self.session.run_bound_checked_write(token,proof,lambda binding,check:
+                            _json(200,{"ok":True,**operation(binding,fields,check)}))
+                    except TelemetryFull:return _json(409,{"ok":False,"error":"MAINTENANCE_TELEMETRY_FULL"})
+                    except TelemetryConflict:return denied(409)
+                    except ValueError:return denied(400)
                 if method!="POST" or path not in ("/api/maintenance/models","/api/maintenance/advice"):
                     return denied(404)
                 access=self._maintenance_advice

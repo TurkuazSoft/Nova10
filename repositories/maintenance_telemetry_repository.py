@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/repositories/maintenance_telemetry_repository.py
 # Amac: Kullanicidan ayri sistem telemetry deposu, SQLite ve PG fixture paritesi
 # Modul - Python Repository | Version: 0.1.0
-"""Candidate only. No product startup, schema/vault migration or automatic write."""
+"""Explicit owner-history candidate. No normal product startup or automatic write."""
 from contextlib import contextmanager
 from services.maintenance_telemetry import (MaintenanceTelemetryRecord,TelemetryAppend,TelemetryConflict,
     TelemetryFull,MAX_RECORDS,TELEMETRY_FIELDS,DENIED,FULL)
@@ -132,13 +132,13 @@ class SQLiteMaintenanceTelemetry(_TelemetryRepository):
 
 
 class PostgreSQLMaintenanceTelemetry(_TelemetryRepository):
-    """Dedicated QA or explicit product-layout candidate, no normal startup."""
+    """Dedicated QA or explicitly admitted native owner candidate, no normal startup."""
     table=PG_TABLE;param="%s"
-    def __init__(self,c,guard,*,fixture=False,role_candidate=False):
+    def __init__(self,c,guard,*,fixture=False,role_candidate=False,owner_foreground=False):
         from psycopg.pq import TransactionStatus
         super().__init__(c,guard)
         self._status=TransactionStatus
-        _require(fixture is True and type(role_candidate) is bool and c.info.dbname=="nova10" and c.autocommit and c.info.transaction_status==TransactionStatus.IDLE)
+        _require((fixture is True or (owner_foreground is True and role_candidate is True)) and type(role_candidate) is bool and c.info.dbname=="nova10" and c.autocommit and c.info.transaction_status==TransactionStatus.IDLE)
         _require(c.execute("""SELECT current_user,session_user,rolcanlogin,rolsuper,rolinherit,
             rolcreaterole,rolcreatedb,rolreplication,rolbypassrls FROM pg_catalog.pg_roles
             WHERE rolname=current_user""").fetchone()==(("nova10_maintenance",)*2 if role_candidate else (QA_ROLE,QA_ROLE))+(True,False,False,False,False,False,False))

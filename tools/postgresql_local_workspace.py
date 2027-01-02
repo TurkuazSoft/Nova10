@@ -166,6 +166,17 @@ def select_owner_maintenance(*,before,source,output):
     return enabled
 
 
+def select_owner_maintenance_history(*,before,source,output,maintenance_enabled):
+    require(type(maintenance_enabled) is bool and read_windows_account()==before,REFUSED)
+    if not maintenance_enabled:return False
+    enabled=_confirm(source,output,
+        "Gözcü ölçüm geçmişini ayrı sistem tablosunda açmak ister misin? "
+        "Yalnız isteğinle ölçüm kaydedilir; en çok 256 kayıt, otomatik silme veya dış gönderim yok. "
+        "İlk açık onayda ayrı dar PostgreSQL rolü oluşturulur.")
+    require(read_windows_account()==before,REFUSED)
+    return enabled
+
+
 def run_local_workspace(*, source, output):
     """Open only a previously provisioned enrolled Windows account.
 
@@ -212,6 +223,7 @@ def run_local_workspace(*, source, output):
     enable_calendar_series=select_owner_calendar_series(before=before,source=source,output=output,calendar_enabled=enable_calendar)
     require(read_windows_account()==before,REFUSED)
     enable_maintenance=select_owner_maintenance(before=before,source=source,output=output)
+    enable_maintenance_history=select_owner_maintenance_history(before=before,source=source,output=output,maintenance_enabled=enable_maintenance)
     # Only verified existing engine and driver; never fetch from this command.
     load_windows_driver(app_root)
     with private_root_lease(root):
@@ -221,7 +233,7 @@ def run_local_workspace(*, source, output):
         require(_ensure_owner(job,prepared,password,observe_now=read_windows_account,
                               before=before,approve=lambda:False)=="existing",REFUSED)
         with open_owned_vault_workspace(job,prepared,password,expected_observation=before,enable_restore=enable_restore,
-                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance) as host:
+                                        enable_calendar=enable_calendar,enable_calendar_restore=enable_calendar_restore,enable_calendar_series=enable_calendar_series,enable_maintenance=enable_maintenance,enable_maintenance_history=enable_maintenance_history) as host:
             from services.portable_ollama_runtime import PortableOllamaRuntime
             runtime=PortableOllamaRuntime(app_root) if enable_model else None
             with ExitStack() as scope:

@@ -482,3 +482,25 @@ fixture cluster'ının gerçek aynı-cluster restart kapısında credential
 ve tek sentetik kayıt tekrar okunur. Windows gate koşulmadan gerçek
 native kabul raporlanmaz. Telemetry scheduler, UI ve harici gönderim
 bu aşamada yoktur.
+
+### Gözcü 04c — açık yerel ölçüm geçmişi adayı
+
+PostgreSQL deneme çalışma alanında sağlık raporundan ayrı native kurulum
+sahibi onayıyla açılır. İlk açık onay tam yokluk durumda dar sistem rolü
+ve ayrı DPAPI kasasını oluşturabilir; kısmi veya değişmiş şema reddedilir.
+Normal başlangıç, sıradan web rolü, kullanıcı yedeği ve önceki beş rol
+değişmez. Kullanıcıya ait veri veya model çıktısı saklanmaz.
+
+Gözcü panelinde **Yeni ölçüm kaydet** ve **Geçmişi göster** ayrı isteklerdir.
+Sunucu tek oturuma bağlı opak kayıt bileti üretir; aynı biletle tekrar
+istek aynı ölçümü dönüştürmeden aynı kaydı doğrular. Kimlik, sayı ve rapor
+istemciden alınmaz. Son transaction öncesinde yerel sahiplik, kalıcı
+enrollment ve oturum süresi tekrar kontrol edilir; eski yazı geri alınmaz.
+Her kayıt sınırlı sabit ölçüler ve doğrulanmış imzalı UTC aralığı (yoksa
+doğrulanmamış) taşır. 256 kayıt üstünde otomatik silme yoktur.
+Otomatik örnekleme, dış telemetry, sürüm değiştirme veya kullanıcı
+verisine erişim yok; zamanlanmış görevler ayrı kabul dilimidir.
+
+Kabul: gerçek PostgreSQL A/B HTTP ve yedek eşitliği, Windows gerçek React
+ve native aynı küme restart geçidi zorunlu. Fiziksel kullanıcı PC testi
+ayrı. Üretim migration/default ve release açılmaz.

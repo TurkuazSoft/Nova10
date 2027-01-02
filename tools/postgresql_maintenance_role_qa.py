@@ -52,7 +52,7 @@ def _cleanup(admin,custody):
         custody()
 
 
-def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster_id=None):
+def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster_id=None,phase=lambda _:None):
     import psycopg
     protected=cluster_id is not None
     cid=cluster_id if protected else str(uuid4())
@@ -85,11 +85,13 @@ def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster
             need(admin.execute(f"SELECT count(*) FROM {v.VAULT}").fetchone()==(0,),CODE)
         finally:admin.execute(f"DROP TABLE {v.VAULT}")
         need(v._state(admin)=="absent",CODE)
-        provision()
+        _refuse(lambda:v.open_foreground_password(admin,cid,custody=native_guard,fixture=True,approved=False))
+        first_pw=v.open_foreground_password(admin,cid,custody=native_guard,fixture=True,approved=True)
         success=False
         try:
             _refuse(provision)
             pw=read()
+            need(first_pw==pw==v.open_foreground_password(admin,cid,custody=native_guard,fixture=True,approved=True),CODE)
             need(pw not in passwords.values(),CODE)
             _refuse(lambda:read(str(uuid4())))
             obs[0]=b
@@ -162,9 +164,14 @@ def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster
                     repo=PostgreSQLMaintenanceTelemetry(con,guard,fixture=True,role_candidate=True)
                     need(repo.list_records()==[(1,row)],CODE)
                 need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==backup,CODE)
+            http,browser=verify_history_routes(port,pw,passwords,a,b,custody,phase=phase)
+            # Delete only the additional rows in this disposable QA store so
+            # the original exact same-cluster restart assertion stays valid.
+            admin.execute(f"DELETE FROM {PG_TABLE} WHERE seq>1")
             if protected:need(admin.execute("SELECT role,sha256 FROM system.role_vault ORDER BY role").fetchall()==before,CODE)
             success=True
-            return {"maintenance_role_vault_fixture":"PASS","maintenance_role_acl_fixture":"PASS"}
+            return {"maintenance_role_vault_fixture":"PASS","maintenance_role_acl_fixture":"PASS",
+                    "maintenance_history_owner_http_fixture":http,"maintenance_history_owner_browser_fixture":browser}
         finally:
             # Native fixture remains only until the existing actual same-
             # cluster restart gate; the Linux synthetic seal is not persistent.
@@ -181,6 +188,116 @@ def verify_maintenance_role_restart(job,prepared,bootstrap_password):
         repo=PostgreSQLMaintenanceTelemetry(con,lambda:bool(custody()),fixture=True,role_candidate=True)
         rows=repo.list_records()
         need(len(rows)==1 and rows[0][0]==1 and rows[0][1].record_id=="a"*32,CODE)
+    from tools.postgresql_workspace_host import open_owned_vault_workspace
+    from services.project_memory_session import WindowsAccountObservation
+    a=WindowsAccountObservation("a"*64,(1,2),1)
+    path="/api/maintenance/history"
+    # Exercise the actual trusted native factory with an existing sidecar
+    # after restart. No test monkeypatch of native custody or connection.
+    with open_owned_vault_workspace(job,prepared,bootstrap_password,fixture=True,observe=lambda:a,
+            enable_maintenance=True,enable_maintenance_history=True) as host,workspace_listener(host,{}) as url:
+        h=login(url,host)
+        need(request(url,"GET","/api/auth/me",200,headers=h)[0]["owner_maintenance_history"] is True,CODE)
+        before=request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]
+        need(len(request(url,"GET",path,200,headers=h)[0]["records"])==1,CODE)
+        ticket=request(url,"POST",path+"/reserve",200,{"confirm":True},h)[0]["ticket"]
+        need(request(url,"POST",path+"/record",200,{"confirm":True,"ticket":ticket},h)[0]["sequence"]==2,CODE)
+        need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==before,CODE)
     with _connect_fixed(job.port,"nova10_qa_bootstrap",bootstrap_password,custody) as admin:
         _cleanup(admin,custody)
     return "PASS"
+
+
+def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):
+    """Real PG owner A/B, real HTTP and optionally exact Windows React browser."""
+    from contextlib import contextmanager
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from tools.postgresql_research_qa import browser_input
+    from tools.webui_assets import load_webui_assets
+    phase("MAINTENANCE_HISTORY_HTTP")
+    obs=[a];path="/api/maintenance/history"
+    with TemporaryDirectory(prefix="nova10-history-http-") as root:
+        @contextmanager
+        def opened(enabled):
+            with _open_workspace_roles(port,passwords.__getitem__,observe=lambda:obs[0],custody=custody) as host:
+                def guard():
+                    custody()
+                    return obs[0]==a
+                host._install_owner_maintenance(expected=a,instance_guard=guard,resource_root=Path(root).resolve())
+                if enabled:
+                    connection=_connect_fixed(port,v.ROLE,pw,custody,maintenance_candidate=True)
+                    try:host._install_owner_maintenance_history(connection,instance_guard=guard,fixture=True)
+                    except BaseException:
+                        connection.close();raise
+                yield host
+        with opened(False) as host,workspace_listener(host,{}) as url:
+            h=login(url,host)
+            me,_=request(url,"GET","/api/auth/me",200,headers=h)
+            need("owner_maintenance_history" not in me,CODE)
+            request(url,"GET",path,403,headers=h)
+        with opened(True) as host,workspace_listener(host,{}) as url:
+            h=login(url,host)
+            before,_=request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)
+            me,_=request(url,"GET","/api/auth/me",200,headers=h)
+            need(me["owner_maintenance_history"] is True,CODE)
+            request(url,"GET",path,403,headers={**h,"X-Nova10-CSRF":"invalid"})
+            request(url,"POST",path+"/record",403,{"confirm":True,"ticket":"a"*32},h)
+            request(url,"POST",path+"/reserve",400,{"confirm":True,"metrics":{}},h)
+            first,_=request(url,"GET",path,200,headers=h)
+            need(len(first["records"])==1,CODE)
+            ticket=request(url,"POST",path+"/reserve",200,{"confirm":True},h)[0]["ticket"]
+            fields={"confirm":True,"ticket":ticket}
+            result,_=request(url,"POST",path+"/record",200,fields,h)
+            need(result=={"ok":True,"sequence":2,"inserted":True},CODE)
+            need(request(url,"POST",path+"/record",200,fields,h)[0]=={"ok":True,"sequence":2,"inserted":False},CODE)
+            history,_=request(url,"GET",path,200,headers=h)
+            need(len(history["records"])==2 and history["records"][1]["clock_status"]=="unverified"
+                and "record_id" not in history["records"][1] and "fingerprint" not in history["records"][1],CODE)
+            need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==before,CODE)
+            obs[0]=b
+            request(url,"GET",path,403,headers=h)
+            hb=login(url,host)
+            need("owner_maintenance_history" not in request(url,"GET","/api/auth/me",200,headers=hb)[0],CODE)
+            request(url,"POST",path+"/reserve",403,{"confirm":True},hb)
+            obs[0]=a;h=login(url,host)
+            request(url,"POST",path+"/record",403,fields,h)
+        phase("MAINTENANCE_HISTORY_BROWSER")
+        config=browser_input()
+        if config is None:return "PASS","NOT_RUN"
+        from playwright.sync_api import sync_playwright,expect
+        import os
+        binary,digest,version=config
+        assets=load_webui_assets(Path(__file__).resolve().parents[1]/"webui/dist")
+        with opened(True) as host,workspace_listener(host,assets) as url,sync_playwright() as driver:
+            browser=driver.chromium.launch(executable_path=str(binary),headless=True,chromium_sandbox=os.name=="nt",
+                args=["--disable-background-networking","--disable-component-update","--no-first-run"])
+            try:
+                need(browser.version==version,CODE)
+                def pair(owner):
+                    obs[0]=owner
+                    ctx=browser.new_context(viewport={"width":1280,"height":900},service_workers="block")
+                    ctx.route("**/*",lambda route:route.continue_() if route.request.url.startswith(url) else route.abort())
+                    page=ctx.new_page();page.set_default_timeout(15000)
+                    code=host._issue_pairing(approve=lambda:True)
+                    page.goto(url+"#nova10-pair="+code,wait_until="domcontentloaded")
+                    expect(page.locator(".app-shell")).to_be_visible()
+                    return ctx,page
+                ctx,page=pair(a)
+                page.get_by_role("button",name="Yönetim Merkezi",exact=True).click()
+                page.get_by_role("button",name="Gözcü",exact=True).click()
+                panel=page.get_by_role("region",name="Yerel ölçüm geçmişi")
+                expect(panel).to_be_visible()
+                panel.get_by_role("button",name="Geçmişi göster").click()
+                expect(panel.get_by_text("2 / 256 kayıt",exact=True)).to_be_visible()
+                panel.get_by_role("button",name="Yeni ölçüm kaydet").click()
+                expect(panel.get_by_text("3 / 256 kayıt",exact=True)).to_be_visible()
+                expect(panel.get_by_text("Ölçüm kaydedildi.",exact=True)).to_be_visible()
+                ctx.close()
+                ctx,page=pair(b)
+                expect(page.get_by_role("button",name="Gözcü",exact=True)).to_have_count(0)
+                expect(page.get_by_role("region",name="Yerel ölçüm geçmişi")).to_have_count(0)
+                ctx.close()
+            except Exception:raise RuntimeError(CODE) from None
+            finally:browser.close()
+        return "PASS","PASS"

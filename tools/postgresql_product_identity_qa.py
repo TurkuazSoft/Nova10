@@ -269,7 +269,7 @@ def exercise_product_identity(*, port, bootstrap_role, bootstrap_password, clust
         calendar_receipt.update(verify_maintenance_telemetry_candidate(admin,port,passwords,a,b,custody))
         phase("MAINTENANCE_ROLE_VAULT")
         from tools.postgresql_maintenance_role_qa import verify_maintenance_role_candidate
-        calendar_receipt.update(verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,cluster_id=cluster_id))
+        calendar_receipt.update(verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,cluster_id=cluster_id,phase=phase))
     if not protected:
         from tools.postgresql_local_workspace_qa import verify_local_workspace
         require(verify_local_workspace(None,None,None,linux_port=port,

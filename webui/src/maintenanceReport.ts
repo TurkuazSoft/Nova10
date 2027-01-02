@@ -69,3 +69,26 @@ export function parseMaintenanceAdvice(raw:unknown,selected:MaintenanceModel):Ma
   }
   return {report:{...report,findings:order,suggestions:order.map(x=>report.suggestions[report.findings.indexOf(x)])},primary:a.primary,model:selected.name};
 }
+
+export type MaintenanceHistoryRow={sequence:number;clock_status:"verified"|"unverified";utc_lower:number|null;utc_upper:number|null;cpu_percent:number|null;ram_available_mib:number|null;disk_free_mib:number|null;latency_ms:number|null};
+export function parseMaintenanceHistory(raw:unknown):MaintenanceHistoryRow[]|null{
+  if(!record(raw)||!exact(raw,["ok","records","limit"])||raw.ok!==true||raw.limit!==256||
+      !Array.isArray(raw.records)||raw.records.length>256)return null;
+  const rows:MaintenanceHistoryRow[]=[];
+  for(const x of raw.records){
+    if(!record(x)||!exact(x,["sequence","clock_status","utc_lower","utc_upper","logical_cpus","cpu_percent",
+       "ram_total_mib","ram_available_mib","disk_total_mib","disk_free_mib","database_status","latency_ms","engine"])||
+       x.sequence!==rows.length+1)return null;
+    if(!(x.clock_status==="unverified"&&x.utc_lower===null&&x.utc_upper===null||
+        x.clock_status==="verified"&&integer(x.utc_lower,-(10**12),10**12)&&integer(x.utc_upper,x.utc_lower+1,10**12)&&x.utc_upper-x.utc_lower<=122))return null;
+    const allNull=[x.logical_cpus,x.cpu_percent,x.ram_total_mib,x.ram_available_mib,x.disk_total_mib,x.disk_free_mib].every(y=>y===null);
+    if(!allNull&&!(integer(x.logical_cpus,1,65535)&&integer(x.cpu_percent,0,100)&&integer(x.ram_total_mib,1,2**42)&&
+       integer(x.ram_available_mib,0,x.ram_total_mib)&&integer(x.disk_total_mib,1,2**42)&&integer(x.disk_free_mib,0,x.disk_total_mib)))return null;
+    if(!(x.database_status==="ready"&&integer(x.latency_ms,0,30000)||x.database_status==="unavailable"&&x.latency_ms===null)||
+      typeof x.engine!=="string"||!["ready","starting","not_started","unavailable","not_run"].includes(x.engine))return null;
+    rows.push({sequence:x.sequence as number,clock_status:x.clock_status as "verified"|"unverified",utc_lower:x.utc_lower as number|null,
+      utc_upper:x.utc_upper as number|null,cpu_percent:x.cpu_percent as number|null,ram_available_mib:x.ram_available_mib as number|null,
+      disk_free_mib:x.disk_free_mib as number|null,latency_ms:x.latency_ms as number|null});
+  }
+  return rows;
+}

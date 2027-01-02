@@ -36,3 +36,16 @@ test("model listing exact digest and explicit priority with same measured report
   assert.equal(parseMaintenanceAdvice({...raw,advice:no},selected).primary,null);
   assert.equal(parseMaintenanceAdvice({ok:true,report:r,advice:no},selected),null);
 });
+
+import {parseMaintenanceHistory} from "../src/maintenanceReport.ts";
+test("history contains only fixed metrics, sequence and verified or null time",()=>{
+ const row={sequence:1,clock_status:"unverified",utc_lower:null,utc_upper:null,logical_cpus:8,cpu_percent:17,
+  ram_total_mib:1024,ram_available_mib:800,disk_total_mib:5000,disk_free_mib:4000,database_status:"ready",latency_ms:12,engine:"not_run"};
+ const response={ok:true,records:[row],limit:256};
+ assert.equal(parseMaintenanceHistory(response)[0].clock_status,"unverified");
+ for(const change of [{owner_id:"x"},{record_id:"x"},{sequence:2},{clock_status:"verified"},{cpu_percent:101},{ram_available_mib:1025},{utc_lower:1},{database_status:"bad"}])
+  assert.equal(parseMaintenanceHistory({...response,records:[{...row,...change}]}),null);
+ const timed={...row,clock_status:"verified",utc_lower:1000,utc_upper:1122};
+ assert.equal(parseMaintenanceHistory({...response,records:[timed]})[0].utc_upper,1122);
+ assert.equal(parseMaintenanceHistory({...response,records:[{...timed,utc_upper:1123}]}),null);
+});

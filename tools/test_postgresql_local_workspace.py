@@ -82,6 +82,23 @@ class LocalWorkspaceTests(unittest.TestCase):
             observe.side_effect=[owner,other]
             with self.assertRaises(PortablePostgreSQLError):select_owner_maintenance(**args)
 
+    def test_maintenance_history_separate_native_consent(self):
+        from tools.postgresql_local_workspace import select_owner_maintenance_history
+        from services.project_memory_session import WindowsAccountObservation
+        owner=WindowsAccountObservation("a"*64,(1,2),1)
+        other=WindowsAccountObservation("b"*64,(3,4),2)
+        args=dict(before=owner,source=Mock(),output=Mock())
+        with patch("tools.postgresql_local_workspace.read_windows_account",return_value=owner) as observe, \
+                patch("tools.postgresql_local_workspace._confirm",return_value=False) as confirm:
+            self.assertFalse(select_owner_maintenance_history(**args,maintenance_enabled=False))
+            confirm.assert_not_called()
+            self.assertFalse(select_owner_maintenance_history(**args,maintenance_enabled=True))
+            confirm.return_value=True
+            self.assertTrue(select_owner_maintenance_history(**args,maintenance_enabled=True))
+            observe.side_effect=[owner,other]
+            with self.assertRaises(PortablePostgreSQLError):
+                select_owner_maintenance_history(**args,maintenance_enabled=True)
+
     def test_noninteractive_refused(self):
         with self.assertRaises(PortablePostgreSQLError):
             run_local_workspace(source=io.StringIO("EVET\n"),output=io.StringIO())
