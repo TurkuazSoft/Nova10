@@ -1,0 +1,26 @@
+# 📄 Dosya Yolu: /nova9/language/worker_runtime_tr.yml
+# 📌 Amac: Worker Runtime IPC config, auth, transport ve lifecycle hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.9.17
+# Aciklama: Authenticated local IPC, registration, frame ve worker runtime reason code etiketlerini tanimlar.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  WORKER_RUNTIME_CONFIG_INVALID: "Worker runtime config gecersiz"
+  WORKER_RUNTIME_ENVIRONMENT_INVALID: "Worker runtime environment eksik veya gecersiz"
+  WORKER_IPC_CREDENTIAL_MISSING: "Worker IPC credential bulunamadi"
+  WORKER_IPC_CREDENTIAL_INVALID: "Worker IPC credential gecersiz"
+  WORKER_IPC_FRAME_TOO_LARGE: "Worker IPC frame izin verilen payload boyutunu asti"
+  WORKER_IPC_FRAME_INVALID: "Worker IPC frame gecersiz"
+  WORKER_IPC_AUTH_FAILED: "Worker IPC authentication basarisiz"
+  WORKER_IPC_PROTOCOL_INVALID: "Worker IPC protocol veya bind policy gecersiz"
+  WORKER_IPC_REQUEST_INVALID: "Worker IPC request gecersiz"
+  WORKER_IPC_OPERATION_UNSUPPORTED: "Worker IPC operation desteklenmiyor"
+  WORKER_IPC_HANDLER_FAILED: "Worker IPC operation handler basarisiz"
+  WORKER_IPC_REGISTRATION_MISSING: "Worker IPC registration bulunamadi"
+  WORKER_IPC_REGISTRATION_INVALID: "Worker IPC registration gecersiz"
+  WORKER_IPC_PROCESS_IDENTITY_MISMATCH: "Worker IPC process identity eslesmedi"
+  WORKER_IPC_RESPONSE_INVALID: "Worker IPC response gecersiz"
+  WORKER_IPC_REMOTE_ERROR: "Worker IPC remote error"
+  PROCESS_STARTUP_HANDSHAKE_FAILED: "Worker process authenticated startup handshake tamamlanamadi"

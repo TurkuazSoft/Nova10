@@ -1,0 +1,16 @@
+# 📄 Dosya Yolu: /nova9/config/goal_authority.yml
+# 📌 Amac: Goal Authority Envelope policy ayarlarini tanimlamak
+# 📌 Service - YAML
+# Version: 1.2.0
+# Aciklama: Envelope immutable grant ve risk/resource/capability sinirlarini merkezi olarak tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+goal_authority:
+  immutable_grant: true
+  require_presence_for_issue: true
+  require_presence_for_expansion: true
+  require_presence_for_existing_execution: false
+  default_ttl_seconds: 86400
+  fail_closed: true
+  revision_mode: NEW_ENVELOPE

@@ -1,0 +1,8 @@
+{
+  "name": "nova10-ocr-fixed-qa",
+  "version-string": "0.1.0",
+  "builtin-baseline": "76722a1eb383175d39e3e55a12ed675a64d3eb41",
+  "dependencies": [
+    { "name": "tesseract", "default-features": false }
+  ]
+}

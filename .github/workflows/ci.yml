@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/.github/workflows/ci.yml
 # Amac: Windows Linux foundation dogrulamasi
 # Modul - YAML
-# Version: 0.1.0
+# Version: 0.1.7
 # Aciklama: Windows Linux foundation dogrulamasi
 # Bagimli Oldugu Katman: Tool
 
@@ -26,6 +26,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Persistent memory repository and host contracts
+        shell: pwsh
+        run: |
+          # The generic runner has no portable runtime. Pin just the
+          # IANA wheel used by real calendar tests in a disposable target.
+          $tzdataTarget = Join-Path $env:RUNNER_TEMP 'nova10-calendar-tzdata'
+          python -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes --target $tzdataTarget -r tools/timezone-qa-requirements.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $originalPythonPath = $env:PYTHONPATH
+          $env:PYTHONPATH = $tzdataTarget
+          python -B -c "import tzdata; assert tzdata.__version__ == '2026.6'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest -v tools.test_project_memory tools.test_project_memory_snapshot tools.test_project_memory_retrieval tools.test_project_memory_proposals tools.test_project_memory_review tools.test_project_memory_management tools.test_project_memory_operator tools.test_project_memory_host tools.test_project_memory_storage tools.test_project_memory_goal_capture tools.test_project_memory_named tools.test_nemotron_memory_handoff tools.test_nemotron_goal_provider tools.test_nemotron_goal_plan_bridge tools.test_nemotron_http_transport tools.test_web_workspace tools.test_workspace_data tools.test_model_provider_connections tools.test_hf_snapshot_download tools.test_hf_ollama_import tools.test_portable_gguf_converter tools.test_hf_gguf_conversion tools.test_bilge_local_verification tools.test_bilge_local_tasks tools.test_bilge_task_worker tools.test_pdf_document_contract tools.test_sqlite_knowledge tools.test_pdf_runtime tools.test_pdf_packaged_bridge tools.test_pdf_native_bridge tools.test_ocr_native_bridge tools.test_postgresql_workspace_host tools.test_knowledge_owner tools.test_office_preview tools.test_knowledge_http tools.test_knowledge_document_backup tools.test_knowledge_chat_context tools.test_windows_qa_package tools.test_searxng_windows_probe tools.test_ocr_raster_selection tools.test_ocr_selected_raster_windows_receipt tools.test_ocr_raster_native_bridge tools.test_windows_research_listener tools.test_searxng_loopback_candidate tools.test_searxng_workspace_candidate tools.test_workspace_research tools.test_postgresql_local_workspace tools.test_owner_maintenance tools.test_maintenance_model_advice tools.test_owner_maintenance_advice_access tools.test_maintenance_telemetry tools.test_postgresql_maintenance_role_vault tools.test_owner_maintenance_history tools.test_maintenance_schedule tools.test_postgresql_maintenance_scheduler_vault tools.test_owner_maintenance_system_run
+          $unitTestExit = $LASTEXITCODE
+          $env:PYTHONPATH = $originalPythonPath
+          if ($unitTestExit -ne 0) { exit $unitTestExit }
       - name: Foundation platform verification
         shell: pwsh
         run: |
@@ -35,6 +51,214 @@ jobs:
           else {
             ./scripts/verify-foundation.ps1
           }
+
+      # Preserve the ordinary PR merge-commit foundation checks above.
+      # A merge subject does not contain the candidate's explicit QA marker.
+      - name: Checkout exact development source for fixed WASI QA
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: fixed-wasi-qa-source
+          persist-credentials: false
+      - name: Exact pinned PDF parser synthetic QA
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_PDF_SOURCE) { throw "PDF_QA_EXACT_SOURCE_MISMATCH" }
+          python -B -m tools.verify_pdf_text_qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Exact licensed Windows PDF portable runtime candidate
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cargo clippy --locked -p nova10-runtime --features pdf-native-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-runtime --features pdf-native-qa --lib pdf_native:: -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m tools.verify_pdf_runtime_candidate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: PDF paired bridge framing and compile contracts
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        run: |
+          cargo clippy --locked -p nova10-cli --features pdf-native-app-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-cli --features pdf-native-app-qa --bin nova10 pdf_stdio::tests -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked -p nova10-cli --features ocr-native-app-qa --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p nova10-cli --features ocr-native-app-qa --bin nova10 ocr_stdio::tests -- --nocapture
+          cargo test --locked -p nova10-cli --features ocr-native-app-qa --bin nova10 ocr_raster_stdio::tests -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Rust PDF native host candidate (fixed Windows synthetic documents)
+        if: >-
+          runner.os == 'Windows' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -B -m tools.verify_pdf_native_host_qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Native Linux PDF parser custody (fixed synthetic only)
+        if: >-
+          runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: bash
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -B -m tools.verify_pdf_linux_cage
+
+      - name: Native Windows PDF parser custody (fixed synthetic only)
+        if: >-
+          runner.os == 'Windows' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_PDF_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B -m tools.verify_pdf_windows_cage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fixed Windows SearXNG CPython event-loop preflight
+        if: >-
+          runner.os == 'Windows' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_SEARX_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B -m tools.verify_searxng_windows_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fixed WASI isolation QA (explicit candidate marker only)
+        if: >-
+          github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: pwsh
+        working-directory: fixed-wasi-qa-source
+        env:
+          EXPECTED_WASI_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_WASI_SOURCE) { throw "WASI_QA_EXACT_SOURCE_MISMATCH" }
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { throw "WASI_QA_SOURCE_ID" }
+          if ($subject -notmatch '\[fixed-wasi-qa\]') {
+            Write-Output "FIXED_WASI_QA_NOT_RUN (no explicit candidate marker)"
+            exit 0
+          }
+          python -B -m tools.verify_fixed_wasi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check exact Linux GGUF QA marker
+        id: linux_gguf_marker
+        if: >-
+          runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: bash
+        working-directory: fixed-wasi-qa-source
+        run: |
+          if git log -1 --format=%s | grep -qF '[hf-gguf-qa]'; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Provision Python 3.12 for Linux GGUF QA
+        if: steps.linux_gguf_marker.outputs.enabled == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12.16'
+      - name: Public GGUF conversion and CPU inference (explicit Linux QA only)
+        if: >-
+          runner.os == 'Linux' && github.repository == 'TurkuazSoft/Nova10' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.ref == 'refs/heads/feat/nova9-revision'))
+        shell: bash
+        working-directory: fixed-wasi-qa-source
+        run: |
+          set -euo pipefail
+          if ! git log -1 --format=%s | grep -qF '[hf-gguf-qa]'; then
+            echo HF_GGUF_LINUX_QA_NOT_RUN
+            exit 0
+          fi
+          root="$RUNNER_TEMP/n10-gguf-linux-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python -c 'import sys; assert sys.version_info[:3] == (3, 12, 16)'
+          python -m venv "$root-venv"
+          "$root-venv/bin/python" -m pip install --require-hashes --only-binary=:all: --disable-pip-version-check -r tools/gguf-qa/requirements-linux-py312.lock
+          python -B -m tools.verify_hf_gguf_conversion "$root" "$root-venv/bin/python" --linux-native
 
   dependency-review:
     runs-on: ubuntu-latest
@@ -65,3 +289,361 @@ jobs:
         run: |
           cargo +1.100.0 audit --version
           cargo +1.100.0 audit --deny warnings --file Cargo.lock
+
+  windows-portable-qa:
+    # Same-repository development candidate only, never fork or production publishing.
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/nova9-revision'))
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 30
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Isolated Windows portable converter preflight (explicit QA marker only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[hf-portable-converter-qa\]') {
+            Write-Output "HF_PORTABLE_CONVERTER_PREFLIGHT_NOT_RUN"
+            exit 0
+          }
+          $base = Join-Path $env:RUNNER_TEMP "n10-converter-preflight-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          py -3.12 -B -m tools.verify_hf_gguf_conversion --portable-preflight $base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retrieve exact previous schema-4 QA package (read-only)
+        shell: pwsh
+        env:
+          BASELINE_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = Join-Path $env:RUNNER_TEMP "n10-schema4-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          if (Test-Path -LiteralPath $baseline) { throw "QA_UPGRADE_BASELINE_EXISTS" }
+          # Curl does not forward Authorization to cross-host redirects unless --location-trusted is enabled.
+          # Never log the temporary signed redirect or pass the token to product/package tests.
+          curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 120 --header "Authorization: Bearer $env:BASELINE_TOKEN" --header "Accept: application/vnd.github+json" --output $baseline "https://api.github.com/repos/TurkuazSoft/Nova10/actions/artifacts/18119382463/zip"
+          if ($LASTEXITCODE -ne 0) { throw "QA_UPGRADE_BASELINE_DOWNLOAD_FAILED" }
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c76fdfe6557202c9fb1d54b08f2eaadc1cbf30508b7f176cf600b0fd4af1d699') { throw "QA_UPGRADE_BASELINE_OUTER" }
+          "NOVA10_QA_BASELINE=$baseline" >> $env:GITHUB_ENV
+      - name: Inspect explicit coding portable package marker
+        id: coding_package
+        shell: pwsh
+        run: |
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $enabled = if ($subject -match '\[coding-portable-package-qa\]') { 'true' } else { 'false' }
+          "enabled=$enabled" >> $env:GITHUB_OUTPUT
+      - name: Retrieve the exact approved guest QA build
+        if: steps.coding_package.outputs.enabled == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: '18182976244'
+          run-id: '52609198860'
+          repository: TurkuazSoft/Nova10
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/coding-portable-inputs/guest
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Retrieve verified upstream notice archive
+        if: steps.coding_package.outputs.enabled == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: '18189826182'
+          run-id: '52627178673'
+          repository: TurkuazSoft/Nova10
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/coding-portable-inputs/notices
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Convert pinned public Qwen3 to GGUF (explicit QA marker only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[hf-gguf-qa\]') {
+            Write-Output "HF_GGUF_NATIVE_QA_NOT_RUN"
+            exit 0
+          }
+          $base = Join-Path $env:RUNNER_TEMP "n10-gguf-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $venv = "$base-venv"
+          py -3.12 -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_VENV_FAILED" }
+          $py = Join-Path $venv "Scripts/python.exe"
+          & $py -m pip install --require-hashes --only-binary=:all: --disable-pip-version-check -r tools/gguf-qa/requirements-windows-py312.lock
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_DEPENDENCY_FAILED" }
+          py -3.12 -B -m tools.verify_hf_gguf_conversion $base $py
+          if ($LASTEXITCODE -ne 0) { throw "QA_GGUF_CONVERSION_FAILED" }
+          "NOVA10_HF_GGUF_QA=$base" >> $env:GITHUB_ENV
+      - name: Retrieve explicitly selected accepted portable OCR inputs
+        shell: pwsh
+        env:
+          BASELINE_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git log -1 --format=%s) -notmatch '\[ocr-packaged-app-qa\]') { exit 0 }
+          $artifact = Join-Path $env:RUNNER_TEMP "n10-ocr-package-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          if (Test-Path -LiteralPath $artifact) { throw "QA_OCR_PACKAGE_ARTIFACT_EXISTS" }
+          curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 120 --header "Authorization: Bearer $env:BASELINE_TOKEN" --header "Accept: application/vnd.github+json" --output $artifact "https://api.github.com/repos/TurkuazSoft/Nova10/actions/artifacts/18409772107/zip"
+          if ($LASTEXITCODE -ne 0) { throw "QA_OCR_PACKAGE_ARTIFACT_DOWNLOAD" }
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '483bda5e39abd4e3b4bd88f6b5fc6d51468621bce347aa6acf84e046360fc788') { throw "QA_OCR_PACKAGE_ARTIFACT_PIN" }
+          "NOVA10_PACKAGED_OCR_ARTIFACT=$artifact" >> $env:GITHUB_ENV
+      - name: Build, package and test exact Windows x64 QA candidate
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $qa = Join-Path $env:RUNNER_TEMP "n10-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "package_dir=$(Join-Path $qa 'out')" >> $env:GITHUB_OUTPUT
+          $packageArgs = @()
+          if ((git log -1 --format=%s) -match '\[hf-import-qa\]') { $env:NOVA10_HF_IMPORT_QA = "1" }
+          if ((git log -1 --format=%s) -match '\[hf-portable-converter-qa\]') { $env:NOVA10_HF_PORTABLE_CONVERTER_QA = "1" }
+          if ('${{ steps.coding_package.outputs.enabled }}' -eq 'true') {
+            $packageArgs += @('--coding-guest-archive', "$env:RUNNER_TEMP/coding-portable-inputs/guest/guest.zip",
+              '--coding-notices', "$env:RUNNER_TEMP/coding-portable-inputs/notices/THIRD-PARTY-NOTICES.zip")
+          }
+          if ($env:NOVA10_PACKAGED_OCR_ARTIFACT) { $packageArgs += @('--ocr-artifact', $env:NOVA10_PACKAGED_OCR_ARTIFACT) }
+          python -B -m tools.windows_qa_package --expected-sha $env:EXPECTED_SOURCE_SHA --work-root $qa --baseline-artifact $env:NOVA10_QA_BASELINE @packageArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload verified test-only package and receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nova10-Windows-x64-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.package_dir }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Preserve sanitized failed QA receipt (no package)
+        if: ${{ failure() && steps.package.outputs.package_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nova10-Windows-QA-FAILED-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.package_dir }}/qa-receipt.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Experimental signed-time QA (explicit candidate marker only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { throw "QA_TIME_SOURCE_ID" }
+          $chain = $subject -match '\[signed-time-chain-qa\]'
+          if (-not $chain -and $subject -notmatch '\[signed-time-qa\]') {
+            Write-Output "SIGNED_TIME_QA_NOT_RUN (no explicit candidate marker)"
+            exit 0
+          }
+          $qa = Join-Path $env:RUNNER_TEMP "n10-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $qaArgs = @('-B', '-m', 'tools.verify_roughtime_windows', '--embedded-python', (Join-Path $qa 'stage/runtime/python'), '--temporary-root', $env:RUNNER_TEMP)
+          if ($chain) { $qaArgs += '--chain' }
+          python @qaArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  windows-ocr-candidate:
+    # Separate fixed synthetic engine proof; does not grant product authority
+    # or modify the established Windows portable package acceptance.
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/feat/nova9-revision'))
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EXPECTED_OCR_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Inspect exact OCR candidate marker
+        id: ocr_marker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_OCR_SOURCE) { throw 'QA_OCR_SOURCE_PIN' }
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_SOURCE_SUBJECT' }
+          $enabled = if ($subject -match '\[ocr-candidate-qa\]') { 'true' } else { 'false' }
+          "enabled=$enabled" >> $env:GITHUB_OUTPUT
+      - name: Build pinned static Tesseract without URL or archive features
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        id: ocr_engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $guestHash = (Get-FileHash -LiteralPath 'tools/ocr-qa/fixed_raster_guest.py' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($guestHash -ne '94cedfdaab38fd7aa66e99af5dbb8c4e7013f64534ec47a29740ae40c81846e8') { throw 'QA_OCR_RASTER_GUEST_CHECKOUT_PIN' }
+          $base = Join-Path $env:RUNNER_TEMP "n10-ocr-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $base) { throw 'QA_OCR_TEMP_EXISTS' }
+          New-Item -ItemType Directory -Path $base | Out-Null
+          "base=$base" >> $env:GITHUB_OUTPUT
+          $pin = '76722a1eb383175d39e3e55a12ed675a64d3eb41'
+          $vcpkg = Join-Path $base 'vcpkg'
+          git init $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_INIT' }
+          git -C $vcpkg remote add origin https://github.com/microsoft/vcpkg.git
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_REMOTE' }
+          git -C $vcpkg fetch --depth 1 origin $pin
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_FETCH' }
+          git -C $vcpkg checkout --detach $pin
+          if ($LASTEXITCODE -ne 0 -or (git -C $vcpkg rev-parse HEAD) -ne $pin) { throw 'QA_OCR_VCPKG_PIN' }
+          $env:VCPKG_ROOT = $vcpkg
+          $env:VCPKG_BINARY_SOURCES = 'clear'
+          $env:VCPKG_DOWNLOADS = Join-Path $base 'downloads'
+          & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_VCPKG_BOOTSTRAP' }
+          $installed = Join-Path $base 'installed'
+          & (Join-Path $vcpkg 'vcpkg.exe') install --triplet x64-windows-static --host-triplet x64-windows "--x-manifest-root=$PWD/tools/ocr-qa" "--x-install-root=$installed" --disable-metrics
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_STATIC_BUILD' }
+          $engine = Join-Path $installed 'x64-windows-static/tools/tesseract/tesseract.exe'
+          if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'QA_OCR_ENGINE_MISSING' }
+          $receipts = Join-Path $base 'receipts'
+          New-Item -ItemType Directory -Path $receipts | Out-Null
+          "receipts=$receipts" >> $env:GITHUB_OUTPUT
+          $share = Join-Path $installed 'x64-windows-static/share'
+          $notices = @(Get-ChildItem -LiteralPath $share -Recurse -File -Filter copyright | Sort-Object FullName | ForEach-Object {
+            @{ path = [IO.Path]::GetRelativePath($share, $_.FullName).Replace('\','/'); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+          })
+          if ($notices.Count -lt 2) { throw 'QA_OCR_NOTICE_INVENTORY' }
+          @($notices) | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $receipts 'vcpkg-notice-inventory.json') -Encoding utf8
+          Copy-Item -LiteralPath (Join-Path $installed 'vcpkg/status') -Destination (Join-Path $receipts 'vcpkg-package-status.txt')
+      - name: Run pinned PDFium raster and TR EN OCR proof
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          OCR_BASE: ${{ steps.ocr_engine.outputs.base }}
+          OCR_RECEIPTS: ${{ steps.ocr_engine.outputs.receipts }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = $env:OCR_BASE
+          $venv = Join-Path $base 'venv'
+          py -3.12 -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_PYTHON_VENV' }
+          $py = Join-Path $venv 'Scripts/python.exe'
+          & $py -m pip install --require-hashes --no-deps --only-binary=:all: --disable-pip-version-check -r tools/ocr-qa/requirements-windows-py312.lock
+          if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_RENDERER_INPUT' }
+          $models = Join-Path $base 'tessdata'
+          New-Item -ItemType Directory -Path $models | Out-Null
+          foreach ($lang in @('eng','tur')) {
+            $file = Join-Path $models "$lang.traineddata"
+            curl.exe --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --max-time 60 --output $file "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/$lang.traineddata"
+            if ($LASTEXITCODE -ne 0) { throw 'QA_OCR_LANGUAGE_DOWNLOAD' }
+          }
+          $engine = Join-Path $base 'installed/x64-windows-static/tools/tesseract/tesseract.exe'
+          $receipt = Join-Path $env:OCR_RECEIPTS 'ocr-fixed-receipt.json'
+          & $py -B -m tools.verify_ocr_windows_candidate --windows --expected-source $env:EXPECTED_OCR_SOURCE --vcpkg-root (Join-Path $base 'vcpkg') --tesseract $engine --tessdata $models --receipt $receipt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload OCR fixed QA evidence only
+        if: steps.ocr_marker.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Nova10-Windows-OCR-Fixed-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.ocr_engine.outputs.receipts }}
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-postgresql-candidate:
+    # Separate, explicit synthetic PostgreSQL proof, not product migration.
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'feat/nova9-revision') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/feat/nova9-revision'))
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_PG_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Inspect exact PostgreSQL candidate marker
+        id: pg_marker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne $env:EXPECTED_PG_SOURCE) { throw 'PG_QA_SOURCE_PIN' }
+          $subject = git log -1 --format=%s
+          if ($LASTEXITCODE -ne 0) { throw 'PG_QA_SOURCE_SUBJECT' }
+          $enabled = if ($subject -match '\[postgresql-windows-qa\]') { 'true' } else { 'false' }
+          "enabled=$enabled" >> $env:GITHUB_OUTPUT
+      - name: Fetch exact previously accepted Windows OCR QA artifact
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifact = Join-Path $env:RUNNER_TEMP "nova10-ocr-owner-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.zip"
+          # gh writes the binary response directly to a fresh file, not to logs.
+          python -c "import subprocess,sys; f=open(sys.argv[1],'xb'); subprocess.run(['gh','api','repos/TurkuazSoft/Nova10/actions/artifacts/18409772107/zip'],stdout=f,check=True,timeout=120); f.close()" $artifact
+          if ($LASTEXITCODE -ne 0) { throw 'PG_OCR_ACCEPTED_ARTIFACT_DOWNLOAD' }
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '483bda5e39abd4e3b4bd88f6b5fc6d51468621bce347aa6acf84e046360fc788') { throw 'PG_OCR_ACCEPTED_ARTIFACT_PIN' }
+          "NOVA10_OCR_QA_ARTIFACT=$artifact" >> $env:GITHUB_ENV
+      - name: Prepare canonical pinned OCR owner transport fixture
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked -p nova10-cli --features ocr-native-app-qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $package = Join-Path $env:RUNNER_TEMP "nova10-ocr-owner-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          python -B -m tools.verify_ocr_bridge_qa --artifact $env:NOVA10_OCR_QA_ARTIFACT --cli target/debug/nova10.exe --out $package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "NOVA10_OCR_QA_PACKAGE=$package" >> $env:GITHUB_ENV
+      - name: Prepare exact real React browser acceptance
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Use the trusted runner's installed signed browser. No user profile,
+          # external page, browser install or arbitrary executable search.
+          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (-not (Test-Path -LiteralPath $chrome -PathType Leaf)) { throw 'PG_OCR_BROWSER_MISSING' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $chrome
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Google LLC(?:,|$)') { throw 'PG_OCR_BROWSER_SIGNATURE' }
+          $version = (Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'PG_OCR_BROWSER_VERSION' }
+          "NOVA10_OCR_BROWSER_QA=$chrome" >> $env:GITHUB_ENV
+          "NOVA10_OCR_BROWSER_SHA=$((Get-FileHash -LiteralPath $chrome -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_ENV
+          "NOVA10_OCR_BROWSER_VERSION=$version" >> $env:GITHUB_ENV
+          Push-Location webui
+          try {
+            npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+      - name: Run fixed portable PostgreSQL and isolated driver QA
+        if: steps.pg_marker.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          python -B -m tools.verify_postgresql_windows_qa
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload sanitized PostgreSQL receipt
+        if: steps.pg_marker.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Nova10-Windows-PostgreSQL-Fixed-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nova10-postgresql-qa-receipt.json
+          if-no-files-found: error

@@ -13,6 +13,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import tempfile
 import shutil
+import hashlib
 
 TOKEN_QUERY = 0x0008
 TOKEN_DUPLICATE = 0x0002
@@ -59,7 +60,9 @@ def bind(dll, name, result, *args):
 # @reason Token ve calisan fixture ayni ACL kosullarini kullanmali.
 # @contract Only newly created synthetic objects; no production authority.
 @contextmanager
-def synthetic_file_case(expected_sid, source=None):
+def synthetic_file_case(expected_sid, source=None, python_runtime=None, python_timeout=False, wasi_fixture=None):
+    require(not python_timeout or python_runtime is not None, "invalid fixed timeout case")
+    require(sum(value is not None for value in (source, python_runtime, wasi_fixture)) <= 1, "one fixture only")
     kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     advapi = ctypes.WinDLL("advapi32.dll", use_last_error=True)
     ptr = ctypes.c_void_p
@@ -80,6 +83,8 @@ def synthetic_file_case(expected_sid, source=None):
     convert_sd = bind(advapi, "ConvertStringSecurityDescriptorToSecurityDescriptorW",
                       boolean, string, dword, ctypes.POINTER(ptr), ctypes.POINTER(dword))
     get_dacl = bind(advapi, "GetSecurityDescriptorDacl", boolean, ptr,
+                    ctypes.POINTER(boolean), ctypes.POINTER(ptr), ctypes.POINTER(boolean))
+    get_sacl = bind(advapi, "GetSecurityDescriptorSacl", boolean, ptr,
                     ctypes.POINTER(boolean), ctypes.POINTER(ptr), ctypes.POINTER(boolean))
     set_security = bind(advapi, "SetNamedSecurityInfoW", dword, wintypes.LPWSTR,
                         ctypes.c_int, dword, ptr, ptr, ptr, ptr)
@@ -114,7 +119,7 @@ def synthetic_file_case(expected_sid, source=None):
         finally:
             require(not local_free(result), "SID text cleanup failed")
 
-    def protect(path, sddl):
+    def protect(path, sddl, low_integrity=False):
         descriptor = ptr()
         checked(convert_sd(sddl, SDDL_REVISION, ctypes.byref(descriptor), None))
         try:
@@ -126,6 +131,14 @@ def synthetic_file_case(expected_sid, source=None):
                                   DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                                   None, None, acl, None)
             require(result == 0, f"synthetic DACL setup failed: {result}")
+            if low_integrity:
+                checked(get_sacl(descriptor, ctypes.byref(present),
+                                 ctypes.byref(acl), ctypes.byref(defaulted)))
+                require(present.value and acl.value, "missing low integrity label")
+                # LABEL_SECURITY_INFORMATION: only the new scratch directory.
+                result = set_security(str(path), SE_FILE_OBJECT, 0x10,
+                                      None, None, None, acl)
+                require(result == 0, f"synthetic scratch label failed: {result}")
         finally:
             require(not local_free(descriptor), "descriptor cleanup failed")
 
@@ -176,7 +189,92 @@ def synthetic_file_case(expected_sid, source=None):
             staged = root / "fixture.exe"
             shutil.copyfile(source, staged)
             protect(staged, base + "(A;;GRGX;;;" + app + ")")
+        runtime_inventory = {}
+        if python_runtime is not None:
+            python_runtime = Path(python_runtime)
+            require(python_runtime.is_absolute() and python_runtime.is_dir(),
+                    "missing verified package interpreter")
+            runtime = root / "interpreter"
+            runtime.mkdir()
+            protect(runtime, base + "(A;;GRGX;;;" + app + ")")
+            # Exact, freshly extracted embeddable CPython only. No application,
+            # site-packages, user files or package ACLs are exposed.
+            for item in sorted(python_runtime.iterdir()):
+                if item.name == "python.exe" or item.suffix.lower() in (".dll", ".pyd") or item.name == "python314.zip":
+                    require(item.is_file() and not item.is_symlink() and
+                            not getattr(item.stat(), "st_file_attributes", 0) & 0x400,
+                            "unexpected interpreter input")
+                    target = runtime / item.name
+                    shutil.copyfile(item, target)
+                    protect(target, base + "(A;;GRGX;;;" + app + ")")
+                    runtime_inventory[target] = hashlib.sha256(target.read_bytes()).digest()
+            require((runtime / "python.exe").is_file() and (runtime / "python314.zip").is_file(),
+                    "incomplete embedded interpreter")
+            path_config = runtime / "python314._pth"
+            path_config.write_bytes(b"python314.zip\n.\n")
+            protect(path_config, base + "(A;;GR;;;"+ app + ")")
+            runtime_inventory[path_config] = hashlib.sha256(path_config.read_bytes()).digest()
+            script = root / "fixed_probe.py"
+            shutil.copyfile(Path(__file__).with_name("windows_coding_probe_payload.py"), script)
+            protect(script, base + "(A;;GR;;;"+ app + ")")
+            runtime_inventory[script] = hashlib.sha256(script.read_bytes()).digest()
+            scratch = root / "scratch"
+            scratch.mkdir()
+            protect(scratch, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + host +
+                    ")(A;OICI;FA;;;" + app + ")S:(ML;OICI;NW;;;LW)", low_integrity=True)
+        if wasi_fixture is not None:
+            # Only the pinned, freshly built fixed QA fixture. No user input.
+            fixture_root = Path(wasi_fixture)
+            require(fixture_root.is_absolute() and fixture_root.is_dir(), "invalid WASI fixture root")
+            require((fixture_root / "fixture/runtime/python.wasm").is_file()
+                    and (fixture_root / "fixture/input/source.py").is_file(), "missing fixed WASI payload")
+            paths = [fixture_root/"fixture", fixture_root/"fixed-wasi-probe.exe", fixture_root/"wasmtime.dll",
+                     *sorted((fixture_root/"fixture").rglob("*"))]
+            for item in paths:
+                require(not item.is_symlink() and
+                        not getattr(item.stat(), "st_file_attributes", 0) & 0x400,
+                        "unexpected WASI reparse point")
+                target = root/item.relative_to(fixture_root)
+                if item.is_dir():
+                    require(item == fixture_root/"fixture" or item.is_relative_to(fixture_root/"fixture/runtime")
+                            or item == fixture_root/"fixture/input", "unexpected fixed WASI directory")
+                    target.mkdir(parents=True, exist_ok=True)
+                    protect(target, base + "(A;;GRGX;;;" + app + ")")
+                else:
+                    require(item.is_file(), "unexpected fixed WASI payload type")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(item,target)
+                    protect(target, base if item == fixture_root/"fixture/outside.txt"
+                            else base + "(A;;GRGX;;;" + app + ")")
+                    runtime_inventory[target] = hashlib.sha256(target.read_bytes()).digest()
+            output = root/"host-result"
+            output.mkdir()
+            protect(output, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + host +
+                    ")(A;OICI;FA;;;" + app + ")S:(ML;OICI;NW;;;LW)", low_integrity=True)
+            # Host positive read/write before the restricted executable runs.
+            for target, data in ((root/"fixture/outside.txt", b"OUTSIDE"),
+                                 (root/"fixture/input/source.py", b"result = sum(i*i for i in range(10))\n")):
+                require(target.read_bytes() == data, "fixed WASI positive read")
+                with target.open("r+b") as stream:
+                    stream.write(data)
         yield root, expect_access
+        for path, expected in runtime_inventory.items():
+            require(path.is_file() and hashlib.sha256(path.read_bytes()).digest() == expected,
+                    "isolated interpreter or fixed input changed")
+        if wasi_fixture is not None:
+            actual = {p for p in (root/"fixture").rglob("*") if p.is_file()}
+            require(actual == {p for p in runtime_inventory if p.is_relative_to(root/"fixture")}, "fixed WASI tree changed")
+            require(set(p.name for p in output.iterdir()) == {"stdout.txt", "stderr.txt"}, "unexpected WASI receipt files")
+        if python_runtime is not None:
+            require(not (root / "unexpected.txt").exists() and
+                    not (runtime / "unexpected.txt").exists(),
+                    "unexpected file outside scratch")
+            require(set(p.name for p in scratch.iterdir()) == {"result.txt"},
+                    "unexpected fixed probe scratch contents")
+            expected_result = b"nova10-fixed-python-timeout-ready" if python_timeout else b"nova10-fixed-python-pass"
+            require((scratch / "result.txt").stat().st_size == len(expected_result) and
+                    (scratch / "result.txt").read_bytes() == expected_result,
+                    "missing exact fixed Python output")
         require(allowed.read_bytes() == SENTINEL and denied.read_bytes() == SENTINEL,
                 "host sentinel changed")
 

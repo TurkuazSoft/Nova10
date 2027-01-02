@@ -1,0 +1,26 @@
+# 📄 Dosya Yolu: /nova9/language/action_tr.yml
+# 📌 Amac: Action Ledger reason code ve hata etiketlerini merkezi tutmak
+# 📌 Language - YAML
+# Version: 1.4.0
+# Aciklama: Execution reliability mesajlarini magic string kullanmadan etiketler.
+
+# Bagimli Oldugu Katman: Language
+
+labels:
+  ACTION_NOT_FOUND: "Action bulunamadi"
+  ACTION_SEQUENCE_CONFLICT: "Ayni goal sequence farkli bir action icin kullanilamaz"
+  INVALID_ACTION_STATE: "Action state gecisi gecersiz"
+  ACTION_LEASE_OWNER_MISMATCH: "Action lease sahibi eslesmedi"
+  ACTION_NOT_DUE: "Action henuz tekrar calistirilmaya hazir degil"
+  ACTION_CONCURRENT_UPDATE: "Action baska bir worker tarafindan guncellendi"
+  COMPENSATION_NOT_CONFIGURED: "Action icin compensation tanimli degil"
+  ACTION_ADAPTER_NOT_FOUND: "Plugin action adapter bulunamadi"
+  ACTION_AUTHORITY_BLOCKED: "Action authority envelope artik gecerli degil"
+  CLAIM_REQUEUED: "Effect baslamadan kalan claim tekrar siraya alindi"
+  IDEMPOTENT_RETRY: "Ayni idempotency key ile guvenli retry planlandi"
+  PROBE_APPLIED: "Provider probe action etkisinin uygulandigini dogruladi"
+  PROBE_NOT_APPLIED: "Provider probe action etkisinin uygulanmadigini dogruladi"
+  EFFECT_UNKNOWN: "Action etkisi kesin olarak belirlenemedi"
+  COMPENSATION_RETRY: "Compensation tekrar siraya alindi"
+  COMPENSATION_APPLIED: "Compensation uygulandigi dogrulandi"
+  COMPENSATION_UNKNOWN: "Compensation etkisi kesin olarak belirlenemedi"

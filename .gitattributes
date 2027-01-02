@@ -1,0 +1,23 @@
+# Portable icon bytes and canonical SVG must stay exact on Windows checkout.
+assets/branding/nova10.ico binary
+webui/public/assets/nova10.svg text eol=lf
+# Both are byte-pinned against the upstream notice inventory (all platforms).
+Cargo.lock text eol=lf
+tools/coding-notices-lock.json text eol=lf
+
+# Exact converter asset pins are byte-verified at runtime.
+config/gguf-converter-win-amd64.json text eol=lf
+tools/gguf-qa/*.lock text eol=lf
+
+# Source bytes are included in the pinned portable OCR raster inventory.
+tools/ocr-qa/fixed_raster_guest.py text eol=lf
+
+# SearXNG QA-only exact Windows inputs (not bundled with the app).
+tools/searxng-qa/windows-inputs.json text eol=lf
+tools/searxng-qa/requirements-windows-py314.lock text eol=lf
+tools/searxng-qa/windows-valkey-diagnostics.patch text eol=lf
+tools/searxng-qa/windows-version-frozen.py text eol=lf
+tools/searxng-qa/windows_eventloop_guest.py text eol=lf
+tools/verify_searxng_windows_exemption.py text eol=lf
+tools/ocr-qa/selected_raster_guest.py text eol=lf
+tools/ocr-qa/synthetic-selected-pages.pdf binary

@@ -1,0 +1,46 @@
+# Dosya Yolu: REPO_ROOT/.github/workflows/coding-runtime-notices.yml
+# Amac: Pinli C API, CPython ve WASI SDK upstream bildirim paketi
+# Modul - YAML | BURAK DEV STANDARD
+name: Coding runtime notice inventory
+on:
+  push:
+    branches: [feat/nova9-revision]
+permissions:
+  contents: read
+concurrency:
+  group: coding-notice-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exact-notice-archive:
+    if: >-
+      github.repository == 'TurkuazSoft/Nova10' &&
+      github.ref == 'refs/heads/feat/nova9-revision' &&
+      contains(github.event.head_commit.message, '[coding-notices-qa]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact upstream notice collection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) { throw "NOTICE_SOURCE_MISMATCH" }
+          $noticeRoot = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/coding-notice-output"
+          python -B -m tools.collect_coding_notices --inputs "$env:RUNNER_TEMP/coding-notice-inputs" --out "$noticeRoot/THIRD-PARTY-NOTICES.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash -LiteralPath "$noticeRoot/THIRD-PARTY-NOTICES.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  THIRD-PARTY-NOTICES.zip" | Out-File -Encoding ascii "$noticeRoot/SHA256SUMS.txt"
+          Write-Output "NOTICE_SOURCE_SHA $env:GITHUB_SHA"
+          Write-Output "NOTICE_ARCHIVE_SHA $sha"
+      # Upstream license text and MPL source only. No binary or product release.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Nova10-Coding-Notice-Inventory
+          path: ${{ runner.temp }}/coding-notice-output
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30

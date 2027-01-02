@@ -1,0 +1,25 @@
+# 📄 Dosya Yolu: /nova9/config/plugins/searxng.yml
+# 📌 Amac: SearXNG referans plugin manifestini tanimlamak
+# 📌 Service - YAML
+# Version: 1.15.0
+# Aciklama: Read-only web search capability ve network permission kontratini tanimlar.
+
+# Bagimli Oldugu Katman: Service
+
+plugin:
+  id: nova9.reference.searxng
+  name: SearXNG Reference Adapter
+  version: 1.0.0
+  api_version: "1"
+  runtime_mode: REMOTE
+  adapter_type: searxng
+  sandbox_profile_id: network_service
+  permissions:
+    - network.outbound
+  capabilities:
+    - capability_id: searxng.search
+      operation: searxng.search
+      effect: READ_ONLY
+      risk_level: 1
+      resource_pattern: "searxng:search"
+  dependencies: []

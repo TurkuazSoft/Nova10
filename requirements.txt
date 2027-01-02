@@ -1,0 +1,18 @@
+# 📄 Dosya Yolu: /nova9/requirements.txt
+# 📌 Amac: Nova9 Python runtime bagimliliklarini tanimlamak
+# 📌 Tool - Requirements
+# Version: 1.8.1
+# Aciklama: YAML config/manifest parse ve cross-platform process/resource inventory bagimliliklarini merkezi olarak tanimlar.
+
+# Bagimli Oldugu Katman: Tool
+
+PyYAML>=6.0,<7.0
+psutil>=6.0,<8.0
+
+# Portable IANA timezone data; timezone conversion requires exact pinned release.
+tzdata==2026.6
+
+# Signed-time feature, for explicit session opt-in only. Portable Windows wheels hash-pinned.
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12

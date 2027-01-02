@@ -13,3 +13,24 @@
 *.log
 __pycache__/
 .venv/
+
+# Imported application runtime data and local Python artifacts
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.py[cod]
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.pfx
+*.p12

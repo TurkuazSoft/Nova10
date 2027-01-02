@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/src/child.rs
 // Amac: Host tarafindan sahip olunan child surecinin takibi
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: PID yerine Child nesnesi ile sonlandirma ve reap
 // Bagimli Oldugu Katman: Runtime | OS
 
@@ -69,6 +69,18 @@ impl OwnedChild {
             self.exit = self.child.try_wait()?;
         }
         Ok(self.exit)
+    }
+
+    /// Wait for the direct child in a foreground lifecycle and cache its exit.
+    /// The caller must take and retain any stdin writer needed during the
+    /// wait, since std::process::Child::wait closes its own stdin.
+    pub fn wait_for_exit(&mut self) -> io::Result<ExitStatus> {
+        if let Some(status) = self.exit {
+            return Ok(status);
+        }
+        let status = self.child.wait()?;
+        self.exit = Some(status);
+        Ok(status)
     }
 
     // @dev-id NOVA10-RUNTIME-003

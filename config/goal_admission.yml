@@ -1,0 +1,34 @@
+# 📄 Dosya Yolu: /nova9/config/goal_admission.yml
+# 📌 Amac: Authority-safe NEW_GOAL admission policy limitlerini tanimlamak
+# 📌 Service - YAML
+# Version: 1.34.1-preview
+# Aciklama: Goal title, authority scope, principal authority profile, risk ceiling ve envelope TTL sinirlarini merkezi ve fail-closed tutar.
+
+# Bagimli Oldugu Katman: Service
+
+goal_admission:
+  default_ttl_seconds: 86400
+  risk_ceiling_min: 0
+  risk_ceiling_max: 100
+  max_title_bytes: 4096
+  max_capability_count: 64
+  max_resource_count: 64
+  authority_profiles:
+    owner-default:
+      risk_ceiling_max: 3
+      capability_patterns:
+        - "git.*"
+        - "gitea.*"
+        - "qdrant.*"
+        - "searxng.search"
+      resource_patterns:
+        - "git:repository:*"
+        - "gitea:repo:*"
+        - "qdrant:collection:*"
+        - "searxng:search"
+    owner-aura-readonly:
+      risk_ceiling_max: 1
+      capability_patterns:
+        - "windows.list"
+      resource_patterns:
+        - "aura:desktop:local"

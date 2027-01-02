@@ -1,7 +1,7 @@
 // Dosya Yolu: REPO_ROOT/crates/nova10-runtime/tests/worker_pipe.rs
 // Amac: Gercek child ve private pipe IPC entegrasyon testi
 // Modul - Rust
-// Version: 0.1.0
+// Version: 0.1.1
 // Aciklama: Sabit fixture ile HELLO, heartbeat, reddetme ve cleanup
 // Bagimli Oldugu Katman: Runtime | IPC | OS
 
@@ -200,4 +200,70 @@ fn transport_eof_closes_real_child() {
     );
     assert!(!fixture.worker.cancel().unwrap().success());
     fixture.reader.join().unwrap();
+}
+
+const SNAPSHOT_FIXTURE: &str = "NOVA10_SNAPSHOT_PIPE_FIXTURE";
+
+#[test]
+fn snapshot_pipe_fixture() {
+    use std::io::Write;
+    let Some(mode) = env::var_os(SNAPSHOT_FIXTURE) else {
+        return;
+    };
+    // libtest owns stdout; stderr carries the raw one-shot snapshot.
+    match mode.to_str().unwrap() {
+        "normal" => io::stderr().write_all(b"N10AS2").unwrap(),
+        "oversize" => {
+            io::stderr()
+                .write_all(&vec![b'x'; nova10_core::MAX_FRAME_BYTES + 1])
+                .unwrap();
+        }
+        "failed" => std::process::exit(7),
+        "stall" => thread::sleep(Duration::from_secs(30)),
+        _ => panic!("unknown test fixture"),
+    }
+}
+
+fn snapshot_child(mode: &str) -> std::process::Child {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", "snapshot_pipe_fixture", "--nocapture"])
+        .env_clear()
+        .env(SNAPSHOT_FIXTURE, mode)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    command.spawn().unwrap()
+}
+
+#[test]
+fn bounded_snapshot_reads_successful_child() {
+    use nova10_runtime::pipe_observer::{collect_output, OutputPipe};
+    assert_eq!(
+        collect_output(snapshot_child("normal"), OutputPipe::Stderr, WAIT).unwrap(),
+        b"N10AS2"
+    );
+}
+
+#[test]
+fn bounded_snapshot_rejects_oversize_failed_and_stalled_child() {
+    use nova10_runtime::pipe_observer::{collect_output, OutputPipe, OutputReadCause, ReaderStop};
+    for (mode, timeout, cause) in [
+        ("oversize", WAIT, OutputReadCause::Oversized),
+        ("failed", WAIT, OutputReadCause::ChildFailed),
+        (
+            "stall",
+            Duration::from_millis(250),
+            OutputReadCause::Timeout,
+        ),
+    ] {
+        let error = collect_output(snapshot_child(mode), OutputPipe::Stderr, timeout).unwrap_err();
+        assert_eq!(error.cause, cause);
+        assert_eq!(error.cleanup_error, None);
+        assert_eq!(error.reader, Some(ReaderStop::Joined));
+    }
 }

@@ -1,7 +1,7 @@
 # Dosya Yolu: REPO_ROOT/scripts/verify-foundation.ps1
 # Amac: Foundation dogrulamasini yerel ve hosted ortamda ortak calistirir
 # Modul - PowerShell
-# Version: 0.1.0
+# Version: 0.1.1
 # Aciklama: Sabit toolchain, zorunlu native testler ve fail-fast exit
 # Bagimli Oldugu Katman: Tool | Test
 
@@ -11,7 +11,8 @@ param(
     [string]$PythonPath,
     [switch]$RequireLinuxBoundingSet,
     [switch]$RequireLinuxNamespaces,
-    [switch]$RequireWindowsAppContainer
+    [switch]$RequireWindowsAppContainer,
+    [switch]$BundledWorkerLifecycleOnly
 )
 
 Set-StrictMode -Version Latest
@@ -37,10 +38,14 @@ $root = Split-Path -Parent $PSScriptRoot
 $oldPython = [Environment]::GetEnvironmentVariable('NOVA10_TEST_PYTHON', 'Process')
 $oldSetpriv = [Environment]::GetEnvironmentVariable('NOVA10_TEST_SETPRIV', 'Process')
 $oldWindowsFixture = [Environment]::GetEnvironmentVariable('NOVA10_TEST_WINDOWS_FIXTURE', 'Process')
+$oldNativeHost = [Environment]::GetEnvironmentVariable('NOVA10_TEST_NATIVE_HOST', 'Process')
 Push-Location -LiteralPath $root
 try {
     if (-not ($IsWindows -or $IsLinux)) {
         throw 'Unsupported verification platform.'
+    }
+    if ($BundledWorkerLifecycleOnly -and ($RequireLinuxBoundingSet -or $RequireLinuxNamespaces -or $RequireWindowsAppContainer)) {
+        throw 'Focused worker verification cannot be combined with platform qualification flags.'
     }
     if (($RequireLinuxBoundingSet -or $RequireLinuxNamespaces) -and -not $IsLinux) {
         throw 'Strict native Linux qualification requires Linux.'
@@ -69,6 +74,37 @@ try {
     }
 
     Invoke-Check $rustup @('show')
+
+    # @dev-id NOVA10-NATIVE-VERIFY-002
+    # @purpose Run actual bundled-worker checks without the deferred full CI.
+    # @reason A preexisting binary or skipped Python fixture is not integration evidence.
+    # @contract Build the locked CLI with experimental-auth and use its reported executable.
+    if ($BundledWorkerLifecycleOnly) {
+        Invoke-Check $env:NOVA10_TEST_PYTHON @('-E', '-s', '-B', '-m', 'tools.test_native_worker_verification')
+        Invoke-Check $cargo @('test', '--locked', '-p', 'nova10-cli', '--features', 'experimental-auth', '--test', 'cli', '--', '--include-ignored')
+        Write-Host '[CHECK] cargo build --locked -p nova10-cli --features experimental-auth --bin nova10'
+        $records = & $cargo build --locked -p nova10-cli --features experimental-auth --bin nova10 --message-format=json
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Native worker host build failed.'
+        }
+        $artifacts = @($records | ForEach-Object { $_ | ConvertFrom-Json } |
+            Where-Object {
+                $_.reason -eq 'compiler-artifact' -and
+                $_.target.name -eq 'nova10' -and
+                $_.target.kind -contains 'bin' -and $_.executable
+            })
+        if ($artifacts.Count -ne 1) {
+            throw 'Expected exactly one built nova10 executable.'
+        }
+        $env:NOVA10_TEST_NATIVE_HOST = [string]$artifacts[0].executable
+        if (-not [IO.Path]::IsPathFullyQualified($env:NOVA10_TEST_NATIVE_HOST) -or
+            -not (Test-Path -LiteralPath $env:NOVA10_TEST_NATIVE_HOST -PathType Leaf)) {
+            throw 'Invalid built native worker host path.'
+        }
+        Invoke-Check $env:NOVA10_TEST_PYTHON @('-E', '-s', '-B', '-m', 'tools.native_worker_verification')
+        Write-Host '[PASS] Focused bundled-worker lifecycle checks. Full foundation and security checks NOT RUN.'
+        return
+    }
     Invoke-Check $cargo @('fmt', '--all', '--', '--check')
     Invoke-Check $cargo @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
     Invoke-Check $cargo @('clippy', '--locked', '-p', 'nova10-runtime', '--all-targets', '--features', 'experimental-auth', '--', '-D', 'warnings')
@@ -141,5 +177,8 @@ finally {
     [Environment]::SetEnvironmentVariable('NOVA10_TEST_PYTHON', $oldPython, 'Process')
     [Environment]::SetEnvironmentVariable('NOVA10_TEST_SETPRIV', $oldSetpriv, 'Process')
     [Environment]::SetEnvironmentVariable('NOVA10_TEST_WINDOWS_FIXTURE', $oldWindowsFixture, 'Process')
+    if ($BundledWorkerLifecycleOnly) {
+        [Environment]::SetEnvironmentVariable('NOVA10_TEST_NATIVE_HOST', $oldNativeHost, 'Process')
+    }
     Pop-Location
 }
