@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 from controllers.memory_web_controller import MAX_FORM_BYTES, MemoryWebController, THEME_COOKIE
 from views.memory_consent_view import denied_page
 from controllers.web_workspace_controller import (
-    WebWorkspaceController, denied as workspace_denied, workspace_body_limit, BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER, CALENDAR_BACKUP_UPLOAD_PATHS, CALENDAR_BACKUP_HEADERS, KNOWLEDGE_UPLOAD_PATH, KNOWLEDGE_OCR_PREVIEW_PATH, KNOWLEDGE_RESTORE_PATH, KNOWLEDGE_EXPORT_PATH, KNOWLEDGE_BACKUP_HEADERS,
+    WebWorkspaceController, denied as workspace_denied, workspace_body_limit, BACKUP_UPLOAD_PATHS, BACKUP_RECEIPT_HEADER, CALENDAR_BACKUP_UPLOAD_PATHS, CALENDAR_BACKUP_HEADERS, KNOWLEDGE_UPLOAD_PATH, KNOWLEDGE_OCR_PREVIEW_PATH, KNOWLEDGE_OFFICE_PREVIEW_PATH, KNOWLEDGE_RESTORE_PATH, KNOWLEDGE_EXPORT_PATH, KNOWLEDGE_BACKUP_HEADERS,
 )
 from services.web_workspace_memory_access import WorkspaceMemoryAccess, WorkspaceMemoryGrant
 from services.web_workspace_tasks import TaskReadGrant
@@ -319,7 +319,7 @@ class ControlPlaneHttpServer:
             headers = {}
             for name in ("Host", "Origin", "Content-Type", "Content-Length",
                          "Transfer-Encoding", "Cookie", "X-Nova10-CSRF", BACKUP_RECEIPT_HEADER,
-                         "Sec-Fetch-Site", "Authorization", "Expect", *KNOWLEDGE_BACKUP_HEADERS, *CALENDAR_BACKUP_HEADERS):
+                         "Sec-Fetch-Site", "Authorization", "Expect", *KNOWLEDGE_BACKUP_HEADERS,"X-Nova10-Office-Kind","X-Nova10-Office-SHA256","X-Nova10-Office-Confirm", *CALENDAR_BACKUP_HEADERS):
                 values = handler.headers.get_all(name) or []
                 if len(values) > 1:
                     raise ValueError("WEB_WORKSPACE_HEADERS")
@@ -339,10 +339,10 @@ class ControlPlaneHttpServer:
             if handler.command=="POST" and handler.path in CALENDAR_BACKUP_UPLOAD_PATHS:
                 if not self._web_workspace.calendar_backup_upload_admitted(headers,self._web_origin,handler.path):
                     raise PermissionError("WEB_WORKSPACE_DENIED")
-            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_RESTORE_PATH):
+            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_OFFICE_PREVIEW_PATH,KNOWLEDGE_RESTORE_PATH):
                 if not self._web_workspace.knowledge_upload_admitted(headers,self._web_origin,handler.path):
                     raise PermissionError("WEB_WORKSPACE_DENIED")
-            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_RESTORE_PATH,KNOWLEDGE_EXPORT_PATH):
+            if handler.command=="POST" and handler.path in (KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_OFFICE_PREVIEW_PATH,KNOWLEDGE_RESTORE_PATH,KNOWLEDGE_EXPORT_PATH):
                 transfer=self._knowledge_transfer.acquire(timeout=0.25)
                 if not transfer:raise PermissionError("KNOWLEDGE_TRANSFER_BUSY")
             body = handler.rfile.read(int(raw))

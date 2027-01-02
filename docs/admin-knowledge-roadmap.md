@@ -1406,3 +1406,19 @@ deadline/revoke uzatilmaz. Erken False + success ve erken False +
 exact expiry regresyonlari, native deadline esitligi ve mevcut HTTP
 late-connect testi zorunludur. Onceki CI 5/6, uc artifact dogrulandi;
 overall kabul yok. Duzeltilmis Windows CI yeniden gerekli.
+
+
+### Yerel Office metin önizleme adayı
+
+Mevcut native PostgreSQL owner Bilgi Tabanı görünümünde açık seçim ve
+tıklamayla en fazla 4 MiB makrosuz DOCX/XLSX okunur. SHA-256 ile seçilmiş
+baytlar doğrulanır; ZIP üye sayısı, açılmış boyut, XML ve çıktı bütçesi
+sınırlıdır. Dosya diske açılmaz, saklanmaz, modele aktarılmaz; dış kaynak,
+makro, formül çalıştırma ve ağ erişimi yoktur. DOCX ana metin paragrafları
+(tablo hücreleri dahil) ve XLSX görünür sayfalardaki hücre adresleri,
+ham değerler veya paylaşılan metinler sunulur. Formüller hesaplanmaz;
+önizlemede sabit uyarı yer alır. Biçimlendirme, sayfa yerleşimi, gizli
+sayfalar ve gömülü nesneler gösterilmez; bütçe aşılırsa işlem reddedilir.
+Bu geçici önizleme, kalıcı Office indeksleme, üretici OEM doğrulaması veya
+RAG kabulü değildir. Native owner kaybında yeni dosya yüklemesi pre-body
+reddedilir; fiziksel kullanıcı ve exact Windows paket kabulü ayrıca gerekir.

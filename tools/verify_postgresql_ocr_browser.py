@@ -244,6 +244,47 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                     require(not writes,"PG_OCR_INTAKE_UNREQUESTED_WRITE")
                 finally:page.remove_listener("request",watch)
             try:
+                # Separate owner-approved Office fixture before OCR; no model,
+                # collection mutation or persisted preview. Actual ZIP bytes.
+                phase="PG_OFFICE_BROWSER_PREVIEW"
+                context,page,panel=pair(obs_a)
+                try:
+                    from tools.test_office_preview import office_fixture
+                    office=page.get_by_role("region",name="Yerel Office önizleme")
+                    expect(office).to_be_visible()
+                    owner_url=origin+"/api/knowledge/office/preview"
+                    binding=session.current_binding()
+                    def collections_snapshot():
+                        return session.run_current_binding_write(binding,lambda b:store.bind(b).list_collections())
+                    before_collections=collections_snapshot()
+                    posts=[]
+                    page.on("request",lambda req:posts.append(req.url) if req.method=="POST" and req.url==owner_url else None)
+                    for kind,needle in (("docx","OEM 9807289880"),("xlsx","A1: 0012345")):
+                        source=office_fixture(kind)
+                        office.get_by_label("Office dosyası").set_input_files({"name":"fixture."+kind,"mimeType":"application/octet-stream","buffer":source})
+                        expect(office.get_by_label("Office metni",exact=True)).to_have_count(0)
+                        with page.expect_response(lambda r:r.url==owner_url and r.request.method=="POST") as finished:
+                            office.get_by_role("button",name="Office metnini oku",exact=True).click()
+                        reply=finished.value
+                        require(reply.status==200 and reply.json()["source_sha256"]==hashlib.sha256(source).hexdigest()
+                                and reply.json()["stored"] is False,phase)
+                        expect(office.get_by_label("Office metni",exact=True)).to_contain_text(needle)
+                        expect(office.get_by_label("Office metni",exact=True)).to_contain_text("Ön kapı sağ çıtası")
+                    require(len(posts)==2 and "WEBSERVICE" not in office.get_by_label("Office metni",exact=True).text_content()
+                            and collections_snapshot()==before_collections,phase)
+                    phase="PG_OFFICE_BROWSER_REVOKE"
+                    def revoked(route):
+                        set_observation(obs_b)
+                        route.continue_()
+                    # Revoke immediately at the request, not before the click;
+                    # deterministic pre-body admission failure.
+                    page.route(owner_url,revoked)
+                    with page.expect_response(lambda r:r.url==owner_url and r.request.method=="POST") as refused:
+                        office.get_by_role("button",name="Office metnini oku",exact=True).click()
+                    require(refused.value.status==403,phase)
+                    expect(office.get_by_label("Office metni",exact=True)).to_have_count(0)
+                    expect(office.get_by_text("Belge işlenemedi veya izin sona erdi. Dosya kaydedilmedi.",exact=True)).to_be_visible()
+                finally:context.close()
                 context,page,panel=pair(obs_a)
                 try:
                     phase="PG_OCR_BROWSER_SELECT"
@@ -304,6 +345,7 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
                 context,page,panel=pair(obs_b)
                 try:
                     expect(panel.locator("pre")).to_have_count(0)
+                    expect(page.get_by_label("Office metni",exact=True)).to_have_count(0)
                     require(bridge.actual_calls==2 and bridge.calls==3,"OCR_BROWSER_OWNER_COUNTS")
                 finally:context.close()
                 if windows:
@@ -393,7 +435,7 @@ def verify_ocr_browser(store, data, admission, set_observation, obs_a, obs_b, ch
         phase="PG_OCR_BROWSER_CHANGED"
         require(hashlib.sha256(chromium.read_bytes()).hexdigest()==browser_sha,phase)
         return {"knowledge_ocr_browser_windows_native" if windows else "knowledge_ocr_browser_linux_fixture":"PASS",
-                "ocr_intake_png_browser":"PASS",
+                "ocr_intake_png_browser":"PASS","office_preview_owner_browser_fixture":"PASS",
                 **({"selected_pdf_owner_browser_native":"PASS","ocr_intake_pdf_browser":"PASS"} if windows else {})}
     except Exception:
         # Assertion messages can contain response bodies or URLs. Publish only fixed phase.

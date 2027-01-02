@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from services.web_workspace_session import SESSION_SECONDS, WorkspaceSession
 from services.workspace_files import UPLOAD_BODY_LIMIT
+from services.office_preview import MAX_OFFICE_BYTES
 from services.coding_workspace import MAX_BODY as CODING_BODY_LIMIT
 from services.coding_bundle import MAX_BODY as BUNDLE_BODY_LIMIT
 from services.web_workspace_tasks import controlled_execution_preview
@@ -42,6 +43,7 @@ CALENDAR_BACKUP_UPLOAD_PATHS = ("/api/calendar/backup/inspect","/api/calendar/ba
 CALENDAR_BACKUP_HEADERS = ("X-Nova10-Calendar-Receipt","X-Nova10-Calendar-Confirm")
 KNOWLEDGE_UPLOAD_PATH = "/api/knowledge/ingest"
 KNOWLEDGE_OCR_PREVIEW_PATH = "/api/knowledge/ocr/preview"
+KNOWLEDGE_OFFICE_PREVIEW_PATH = "/api/knowledge/office/preview"
 KNOWLEDGE_PDF_OCR_PREVIEW_PATH = "/api/knowledge/ocr/pdf-preview"
 KNOWLEDGE_RESTORE_PATH = "/api/knowledge/backup/restore"
 KNOWLEDGE_EXPORT_PATH = "/api/knowledge/backup/export"
@@ -51,12 +53,14 @@ KNOWLEDGE_UPLOAD_MAX = 4*((MAX_PDF_BYTES+2)//3)+4096
 KNOWLEDGE_OCR_UPLOAD_MAX = 4*((MAX_PNG_BYTES+2)//3)+4096
 KNOWLEDGE_READ_PATHS = ("/api/knowledge/status","/api/knowledge/collections","/api/knowledge/documents",
                         "/api/knowledge/page","/api/knowledge/search",KNOWLEDGE_EXPORT_PATH,
-                        "/api/knowledge/lookup/status","/api/knowledge/lookup")
+                        "/api/knowledge/lookup/status","/api/knowledge/lookup",KNOWLEDGE_OFFICE_PREVIEW_PATH)
 KNOWLEDGE_WRITE_PATHS = ("/api/knowledge/collections/create",KNOWLEDGE_UPLOAD_PATH,KNOWLEDGE_OCR_PREVIEW_PATH,KNOWLEDGE_PDF_OCR_PREVIEW_PATH,
                          "/api/knowledge/cancel","/api/knowledge/correct",KNOWLEDGE_RESTORE_PATH,
                          "/api/knowledge/lookup/grant")
 
 def workspace_body_limit(method, path):
+    if method=="POST" and path==KNOWLEDGE_OFFICE_PREVIEW_PATH:
+        return MAX_OFFICE_BYTES
     if method=="POST" and path==KNOWLEDGE_RESTORE_PATH:
         return MAX_BACKUP_BYTES
     if method=="POST" and path==KNOWLEDGE_OCR_PREVIEW_PATH:
@@ -211,6 +215,10 @@ class WebWorkspaceController:
     def _pdf_ocr_available(self):
         return False
 
+    def _office_available(self):
+        # The separate native owner controller is the only admission path.
+        return False
+
     def _ocr_admitted(self,token,proof):
         if not self._ocr_available() or self._knowledge is None:return False
         try:
@@ -226,6 +234,12 @@ class WebWorkspaceController:
                     or not re.fullmatch(r"[a-f0-9]{32}",headers.get(KNOWLEDGE_BACKUP_HEADERS[0],""))
                     or not re.fullmatch(r"[a-f0-9]{64}",headers.get(KNOWLEDGE_BACKUP_HEADERS[1],""))
                     or headers.get(KNOWLEDGE_BACKUP_HEADERS[2])!="yes"):
+                return False
+        elif path==KNOWLEDGE_OFFICE_PREVIEW_PATH:
+            if (not self._office_available() or headers.get("Content-Type")!="application/octet-stream"
+                    or headers.get("X-Nova10-Office-Kind") not in ("docx","xlsx")
+                    or headers.get("X-Nova10-Office-Confirm")!="yes"
+                    or not re.fullmatch(r"[a-f0-9]{64}",headers.get("X-Nova10-Office-SHA256",""))):
                 return False
         elif path==KNOWLEDGE_OCR_PREVIEW_PATH:
             if headers.get("Content-Type")!="application/json" or not self._ocr_available():
@@ -435,6 +449,12 @@ class WebWorkspaceController:
                 return _json(200,{"ok":True,"collections":owner.list_collections(binding)})
             return denied()
         if method!="POST":return denied()
+        if path==KNOWLEDGE_OFFICE_PREVIEW_PATH:
+            if (not self._office_available() or headers.get("Content-Type")!="application/octet-stream"
+                    or headers.get("X-Nova10-Office-Confirm")!="yes"):
+                return denied()
+            return _json(200,{"ok":True,**owner.preview_office(binding,body,
+                kind=headers.get("X-Nova10-Office-Kind"),expected_sha256=headers.get("X-Nova10-Office-SHA256"))})
         if path==KNOWLEDGE_RESTORE_PATH:
             if (headers.get("Content-Type")!="application/octet-stream"
                     or headers.get(KNOWLEDGE_BACKUP_HEADERS[2])!="yes"):

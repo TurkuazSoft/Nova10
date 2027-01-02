@@ -2,6 +2,7 @@
 // Amac: Ayrı yerel yönetim kapsamında PDF koleksiyon ve sayfa düzeltme.
 // Modul - View React TypeScript | BURAK DEV STANDARD
 import { useEffect, useRef, useState } from "react";
+import {OfficePreview} from "./OfficePreview";
 import { KnowledgeLookupGrant } from "./KnowledgeLookup";
 import { checkOcrHeader, fingerprint, MAX_OCR_PNG, readKnowledgeJob, isOcrJob, canOpenOcrIntake } from "./knowledgeJobs";
 import type { KnowledgeJob } from "./knowledgeJobs";
@@ -66,7 +67,7 @@ function readMatches(value:unknown):Match[] {
   });
 }
 
-export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrEnabled=false,onIntake}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean;pdfOcrEnabled?:boolean;onIntake?:(value:IntakeOcrTransfer)=>void}) {
+export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrEnabled=false,officeEnabled=false,onIntake}:{csrf:string;lookupEnabled?:boolean;ocrEnabled?:boolean;pdfOcrEnabled?:boolean;officeEnabled?:boolean;onIntake?:(value:IntakeOcrTransfer)=>void}) {
   const [collections,setCollections]=useState<Collection[]>([]);
   const [collection,setCollection]=useState("");
   const [label,setLabel]=useState("");
@@ -279,6 +280,7 @@ export function KnowledgeAdmin({csrf,lookupEnabled=true,ocrEnabled=false,pdfOcrE
   return <div className="nova-settings-panel" aria-label="Yerel PDF bilgi tabanı">
     <h2>Bilgi Tabanı</h2>
     <p>PDF belgelerini yerel olarak sakla, OEM kodunu birebir ara ve gerektiğinde sayfa metnini düzelt. Orijinal belge korunur. PDF dosyalarında otomatik OCR yapılmaz.</p>
+    {officeEnabled&&<OfficePreview csrf={csrf}/>}
     <form className="settings-card nova-settings-field" onSubmit={e=>{e.preventDefault();void perform(async()=>{
       await call("collections/create",{label,confirm:true});setLabel("");setVersion(v=>v+1);
     });}}>

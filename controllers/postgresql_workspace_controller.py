@@ -230,6 +230,9 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _knowledge_storage_available(self):
         return self._local_admission is not None and self._knowledge is not None
 
+    def _office_available(self):
+        return self._knowledge_storage_available()
+
     def _ocr_available(self):
         return self._knowledge_storage_available() and self._knowledge.ocr_configured
 

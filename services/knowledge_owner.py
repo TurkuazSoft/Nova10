@@ -85,6 +85,15 @@ class KnowledgeOwner:
     def _busy(self):
         return self._thread is not None and self._thread.is_alive()
 
+    def preview_office(self,binding,source,*,kind,expected_sha256):
+        # Bounded synchronous read, no repository write and no persistence.
+        if not self._scoped:raise PermissionError("KNOWLEDGE_SCOPE_DENIED")
+        self._bound(binding)
+        from services.office_preview import preview_office
+        result=preview_office(source,kind=kind,expected_sha256=expected_sha256)
+        self._bound(binding)
+        return result
+
     def list_collections(self,binding):
         self._bound(binding)
         return self._repository(binding).list_collections()
