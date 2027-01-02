@@ -622,3 +622,17 @@ varken ve ayrı ağ izniyle kullanılır. Yönetim Merkezi çalışma biçimini,
 gösterir. Durdurma sonrası bu uygulama ömründe paired ölçüme geri dönüş
 yoktur; planlar silinmez. Otomatik açılış, sürekli yeniden başlatma izni,
 model kullanma, telemetri dış gönderimi veya güncelleme yetkisi yoktur.
+
+
+### Yerel Gözcü ölçüm dosyası adayı
+
+Yönetim Merkezi → Gözcü → Yerel ölçüm geçmişi: JSON ve CSV indirme yalnız
+açık tıklamayla, mevcut native-owner yetkili GET rotasından güncel
+ve doğrulanmış en çok 256 kayıt alır. JSON v1 dosyası sabit alanları,
+ham UTC alt/üst sınırlarını ve kompakt UTF-8 `payload` JSON SHA-256 özetini
+içerir; bu özet imza değildir. CSV aynı sabit alanları içerir, boş
+ölçümler boş hücrelerdir. Sahip kimliği, kayıt kimliği, sohbet,
+dosya yolu, kimlik bilgisi, model önerisi veya dış alıcı içermez.
+Yetki kaybı/hatalı veri durumunda görünür eski kayıtlar indirilmez.
+Otomatik dış gönderim, yeni API/yazma yetkisi ve production aktivasyonu
+yok; Windows native paket ve fiziksel kullanıcı kabulü ayrıca gerekir.

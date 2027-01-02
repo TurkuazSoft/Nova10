@@ -49,3 +49,25 @@ test("history contains only fixed metrics, sequence and verified or null time",(
  assert.equal(parseMaintenanceHistory({...response,records:[timed]})[0].utc_upper,1122);
  assert.equal(parseMaintenanceHistory({...response,records:[{...timed,utc_upper:1123}]}),null);
 });
+
+import {maintenanceHistoryFile} from "../src/maintenanceReport.ts";
+import {createHash} from "node:crypto";
+test("owner history export preserves all safe metrics, bounds, nulls and deterministic digest",async()=>{
+ const row={sequence:1,clock_status:"verified",utc_lower:-90,utc_upper:20,logical_cpus:8,cpu_percent:17,
+  ram_total_mib:1024,ram_available_mib:800,disk_total_mib:5000,disk_free_mib:4000,database_status:"ready",latency_ms:12,engine:"not_run"};
+ const empty={sequence:2,clock_status:"unverified",utc_lower:null,utc_upper:null,logical_cpus:null,cpu_percent:null,
+  ram_total_mib:null,ram_available_mib:null,disk_total_mib:null,disk_free_mib:null,database_status:"unavailable",latency_ms:null,engine:"unavailable"};
+ const response={ok:true,records:[row,empty],limit:256};
+ const json=JSON.parse(await maintenanceHistoryFile(response,"json"));
+ assert.deepEqual(json.payload.records,[row,empty]);
+ assert.equal(json.payload.count,2);assert.equal(json.payload.local_only,true);
+ assert.equal(json.payload.external_reporting,false);
+ assert.equal(json.sha256,createHash("sha256").update(JSON.stringify(json.payload)).digest("hex"));
+ assert.equal(await maintenanceHistoryFile(response,"csv"),Object.keys(row).join(",")+"\r\n"+
+  Object.values(row).join(",")+"\r\n"+Object.values(empty).join(",")+"\r\n");
+ for(const changed of [{engine:"=evil"},{owner_id:"private"},{cpu_percent:101},{database_status:"http://somewhere"},{latency_ms:30001}]){
+  for(const format of ["json","csv"])await assert.rejects(maintenanceHistoryFile({...response,records:[{...row,...changed}]},format),/MAINTENANCE_HISTORY_INVALID/);
+ }
+ await assert.rejects(maintenanceHistoryFile(response,"xlsx"),/MAINTENANCE_HISTORY_FORMAT/);
+ assert.equal((await maintenanceHistoryFile({...response,records:[]},"csv")).split("\r\n").length,2);
+});

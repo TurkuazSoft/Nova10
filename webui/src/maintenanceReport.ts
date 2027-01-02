@@ -70,7 +70,7 @@ export function parseMaintenanceAdvice(raw:unknown,selected:MaintenanceModel):Ma
   return {report:{...report,findings:order,suggestions:order.map(x=>report.suggestions[report.findings.indexOf(x)])},primary:a.primary,model:selected.name};
 }
 
-export type MaintenanceHistoryRow={sequence:number;clock_status:"verified"|"unverified";utc_lower:number|null;utc_upper:number|null;cpu_percent:number|null;ram_available_mib:number|null;disk_free_mib:number|null;latency_ms:number|null};
+export type MaintenanceHistoryRow={sequence:number;clock_status:"verified"|"unverified";utc_lower:number|null;utc_upper:number|null;logical_cpus:number|null;cpu_percent:number|null;ram_total_mib:number|null;ram_available_mib:number|null;disk_total_mib:number|null;disk_free_mib:number|null;database_status:"ready"|"unavailable";latency_ms:number|null;engine:Engine};
 export function parseMaintenanceHistory(raw:unknown):MaintenanceHistoryRow[]|null{
   if(!record(raw)||!exact(raw,["ok","records","limit"])||raw.ok!==true||raw.limit!==256||
       !Array.isArray(raw.records)||raw.records.length>256)return null;
@@ -87,8 +87,30 @@ export function parseMaintenanceHistory(raw:unknown):MaintenanceHistoryRow[]|nul
     if(!(x.database_status==="ready"&&integer(x.latency_ms,0,30000)||x.database_status==="unavailable"&&x.latency_ms===null)||
       typeof x.engine!=="string"||!["ready","starting","not_started","unavailable","not_run"].includes(x.engine))return null;
     rows.push({sequence:x.sequence as number,clock_status:x.clock_status as "verified"|"unverified",utc_lower:x.utc_lower as number|null,
-      utc_upper:x.utc_upper as number|null,cpu_percent:x.cpu_percent as number|null,ram_available_mib:x.ram_available_mib as number|null,
-      disk_free_mib:x.disk_free_mib as number|null,latency_ms:x.latency_ms as number|null});
+      utc_upper:x.utc_upper as number|null,logical_cpus:x.logical_cpus as number|null,cpu_percent:x.cpu_percent as number|null,
+      ram_total_mib:x.ram_total_mib as number|null,ram_available_mib:x.ram_available_mib as number|null,
+      disk_total_mib:x.disk_total_mib as number|null,disk_free_mib:x.disk_free_mib as number|null,
+      database_status:x.database_status as "ready"|"unavailable",latency_ms:x.latency_ms as number|null,engine:x.engine as Engine});
   }
   return rows;
+}
+
+// No caller-supplied columns or text. Revalidate all rows at the export
+// boundary, then serialize only the fixed sanitized system measurement fields.
+const historyColumns = ["sequence","clock_status","utc_lower","utc_upper","logical_cpus","cpu_percent",
+  "ram_total_mib","ram_available_mib","disk_total_mib","disk_free_mib","database_status","latency_ms","engine"] as const;
+
+export async function maintenanceHistoryFile(raw:unknown,format:"json"|"csv"):Promise<string>{
+  const rows=parseMaintenanceHistory(raw);
+  if(!rows)throw Error("MAINTENANCE_HISTORY_INVALID");
+  if(format==="csv"){
+    return [historyColumns.join(","),...rows.map(row=>historyColumns.map(key=>row[key]===null?"":String(row[key])).join(","))].join("\r\n")+"\r\n";
+  }
+  if(format!=="json")throw Error("MAINTENANCE_HISTORY_FORMAT");
+  const payload={schema:"nova10.maintenance-history.export.v1",local_only:true,external_reporting:false,
+    count:rows.length,limit:256,records:rows};
+  // Digest is over compact UTF-8 JSON payload, not the envelope or a signature.
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(payload)));
+  const sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+  return JSON.stringify({payload,sha256},null,2)+"\n";
 }

@@ -164,7 +164,7 @@ def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster
                     repo=PostgreSQLMaintenanceTelemetry(con,guard,fixture=True,role_candidate=True)
                     need(repo.list_records()==[(1,row)],CODE)
                 need(request(url,"GET","/api/workspace/backup/export",200,headers=h,raw=True)[0]==backup,CODE)
-            http,browser=verify_history_routes(port,pw,passwords,a,b,custody,phase=phase)
+            http,browser,exported=verify_history_routes(port,pw,passwords,a,b,custody,phase=phase)
             # Delete only the additional rows in this disposable QA store so
             # the original exact same-cluster restart assertion stays valid.
             admin.execute(f"DELETE FROM {PG_TABLE} WHERE seq>1")
@@ -173,7 +173,8 @@ def verify_maintenance_role_candidate(admin,port,passwords,a,b,custody,*,cluster
             schedule=verify_scheduler_role(admin,port,passwords,pw,cid,custody,protected=protected,a=a,b=b)
             success=True
             return {**schedule,"maintenance_role_vault_fixture":"PASS","maintenance_role_acl_fixture":"PASS",
-                    "maintenance_history_owner_http_fixture":http,"maintenance_history_owner_browser_fixture":browser}
+                    "maintenance_history_owner_http_fixture":http,"maintenance_history_owner_browser_fixture":browser,
+                    "maintenance_history_export_browser_fixture":exported}
         finally:
             # Native fixture remains only until the existing actual same-
             # cluster restart gate; the Linux synthetic seal is not persistent.
@@ -269,7 +270,7 @@ def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):
             request(url,"POST",path+"/record",403,fields,h)
         phase("MAINTENANCE_HISTORY_BROWSER")
         config=browser_input()
-        if config is None:return "PASS","NOT_RUN"
+        if config is None:return "PASS","NOT_RUN","NOT_RUN"
         from playwright.sync_api import sync_playwright,expect
         import os
         binary,digest,version=config
@@ -298,11 +299,56 @@ def verify_history_routes(port,pw,passwords,a,b,custody,*,phase=lambda _:None):
                 panel.get_by_role("button",name="Yeni ölçüm kaydet").click()
                 expect(panel.get_by_text("3 / 256 kayıt",exact=True)).to_be_visible()
                 expect(panel.get_by_text("Ölçüm kaydedildi.",exact=True)).to_be_visible()
+
+                # Both files use a fresh, real owner-authorized GET, never the
+                # displayed rows. Verify exact bytes/record shape and no writes.
+                import csv,hashlib,io,json
+                history_url=url.rstrip("/")+path
+                def download(format):
+                    name=format.upper()+" indir"
+                    with page.expect_response(lambda r:r.url==history_url and r.request.method=="GET" and r.status==200) as response:
+                        with page.expect_download() as event:
+                            panel.get_by_role("button",name=name,exact=True).click()
+                    raw=response.value.json()
+                    file=event.value
+                    need(file.suggested_filename=="nova10-olcum-gecmisi."+format,CODE)
+                    return raw,Path(file.path()).read_bytes()
+                raw,encoded=download("json")
+                packet=json.loads(encoded)
+                payload=packet["payload"]
+                need(set(packet)=={"payload","sha256"} and
+                     set(payload)=={"schema","local_only","external_reporting","count","limit","records"} and
+                     payload["schema"]=="nova10.maintenance-history.export.v1" and payload["local_only"] is True and
+                     payload["external_reporting"] is False and payload["count"]==3 and payload["limit"]==256 and
+                     payload["records"]==raw["records"],CODE)
+                canonical=json.dumps(payload,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+                # JS projection defines an explicit record key order; the
+                # packet preserves this order, so Python can independently hash it.
+                need(packet["sha256"]==hashlib.sha256(canonical).hexdigest(),CODE)
+                raw,encoded=download("csv")
+                fields=["sequence","clock_status","utc_lower","utc_upper","logical_cpus","cpu_percent","ram_total_mib",
+                        "ram_available_mib","disk_total_mib","disk_free_mib","database_status","latency_ms","engine"]
+                reader=csv.reader(io.StringIO(encoded.decode("utf-8"),newline=""))
+                need(list(reader)==[fields]+[[str(row[k]) if row[k] is not None else "" for k in fields]
+                                           for row in raw["records"]] and len(raw["records"])==3,CODE)
+                expect(panel.get_by_text("Yerel ölçüm dosyası hazırlandı; dışarı gönderilmedi.",exact=True)).to_be_visible()
+                # Revoke the observed native owner while the old rows are
+                # still visible. A fresh request must be refused, never use cache.
+                downloads=[]
+                page.on("download",lambda event:downloads.append(event.suggested_filename))
+                obs[0]=b
+                with page.expect_response(lambda r:r.url==history_url and r.request.method=="GET" and r.status==403):
+                    panel.get_by_role("button",name="JSON indir",exact=True).click()
+                expect(panel.get_by_text("Ölçüm dosyası doğrulanamadı; indirme yapılmadı.",exact=True)).to_be_visible()
+                expect(panel.get_by_text("3 / 256 kayıt",exact=True)).to_have_count(0)
+                need(not downloads,CODE)
                 ctx.close()
                 ctx,page=pair(b)
                 expect(page.get_by_role("button",name="Gözcü",exact=True)).to_have_count(0)
                 expect(page.get_by_role("region",name="Yerel ölçüm geçmişi")).to_have_count(0)
+                expect(page.get_by_role("button",name="JSON indir",exact=True)).to_have_count(0)
+                expect(page.get_by_role("button",name="CSV indir",exact=True)).to_have_count(0)
                 ctx.close()
             except Exception:raise RuntimeError(CODE) from None
             finally:browser.close()
-        return "PASS","PASS"
+        return "PASS","PASS","PASS"
