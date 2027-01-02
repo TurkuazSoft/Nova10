@@ -1,10 +1,10 @@
 // Dosya Yolu: REPO_ROOT/webui/src/CalendarPanel.tsx
 // Amac: Mevcut Gorevler bolumunde owner-bound takvim adayi
 // Modul - React TypeScript | Version: 0.1.0
-// Aciklama: Acik kaydet/iptal. Dogrulanmis saat ve arka plan tetik bu asamada yok.
+// Aciklama: Acik kaydet/iptal. Imzali saat varsa salt okunur due; arka plan tetik yok.
 // Bagimli Oldugu Katman: Workspace API
 import {useEffect,useRef,useState} from "react";
-type Reminder={id:string;title:string;local_at:string;zone:string;due_utc:number;zone_rules:string;state:"scheduled"|"acknowledged"|"cancelled";revision:number};
+type Reminder={id:string;title:string;local_at:string;zone:string;due_utc:number;zone_rules:string;state:"scheduled"|"acknowledged"|"cancelled";revision:number;due?:boolean};
 function valid(row:unknown):row is Reminder{
   if(!row||typeof row!=="object")return false;
   const x=row as Reminder;
@@ -17,19 +17,20 @@ function valid(row:unknown):row is Reminder{
 const labels={scheduled:"Planlandı",acknowledged:"Onaylandı",cancelled:"İptal edildi"};
 export function CalendarPanel({csrf}:{csrf:string}){
   const [rows,setRows]=useState<Reminder[]>([]),[title,setTitle]=useState(""),[local,setLocal]=useState(""),[zone,setZone]=useState("");
+  const [verified,setVerified]=useState(false),[clockAvailable,setClockAvailable]=useState(false);
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const live=useRef(true),lock=useRef(false),request=useRef<AbortController|null>(null);
   const headers={"X-Nova10-CSRF":csrf};
   async function load(signal:AbortSignal){
     const r=await fetch("/api/calendar/reminders",{credentials:"same-origin",cache:"no-store",headers,signal});
     const data=await r.json();
-    if(!r.ok||data.ok!==true||data.clock_status!=="unverified"||data.background_enabled!==false||data.ack_enabled!==false||
-      !Array.isArray(data.reminders)||data.reminders.length>100||!data.reminders.every(valid))throw Error();
-    if(!signal.aborted&&live.current){setRows(data.reminders);setReady(true);}
+    if(!r.ok||data.ok!==true||!["verified","unverified"].includes(data.clock_status)||typeof data.clock_available!=="boolean"||(data.clock_status==="verified"&&!data.clock_available)||data.background_enabled!==false||data.ack_enabled!==(data.clock_status==="verified")||
+      !Array.isArray(data.reminders)||data.reminders.length>100||!data.reminders.every((row:unknown)=>valid(row)&&typeof row.due==="boolean"&&(!row.due||(row.state==="scheduled"&&data.ack_enabled))))throw Error();
+    if(!signal.aborted&&live.current){setRows(data.reminders);setVerified(data.clock_status==="verified");setClockAvailable(data.clock_available);setReady(true);}
   }
   useEffect(()=>{
     live.current=true; const abort=new AbortController();request.current=abort;
-    setRows([]);setReady(false);setError("");
+    setRows([]);setReady(false);setVerified(false);setClockAvailable(false);setError("");
     void load(abort.signal).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı veya erişim sona erdi.");});
     return ()=>{live.current=false;request.current?.abort();};
   },[csrf]);
@@ -41,24 +42,28 @@ export function CalendarPanel({csrf}:{csrf:string}){
       const r=await fetch(path,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify(body),signal:abort.signal});
       const data=await r.json();
       if(r.status===400){
-        if(live.current&&!abort.signal.aborted)setError("Bilgileri kontrol et. Saat dilimi veya yaz/kış saati geçişi belirsiz olabilir.");
+        if(path.endsWith("/acknowledge")){
+          await load(abort.signal);
+          if(live.current&&!abort.signal.aborted)setError("İmzalı saat güncel değil veya hatırlatma henüz gelmedi. Yenile ve yeniden kontrol et.");
+        }else if(live.current&&!abort.signal.aborted)setError("Bilgileri kontrol et. Saat dilimi veya yaz/kış saati geçişi belirsiz olabilir.");
         return; // Rejected form keeps its draft and previously admitted rows.
       }
       if(!r.ok||data.ok!==true||!valid(data.reminder))throw Error("Görev işlemi reddedildi; yeniden açıp durumu kontrol et.");
       if(created&&live.current&&!abort.signal.aborted){setTitle("");setLocal("");}
       await load(abort.signal);
-    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);}}
+    }catch(e){if(live.current&&!abort.signal.aborted){setError(e instanceof Error&&e.message?e.message:"Görev kaydedilemedi.");setRows([]);setReady(false);setVerified(false);setClockAvailable(false);}}
     finally{lock.current=false;if(live.current&&!abort.signal.aborted)setBusy(false);}
   }
   function refresh(){
     if(lock.current)return;
     request.current?.abort();const abort=new AbortController();request.current=abort;
-    setError("");setReady(false);setRows([]);
+    setError("");setReady(false);setRows([]);setVerified(false);setClockAvailable(false);
     void load(abort.signal).catch(()=>{if(!abort.signal.aborted&&live.current)setError("Kişisel görevler okunamadı.");});
   }
   return <section className="nova-memory-page nova-tasks-page" aria-label="Zamanlanmış görevler">
     <h2>Zamanlanmış görevler</h2>
-    <p>Bir defalık kişisel hatırlatmalar. Bu adayda saat doğrulaması ve arka plan bildirimi etkin değil; hiçbir görev otomatik çalıştırılmaz.</p>
+    <p>Bir defalık kişisel hatırlatmalar. Arka plan bildirimi etkin değil; hiçbir görev otomatik çalıştırılmaz.</p>
+    <p role="status">{verified?"Son yenilemede imzalı ağ saati doğrulandı. Onay sırasında yeniden kontrol edilir.":clockAvailable?"Saat doğrulanmadı. Ayarlar → Kişiselleştirme → Konum ve zaman bağlamından imzalı ağ saatini açıp yenile.":"Bu oturumda imzalı saat yapılandırılmadı."}</p>
     <button type="button" onClick={refresh} disabled={busy}>Yenile</button>
     {error&&<p role="alert">{error}</p>}
     <form className="nova-settings-field" onSubmit={e=>{e.preventDefault();void change("/api/calendar/reminders",{title,local_at:local,zone,confirm:true},true);}}>
@@ -69,6 +74,7 @@ export function CalendarPanel({csrf}:{csrf:string}){
     </form>
     {ready&&!rows.length&&<p>Henüz kişisel hatırlatma yok.</p>}
     <ul className="task-list">{rows.map(row=><li key={row.id}><strong>{row.title}</strong><small>{row.local_at.replace("T"," ")} · {row.zone} · {labels[row.state]}</small>
+      {ready&&verified&&row.due&&row.state==="scheduled"&&<><small>Zamanı geldi (imzalı saat)</small><button type="button" disabled={busy} onClick={()=>void change("/api/calendar/reminders/"+row.id+"/acknowledge",{revision:row.revision,confirm:true})}>Okudum</button></>}
       {row.state==="scheduled"&&<button type="button" disabled={busy||!ready} onClick={()=>void change("/api/calendar/reminders/"+row.id+"/cancel",{revision:row.revision,confirm:true})}>Hatırlatmayı iptal et</button>}
     </li>)}</ul>
   </section>;

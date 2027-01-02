@@ -77,6 +77,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                     or not calendar_access.scoped_for(repository,local_admission,session)):
                 raise ValueError("PG_CALENDAR_SCOPE")
             self._calendar=calendar_access
+            self._time_context=calendar_access.clock
         if research_access is not None:
             if (local_admission is None or type(research_access) is not WorkspaceResearch
                     or not research_access.local_only):
@@ -103,6 +104,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
             return self._local_admission.current_owner(binding)
         except (PermissionError,self._driver_error):
             if self._research is not None:self._research.revoke_binding(binding)
+            if self._time_context is not None:self._time_context.revoke()
             raise
 
     def _research_worker_guard(self,binding):
@@ -198,6 +200,7 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                 "chat.use","projects.view","settings.personal","files.preview","dataset.preview.local",
                 *(["calendar.local"] if self._calendar is not None else []),
                 *(["calendar.backup"] if self._calendar is not None and self._calendar.backup_available else []),
+                *(["time.context","time.context.session_only"] if self._time_context is not None else []),
                 *(["workspace.backup"] if self._restore is not None else ["workspace.backup.export"]),
                 *(["postgresql.data_only"] if self._portable is None else
                   ["postgresql.local_model","models.select","models.portable"]),
@@ -216,6 +219,19 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
     def _dispatch_workspace_data(self, method, path, headers, body, token):
         proof = headers.get(CSRF_HEADER)
         try:
+            if path in ("/api/time-context/status","/api/time-context/configure","/api/time-context/sync","/api/time-context/revoke"):
+                if self._time_context is None or self._local_admission is None:return denied()
+                def call(binding):
+                    try:
+                        self._local_admission.current_owner(binding)
+                        result=self._route_data(method,path,headers,body,binding)
+                        self._local_admission.current_owner(binding)
+                        return result
+                    except (PermissionError,self._driver_error):
+                        self._time_context.revoke()
+                        raise
+                run=self.session.run_bound if method=="GET" else self.session.run_bound_write
+                return run(token,proof,call)
             if path.startswith("/api/calendar/"):
                 if self._calendar is None or self._local_admission is None:return denied()
                 if path.startswith("/api/calendar/backup/"):
@@ -239,14 +255,35 @@ class PostgreSQLWorkspaceController(WebWorkspaceController):
                         raise
                     return _json(200,{"ok":True,"restored":restored})
                 if method=="GET" and path=="/api/calendar/reminders" and not body:
-                    return self.session.run_bound(token,proof,lambda b:_json(200,{"ok":True,**self._calendar.list(b)}))
+                    def read_calendar(binding):
+                        try:
+                            self._research_owner(binding)
+                            result=self._calendar.list(binding)
+                            self._research_owner(binding)
+                            return _json(200,{"ok":True,**result})
+                        except (PermissionError,self._driver_error):
+                            if self._time_context is not None:self._time_context.revoke()
+                            raise
+                    return self.session.run_bound(token,proof,read_calendar)
                 if method=="POST" and path=="/api/calendar/reminders":
                     fields=self._body(headers,body)
-                    return self.session.run_bound_write(token,proof,lambda b:_json(201,{"ok":True,"reminder":self._calendar.create(b,fields)}))
-                match=re.fullmatch(r"/api/calendar/reminders/([a-f0-9]{32})/cancel",path)
+                    def create_calendar(binding):
+                        try:return _json(201,{"ok":True,"reminder":self._calendar.create(binding,fields)})
+                        except (PermissionError,self._driver_error):
+                            if self._time_context is not None:self._time_context.revoke()
+                            raise
+                    return self.session.run_bound_write(token,proof,create_calendar)
+                match=re.fullmatch(r"/api/calendar/reminders/([a-f0-9]{32})/(cancel|acknowledge)",path)
                 if method=="POST" and match:
                     fields=self._body(headers,body)
-                    return self.session.run_bound_write(token,proof,lambda b:_json(200,{"ok":True,"reminder":self._calendar.cancel(b,match[1],fields)}))
+                    if match[2]=="acknowledge" and self._calendar.clock is None:return denied(404)
+                    operation=self._calendar.cancel if match[2]=="cancel" else self._calendar.acknowledge
+                    def update_calendar(binding):
+                        try:return _json(200,{"ok":True,"reminder":operation(binding,match[1],fields)})
+                        except (PermissionError,self._driver_error):
+                            if self._time_context is not None:self._time_context.revoke()
+                            raise
+                    return self.session.run_bound_write(token,proof,update_calendar)
                 return denied(403 if method=="GET" else 404)
             if path in ("/api/research/status","/api/research/configure","/api/research/revoke","/api/research/search","/api/research/preview"):
                 if self._research is None or self._local_admission is None:return denied()

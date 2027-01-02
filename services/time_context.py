@@ -200,6 +200,17 @@ class TimeContext:
             return self.sync(binding,{"confirm":True,"mode":mode},_refresh=True)
         return self.snapshot(binding)
 
+    # @dev-id NOVA10-CALENDAR-007
+    # @purpose Read only the already enabled signed clock for local calendar display.
+    # @reason A reminder cannot derive time authority from a wall clock, NTP or rounded UI time.
+    # @contract No profile load, network refresh or sample disclosure for another binding.
+    def calendar_signed_sample(self,binding):
+        with self._state_lock:
+            if (binding is None or self._binding is not binding or not self._enabled
+                    or self._mode!="signed" or self._profiles is None):
+                return None
+            return self._signed.snapshot()
+
     def snapshot(self,binding):
         with self._state_lock:
             self._load(binding)

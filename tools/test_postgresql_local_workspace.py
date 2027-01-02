@@ -14,7 +14,7 @@ from tools.portable_postgresql import PortablePostgreSQLError
 class LocalWorkspaceTests(unittest.TestCase):
     def test_native_research_receipt_requires_exact_peer_result(self):
         from tools.verify_postgresql_windows_qa import expected_preferences_receipt, validate_preferences_receipt
-        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser")
+        keys=("research_native_peer_http_fixture","research_owner_browser_fixture","research_native_peer_browser_fixture","research_page_preview_http","research_page_preview_browser_fixture","dataset_local_preview_browser","calendar_repository_parity","calendar_owner_scope","calendar_durable_reopen","calendar_signed_due_and_dst","calendar_revoke_rollback","calendar_backup_roundtrip","calendar_backup_scope","calendar_backup_digest","calendar_backup_restore_role","calendar_backup_rollback","calendar_owner_tasks_browser","calendar_owner_backup_browser","calendar_owner_signed_time_browser")
         receipt=expected_preferences_receipt()
         validate_preferences_receipt(receipt)
         for key in keys:
@@ -116,6 +116,37 @@ class LocalWorkspaceTests(unittest.TestCase):
 
 
 class CalendarContractTests(unittest.TestCase):
+    def test_calendar_clock_sample_is_bound_signed_fresh_and_read_only(self):
+        from services.time_context import TimeContext
+        from services.roughtime_chain import Assertion,Measurement
+        from services.roughtime_transport import CHAIN_SOURCES
+        from services.roughtime_wire import SignedSample
+        from services.scheduler_calendar import signed_lower_bound
+        now=[100.0];utc=1799046000;binding=object()
+        signer=Mock(side_effect=lambda _:Measurement(tuple(
+            Assertion(provider,SignedSample(utc,3,now[0],now[0])) for provider in CHAIN_SOURCES*2),now[0]))
+        ntp=Mock(side_effect=lambda _: (utc,now[0]))
+        context=TimeContext(ntp,lambda:now[0],signed_sampler=signer)
+        self.assertIsNone(context.calendar_signed_sample(binding))
+        context.configure(binding,{"location":"İstanbul","offset_minutes":180,"confirm":True})
+        self.assertIsNone(context.calendar_signed_sample(binding))
+        context.sync(binding,{"confirm":True,"mode":"ntp"})
+        self.assertIsNone(context.calendar_signed_sample(binding))
+        self.assertEqual(ntp.call_count,2);signer.assert_not_called()
+        with patch("time.time",side_effect=AssertionError("wall time forbidden")):
+            context.sync(binding,{"confirm":True,"mode":"signed"})
+            context._signed._worker.join(2)
+            self.assertEqual(signed_lower_bound(context.calendar_signed_sample(binding)),utc-3)
+            self.assertIsNone(context.calendar_signed_sample(object()))
+            now[0]+=5
+            self.assertGreaterEqual(signed_lower_bound(context.calendar_signed_sample(binding)),utc)
+            now[0]+=301
+            self.assertIsNone(signed_lower_bound(context.calendar_signed_sample(binding)))
+            context.revoke()
+            self.assertIsNone(context.calendar_signed_sample(binding))
+        signer.assert_called_once()
+        self.assertEqual(ntp.call_count,2)
+
     def test_calendar_conservative_due_and_idempotent_transition(self):
         from datetime import timezone,timedelta
         from services.scheduler_calendar import prepare_reminder,calendar_due,transition_reminder

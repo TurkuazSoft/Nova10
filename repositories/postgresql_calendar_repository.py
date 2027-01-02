@@ -61,11 +61,18 @@ class PostgreSQLCalendarRepository:
             if len(rows)>LIMIT:raise WorkspaceLimit("CALENDAR_LIMIT")
             return [CalendarReminder(*r) for r in rows]
 
-    def transition_reminder(self,binding,identifier,action,expected_revision,*,signed_sample=None):
+    def transition_reminder(self,binding,identifier,action,expected_revision,*,signed_sample=None,signed_clock=None):
+        if signed_clock is not None:
+            from services.time_context import TimeContext
+            if type(signed_clock) is not TimeContext or action!="acknowledge" or signed_sample is not None:
+                raise ValueError("CALENDAR_TIME_INVALID")
         with self._scope._transaction(binding,write=True) as (c,owner):
             row=c.execute(f"SELECT {','.join(FIELDS)} FROM {TABLE} WHERE owner_id=%s AND id=%s",(owner,identifier)).fetchone()
             if row is None:raise WorkspaceMissing("WORKSPACE_NOT_FOUND")
             old=CalendarReminder(*row)
+            # Sample after the owner and writer locks, not before a potentially
+            # blocked transaction. This affects manual acknowledgement only.
+            if signed_clock is not None:signed_sample=signed_clock.calendar_signed_sample(binding)
             new=transition_reminder(old,action,expected_revision,signed_sample=signed_sample)
             if new!=old:
                 if c.execute(f"UPDATE {TABLE} SET state=%s,revision=%s WHERE owner_id=%s AND id=%s AND revision=%s",

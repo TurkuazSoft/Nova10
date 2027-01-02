@@ -1,34 +1,46 @@
 # Dosya Yolu: REPO_ROOT/services/web_workspace_calendar.py
 # Amac: Mevcut owner-bound Gorevler yuzeyindeki takvim veri islemleri
 # Modul - Python Service | Version: 0.1.0
-# Aciklama: Acik aday kompozisyonu; imzali saat ve arka plan eylemi kapali.
+# Aciklama: Acik aday kompozisyonu; imzali saat salt okunur ve arka plan eylemi kapali.
 # Bagimli Oldugu Katman: CalendarScheduleRepository | WorkspaceOwnerAdmission
 from dataclasses import asdict
 
 from repositories.postgresql_calendar_repository import PostgreSQLCalendarRepository, PostgreSQLCalendarRestoreCandidate
 from services.calendar_backup import CalendarBackupCandidate
 from services.web_workspace_session import WorkspaceSession
-from services.scheduler_calendar import prepare_reminder
+from services.scheduler_calendar import prepare_reminder, calendar_due, signed_lower_bound
+from services.time_context import TimeContext
 
 
 class WorkspaceCalendar:
     """Explicit candidate scope; never derives identity from HTTP data."""
-    def __init__(self, repository, *, session=None, restore=None):
+    def __init__(self, repository, *, session=None, restore=None, clock=None):
         if type(repository) is not PostgreSQLCalendarRepository:
             raise PermissionError("CALENDAR_SCOPE_DENIED")
         self._repository=repository
         self._backup=None
         self._session=None
-        if session is not None or restore is not None:
-            if (type(session) is not WorkspaceSession or type(restore) is not PostgreSQLCalendarRestoreCandidate
-                    or not restore.scoped_for(repository)):
-                raise PermissionError("CALENDAR_BACKUP_SCOPE_DENIED")
+        self._clock=None
+        if session is not None or restore is not None or clock is not None:
+            if type(session) is not WorkspaceSession or (restore is None and clock is None):
+                raise PermissionError("CALENDAR_SCOPE_DENIED")
             self._session=session
+        if restore is not None:
+            if type(restore) is not PostgreSQLCalendarRestoreCandidate or not restore.scoped_for(repository):
+                raise PermissionError("CALENDAR_BACKUP_SCOPE_DENIED")
             self._backup=CalendarBackupCandidate(session,repository,restore.restore_empty_candidate)
+        if clock is not None:
+            if type(clock) is not TimeContext or clock._store is not None:
+                raise PermissionError("CALENDAR_CLOCK_SCOPE_DENIED")
+            self._clock=clock
 
     def scoped_for(self, repository, admission, session):
         return (self._repository._scope is repository and repository._admission is admission
-                and (self._backup is None or self._session is session))
+                and (self._session is None or self._session is session))
+
+    @property
+    def clock(self):
+        return self._clock
 
     @property
     def backup_available(self):
@@ -50,8 +62,12 @@ class WorkspaceCalendar:
         return self._backup.apply(token,proof,raw,receipt,confirm=confirm)
 
     def list(self, binding):
-        return {"reminders":[asdict(row) for row in self._repository.list_reminders(binding)],
-                "clock_status":"unverified","background_enabled":False,"ack_enabled":False}
+        rows=self._repository.list_reminders(binding)
+        sample=self._clock.calendar_signed_sample(binding) if self._clock is not None else None
+        verified=signed_lower_bound(sample) is not None
+        return {"reminders":[{**asdict(row),"due":calendar_due(row,sample)} for row in rows],
+                "clock_status":"verified" if verified else "unverified",
+                "clock_available":self._clock is not None,"background_enabled":False,"ack_enabled":verified}
 
     def create(self,binding,fields):
         if type(fields) is not dict or set(fields)!={"title","local_at","zone","confirm"} or fields["confirm"] is not True:
@@ -63,3 +79,9 @@ class WorkspaceCalendar:
         if type(fields) is not dict or set(fields)!={"revision","confirm"} or fields["confirm"] is not True:
             raise ValueError("CALENDAR_FIELDS_INVALID")
         return asdict(self._repository.transition_reminder(binding,identifier,"cancel",fields["revision"]))
+
+    def acknowledge(self,binding,identifier,fields):
+        if self._clock is None:raise PermissionError("CALENDAR_CLOCK_SCOPE_DENIED")
+        if type(fields) is not dict or set(fields)!={"revision","confirm"} or fields["confirm"] is not True:
+            raise ValueError("CALENDAR_FIELDS_INVALID")
+        return asdict(self._repository.transition_reminder(binding,identifier,"acknowledge",fields["revision"],signed_clock=self._clock))

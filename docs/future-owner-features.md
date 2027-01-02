@@ -175,6 +175,18 @@ dolu hedef/degismis dosya/tekrar/iptal/yanlis sahip reddi; sentetik
 sahipler ayri, canli DB ve normal urun startup kapali. Imzali saat,
 recurrence ve arka plan bildirimleri sonraki islerdir.
 
+SCHED-05 imzali takvim saati adayi: mevcut kisisel Ayarlar >
+Kisisellestirme > Konum ve zaman baglami ayni native owner ve
+oturuma baglanir. PG adayinda profil kalici degil; kullanici/makine
+ayri, acik onaysiz ag istegi yok. Sadece mevcut SignedTimeSession
+dogrulanmis ve <=300s ornegin conservative lower bound degeri,
+salt okunur due ve acik Okudum gecisi icin kullanilir. PC saati,
+imzasiz NTP, tarayici timestamp veya client sample yetki vermez.
+Ayni owner writer lock altinda tekrar saat ornegi, revizyon ve
+durum kontrolu; terminal idempotent. Sentetik sabit signer fixture
+gercek PG/React ile; yeni canli imzali ag ve fiziksel PC kabul
+edilmedi. Background, recurrence ve otomatik eylem kapali.
+
 Telemetri önce yerel, ayrı system schema/rol: CPU/RAM/disk/başlangıç,
 gecikme, sürüm ve ölçümler, arındırılmış hata kodu ve sayıları; raw
 log, sohbet, müşteri, dosya, kullanıcı adı, credentials yok. Bounded

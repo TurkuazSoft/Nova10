@@ -229,7 +229,25 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
     try:WorkspaceCalendar(calendar_repo,session=session,restore=PostgreSQLCalendarRestoreCandidate(data,admission))
     except PermissionError:pass
     else:raise RuntimeError("PG_CALENDAR_BACKUP_DATA_ROLE_COMPOSITION")
-    calendar=WorkspaceCalendar(calendar_repo,session=session,restore=PostgreSQLCalendarRestoreCandidate(restore,admission))
+    # Fixed synthetic signer assertions only. No external network or wall clock.
+    from services.time_context import TimeContext
+    from services.roughtime_chain import Assertion, Measurement
+    from services.roughtime_wire import SignedSample
+    from services.roughtime_transport import CHAIN_SOURCES
+    tick=[100.0]
+    due_utc=1799046000
+    signed_calls=[]
+    ntp_calls=[]
+    def signed_fixture(event):
+        signed_calls.append(True)
+        require(not event.is_set(),"PG_CALENDAR_TIME_CANCELLED")
+        return Measurement(tuple(Assertion(provider,SignedSample(due_utc,3,tick[0],tick[0]))
+                            for provider in CHAIN_SOURCES*2),tick[0])
+    def ntp_fixture(host):
+        ntp_calls.append(host)
+        return due_utc,tick[0]
+    clock=TimeContext(ntp_fixture,lambda:tick[0],signed_sampler=signed_fixture)
+    calendar=WorkspaceCalendar(calendar_repo,session=session,restore=PostgreSQLCalendarRestoreCandidate(restore,admission),clock=clock)
     require(not calendar.scoped_for(repo,admission,WorkspaceSession()),"PG_CALENDAR_BACKUP_WRONG_SESSION")
 
     controller=PostgreSQLWorkspaceController(session,repo,driver_error,assets=assets,backup=backup,
@@ -344,7 +362,9 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(a.request.post(origin+"/api/calendar/reminders",headers=calendar_headers,data={"title":"Injected owner","local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True,"owner_id":"10000000-0000-0000-0000-000000000002"}).status==400,"PG_CALENDAR_BROWSER_OWNER_INJECTION")
                 require(a.request.post(origin+"/api/calendar/reminders",headers={**calendar_headers,"Origin":"https://invalid.example"},data={"title":"Cross origin","local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True}).status==403,"PG_CALENDAR_BROWSER_ORIGIN")
 
-                require(a.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/acknowledge",headers=calendar_headers,data={"confirm":True,"revision":2}).status==404,"PG_CALENDAR_BROWSER_ACK_CLOSED")
+                require(a.request.post(origin+"/api/calendar/reminders/"+created["id"]+"/acknowledge",headers=calendar_headers,data={"confirm":True,"revision":2}).status==400,"PG_CALENDAR_BROWSER_ACK_CLOSED")
+                require(not signed_calls and not ntp_calls,"PG_CALENDAR_TIME_UNREQUESTED")
+                expect(calendar_panel.get_by_role("button",name="Okudum",exact=True)).to_have_count(0)
                 require(export(a,ap)==before_a,"PG_CALENDAR_BROWSER_LEGACY_UNCHANGED")
                 # Use the real user Settings > Data, not the management center.
                 page.get_by_title("Hesap menüsünü aç").click()
@@ -405,9 +425,85 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(restored.value.status==200 and restored.value.json()["restored"]==4,"PG_CALENDAR_BACKUP_BROWSER_RESTORE")
                 expect(panel_backup.get_by_text("Takvim geri yükleme tamamlandı.")).to_be_visible()
                 require(calendar_export(a,ap)==calendar_raw and export(a,ap)==before_a,"PG_CALENDAR_BACKUP_BROWSER_EXACT")
+                # Real settings and Tasks screens; existing clock context is
+                # session-only, and no source is contacted without consent.
+                for title in ("Signed due A","Signed stale A"):
+                    reply=a.request.post(origin+"/api/calendar/reminders",headers=calendar_headers,
+                        data={"title":title,"local_at":"2027-01-04T10:00","zone":"Europe/Istanbul","confirm":True})
+                    require(reply.status==201,"PG_CALENDAR_TIME_FIXTURE_CREATE")
+                    if title=="Signed due A":due_record=reply.json()["reminder"]
+                    else:stale_record=reply.json()["reminder"]
+                page.get_by_role("button",name="Kişiselleştirme",exact=False).click()
+                time_panel=page.get_by_role("region",name="Konum ve zaman bağlamı",exact=True)
+                expect(time_panel.get_by_role("button",name="Bu oturum için kaydet")).to_be_visible()
+                expect(time_panel.get_by_role("checkbox",name="Konum ve saat dilimlerini bu cihazda hatırla",exact=False)).to_have_count(0)
+                time_panel.get_by_label("Kullanıcı IANA bölgesi").fill("Europe/Istanbul")
+                time_panel.get_by_label("Kullanıcı şehir/ülke",exact=False).fill("İstanbul")
+                machine_zone=time_panel.get_by_label("Makine saat dilimi türü")
+                machine_zone.select_option("iana")
+                time_panel.get_by_label("Makine IANA bölgesi").fill("Europe/Berlin")
+                with page.expect_response(lambda r:r.url.endswith("/api/time-context/configure")) as configured:
+                    time_panel.get_by_role("button",name="Bu oturum için kaydet").click()
+                require(configured.value.status==200 and configured.value.json()["configured"],"PG_CALENDAR_TIME_PROFILE")
+                config_url=origin+"/api/time-context/configure"
+                profile={"user":{"location":"İstanbul","timezone_kind":"iana","zone":"Europe/Istanbul","offset_minutes":None},
+                         "machine":{"location":"","timezone_kind":"iana","zone":"Europe/Berlin","offset_minutes":None},
+                         "remember":True,"confirm":True}
+                require(a.request.post(config_url,headers=calendar_headers,data=profile).status==400,"PG_CALENDAR_TIME_PERSIST_DENIED")
+                require(a.request.get(origin+"/api/time-context/status",headers={**calendar_headers,"X-Nova10-CSRF":"invalid"}).status==403,"PG_CALENDAR_TIME_CSRF")
+                require(a.request.post(config_url,headers={**calendar_headers,"Origin":"https://invalid.example"},data=profile).status==403,"PG_CALENDAR_TIME_ORIGIN")
+                require(not signed_calls and not ntp_calls,"PG_CALENDAR_TIME_NO_IMPLICIT_NETWORK")
+                with page.expect_response(lambda r:r.url.endswith("/api/time-context/sync")) as ntp:
+                    time_panel.get_by_role("button",name="Ağ saatini bu oturumda aç",exact=True).click()
+                require(ntp.value.status==200 and ntp.value.json()["source"]=="crosschecked_unauthenticated_ntp"
+                        and len(ntp_calls)==2 and not signed_calls,"PG_CALENDAR_TIME_NTP_FIXTURE")
+                list_url=origin+"/api/calendar/reminders"
+                ack_url=list_url+"/"+due_record["id"]+"/acknowledge"
+                def cal_status():
+                    reply=a.request.get(list_url,headers=calendar_headers)
+                    require(reply.status==200,"PG_CALENDAR_TIME_LIST")
+                    return reply.json()
+                require(cal_status()["clock_status"]=="unverified","PG_CALENDAR_TIME_NTP_NOT_SIGNED")
+                require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).status==400,"PG_CALENDAR_TIME_NTP_ACK_DENIED")
+                with page.expect_response(lambda r:r.url.endswith("/api/time-context/sync")) as sync:
+                    time_panel.get_by_role("button",name="İmzalı ağ saatini bu oturumda aç").click()
+                require(sync.value.status==200,"PG_CALENDAR_TIME_SIGNED_SYNC")
+                expect(time_panel.get_by_text("İmzalı ağ saati:",exact=False)).to_be_visible(timeout=10000)
+                require(len(signed_calls)==1 and len(ntp_calls)==2,"PG_CALENDAR_TIME_SINGLE_MEASUREMENT")
+                require(cal_status()["clock_status"]=="verified" and not next(r for r in cal_status()["reminders"] if r["id"]==due_record["id"])["due"],"PG_CALENDAR_TIME_CONSERVATIVE_LOWER_BOUND")
+                page.get_by_role("button",name="Sohbete dön").click()
+                page.get_by_role("button",name="Görevler",exact=True).click()
+                due_panel=page.get_by_role("region",name="Zamanlanmış görevler",exact=True)
+                due_card=due_panel.get_by_role("listitem").filter(has_text="Signed due A")
+                stale_card=due_panel.get_by_role("listitem").filter(has_text="Signed stale A")
+                expect(due_card.get_by_text("Planlandı",exact=False)).to_be_visible()
+                expect(due_card.get_by_role("button",name="Okudum",exact=True)).to_have_count(0)
+                require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).status==400,"PG_CALENDAR_TIME_EARLY_DENIED")
+                tick[0]+=5.0
+                due_panel.get_by_role("button",name="Yenile",exact=True).click()
+                expect(due_card.get_by_text("Zamanı geldi (imzalı saat)")).to_be_visible()
+                require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True,"signed_sample":[1,2]}).status==400,"PG_CALENDAR_TIME_CLIENT_SAMPLE_DENIED")
+                with page.expect_response(lambda r:r.url==ack_url) as acknowledged:
+                    due_card.get_by_role("button",name="Okudum",exact=True).click()
+                require(acknowledged.value.status==200 and acknowledged.value.json()["reminder"]["state"]=="acknowledged","PG_CALENDAR_TIME_MANUAL_ACK")
+                expect(due_card.get_by_text("Onaylandı",exact=False)).to_be_visible()
+                require(a.request.post(ack_url,headers=calendar_headers,data={"revision":1,"confirm":True}).json()["reminder"]["revision"]==2,"PG_CALENDAR_TIME_ACK_IDEMPOTENT")
+                expect(stale_card.get_by_role("button",name="Okudum",exact=True)).to_be_enabled()
+                tick[0]+=301.0
+                stale_url=list_url+"/"+stale_record["id"]+"/acknowledge"
+                with page.expect_response(lambda r:r.url==stale_url) as stale:
+                    stale_card.get_by_role("button",name="Okudum",exact=True).click()
+                require(stale.value.status==400,"PG_CALENDAR_TIME_STALE_DENIED")
+                expect(due_panel.get_by_text("Saat doğrulanmadı.",exact=False)).to_be_visible()
+                expect(stale_card.get_by_role("button",name="Okudum",exact=True)).to_have_count(0)
+                require(cal_status()["background_enabled"] is False and len(signed_calls)==1 and len(ntp_calls)==2
+                        and export(a,ap)==before_a,"PG_CALENDAR_TIME_NO_BACKGROUND_OR_LEGACY_CHANGE")
+                revoke=a.request.post(origin+"/api/time-context/revoke",headers=calendar_headers,data={"confirm":True})
+                require(revoke.status==200 and not revoke.json()["configured"] and cal_status()["clock_status"]=="unverified","PG_CALENDAR_TIME_USER_REVOKE")
                 set_observation(obs_b)
                 require(a.request.get(origin+"/api/calendar/reminders",headers=calendar_headers).status==403,"PG_CALENDAR_BROWSER_NATIVE_REVOKE")
                 require(a.request.post(inspect_url,headers=headers,data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_REVOKE")
+                require(a.request.get(origin+"/api/time-context/status",headers=calendar_headers).status==403,"PG_CALENDAR_TIME_NATIVE_REVOKE")
                 # B gets a new durable binding without sharing A's configuration.
                 a.close();set_observation(obs_b)
                 bc=browser.new_context(service_workers="block")
@@ -440,6 +536,9 @@ def run_browser(data,admission,set_observation,obs_a,obs_b,driver_error,fixture,
                 require(export(bc,login.value.json()["csrf"])==before_b,"PG_RESEARCH_BROWSER_B_CHANGED")
                 require(calendar_export(bc,login.value.json()["csrf"])==calendar_b,"PG_CALENDAR_BACKUP_BROWSER_B_CHANGED")
                 require(bc.request.post(restore_url,headers={**restore_headers,**b_headers},data=calendar_raw).status==403,"PG_CALENDAR_BACKUP_BROWSER_OTHER_OWNER")
+                b_time=bc.request.get(origin+"/api/time-context/status",headers=b_headers)
+                require(b_time.status==200 and not b_time.json()["configured"] and b_time.json()["source"]=="unavailable","PG_CALENDAR_TIME_OTHER_OWNER")
+                require(bc.request.post(ack_url,headers=b_headers,data={"revision":1,"confirm":True}).status==404,"PG_CALENDAR_TIME_OTHER_OWNER_ACK")
                 bc.close()
                 require(len(captures)==2,"PG_RESEARCH_BROWSER_EXTRA_QUERY")
             finally:browser.close()
@@ -476,6 +575,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
             call(plain,"GET","/api/research/status",expected=403)
             call(plain,"GET","/api/calendar/reminders",expected=403)
             call(plain,"GET","/api/calendar/backup/export",expected=403)
+            call(plain,"GET","/api/time-context/status",expected=403)
             call(plain,"POST","/api/calendar/backup/inspect",{},403)
             call(plain,"POST","/api/research/configure",SELECT,403)
             b=pair(obs_b);before_b=export(b)
@@ -588,6 +688,7 @@ def exercise_research(data,admission,set_observation,obs_a,obs_b,set_b_active,dr
         receipt["dataset_local_preview_browser"]=browser_result
         receipt["calendar_owner_tasks_browser"]=browser_result
         receipt["calendar_owner_backup_browser"]=browser_result
+        receipt["calendar_owner_signed_time_browser"]=browser_result
         if os.name=="nt":
             receipt["research_native_peer_browser_fixture"]=browser_result
     # Explicit developer-only port from the separately held, pinned offline

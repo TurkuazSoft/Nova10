@@ -25,7 +25,7 @@ function inputProfile(profile:Profile,change:(p:Profile)=>void,machine:boolean,b
   </fieldset>;
 }
 function payload(p:Profile){return {location:p.location.trim(),timezone_kind:p.timezone_kind,zone:p.timezone_kind==="iana"?p.zone:null,offset_minutes:p.timezone_kind==="fixed"?p.offset_minutes:null};}
-export function TimeContext({csrf}:{csrf:string}) {
+export function TimeContext({csrf,sessionOnly=false}:{csrf:string;sessionOnly?:boolean}) {
   const [state,setState]=useState<Context>({configured:false,source:"unavailable"});
   const [user,setUser]=useState<Profile>(blank());
   const [machine,setMachine]=useState<Profile>(blank(true));
@@ -63,14 +63,14 @@ export function TimeContext({csrf}:{csrf:string}) {
     <button type="button" disabled={busy} onClick={()=>{try{const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(!zone)throw Error();setUser({...user,timezone_kind:"iana",zone,offset_minutes:null});setError("");}catch{setError("Tarayıcı saat dilimi okunamadı.");}}}>Tarayıcının saat dilimini seç</button>
     <p>Tarayıcı bölgesi yalnız ayar bilgisidir, fiziksel konumu veya saati kanıtlamaz.</p>
     {inputProfile(machine,setMachine,true,busy)}
-    <label><input type="checkbox" checked={remember} disabled={busy} onChange={e=>setRemember(e.target.checked)}/> Konum ve saat dilimlerini bu cihazda hatırla (ağ saati izni kaydedilmez)</label>
+    {sessionOnly?<p>Konum ve saat dilimleri yalnız bu oturumda tutulur. Takvim için sadece güncel imzalı ölçüm kullanılır.</p>:<label><input type="checkbox" checked={remember} disabled={busy} onChange={e=>setRemember(e.target.checked)}/> Konum ve saat dilimlerini bu cihazda hatırla (ağ saati izni kaydedilmez)</label>}
     <p>IANA bölgesi yaz/kış saatini otomatik uygular. Sabit UTC farkı elle güncellenir.</p>
-    <button type="button" disabled={busy} onClick={()=>void perform("configure",{user:payload(user),machine:payload(machine),remember,confirm:true})}>{remember?"Yerel profilleri kaydet":"Bu oturum için kaydet"}</button>
+    <button type="button" disabled={busy} onClick={()=>void perform("configure",{user:payload(user),machine:payload(machine),remember:sessionOnly?false:remember,confirm:true})}>{remember&&!sessionOnly?"Yerel profilleri kaydet":"Bu oturum için kaydet"}</button>
     <button type="button" disabled={busy||!state.configured||state.measurement_status==="measuring"} onClick={()=>void perform("sync",{confirm:true,mode:"signed"})}>İmzalı ağ saatini bu oturumda aç</button>
     <p>Üç bağımsız saat sağlayıcısı, iki tur ve imzalı yanıt kontrolü. Ölçüm yaklaşık 50 saniyeye kadar sürebilir; belirsizlik gösterilir. Sağlayıcılar bağlantının IP adresini görebilir; konum ve profil bilgileri gönderilmez.</p>
     <button type="button" disabled={busy||!state.configured} onClick={()=>void perform("sync",{confirm:true,mode:"ntp"})}>Ağ saatini bu oturumda aç</button>
     <button type="button" disabled={busy||(!state.configured&&!state.profile_error)} onClick={()=>void perform("revoke",{confirm:true})}>Bağlamı kapat ve unut</button>
-    <p>İkinci seçenek Cloudflare ve NIST üzerinden imzasız NTP tahminidir. İmzalı saat başarısız olursa kendiliğinden bu seçeneğe geçilmez. Açık izinle yeni sohbet sorularında en sık beş dakikada bir yenilenir; on dakikadan eski ölçüm kullanılmaz.</p>
+    <p>İkinci seçenek Cloudflare ve NIST üzerinden imzasız NTP tahminidir. İmzalı saat başarısız olursa kendiliğinden bu seçeneğe geçilmez. {sessionOnly?" Bu oturumda yalnız elle yenilenir; modele konum ve saat bağlamı gönderilmez. Takvim beş dakikadan eski imzalı ölçümü kullanmaz.":" Açık izinle yeni sohbet sorularında en sık beş dakikada bir yenilenir; on dakikadan eski ölçüm kullanılmaz."}</p>
     {state.configured?<div role="status">
       <p>{state.source==="signed_roughtime_three_sources"?"İmzalı ağ saati: "+state.utc+" (±"+state.uncertainty_seconds+" saniye)":state.source==="crosschecked_unauthenticated_ntp"?"Ağ saati (son durum): "+state.utc:state.measurement_status==="measuring"?"İmzalı zaman kaynakları doğrulanıyor…":state.measurement_status==="dependency_unavailable"?"İmzalı saat bağımlılığı doğrulanamadı; PC saati kullanılmıyor.":state.measurement_status==="cooldown"?"Yeni ölçüm için kaynak sorgu aralığı bekleniyor.":"Saat doğrulanamadı; PC saati kullanılmıyor."}</p>
       {(["user","machine"] as const).map(r=>{const p=state[r];return <p key={r}>{r==="user"?"Kullanıcı":"Makine"}: {p?.location||"Konum belirtilmedi"} · {p?.local_time||"Yerel saat bilinmiyor"} · {p?.zone||p?.timezone_source||"Bilinmiyor"}</p>;})}
