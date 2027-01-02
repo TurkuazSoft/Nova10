@@ -30,7 +30,16 @@ icerir; tekrarlanan girdi, gruplar arasi sizinti, eksik bolum ve gecersiz
 girdi reddedilir. Acik hak teyidiyle uc ayri JSONL ve SHA-256 manifesti
 indirilir. Sunucu istegi, veri tabani yazimi, egitim, otomatik hak
 dogrulamasi veya dis aktarim yok. Bu asama yalnizca onizleme/ayirma;
-kalici versioning, duzeltme, Parquet ve private HF sync sonraki asamalardir.
+kalici versioning, Parquet ve private HF sync sonraki asamalardir.
+
+P0.80b yerel yanit revizyonu: mevcut dogrulanmis kayit secilir, yalniz
+yanit ve acik duzeltme nedeni/dayanak alinir. Orijinal kaynak, input,
+lisans, grup ve split degismez. Her duzeltme onceki/sonraki kayit ve
+veri seti SHA-256 ile baglanir. En fazla 100 duzeltme, ayni dosya
+limitleri ve yeniden hak teyidi; yeni JSONL ve revizyon manifesti ayri
+indirilir. Orijinale don veya temizle gecici durumu siler. Sunucuya
+yazma, kalici versiyon deposu veya egitim yok; kaynak haklari otomatik
+dogrulanmaz.
 
 GitHub kaynak kodu/şema/eğitim araçları için; [Hugging Face Dataset
 depoları](https://huggingface.co/docs/hub/datasets-adding) isteğe bağlı

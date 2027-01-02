@@ -118,6 +118,36 @@ def exercise_dataset_browser(page):
         with page.expect_download() as dl:summary.click()
         packet=json.loads(Path(dl.value.path()).read_bytes())
         require(packet=={"schema":"nova10.dataset.preview.v1","source_sha256":sha256(source).hexdigest(),"count":3,"parts":outputs},"PG_DATASET_MANIFEST")
+        panel.get_by_text("Yanıt düzelt ve sürüm hazırla",exact=True).click()
+        panel.get_by_label("Düzeltilmiş yanıt").fill("Düzeltilmiş Türkçe yanıt")
+        panel.get_by_label("Düzeltme nedeni").fill("Synthetic reviewed correction")
+        panel.get_by_label("Düzeltme kaynağı").fill("Synthetic reference")
+        panel.get_by_role("button",name="Düzeltmeyi uygula").click()
+        expect(panel.get_by_text("1 düzeltme hazır.",exact=False)).to_be_visible()
+        expect(summary).to_be_disabled()
+        revision=panel.get_by_role("button",name="Düzeltilmiş JSONL indir")
+        expect(revision).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        revised=[dict(rows[0],output="Düzeltilmiş Türkçe yanıt"),*rows[1:]]
+        with page.expect_download() as dl:revision.click()
+        binary=Path(dl.value.path()).read_bytes()
+        require(binary==encoded(revised),"PG_DATASET_REVISION_EXPORT")
+        with page.expect_download() as dl:summary.click()
+        packet=json.loads(Path(dl.value.path()).read_bytes())
+        require(packet["schema"]=="nova10.dataset.revision.v1" and
+                packet["source_sha256"]==sha256(source).hexdigest() and
+                packet["revision_sha256"]==sha256(binary).hexdigest() and
+                packet["corrections"]==[{"row":1,"before_sha256":sha256(encoded([rows[0]])[:-1]).hexdigest(),
+                "after_sha256":sha256(encoded([revised[0]])[:-1]).hexdigest(),
+                "parent_sha256":sha256(source).hexdigest(),"revision_sha256":sha256(binary).hexdigest(),
+                "reason":"Synthetic reviewed correction","reference":"Synthetic reference"}],
+                "PG_DATASET_REVISION_MANIFEST")
+        panel.get_by_role("button",name="Orijinale dön").click()
+        expect(revision).to_have_count(0)
+        expect(summary).to_be_disabled()
+        panel.get_by_role("checkbox").check()
+        with page.expect_download() as dl:summary.click()
+        require(json.loads(Path(dl.value.path()).read_bytes())=={"schema":"nova10.dataset.preview.v1","source_sha256":sha256(source).hexdigest(),"count":3,"parts":outputs},"PG_DATASET_RESTORE_ORIGINAL")
         choose(encoded([*rows,dict(rows[0],output="conflict")]))
         expect(panel.get_by_role("alert")).to_contain_text("Mükerrer")
         expect(summary).to_have_count(0)

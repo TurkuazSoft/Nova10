@@ -29,3 +29,30 @@ test("dataset refuses duplicate JSON keys",async()=>{
  const b=enc.encode(JSON.stringify(rows[0]).replace("\"input\":","\"input\":\"shadow\",\"input\":")+"\n"+rows.slice(1).map(x=>JSON.stringify(x)).join("\n"));
  await assert.rejects(previewDataset(b));
 });
+
+test("dataset corrections retain immutable originals, metadata and chained exact revision hashes",async()=>{
+ const {correctDataset,datasetJsonl}=await import("../src/datasetPreview.ts");
+ const original=await previewDataset(bytes(rows));
+ const first=await correctDataset(original,0,"Doğru yanıt","Hata düzeltildi","Synthetic reference");
+ assert.deepEqual(original.rows,rows);
+ assert.deepEqual(first.preview.rows[0],{...rows[0],output:"Doğru yanıt"});
+ assert.deepEqual(first.preview.rows.slice(1),rows.slice(1));
+ const hash=s=>createHash("sha256").update(s).digest("hex");
+ assert.equal(first.correction.parent_sha256,original.sourceHash);
+ assert.equal(first.correction.revision_sha256,hash(datasetJsonl(first.preview)));
+ assert.equal(first.correction.before_sha256,hash(JSON.stringify(rows[0])));
+ assert.equal(first.correction.after_sha256,hash(JSON.stringify(first.preview.rows[0])));
+ const second=await correctDataset(first.preview,0,"Başka doğru yanıt","İkinci doğrulama","Synthetic ref 2");
+ assert.equal(second.correction.parent_sha256,first.correction.revision_sha256);
+ assert.equal(second.correction.before_sha256,first.correction.after_sha256);
+ assert.equal(second.preview.parts.validation.sha256,original.parts.validation.sha256);
+ assert.equal(second.preview.parts.test.sha256,original.parts.test.sha256);
+});
+test("dataset corrections reject invalid rows, unchanged responses, empty provenance and oversized or invalid values",async()=>{
+ const {correctDataset}=await import("../src/datasetPreview.ts");
+ const original=await previewDataset(bytes(rows));
+ for(const [i,output,reason,ref] of [[-1,"new","reason","ref"],[3,"new","reason","ref"],[0.2,"new","reason","ref"],[0,rows[0].output,"reason","ref"],[0," ","reason","ref"],[0,"new","","ref"],[0,"new","reason"," "],[0,"new","a".repeat(301),"ref"],[0,"a".repeat(6001),"reason","ref"],[0,"new\0","reason","ref"]]){
+   await assert.rejects(correctDataset(original,i,output,reason,ref));
+ }
+ assert.deepEqual(original.rows,rows);
+});
